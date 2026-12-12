@@ -1212,6 +1212,7 @@ impl Winc {
         app.restore_panel_width();
         app.editor.diff_unified = app.config.diff_inline == Some(true);
         (app.editor).set_align_columns(app.config.align_columns != Some(false));
+        (app.editor).set_render_controls(app.render_control_characters());
         app.editor.diff_collapse = app.config.diff_collapse_unchanged != Some(false);
         app.apply_preview_state();
         app.store.state_path = template.state_path;

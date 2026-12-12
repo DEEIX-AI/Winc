@@ -20,7 +20,10 @@ fn gapped_cells_place_carets_before_the_gap() {
     for (col, &cell) in cells.iter().enumerate() {
         assert_eq!(col_to_cell_gapped(line, col, 4, gaps), cell, "列 {col}");
     }
-    let layout = Gapped { tab_width: 4, gaps };
+    let layout = Gapped {
+        rule: CellRule::plain(4),
+        gaps,
+    };
     for (cell, col) in [
         (0, 0),
         (1, 1),

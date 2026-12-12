@@ -214,7 +214,7 @@ impl App {
         };
         let content = doc.text().line_content(row.line);
         let cells = ((x - origin + doc.scroll_x) / cell).round().max(0.0) as usize;
-        let col = text::cell_to_col(content.slice(), cells, tab_width);
+        let col = text::cell_to_col(content.slice(), cells, doc.cell_rule(tab_width));
         let pos = doc.text().line_col_to_pos(row.line, col);
         doc.selection = Selection::point(winc_core::movement::snap_to_grapheme(doc.text(), pos));
         doc.goal_cell = None;

@@ -133,6 +133,8 @@ pub enum Setting {
     EditorRulers,
     /// 在行尾标出换行符（`editor.renderLineEndings`）。
     RenderLineEndings,
+    /// 用标签标出不可见的控制字符（`editor.renderControlCharacters`）。
+    RenderControlCharacters,
     /// 在颜色字面量之前显示色块（`editor.colorDecorators`）。
     ColorDecorators,
     /// 在错误和警告所在行的行尾显示说明并为该行着色（`editor.inlineDiagnostics`）。

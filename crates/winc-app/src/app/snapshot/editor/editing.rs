@@ -582,3 +582,70 @@ fn unicode_escapes_convert_both_ways() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn control_characters_render_hit_test_wrap_and_toggle() {
+    let mut app = blank_app(false);
+    app.editor.new_untitled();
+    // 包含 issue #1532 提及的 VT、FS、STX、ENQ、ACK 与 DEL。
+    let text = "a\x0b\x1c\x02\x05\x06\x7fb\n";
+    app.run(Command::Insert(text.into()));
+    app.relayout();
+
+    let count_ink = |app: &mut App, from_cell: f32, to_cell: f32| {
+        paint(app);
+        let frame = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+        let t = app.layout.text;
+        let x0 = t.x + app.text_pad() + from_cell * app.metrics.cell;
+        let x1 = t.x + app.text_pad() + to_cell * app.metrics.cell;
+        let region = Rect::new(x0, t.y, (x1 - x0).max(1.0), app.fonts.line_height);
+        let editor_bg = app.palette.editor_bg;
+        let scale = app.frame.renderer.as_ref().unwrap().scale();
+        let px0 = (region.x * scale).floor().max(0.0) as u32;
+        let px1 = (region.right() * scale).ceil().min(frame.width as f32) as u32;
+        let py0 = (region.y * scale).floor().max(0.0) as u32;
+        let py1 = (region.bottom() * scale).ceil().min(frame.height as f32) as u32;
+        let mut ink = 0usize;
+        for py in py0..py1 {
+            for px in px0..px1 {
+                let p = frame.pixels[(py * frame.width + px) as usize];
+                if !near(p, editor_bg) {
+                    ink += 1;
+                }
+            }
+        }
+        ink
+    };
+
+    // 默认开启显示控制字符：`a`(1) + `VT`(2) + `FS`(2) + `STX`(3) + `ENQ`(3) + `ACK`(3) +
+    // `DEL`(3) + `b`(1) = 18 列；光标放在第二行，使首行保持纯编辑区底色，仅统计标签像素。
+    app.select(text.len(), text.len());
+    assert!(app.switch_on(Setting::RenderControlCharacters));
+    assert_eq!(app.editor.active().unwrap().col_to_cell(0, 8, 4), 18);
+    // `VT`（第 1..3 列）和 `STX`（第 5..8 列）区域均有可见像素。
+    assert!(count_ink(&mut app, 1.0, 3.0) > 20, "VT 标签应绘制可见像素");
+    assert!(count_ink(&mut app, 5.0, 8.0) > 20, "STX 标签应绘制可见像素");
+
+    // 点击命中与显示列一致：点击 `STX` 左侧落在该字符前（列 3），右侧落在其后（列 4）。
+    let t = app.layout.text;
+    let y = t.y + app.fonts.line_height / 2.0;
+    let x_of = |app: &App, cells: f32| t.x + app.text_pad() + cells * app.metrics.cell;
+    assert_eq!(app.pos_at(x_of(&app, 5.2), y), Some(3));
+    assert_eq!(app.pos_at(x_of(&app, 7.8), y), Some(4));
+
+    // 自动换行时按控制字符标签计宽：18 列按 10 列折行会分成多段。
+    assert!(app.editor.active_mut().unwrap().ensure_wrap(Some(10), 4));
+    assert!(app.editor.active().unwrap().rows_of(0) > 1);
+
+    // 关闭 `editor.renderControlCharacters`：控制字符不再占宽也不再绘制，折行与列宽立即刷新。
+    app.settings_toggle(Setting::RenderControlCharacters);
+    assert_eq!(app.config.render_control_characters, Some(false));
+    assert!(!app.editor.active().unwrap().render_controls());
+    assert_eq!(app.editor.active().unwrap().col_to_cell(0, 8, 4), 2);
+    assert_eq!(app.editor.active().unwrap().rows_of(0), 1);
+    assert_eq!(
+        count_ink(&mut app, 3.0, 17.0),
+        0,
+        "关闭后控制字符原位置不应留有像素"
+    );
+}

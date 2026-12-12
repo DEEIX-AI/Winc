@@ -181,6 +181,8 @@ pub struct Config {
     pub render_whitespace: Option<RenderWhitespace>,
     /// 在行尾标出该行的换行符（LF、CRLF 或 CR），默认为否。
     pub render_line_endings: Option<bool>,
+    /// 用标签标出不可见的控制字符（如 VT、FS、STX 等），默认为是。
+    pub render_control_characters: Option<bool>,
     /// 在错误和警告所在行的行尾显示说明，并为该行铺一层浅色，默认为否。
     pub inline_diagnostics: Option<bool>,
     /// 悬停说明和诊断卡片优先放在所在行的上方，上方放不下时放在下方，默认为否。

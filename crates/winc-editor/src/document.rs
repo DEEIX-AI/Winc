@@ -16,7 +16,7 @@ use winc_backend::fs::Stamp;
 use ropey::Rope;
 use winc_core::edit::{EditKind, Transaction};
 use winc_core::selection::merge;
-use winc_core::text::{Aligned, CellLayout, ColumnWidths, Columns};
+use winc_core::text::{Aligned, CellLayout, CellRule, ColumnWidths, Columns};
 use winc_core::transform::{JsonError, JsonLayout};
 use winc_core::{History, Indent, LineEnding, Lines, Selection, diff, indent, transform};
 use winc_i18n::t;
@@ -523,6 +523,8 @@ pub struct Document {
     pub(crate) parked: Parked,
     /// CSV、TSV 是否按列对齐显示（见 [`Editor::set_align_columns`](crate::Editor)）。
     align_columns: bool,
+    /// 是否用标签显示不可见的控制字符（见 [`Editor::set_render_controls`](crate::Editor)）。
+    render_controls: bool,
     /// 窗口给出的各语言编辑器默认值，以及按当前语言查得的一项。
     defaults: defaults::Defaults,
     /// 表格的分隔符（[`Document::delimiter`]），按（版本、语言）缓存。
@@ -656,6 +658,7 @@ impl Document {
             marks: Marks::default(),
             parked: Parked::default(),
             align_columns: true,
+            render_controls: true,
             defaults: defaults::Defaults::default(),
             delimiter_memo: Cell::new(None),
             columns: None,
@@ -835,20 +838,19 @@ impl Document {
         let Content::Rope(rope) = &self.text else {
             return None;
         };
+        let rule = self.cell_rule(tab_width);
         let widths = match self.column_widths.take() {
-            Some((old, mut widths))
-                if widths.separator == separator && widths.tab_width == tab_width =>
-            {
+            Some((old, mut widths)) if widths.separator == separator && widths.rule == rule => {
                 let (head, old_end, new_end) = changed_lines(&old, rope);
                 let removed = old.slice(old.line_to_char(head)..old.line_to_char(old_end));
                 let inserted = rope.slice(rope.line_to_char(head)..rope.line_to_char(new_end));
                 if widths.update(removed.chunks(), inserted.chunks()) {
                     widths
                 } else {
-                    ColumnWidths::measure(separator, rope.chunks(), tab_width)
+                    ColumnWidths::measure(separator, rope.chunks(), rule)
                 }
             }
-            _ => ColumnWidths::measure(separator, rope.chunks(), tab_width),
+            _ => ColumnWidths::measure(separator, rope.chunks(), rule),
         };
         let (_, widths) = self.column_widths.insert((rope.clone(), widths));
         Some(widths)
@@ -892,9 +894,10 @@ impl Document {
         }
         let content = self.text.line_content(line);
         let gaps = self.inlay_gaps(line);
+        let rule = self.cell_rule(tab_width);
         match columns {
-            Some(columns) => Aligned { columns, tab_width }.col_to_cell(content.slice(), col),
-            None => winc_core::text::col_to_cell_gapped(content.slice(), col, tab_width, gaps),
+            Some(columns) => Aligned { columns, rule }.col_to_cell(content.slice(), col),
+            None => winc_core::text::col_to_cell_gapped(content.slice(), col, rule, gaps),
         }
     }
 
@@ -924,9 +927,10 @@ impl Document {
         }
         let content = self.text.line_content(line);
         let gaps = self.inlay_gaps(line);
+        let rule = self.cell_rule(tab_width);
         match columns {
-            Some(columns) => Aligned { columns, tab_width }.cell_to_col(content.slice(), cell),
-            None => winc_core::text::cell_to_col_gapped(content.slice(), cell, tab_width, gaps),
+            Some(columns) => Aligned { columns, rule }.cell_to_col(content.slice(), cell),
+            None => winc_core::text::cell_to_col_gapped(content.slice(), cell, rule, gaps),
         }
     }
 
@@ -935,7 +939,11 @@ impl Document {
         let Content::Rope(rope) = &self.text else {
             return None;
         };
-        Some(Columns::measure(separator, rope.chunks(), tab_width))
+        Some(Columns::measure(
+            separator,
+            rope.chunks(),
+            self.cell_rule(tab_width),
+        ))
     }
 
     /// 按列对齐时的分隔符（[`Document::delimiter`]）；关闭了按列对齐、不是表格、是大文件或超过
@@ -997,6 +1005,35 @@ impl Document {
             self.align_columns = align;
             self.columns = None;
             self.column_widths = None;
+        }
+    }
+
+    /// 是否用标签显示不可见的控制字符（见 [`Document::set_render_controls`]）。
+    pub fn render_controls(&self) -> bool {
+        self.render_controls
+    }
+
+    /// 返回按 `tab_width` 与当前控制字符显示开关构成的列宽规则。
+    pub fn cell_rule(&self, tab_width: usize) -> CellRule {
+        CellRule::new(self.tab_width(tab_width), self.render_controls)
+    }
+
+    /// 设置是否用标签显示不可见的控制字符，并失效依赖行宽的缓存与断行结果。
+    pub fn set_render_controls(&mut self, on: bool) {
+        if self.render_controls == on {
+            return;
+        }
+        self.render_controls = on;
+        self.columns = None;
+        self.column_widths = None;
+        self.whole.forget();
+        self.inlay_epoch += 1;
+        if let Some(diff) = &mut self.diff {
+            diff.set_render_controls(on);
+        }
+        if let Some(wrap) = self.folds.wrap() {
+            let (width, tab_width) = (wrap.width, wrap.rule.tab_width);
+            self.ensure_wrap(Some(width), tab_width);
         }
     }
 

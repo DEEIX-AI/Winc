@@ -70,6 +70,7 @@ impl Setting {
             Setting::Minimap => Some(t!("settings-minimap-desc")),
             Setting::UnsavedChanges => Some(t!("settings-unsaved-changes-desc")),
             Setting::RenderLineEndings => Some(t!("settings-render-line-endings-desc")),
+            Setting::RenderControlCharacters => Some(t!("settings-render-control-characters-desc")),
             Setting::ColorDecorators => Some(t!("settings-color-decorators-desc")),
             Setting::InlineDiagnostics => Some(t!("settings-inline-diagnostics-desc")),
             Setting::HoverAbove => Some(t!("settings-hover-above-desc")),

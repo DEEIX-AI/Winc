@@ -138,6 +138,7 @@ impl Setting {
             | Setting::Minimap
             | Setting::UnsavedChanges
             | Setting::RenderLineEndings
+            | Setting::RenderControlCharacters
             | Setting::ColorDecorators
             | Setting::InlineDiagnostics
             | Setting::HoverAbove

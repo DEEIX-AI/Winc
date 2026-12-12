@@ -361,8 +361,13 @@ impl App {
                 if restoring {
                     self.ensure_restored_size();
                 }
-                if let Some(renderer) = &mut self.frame.renderer {
+                let rescaled = self.frame.renderer.as_mut().is_some_and(|renderer| {
+                    let before = renderer.scale();
                     renderer.resize();
+                    renderer.scale() != before
+                });
+                if rescaled {
+                    self.measure_fonts();
                 }
                 self.sync_fullscreen();
                 self.sync_window_corners();

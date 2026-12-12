@@ -377,6 +377,7 @@ impl Document {
         }
         let delta = self.line_delta(delta);
         // CSV 按列对齐显示时，按绘制出的列位置上下移动，保持在同一列。
+        let rule = self.cell_rule(tab_width);
         let (pos, goal) = match self.columns(tab_width) {
             Some(columns) => movement::vertical(
                 &self.text,
@@ -385,18 +386,14 @@ impl Document {
                 self.goal_cell,
                 Aligned {
                     columns: &columns,
-                    tab_width,
+                    rule,
                 },
             ),
             // 内联提示和色块的宽度因行而异，按各行自己的显示列换算。
             None if !self.inlays.is_empty() => self.inlay_vertical(delta, tab_width),
-            None => movement::vertical(
-                &self.text,
-                self.selection.head,
-                delta,
-                self.goal_cell,
-                tab_width,
-            ),
+            None => {
+                movement::vertical(&self.text, self.selection.head, delta, self.goal_cell, rule)
+            }
         };
         self.goal_cell = Some(goal);
         self.selection = self.selection.moved_to(pos, extend);
