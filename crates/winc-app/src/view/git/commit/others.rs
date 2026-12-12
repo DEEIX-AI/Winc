@@ -63,7 +63,7 @@ pub(super) fn draw_other_rows(
                 OtherRow::Dir(repo, group, ref dir, ref label, depth) => {
                     let target = CommitTarget::OtherDir(i);
                     let staged = (app.git.commit.staging()).then_some(group == OtherGroup::Staged);
-                    let actions = other_dir_actions(i, staged);
+                    let actions = other_dir_actions(i, staged, group == OtherGroup::Untracked);
                     let hovered = app.pointer.hover == Hover::Commit(target)
                         || matches!(app.pointer.hover, Hover::Commit(t) if actions.holds(t));
                     if hovered {
@@ -584,10 +584,11 @@ fn draw_other_file(
             stats,
             entry.is_dir,
             fixed,
+            entry.untracked(),
             selected,
         ))
     };
-    let Some((name, dir, change, stats, is_dir, fixed, selected)) =
+    let Some((name, dir, change, stats, is_dir, fixed, untracked, selected)) =
         app.other_status(repo, read).flatten()
     else {
         return;
@@ -596,7 +597,7 @@ fn draw_other_file(
         Some(true) => CommitTarget::OtherStagedFile(repo, entry),
         _ => CommitTarget::OtherFile(repo, entry),
     };
-    let actions = other_file_actions((repo, entry), side, fixed);
+    let actions = other_file_actions((repo, entry), side, fixed, untracked);
     let hover = app.pointer.hover;
     let hovered =
         hover == Hover::Commit(target) || matches!(hover, Hover::Commit(t) if actions.holds(t));
