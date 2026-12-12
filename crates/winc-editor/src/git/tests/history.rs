@@ -752,3 +752,35 @@ fn reading_many_versions_matches_reading_each() {
     assert_eq!(small, [VersionContent::TooLarge(6)]);
     let _ = remove_repo(&dir);
 }
+
+#[test]
+fn a_branch_named_like_a_folder_lists_its_commits() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let dir = crate::test_util::scratch("git-log-folder");
+    init_repo(&dir);
+    set_identity(&dir, "t", "t@t");
+    let sh = |args: &[&str]| {
+        let output = fixture_command(&dir).args(args).output().unwrap();
+        assert!(output.status.success(), "git {args:?}");
+    };
+    sh(&["switch", "-q", "-c", "test"]);
+    std::fs::create_dir(dir.join("test")).unwrap();
+    std::fs::write(dir.join("test/1.txt"), "a\n").unwrap();
+    sh(&["add", "."]);
+    sh(&["commit", "-q", "-m", "added"]);
+
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    let query = LogQuery {
+        branches: vec!["test".to_owned()],
+        ..LogQuery::default()
+    };
+    let commits = git.log_stream(&root, &query).unwrap().next(10).unwrap();
+    assert_eq!(commits[0].subject, "added");
+    let files = git
+        .commit_files(&root, None, "test", &Cancel::default())
+        .unwrap();
+    assert_eq!(files[0].path, root.join("test/1.txt"));
+    let _ = remove_repo(&dir);
+}
