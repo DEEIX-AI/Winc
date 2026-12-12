@@ -132,12 +132,30 @@ struct Sent {
     server: u64,
     /// 当前服务器使用的协议版本号。
     version: i32,
+    /// 服务器是否接收文档改动通知。不接收改动通知的服务器不跟踪协议版本号。
+    synced: bool,
     /// 最后排入同步队列的文档版本。
     revision: u64,
     /// 最近发布的诊断中的错误和警告数。
     counts: (usize, usize),
     /// 最近拉取的诊断中的错误和警告数。
     pulled: (usize, usize),
+}
+
+impl Sent {
+    /// 是否因协议版本号 `version` 与当前已发送版本不符而过期。
+    ///
+    /// 不接收文档改动通知的服务器由自身维护版本计数，与客户端的 `version` 无关，不作比较。
+    fn version_stale(&self, version: Option<i32>) -> bool {
+        self.synced && version.is_some_and(|version| version != self.version)
+    }
+
+    /// 文档是否存在该服务器尚未收到的修改。
+    ///
+    /// 不接收文档改动通知的服务器仅知晓已保存的磁盘内容，存在未保存的修改时不能直接套用其编辑。
+    fn has_unsent_edits(&self, doc: &Document) -> bool {
+        self.revision != doc.revision || (!self.synced && doc.is_dirty())
+    }
 }
 
 /// 本窗口与一个服务器之间的状态。
@@ -876,6 +894,7 @@ impl App {
                         uri,
                         server: wake,
                         version: 1,
+                        synced: caps.sync.change != winc_lsp::SyncKind::None,
                         revision: doc.revision,
                         counts: (0, 0),
                         pulled: (0, 0),
@@ -1067,7 +1086,8 @@ impl App {
 
 /// 采用与文档当前版本相符的诊断，返回诊断已更新的已打开文档，以及诊断是否应进入问题缓存。
 ///
-/// 带版本且与已发送版本不符，或文档在已发送版本之后已经修改的诊断整条忽略。
+/// 带版本且与已发送版本不符，或文档在已发送版本之后已经修改的诊断整条忽略。不接收文档改动
+/// 通知的服务器（如 `bacon-ls`，仅在保存时检查磁盘文件）由自身维护版本计数，不比较协议版本。
 fn take_diagnostics(
     session: &mut Session,
     editor: &mut winc_editor::Editor,
@@ -1077,10 +1097,7 @@ fn take_diagnostics(
     else {
         return (None, true);
     };
-    if diagnostics
-        .version
-        .is_some_and(|version| version != sent.version)
-    {
+    if sent.version_stale(diagnostics.version) {
         return (None, false);
     }
     let Some(doc) = editor.document_mut(id) else {

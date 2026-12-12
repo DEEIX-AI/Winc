@@ -254,3 +254,28 @@ fn the_program_hears_when_the_terminal_loses_focus() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_enter_after_pasted_python_code_is_sent_once_it_is_due() {
+    let dir = sample_folder("terminal-held-input");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    show_terminal(&mut app, "\x1b[?2004h>>> ");
+    let log = app.attach_recording_helper(&dir);
+
+    let start = Instant::now();
+    app.run_in_terminal("x = 1", true);
+    let due = app.terminal_held_input_tick(start).unwrap();
+    assert_eq!(app.input_sent_to(&log, 1), b"\x1b[200~x = 1\x1b[201~");
+    assert_eq!(app.terminal_held_input_tick(due), None);
+    assert_eq!(app.input_sent_to(&log, 1), b"\x1b[200~x = 1\x1b[201~\r");
+
+    // 到期前若向同一终端继续写入输入，先冲刷待写入的回车以保持顺序。
+    app.run_in_terminal("y = 2", true);
+    app.terminal_input(b"z\r".to_vec());
+    assert_eq!(
+        app.input_sent_to(&log, 1),
+        b"\x1b[200~x = 1\x1b[201~\r\x1b[200~y = 2\x1b[201~\rz\r"
+    );
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

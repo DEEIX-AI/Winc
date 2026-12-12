@@ -187,7 +187,7 @@ fn lsp_semantic_tokens_refresh_using_delta() {
 }
 
 /// 通过实际命令显示快速修复菜单。
-fn show_actions(app: &mut App) {
+pub(super) fn show_actions(app: &mut App) {
     app.show_lsp_actions();
     wait_for(app, |app| app.overlays.context_menu.is_some());
 }
