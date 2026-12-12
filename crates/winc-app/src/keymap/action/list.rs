@@ -177,6 +177,7 @@ pub const ACTIONS: &[Action] = {
         JoinLines,
         ExpandSelection,
         ShrinkSelection,
+        SelectLine,
         AddCursorAbove,
         AddCursorBelow,
         AddNextOccurrence,

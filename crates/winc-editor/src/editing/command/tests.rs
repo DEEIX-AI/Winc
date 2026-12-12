@@ -430,3 +430,25 @@ fn templates_comment_with_their_own_syntax() {
     d.execute(Command::ToggleComment, 10, 4);
     assert_eq!(text(&d), "{% comment %} <p>{{ a }}</p> {% endcomment %}\n");
 }
+
+#[test]
+fn select_line_expands_downward_and_supports_multi_cursor() {
+    let mut d = doc("a.txt", "aaa\nbbb\nccc", 1);
+    d.execute(Command::SelectLine, 10, 4);
+    assert_eq!(d.selection, Selection::new(0, 4));
+    // 再次执行向下扩展一整行。
+    d.execute(Command::SelectLine, 10, 4);
+    assert_eq!(d.selection, Selection::new(0, 8));
+    // 到达末行（无换行符）时选中至文档末尾并保持稳定。
+    d.execute(Command::SelectLine, 10, 4);
+    assert_eq!(d.selection, Selection::new(0, 11));
+    d.execute(Command::SelectLine, 10, 4);
+    assert_eq!(d.selection, Selection::new(0, 11));
+
+    // 多光标各自独立选取所在整行（新加的光标成为主光标）。
+    let mut m = doc("a.txt", "first\nsecond\nthird", 2);
+    m.toggle_cursor(15);
+    m.execute(Command::SelectLine, 10, 4);
+    assert_eq!(m.selection, Selection::new(13, 18));
+    assert_eq!(m.extra_selections(), &[Selection::new(0, 6)]);
+}

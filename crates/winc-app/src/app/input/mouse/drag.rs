@@ -219,6 +219,11 @@ impl App {
                 }
             }
             Drag::OutlineDivider { start, size } => self.drag_outline_divider(start, size, y),
+            Drag::CommitDrawerDivider {
+                drawer,
+                start,
+                size,
+            } => self.drag_commit_drawer(drawer, start, size, y),
             Drag::AuxTab { tab, from, moving } => {
                 // 拖出一小段距离后才算拖动，点击标签不受影响。
                 let far = (x - from.0).abs().max((y - from.1).abs()) > 4.0;

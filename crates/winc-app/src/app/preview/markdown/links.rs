@@ -113,6 +113,17 @@ impl App {
             .position(|(rect, ..)| rect.contains(x, y))
     }
 
+    /// 返回预览上 `(x, y)` 处带标题图片的序号（`hits.markdown_image_titles` 中的下标）。
+    pub(crate) fn markdown_image_title_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.preview.markdown.area.contains(x, y) {
+            return None;
+        }
+        self.hits
+            .markdown_image_titles
+            .iter()
+            .position(|(rect, _)| rect.contains(x, y))
+    }
+
     /// 第 `index` 个链接是否为预览自身的控件（代码块的复制、运行按钮，图的全屏按钮、折叠块的
     /// 标题、勾选框），而非正文中的链接。
     pub(crate) fn markdown_link_is_control(&self, index: usize) -> bool {
@@ -122,7 +133,7 @@ impl App {
         self.hits
             .markdown_links
             .get(index)
-            .is_some_and(|(_, url, _)| {
+            .is_some_and(|(_, url, ..)| {
                 [COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK, CODE_LANGUAGE]
                     .iter()
                     .any(|prefix| url.starts_with(prefix))
@@ -131,7 +142,7 @@ impl App {
 
     /// 处理预览中链接的点击：网址交给浏览器，`#标题` 滚动到该标题，本地文件在编辑器中打开。
     pub(crate) fn open_markdown_link(&mut self, index: usize) {
-        let Some((rect, url, _)) = self.hits.markdown_links.get(index).cloned() else {
+        let Some((rect, url, ..)) = self.hits.markdown_links.get(index).cloned() else {
             return;
         };
         if let Some(at) = url.strip_prefix(crate::app::preview::markdown::laid::CODE_LANGUAGE) {

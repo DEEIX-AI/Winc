@@ -50,10 +50,10 @@ pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
 pub(crate) use git::branch::picker::{GitAnchor, PickerPart};
 pub(crate) use git::changes::{ChangeTarget, MARK_W, mark_x, ruler_rows};
 pub(crate) use git::commit::{
-    ActionStrip, COMMIT_ROW, CardState, CommitGroup, CommitLabels, CommitName, CommitOverflow,
-    CommitParts, CommitRow, CommitRows, CommitScope, CommitSort, CommitTarget, DRAWER_TOP,
-    HistoryLine, HistoryTarget, MESSAGE_LINE, MESSAGE_PAD, OtherGroup, OtherRow, PeekView,
-    StashLine, SyncState, WorktreeLine,
+    ActionStrip, COMMIT_ROW, CardState, CommitDrawer, CommitGroup, CommitLabels, CommitName,
+    CommitOverflow, CommitParts, CommitRow, CommitRows, CommitScope, CommitSort, CommitTarget,
+    DRAWER_TOP, HistoryLine, HistoryTarget, MESSAGE_LINE, MESSAGE_PAD, OtherGroup, OtherRow,
+    PeekView, StashLine, SyncState, WorktreeLine,
 };
 pub use hover::Hover;
 pub(crate) use input::context_menu::{
@@ -709,6 +709,12 @@ enum Drag {
     },
     /// 拖动大纲标题行的上沿：按下时的纵坐标、符号列表当时的高度（逻辑像素）。
     OutlineDivider {
+        start: f32,
+        size: f32,
+    },
+    /// 拖动提交视图中工作树或储藏区域的上沿分隔线：区域、按下时纵坐标、区域当时的高度（逻辑像素）。
+    CommitDrawerDivider {
+        drawer: git::commit::CommitDrawer,
         start: f32,
         size: f32,
     },

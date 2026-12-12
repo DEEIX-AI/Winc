@@ -709,18 +709,19 @@ impl App {
         self.activate_tab(index);
     }
 
-    /// 返回另存文档 `id` 时默认的文件名：已有文件名的沿用；未命名的用标签上的名字加所用语言的
-    /// 扩展名（见 [`winc_syntax::Language::file_name`]），保存后仍是这种语言，纯文本加 `.txt`。
+    /// 返回另存文档 `id` 时默认的文件名：已有文件名的沿用；未命名的用 `untitled_name`（或
+    /// `untitled`）加所用语言的扩展名（见 [`winc_syntax::Language::file_name`]），保存后仍是这种
+    /// 语言，纯文本加 `.txt`。
     pub(in crate::app) fn save_name(&self, id: DocumentId) -> String {
         let Some(doc) = self.editor.document(id) else {
             return "untitled.txt".to_owned();
         };
-        let name = doc.name();
         if doc.path.is_some() {
-            return name.into_owned();
+            return doc.name().into_owned();
         }
+        let stem = doc.untitled_name.as_deref().unwrap_or("untitled");
         let language = doc.highlighter.language();
-        (language.file_name(&name)).unwrap_or_else(|| format!("{name}.txt"))
+        (language.file_name(stem)).unwrap_or_else(|| format!("{stem}.txt"))
     }
 
     /// 新建未命名文档并切换到该文档。

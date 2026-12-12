@@ -102,6 +102,28 @@ fn tab_label_width(
     )
 }
 
+/// 返回各标签页的显示名称；多个无有效内容的未命名标签依次编号为 `untitled-1`、`untitled-2`。
+fn tab_display_names(docs: &[winc_editor::Document]) -> Vec<std::borrow::Cow<'_, str>> {
+    let mut names: Vec<_> = docs.iter().map(|d| d.name()).collect();
+    let plain: Vec<usize> = docs
+        .iter()
+        .enumerate()
+        .filter(|(i, doc)| {
+            doc.title.is_none()
+                && doc.path.is_none()
+                && doc.untitled_name.is_none()
+                && names[*i] == "untitled"
+        })
+        .map(|(i, _)| i)
+        .collect();
+    if plain.len() > 1 {
+        for (seq, i) in plain.into_iter().enumerate() {
+            names[i] = std::borrow::Cow::Owned(format!("untitled-{}", seq + 1));
+        }
+    }
+    names
+}
+
 /// 计算每个标签的宽度和显示文本，顺序与文档列表一致。
 ///
 /// 宽度贴合文本，不窄于 [`TAB_WIDTH_MIN`]，取整到整像素。开着「完整显示文件名」
@@ -113,7 +135,7 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
     let docs = app.editor.tabs();
     // 只有同名的标签需要标注上级目录：先数出各名字的标签数，名字唯一的标签不再与其余全部标签
     // 逐一比较（每帧都要计算，标签多时是标签数的平方）。
-    let names: Vec<_> = docs.iter().map(|d| d.name()).collect();
+    let names = tab_display_names(docs);
     let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for name in &names {
         *counts.entry(name.as_ref()).or_default() += 1;
@@ -729,4 +751,39 @@ pub(in crate::view) fn draw_tab_close(
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests {
+    use super::*;
+    use winc_editor::{Command, Document, DocumentId};
+
+    #[test]
+    fn untitled_tabs_extract_first_valid_line_and_number_empty_tabs() {
+        let mut d_content = Document::empty(DocumentId(1));
+        d_content.execute(
+            Command::Insert("\n---\n   hello   world  \nsecond".into()),
+            10,
+            4,
+        );
+        assert_eq!(d_content.name(), "hello world");
+
+        let mut d_long = Document::empty(DocumentId(2));
+        d_long.execute(
+            Command::Insert("abcdefghijklmnopqrstuvwxyz123456".into()),
+            10,
+            4,
+        );
+        assert_eq!(d_long.name(), "abcdefghijklmnopqrstuvw…");
+
+        let mut d_symbols = Document::empty(DocumentId(3));
+        d_symbols.execute(Command::Insert("   --- *** ===\n".into()), 10, 4);
+        assert_eq!(d_symbols.name(), "untitled");
+
+        // 单个空未命名标签仍显示 `untitled`；多个空未命名标签依次编号区分。
+        let one = [Document::empty(DocumentId(4))];
+        assert_eq!(tab_display_names(&one), ["untitled"]);
+        let many = [Document::empty(DocumentId(5)), d_content, d_symbols];
+        assert_eq!(
+            tab_display_names(&many),
+            ["untitled-1", "hello world", "untitled-2"]
+        );
+    }
+}

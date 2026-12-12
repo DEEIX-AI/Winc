@@ -255,3 +255,63 @@ fn submodule_worktrees_are_listed_and_placed_beside_the_superproject() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn commit_worktrees_and_stashes_drawers_can_be_drag_resized() {
+    use crate::app::CommitDrawer;
+
+    let Some((mut app, root)) = git_app("git-drawer-resize", false) else {
+        return;
+    };
+    let extra = root.with_file_name("git-drawer-resize-wt");
+    let _ = std::fs::remove_dir_all(&extra);
+    git_in(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "wt-branch",
+            extra.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(root.join("a.txt"), "stashed\n").unwrap();
+    git_in(&root, &["stash", "push", "-q", "-m", "s1"]);
+
+    app.run_action(Action::ShowCommit);
+    app.git_refresh();
+    app.git.commit.worktrees.open = true;
+    app.git.commit.stashes.open = true;
+    app.track_worktree_height();
+    app.track_stash_height();
+
+    let wt_div = app.commit_drawer_divider(CommitDrawer::Worktrees);
+    let st_div = app.commit_drawer_divider(CommitDrawer::Stashes);
+    assert!(wt_div.h > 0.0 && st_div.h > 0.0);
+
+    // 向上拖动储藏和工作树上沿分隔线后高度增加，且改动列表保留最小可用高度。
+    let size = app.commit_parts().stashes.unwrap().h;
+    app.drag_commit_drawer(CommitDrawer::Stashes, st_div.y + 3.0, size, st_div.y - 77.0);
+    let parts = app.commit_parts();
+    assert!(parts.stashes.unwrap().h > size);
+    assert!(parts.list.h >= 4.0 * crate::app::COMMIT_ROW - 0.5);
+
+    let size = app.commit_parts().worktrees.unwrap().h;
+    app.drag_commit_drawer(
+        CommitDrawer::Worktrees,
+        wt_div.y + 3.0,
+        size,
+        wt_div.y - 57.0,
+    );
+    let parts = app.commit_parts();
+    assert!(parts.worktrees.unwrap().h > size);
+    assert!(parts.list.h >= 4.0 * crate::app::COMMIT_ROW - 0.5);
+
+    // 双击分隔线重置为自动高度。
+    app.reset_commit_drawer_height(CommitDrawer::Worktrees);
+    assert_eq!(app.git.commit.worktrees.custom_height, None);
+
+    let _ = std::fs::remove_dir_all(&extra);
+    let _ = std::fs::remove_dir_all(&root);
+}

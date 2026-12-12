@@ -1297,8 +1297,8 @@ impl Document {
         self.text.text_range(from, to, COPY_LIMIT)
     }
 
-    /// 标签上显示的名字：输出标签用 `title`，否则用文件名；未命名文档用 `untitled_name`，没有
-    /// 时是 `untitled`。
+    /// 标签上显示的名字：输出标签用 `title`，否则用文件名；未命名文档有 `untitled_name` 时优先
+    /// 使用它，否则提取正文首个有效行作为标题，无有效内容时回退为 `untitled`。
     pub fn name(&self) -> Cow<'_, str> {
         if let Some(title) = &self.title {
             return Cow::Borrowed(title);
@@ -1306,7 +1306,13 @@ impl Document {
         if let Some(name) = self.path.as_deref().and_then(Path::file_name) {
             return name.to_string_lossy();
         }
-        Cow::Borrowed(self.untitled_name.as_deref().unwrap_or("untitled"))
+        if let Some(name) = &self.untitled_name {
+            return Cow::Borrowed(name);
+        }
+        match self.text.untitled_title() {
+            Some(title) => Cow::Owned(title),
+            None => Cow::Borrowed("untitled"),
+        }
     }
 
     /// 是否有未保存的修改。

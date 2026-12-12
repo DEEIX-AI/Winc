@@ -213,6 +213,7 @@ pub enum Action {
     JoinLines,
     ExpandSelection,
     ShrinkSelection,
+    SelectLine,
     AddCursorAbove,
     AddCursorBelow,
     AddNextOccurrence,

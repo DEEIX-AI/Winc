@@ -283,16 +283,19 @@ fn link_tip(app: &App) -> Option<(Rect, String)> {
             let hint = t!("preview-markdown-link-hint", key = key);
             (anchor, format!("{target}\n{hint}"))
         }
-        // Markdown 预览中的链接：提示地址，脚注的编号提示脚注的内容；可编辑的预览中另起一行
-        // 说明怎样打开。
+        // Markdown 预览中的链接：有 title 时提示 title，否则提示地址，脚注的编号提示脚注的内容；
+        // 可编辑的预览中另起一行说明怎样打开。
         Hover::MarkdownLink(i) | Hover::MarkdownLinkText(i) if !app.markdown_link_is_control(i) => {
-            let (rect, url, _) = app.hits.markdown_links.get(i)?;
+            let (rect, url, _, title) = app.hits.markdown_links.get(i)?;
             let note = (url.strip_prefix("#fn-"))
                 .and_then(|n| app.preview.markdown.parsed.as_ref()?.footnote_text(n));
             let text = match note {
                 Some(note) => note,
                 None if url.starts_with("#fnref-") => return None,
-                None => url.clone(),
+                None => title
+                    .as_deref()
+                    .filter(|t| !t.is_empty())
+                    .map_or_else(|| url.clone(), str::to_owned),
             };
             // 无法打开的链接另起一行显示原因。
             let text = match app.preview.markdown.links.get(url) {
@@ -306,6 +309,10 @@ fn link_tip(app: &App) -> Option<(Rect, String)> {
                 }
                 _ => (*rect, text),
             }
+        }
+        Hover::MarkdownImage(i) => {
+            let (rect, title) = app.hits.markdown_image_titles.get(i)?;
+            (*rect, title.to_string())
         }
         _ => return None,
     })

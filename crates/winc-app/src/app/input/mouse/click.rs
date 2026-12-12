@@ -798,6 +798,23 @@ impl App {
                 let (start, size) = self.outline_drag_start(y);
                 self.pointer.drag = Drag::OutlineDivider { start, size };
             }
+            Target::CommitDrawerDivider(drawer) if self.click_count(x, y) == 2 => {
+                self.reset_commit_drawer_height(drawer);
+            }
+            Target::CommitDrawerDivider(drawer) => {
+                let parts = self.commit_parts();
+                let area = match drawer {
+                    crate::app::CommitDrawer::Worktrees => parts.worktrees,
+                    crate::app::CommitDrawer::Stashes => parts.stashes,
+                };
+                if let Some(area) = area {
+                    self.pointer.drag = Drag::CommitDrawerDivider {
+                        drawer,
+                        start: y,
+                        size: area.h,
+                    };
+                }
+            }
             Target::GitPanel(PanelHit::Divider) if self.click_count(x, y) == 2 => {
                 self.reset_git_panel_height();
             }

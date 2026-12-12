@@ -194,6 +194,8 @@ pub enum Command {
     ExpandSelection,
     /// 缩小选区（`⌃⇧⌘←`）：退回到上一次扩大之前的选区。
     ShrinkSelection,
+    /// 选取当前行（含行尾换行符）；重复执行时向下扩展一行。
+    SelectLine,
     /// 撤销上一个撤销单元。
     Undo,
     /// 重做最近撤销的撤销单元。
@@ -225,6 +227,7 @@ impl Command {
                 | Command::JumpToBracket
                 | Command::ExpandSelection
                 | Command::ShrinkSelection
+                | Command::SelectLine
         )
     }
 }
@@ -305,6 +308,17 @@ impl Document {
                     Some((before, to)) if to == self.selection => self.selection = before,
                     _ => self.grown.clear(),
                 }
+                return;
+            }
+            Command::SelectLine => {
+                let start = self
+                    .text
+                    .line_start(self.text.line_of(self.selection.from()));
+                let end = self
+                    .text
+                    .line_span(self.text.line_of(self.selection.to()))
+                    .end;
+                self.selection = Selection::new(start, end);
                 return;
             }
             _ => {}

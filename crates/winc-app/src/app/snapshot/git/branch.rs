@@ -402,3 +402,66 @@ fn deleting_a_branch_can_take_its_same_named_pair() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&remote);
 }
+
+#[test]
+fn new_branch_dialog_controls_remote_upstream_tracking() {
+    let Some((mut app, root)) = git_app("git-branch-track-option", false) else {
+        return;
+    };
+    let remote = root.with_extension("remote.git");
+    let _ = std::fs::remove_dir_all(&remote);
+    git_in(
+        root.parent().unwrap(),
+        &["init", "-q", "--bare", remote.to_str().unwrap()],
+    );
+    git_in(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git_in(&root, &["push", "-q", "-u", "origin", "main"]);
+    app.git_refresh();
+
+    // 从远程分支新建且取消「跟踪所选远程分支」时，不设置上游。
+    app.open_branch_dialog(Some("origin/main".into()), None);
+    let layout = app.dialog_layout();
+    assert!(
+        layout
+            .options
+            .iter()
+            .any(|&(p, _)| p == crate::layout::DialogPart::Track)
+    );
+    {
+        let dialog = app.overlays.form_dialog.as_mut().unwrap();
+        dialog.name.set_text("no-track-feat");
+        dialog.track = false;
+    }
+    app.submit_form_dialog();
+    app.git_refresh();
+    let created = app
+        .git
+        .branches
+        .iter()
+        .find(|b| !b.remote && b.name == "no-track-feat")
+        .unwrap();
+    assert_eq!(created.upstream, None);
+
+    // 勾选「跟踪所选远程分支」时，显式跟踪该远程分支。
+    app.open_branch_dialog(Some("origin/main".into()), None);
+    {
+        let dialog = app.overlays.form_dialog.as_mut().unwrap();
+        dialog.name.set_text("tracked-feat");
+        dialog.track = true;
+    }
+    app.submit_form_dialog();
+    app.git_refresh();
+    let created = app
+        .git
+        .branches
+        .iter()
+        .find(|b| !b.remote && b.name == "tracked-feat")
+        .unwrap();
+    assert_eq!(created.upstream.as_deref(), Some("origin/main"));
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&remote);
+}

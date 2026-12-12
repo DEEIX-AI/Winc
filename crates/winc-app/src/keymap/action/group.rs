@@ -145,6 +145,7 @@ impl Action {
             | JoinLines
             | ExpandSelection
             | ShrinkSelection
+            | SelectLine
             | AddCursorAbove
             | AddCursorBelow
             | AddNextOccurrence

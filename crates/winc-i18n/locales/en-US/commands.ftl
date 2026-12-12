@@ -149,6 +149,7 @@ cmd-copy-lines-down = Copy Line Down
 cmd-join-lines = Join Lines
 cmd-expand-selection = Expand Selection
 cmd-shrink-selection = Shrink Selection
+cmd-select-line = Select Line
 cmd-add-cursor-above = Add Cursor Above
 cmd-add-cursor-below = Add Cursor Below
 cmd-add-next-occurrence = Add Selection to Next Match
