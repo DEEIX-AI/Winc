@@ -754,7 +754,7 @@ impl App {
             if let Feature::Navigate { goal, name } = pending.feature {
                 self.in_active_diff(|app| {
                     app.in_diff_navigation(|app| {
-                        app.lsp_navigation_result(goal, name, encoding, result)
+                        app.lsp_navigation_result(goal, name, wake, encoding, result)
                     })
                 });
             }
@@ -814,7 +814,7 @@ impl App {
                     }
                     _ => None,
                 };
-                self.lsp_signature_result(signature);
+                self.lsp_signature_result(wake, signature);
             }
 
             Feature::Hover => {
@@ -822,7 +822,7 @@ impl App {
                     Ok(Response::Hover(hover)) => hover,
                     _ => None,
                 };
-                self.lsp_hover_result(encoding, hover);
+                self.lsp_hover_result(wake, encoding, hover);
             }
 
             Feature::Format => {
@@ -835,7 +835,7 @@ impl App {
             }
 
             Feature::Navigate { goal, name } => {
-                self.lsp_navigation_result(goal, name, encoding, result);
+                self.lsp_navigation_result(goal, name, wake, encoding, result);
             }
         }
     }

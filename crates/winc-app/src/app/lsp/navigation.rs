@@ -10,7 +10,7 @@ use winc_editor::LARGE_FILE;
 use winc_lsp::Severity;
 
 use super::*;
-use crate::app::editor::definition::{Place, PlacesKind, local_place, merge_lines};
+use crate::app::editor::definition::{Place, PlacesKind, ProtocolRange, local_place, merge_lines};
 
 impl App {
     /// 跳到下一处或上一处非提示级诊断，越过文档边界时从另一端继续。
@@ -141,6 +141,7 @@ impl App {
         &mut self,
         goal: Goal,
         name: String,
+        wake: u64,
         encoding: winc_lsp::PositionEncoding,
         result: Result<winc_lsp::Response, winc_lsp::RequestError>,
     ) {
@@ -169,7 +170,7 @@ impl App {
         }
         let items: Vec<_> = locations
             .into_iter()
-            .filter_map(|location| self.lsp_place(location, encoding, &name))
+            .filter_map(|location| self.lsp_place(location, wake, encoding, &name))
             .collect();
         match (goal, items.as_slice()) {
             (Goal::Definition, []) => return self.text_definition(),
@@ -243,7 +244,7 @@ impl App {
         if kind == PlacesKind::Usages {
             let from = self.editor.active().and_then(|doc| doc.path.clone());
             let key = |p: &Place| {
-                let range = p.protocol_range.map(|(_, range)| range.start);
+                let range = p.protocol_range.map(|location| location.range.start);
                 (
                     Some(&p.path) != from.as_ref(),
                     p.relative.clone(),
@@ -287,11 +288,16 @@ impl App {
     pub(super) fn lsp_place(
         &self,
         location: winc_lsp::Location,
+        wake: u64,
         encoding: winc_lsp::PositionEncoding,
         name: &str,
     ) -> Option<Place> {
         let path = self.lsp_uri_path(&location.uri)?;
-        let range = location.selection;
+        let target = ProtocolRange {
+            wake,
+            encoding,
+            range: location.selection,
+        };
         let relative = winc_editor::display_path(&path, self.editor.root());
         // 待加载标签也有空的占位 Rope，预览和行号校验需要文件的实际内容。
         if let Some(rope) = self
@@ -301,38 +307,33 @@ impl App {
             .find(|doc| !doc.is_pending() && doc.path.as_ref() == Some(&path))
             .and_then(|doc| doc.text().rope())
         {
-            return place_in(&path, &relative, rope, encoding, range);
+            return place_in(&path, &relative, rope, target);
         }
         Some(Place {
             path,
             relative,
-            line: range.start.line,
+            line: target.range.start.line,
             col: None,
-            protocol_range: Some((encoding, range)),
+            protocol_range: Some(target),
             preview: name.to_owned(),
             marks: Vec::new(),
         })
     }
 }
 
-/// 返回内容为 `text` 的文件中协议范围 `range` 所在的位置，预览是范围起点所在的那一行。
-fn place_in(
-    path: &Path,
-    relative: &str,
-    text: &Rope,
-    encoding: winc_lsp::PositionEncoding,
-    range: winc_lsp::Range,
-) -> Option<Place> {
+/// 返回协议位置及其起点所在行的预览。
+fn place_in(path: &Path, relative: &str, text: &Rope, target: ProtocolRange) -> Option<Place> {
+    let range = target.range;
     let line = range.start.line;
     // 范围的终点可以指向文件末尾，预览的起点必须位于实际存在的行。
     if line >= text.len_lines() {
         return None;
     }
-    let chars = encoding.char_range(text, range)?;
+    let chars = target.encoding.char_range(text, range)?;
     let col = chars.start - text.line_to_char(line);
     let end = chars.end.min(text.line_to_char(line + 1));
     let mut place = local_place(path, relative, text, line, col, end - chars.start);
-    place.protocol_range = Some((encoding, range));
+    place.protocol_range = Some(target);
     Some(place)
 }
 
@@ -344,15 +345,14 @@ fn read_previews(items: Vec<Place>) -> Vec<Place> {
     items
         .into_iter()
         .map(|place| {
-            let Some((encoding, range)) = place.protocol_range.filter(|_| place.col.is_none())
-            else {
+            let Some(target) = place.protocol_range.filter(|_| place.col.is_none()) else {
                 return place;
             };
             let text = texts
                 .entry(place.path.clone())
                 .or_insert_with(|| read_text(&place.path));
             text.as_ref()
-                .and_then(|text| place_in(&place.path, &place.relative, text, encoding, range))
+                .and_then(|text| place_in(&place.path, &place.relative, text, target))
                 .unwrap_or(place)
         })
         .collect()

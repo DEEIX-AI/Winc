@@ -21,6 +21,17 @@ use winc_syntax::{Language, Token};
 use super::*;
 use crate::layout::SidebarView;
 
+/// 协议位置及其来源，打开目标文档后按约定的编码换算为字符偏移。
+#[derive(Debug, Clone, Copy)]
+pub struct ProtocolRange {
+    /// 提供位置的服务器唤醒标识。
+    pub wake: u64,
+    /// 服务器协商的位置编码。
+    pub encoding: winc_lsp::PositionEncoding,
+    /// 目标文档中的选区。
+    pub range: winc_lsp::Range,
+}
+
 /// 一处定义的位置。
 #[derive(Debug, Clone)]
 pub struct Place {
@@ -32,8 +43,8 @@ pub struct Place {
     pub line: usize,
     /// 名字在该行的列（字符偏移，从 0 起）；为 `None` 时打开后按定义的写法在该行里找。
     pub col: Option<usize>,
-    /// 语言服务器返回的范围及其编码，打开目标文档后换算为字符偏移。
-    pub protocol_range: Option<(winc_lsp::PositionEncoding, winc_lsp::Range)>,
+    /// 由语言服务器提供的目标位置。
+    pub protocol_range: Option<ProtocolRange>,
     /// 该行的内容（去掉行首空白）。
     pub preview: String,
     /// 名字在 `preview` 中出现的各个范围（字符偏移），浮窗中铺上底色；书签没有。
@@ -734,8 +745,13 @@ impl App {
                 return;
             }
         }
-        if let Some((encoding, range)) = place.protocol_range {
-            self.open_path_then(&place.path, move |app| {
+        if let Some(ProtocolRange {
+            wake,
+            encoding,
+            range,
+        }) = place.protocol_range
+        {
+            self.open_lsp_path_then(&place.path, Some(wake), move |app| {
                 let Some(rope) = app.editor.active().and_then(|doc| doc.text().rope()) else {
                     return;
                 };
