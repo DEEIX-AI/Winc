@@ -908,6 +908,8 @@ impl App {
         earliest(&mut wake, resize);
         let find = self.terminal_find_wake(now);
         earliest(&mut wake, find);
+        let held = self.terminal_held_input_tick(now);
+        earliest(&mut wake, held);
         let mapping = self.vim_tick(now);
         earliest(&mut wake, mapping);
         let pdf_tools = self.pdf_tools_tick(now);

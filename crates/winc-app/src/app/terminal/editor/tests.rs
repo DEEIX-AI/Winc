@@ -43,16 +43,27 @@ fn python_code_finishes_its_input_in_the_interpreter() {
     let code = "for i in range(2):\n\n    print(i)\nprint('done')";
     let mut bracketed = Modes::default();
     bracketed.set(Modes::BRACKETED_PASTE, true);
+    // 开启括号粘贴时回车放入延后段：Python 3.14 会将紧接粘贴序列到达的回车并入粘贴内容。
+    let sent = |code: &str, modes| {
+        let input = statement::python_bytes(code, modes);
+        (input.now, input.later)
+    };
     assert_eq!(
-        statement::python_bytes(code, bracketed),
-        b"\x1b[200~for i in range(2):\r    print(i)\rprint('done')\x1b[201~\r\r"
+        sent(code, bracketed),
+        (
+            b"\x1b[200~for i in range(2):\r    print(i)\rprint('done')\x1b[201~".to_vec(),
+            b"\r\r".to_vec()
+        )
     );
     assert_eq!(
-        statement::python_bytes(code, Modes::default()),
-        b"for i in range(2):\r    print(i)\r\rprint('done')\r"
+        sent(code, Modes::default()),
+        (
+            b"for i in range(2):\r    print(i)\r\rprint('done')\r".to_vec(),
+            Vec::new()
+        )
     );
     assert_eq!(
-        statement::python_bytes("x = 1", bracketed),
-        b"\x1b[200~x = 1\x1b[201~\r"
+        sent("x = 1", bracketed),
+        (b"\x1b[200~x = 1\x1b[201~".to_vec(), b"\r".to_vec())
     );
 }
