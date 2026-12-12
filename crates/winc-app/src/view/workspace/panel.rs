@@ -671,8 +671,13 @@ fn draw_result_row(
             let solid = over(p.sidebar_bg, background);
             let cover = Rect::new(left, pill.y, pill.right() - left, pill.h);
             let r = RADIUS_ROW;
-            frame.rect_clipped(cover, [0.0, r, r, 0.0], solid, area);
+            if app.has_wallpaper() {
+                frame.surface_clipped(cover, 0.0, solid, area);
+            } else {
+                frame.rect_clipped(cover, [0.0, r, r, 0.0], solid, area);
+            }
             fade(
+                app,
                 frame,
                 Rect::new(left - COVER_FADE, pill.y, COVER_FADE, pill.h),
                 solid,

@@ -103,7 +103,11 @@ impl App {
         }
         let max = self.sticky_max();
         let tab_width = self.editor.active_tab_width();
-        let Some(doc) = self.editor.active().filter(|d| d.shows_text()) else {
+        let Some(doc) = self
+            .editor
+            .active()
+            .filter(|d| d.shows_text() && !d.folds().is_filtered())
+        else {
             return Vec::new();
         };
         // 顶部显示的文件行：有折叠时行号不连续；自动换行时一行的每个显示行各产生一项，
@@ -169,7 +173,11 @@ impl App {
         }
         let max = self.sticky_max();
         let tab_width = self.editor.active_tab_width();
-        let Some(doc) = self.editor.active_mut().filter(|d| d.shows_text()) else {
+        let Some(doc) = self
+            .editor
+            .active_mut()
+            .filter(|d| d.shows_text() && !d.folds().is_filtered())
+        else {
             return 0;
         };
         doc.scope_depth(line, tab_width).min(max)

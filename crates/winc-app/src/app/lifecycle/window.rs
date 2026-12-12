@@ -1170,6 +1170,8 @@ pub struct WindowState {
     pub(crate) frame: Option<winc_config::WindowFrame>,
     /// 下一次记录 `frame` 的时刻（见 `App::window_frame_tick`）；没有待记录的变化时为 `None`。
     pub(in crate::app) frame_due: Option<Instant>,
+    /// 最近一次已写入状态文件的（目录键，窗口位置与最大化状态），避免未变化时重复写盘。
+    pub(in crate::app) persisted_frame: Option<(Option<PathBuf>, winc_config::WindowFrame)>,
     /// 窗口是否完全不可见（被遮挡、最小化或位于其他桌面）；不可见时不绘制，窗口画面标记为可清除。
     pub(in crate::app) occluded: bool,
     /// 窗口是否因最小化而尺寸为 0：Windows 上最小化时如此，且不发出 `WindowEvent::Occluded`。
@@ -1214,6 +1216,7 @@ impl Default for WindowState {
             hidden: false,
             frame: None,
             frame_due: None,
+            persisted_frame: None,
             occluded: false,
             minimized: false,
             #[cfg(target_os = "macos")]

@@ -336,6 +336,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .copied
         .as_ref()
         .map(|(code, _)| code.clone());
+    let wallpaper = app.has_wallpaper();
     let md = &mut app.preview.markdown;
     let selection = md
         .selection
@@ -751,7 +752,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let mut chosen = None;
     for &(i, s, strip, off) in &bars {
         let scroller = &laid.blocks[i].block.scrolls[s];
-        draw_table_fades(frame, p, scroller, strip, off, area);
+        draw_table_fades(wallpaper, frame, p, scroller, strip, off, area);
         let bar = TableBar {
             key: (i, s),
             track: strip.intersect(area),

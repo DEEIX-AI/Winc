@@ -296,3 +296,39 @@ fn a_rendered_region_equals_the_same_part_of_the_whole() {
         }
     }
 }
+
+/// `:root` 自定义属性、`var()` 链式解析、大小写区分、回退值、循环保护和渐变色标中的 `var()`。
+#[test]
+fn css_custom_properties_and_var_resolve_in_shapes_and_gradients() {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 10">
+<defs>
+<style>
+:root { --AccentColor: #ff0000; --primary: var(--AccentColor); --loop: var(--loop); }
+</style>
+<linearGradient id="g"><stop offset="0" stop-color="var(--primary)"/><stop offset="1" stop-color="var(--primary)"/></linearGradient>
+</defs>
+<rect x="0" y="0" width="10" height="10" fill="var(--primary)"/>
+<rect x="10" y="0" width="10" height="10" fill="var(--missing, #00ff00)"/>
+<rect x="20" y="0" width="10" height="10" fill="#0000ff" style="fill: var(--loop)"/>
+<rect x="30" y="0" width="10" height="10" fill="url(#g)"/>
+</svg>"##;
+    let drawing = Drawing::parse(svg, None, None).unwrap();
+    let img = drawing.render(40, 10);
+    let px = |x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * 40 + x) * 4) as usize;
+        [
+            img.rgba[i],
+            img.rgba[i + 1],
+            img.rgba[i + 2],
+            img.rgba[i + 3],
+        ]
+    };
+    // 链式大小写敏感变量 -> 纯红
+    assert_eq!(px(5, 5), [255, 0, 0, 255]);
+    // 未定义变量走回退值 -> 纯绿
+    assert_eq!(px(15, 5), [0, 255, 0, 255]);
+    // 循环变量被忽略，保留属性里的蓝底
+    assert_eq!(px(25, 5), [0, 0, 255, 255]);
+    // 渐变色标中的 var() -> 纯红
+    assert_eq!(px(35, 5), [255, 0, 0, 255]);
+}

@@ -432,13 +432,13 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     // 渐隐的强度随离两端的距离在 `TAB_FADE` 内线性变化，滚到两端附近时不突然出现或消失。
     let left = (scroll / TAB_FADE).min(1.0);
     if left > 0.0 {
-        frame.with_opacity(left, |frame| fade(frame, fade_h, p.editor_bg, true));
+        frame.with_opacity(left, |frame| fade(app, frame, fade_h, p.editor_bg, true));
     }
 
     let rest = ((app.tabs.max_scroll() - scroll) / TAB_FADE).min(1.0);
     if rest > 0.0 {
         let right = Rect::new(view.right() - TAB_FADE, top, TAB_FADE, TAB_HEIGHT);
-        frame.with_opacity(rest, |frame| fade(frame, right, p.editor_bg, false));
+        frame.with_opacity(rest, |frame| fade(app, frame, right, p.editor_bg, false));
     }
 
     draw_button(

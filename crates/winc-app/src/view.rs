@@ -1292,7 +1292,12 @@ const FADE_STOPS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 
 /// 沿 `angle` 方向（度数，0 向上，顺时针，见 [`GradientShape::Linear`]）绘制渐隐：从 `rect`
 /// 起点一端的 `color` 渐变到另一端的透明，不透明度按平方曲线变化。
-fn fade_along(frame: &mut Frame<'_>, rect: Rect, color: Color, angle: f32) {
+///
+/// 有背景图时跳过纯色渐隐，避免在截断边缘叠出不透明底色光斑；文字由裁剪区域干净截断。
+fn fade_along(wallpaper: bool, frame: &mut Frame<'_>, rect: Rect, color: Color, angle: f32) {
+    if wallpaper {
+        return;
+    }
     let stops = FADE_STOPS.map(|at| {
         let left = 1.0 - at;
         ColorStop::new(color.alpha(color.a * left * left), at)
@@ -1303,18 +1308,24 @@ fn fade_along(frame: &mut Frame<'_>, rect: Rect, color: Color, angle: f32) {
 /// 绘制横向渐隐：从 `rect` 一端的 `color` 渐变到另一端的透明。
 ///
 /// `opaque_left` 为真时左端不透明、右端透明，否则相反。
-fn fade(frame: &mut Frame<'_>, rect: Rect, color: Color, opaque_left: bool) {
-    fade_along(frame, rect, color, if opaque_left { 90.0 } else { 270.0 });
+fn fade(app: &App, frame: &mut Frame<'_>, rect: Rect, color: Color, opaque_left: bool) {
+    fade_along(
+        app.has_wallpaper(),
+        frame,
+        rect,
+        color,
+        if opaque_left { 90.0 } else { 270.0 },
+    );
 }
 
 /// 绘制纵向渐隐：从 `rect` 下端的 `color` 渐变到上端的透明，曲线与 [`fade`] 相同。
-fn fade_up(frame: &mut Frame<'_>, rect: Rect, color: Color) {
-    fade_along(frame, rect, color, 0.0);
+fn fade_up(app: &App, frame: &mut Frame<'_>, rect: Rect, color: Color) {
+    fade_along(app.has_wallpaper(), frame, rect, color, 0.0);
 }
 
 /// 绘制纵向渐隐：从 `rect` 上端的 `color` 渐变到下端的透明，与 [`fade_up`] 方向相反。
-fn fade_down(frame: &mut Frame<'_>, rect: Rect, color: Color) {
-    fade_along(frame, rect, color, 180.0);
+fn fade_down(app: &App, frame: &mut Frame<'_>, rect: Rect, color: Color) {
+    fade_along(app.has_wallpaper(), frame, rect, color, 180.0);
 }
 
 /// 文字装饰线（波浪下划线、删除线）的线宽（逻辑像素，1）。
