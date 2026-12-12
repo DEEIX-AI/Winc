@@ -724,12 +724,17 @@ pub fn editor_menu(
     markdown: bool,
     saved: bool,
     in_repo: bool,
+    navigation: impl Iterator<Item = NavigationKind>,
 ) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
-    let mut menu = vec![
-        Item(GoToDefinition, true),
+    let capacity =
+        16 + usize::from(selected) + usize::from(markdown) + navigation.size_hint().1.unwrap_or(0);
+    let mut menu = Vec::with_capacity(capacity);
+    menu.push(Item(GoToDefinition, true));
+    menu.extend(navigation.map(|kind| Item(LspNavigate(kind), true)));
+    menu.extend([
         Item(FindReferences, true),
         Separator,
         Item(AddBookmark, !bookmarked),
@@ -737,7 +742,7 @@ pub fn editor_menu(
         Item(ListBookmarks, true),
         Separator,
         Item(Format, editable),
-    ];
+    ]);
     if selected {
         menu.push(Item(FormatSelection, editable));
     }

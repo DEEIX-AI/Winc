@@ -401,7 +401,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::PortRetry(_) => t!("workspace-port-retry"),
         MenuCommand::PortForget(_) => t!("workspace-port-forget"),
         MenuCommand::GoToDefinition => t!("cmd-go-to-definition"),
-        MenuCommand::GoToImplementation => t!("cmd-go-to-implementation"),
+        MenuCommand::LspNavigate(kind) => navigation_action(kind).title(),
         MenuCommand::OpenLink => t!("cmd-open-link"),
         MenuCommand::FindReferences => t!("cmd-find-references"),
         MenuCommand::AddBookmark => t!("menu-add-bookmark"),

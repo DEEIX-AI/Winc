@@ -60,6 +60,10 @@ pub enum PlacesKind {
     Definitions,
     /// 多处实现（语言服务器查找的接口、抽象方法等的实现）。
     Implementations,
+    /// 多处声明。
+    Declarations,
+    /// 多处类型定义。
+    TypeDefinitions,
     /// 一个名字的多处用法（在定义上转到定义时）。
     Usages,
     /// 整个工作区的书签。
@@ -74,6 +78,8 @@ impl PlacesKind {
         match self {
             PlacesKind::Definitions => t!("editor-places-definitions"),
             PlacesKind::Implementations => t!("editor-places-implementations"),
+            PlacesKind::Declarations => t!("editor-places-declarations"),
+            PlacesKind::TypeDefinitions => t!("editor-places-type-definitions"),
             PlacesKind::Usages => t!("editor-places-usages"),
             PlacesKind::Bookmarks => t!("editor-places-bookmarks"),
             PlacesKind::Search => t!("workspace-search-dock-tab"),
@@ -85,6 +91,8 @@ impl PlacesKind {
         match self {
             PlacesKind::Definitions => t!("editor-places-definitions-count", count = n),
             PlacesKind::Implementations => t!("editor-places-implementations-count", count = n),
+            PlacesKind::Declarations => t!("editor-places-declarations-count", count = n),
+            PlacesKind::TypeDefinitions => t!("editor-places-type-definitions-count", count = n),
             PlacesKind::Usages => t!("editor-places-usages-count", count = n),
             PlacesKind::Bookmarks => t!("editor-places-bookmarks-count", count = n),
             PlacesKind::Search => t!("editor-places-search-count", count = n),
