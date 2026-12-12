@@ -160,7 +160,7 @@ impl Setting {
             | Setting::Animations
             | Setting::Cards
             | Setting::TabCloseLeft
-            | Setting::BlueIcon
+            | Setting::BlackIcon
             | Setting::SmoothScrolling
             | Setting::RemoteImages
             | Setting::MarkdownFitTables

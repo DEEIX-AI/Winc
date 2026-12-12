@@ -8,17 +8,17 @@
   <title>winc App Logo</title>
 
   <defs>
-    <!-- Black gradient background -->
+    <!-- 蓝色底板 -->
     <linearGradient
       id="background"
       x1="190" y1="52"
       x2="805" y2="970"
       gradientUnits="userSpaceOnUse"
     >
-      <stop offset="0" stop-color="#505050"/>
-      <stop offset="0.36" stop-color="#303030"/>
-      <stop offset="0.68" stop-color="#1c1c1c"/>
-      <stop offset="1" stop-color="#090909"/>
+      <stop offset="0" stop-color="#3296FC"/>
+      <stop offset="0.36" stop-color="#1769FC"/>
+      <stop offset="0.68" stop-color="#064AF3"/>
+      <stop offset="1" stop-color="#0035D2"/>
     </linearGradient>
 
     <radialGradient
@@ -27,8 +27,8 @@
       gradientUnits="userSpaceOnUse"
       gradientTransform="translate(585 490) rotate(90) scale(540 620)"
     >
-      <stop stop-color="#555555" stop-opacity="0.42"/>
-      <stop offset="1" stop-color="#555555" stop-opacity="0"/>
+      <stop stop-color="#034AFF" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#034AFF" stop-opacity="0"/>
     </radialGradient>
 
     <!-- 白色丝带正面 -->

@@ -59,7 +59,7 @@ impl App {
             Setting::Animations => self.animations_on(),
             Setting::Cards => self.config.ui_cards == Some(true),
             Setting::TabCloseLeft => self.config.ui_tab_close_left == Some(true),
-            Setting::BlueIcon => self.config.ui_blue_icon == Some(true),
+            Setting::BlackIcon => self.config.black_icon(),
             Setting::SmoothScrolling => self.smooth_scrolling(),
             Setting::CompactFolders => self.config.compact_folders != Some(false),
             Setting::TreeDetails => self.tree_details(),
@@ -219,7 +219,7 @@ impl App {
             Setting::Animations => self.config.ui_animations = Some(on),
             Setting::Cards => self.config.ui_cards = Some(on),
             Setting::TabCloseLeft => self.config.ui_tab_close_left = Some(on),
-            Setting::BlueIcon => self.config.ui_blue_icon = Some(on),
+            Setting::BlackIcon => self.config.ui_black_icon = Some(on),
             Setting::SmoothScrolling => self.config.smooth_scrolling = Some(on),
             Setting::CompactFolders => self.config.compact_folders = Some(on),
             Setting::TreeDetails => self.config.tree_show_details = Some(on),
@@ -329,7 +329,7 @@ impl App {
         if setting == Setting::WordWrap {
             self.word_wrap_changed();
         }
-        if setting == Setting::BlueIcon {
+        if setting == Setting::BlackIcon {
             self.settings.logo = None;
             #[cfg(target_os = "macos")]
             crate::macos::set_app_icon(on);

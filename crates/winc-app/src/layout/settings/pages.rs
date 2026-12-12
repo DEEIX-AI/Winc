@@ -168,7 +168,7 @@ impl SettingsPage {
                 ];
                 if cfg!(target_os = "macos") {
                     interface.push(S::SmoothScrolling);
-                    interface.push(S::BlueIcon);
+                    interface.push(S::BlackIcon);
                 } else {
                     interface.push(S::SystemTitleBar);
                 }
@@ -603,7 +603,7 @@ impl Setting {
             | S::Animations
             | S::Cards
             | S::TabCloseLeft
-            | S::BlueIcon
+            | S::BlackIcon
             | S::SmoothScrolling
             | S::SystemTitleBar => SettingsPage::Appearance,
             S::BackgroundImage

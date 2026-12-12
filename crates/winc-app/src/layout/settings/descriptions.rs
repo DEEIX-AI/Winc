@@ -97,7 +97,7 @@ impl Setting {
             Setting::Animations => Some(t!("settings-animations-desc")),
             Setting::Cards => Some(t!("settings-cards-desc")),
             Setting::TabCloseLeft => Some(t!("settings-tab-close-left-desc")),
-            Setting::BlueIcon => Some(t!("settings-blue-icon-desc")),
+            Setting::BlackIcon => Some(t!("settings-black-icon-desc")),
             Setting::SmoothScrolling => Some(t!("settings-smooth-scrolling-desc")),
             Setting::BackgroundImage => Some(t!("settings-background-image-desc")),
             Setting::BackgroundFit => Some(t!("settings-background-fit-desc")),

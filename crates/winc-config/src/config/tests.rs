@@ -3,6 +3,19 @@
 use super::*;
 
 #[test]
+fn black_icon_is_opt_in_and_old_blue_setting_is_preserved() {
+    assert!(!Config::parse("{}").0.black_icon());
+    assert!(Config::parse(r#"{"ui":{"blackIcon":true}}"#).0.black_icon());
+    assert!(!Config::parse(r#"{"ui":{"blueIcon":true}}"#).0.black_icon());
+    assert!(Config::parse(r#"{"ui":{"blueIcon":false}}"#).0.black_icon());
+    assert!(
+        !Config::parse(r#"{"ui":{"blueIcon":false,"blackIcon":false}}"#)
+            .0
+            .black_icon()
+    );
+}
+
+#[test]
 fn tab_close_position_round_trips() {
     let (config, problems) = Config::parse(r#"{"ui":{"tabCloseLeft":true}}"#);
     assert!(problems.is_empty());

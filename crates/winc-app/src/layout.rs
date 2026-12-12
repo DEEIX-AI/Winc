@@ -128,6 +128,7 @@ impl Layout {
     /// - `gutter_width`：行号栏的宽度。
     /// - `status_height`：窗口底部留给状态栏的高度。
     /// - `left_end`：应用在顶栏左端绘制的窗口按钮的右端，左端没有按钮时为 0。
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn compute(
         width: f32,

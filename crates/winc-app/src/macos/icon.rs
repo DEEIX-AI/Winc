@@ -2,9 +2,9 @@
 
 use super::*;
 
-fn icon_png(blue: bool) -> Option<Vec<u8>> {
-    let svg = if blue {
-        include_str!("../../assets/icon-blue.svg")
+fn icon_png(black: bool) -> Option<Vec<u8>> {
+    let svg = if black {
+        include_str!("../../assets/icon-black.svg")
     } else {
         include_str!("../../assets/icon.svg")
     };
@@ -22,9 +22,9 @@ fn icon_png(blue: bool) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// Set the Dock icon on the AppKit main thread.
-pub fn set_app_icon(blue: bool) {
-    let Some(bytes) = icon_png(blue) else { return };
+/// Set the Dock icon on the `AppKit` main thread.
+pub fn set_app_icon(black: bool) {
+    let Some(bytes) = icon_png(black) else { return };
     // SAFETY: The event loop and settings handlers call this on the main thread.
     // NSData copies the PNG, and NSImage retains its decoded representation.
     unsafe {
@@ -46,8 +46,8 @@ pub fn set_app_icon(blue: bool) {
 mod tests {
     #[test]
     fn both_icon_variants_produce_distinct_pngs() {
-        let black = super::icon_png(false).unwrap();
-        let blue = super::icon_png(true).unwrap();
+        let black = super::icon_png(true).unwrap();
+        let blue = super::icon_png(false).unwrap();
         assert!(black.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert!(blue.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert_ne!(black, blue);

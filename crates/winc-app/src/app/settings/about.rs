@@ -59,8 +59,8 @@ impl App {
     /// 返回边长 `size`（物理像素）的产品图标（RGBA），首次用到或缩放改变时从应用图标的 SVG
     /// 渲染并留存。
     pub(crate) fn product_logo(&mut self, size: u32) -> &[u8] {
-        let logo = if self.config.ui_blue_icon == Some(true) {
-            include_str!("../../../assets/icon-blue.svg")
+        let logo = if self.config.black_icon() {
+            include_str!("../../../assets/icon-black.svg")
         } else {
             crate::app::setup::ICON
         };

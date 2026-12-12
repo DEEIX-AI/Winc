@@ -201,6 +201,7 @@ const UI: &[Field] = &[
     bool_field!("animations", ui_animations),
     bool_field!("cards", ui_cards),
     bool_field!("blueIcon", ui_blue_icon),
+    bool_field!("blackIcon", ui_black_icon),
     bool_field!("tabCloseLeft", ui_tab_close_left),
     bool_field!("expandLongNames", ui_expand_long_names),
     Field {

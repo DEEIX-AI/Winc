@@ -183,8 +183,8 @@ pub enum Setting {
     Cards,
     /// Place tab close buttons on the left.
     TabCloseLeft,
-    /// Select the original blue Dock icon.
-    BlueIcon,
+    /// Select the black Dock icon instead of the default blue icon.
+    BlackIcon,
     /// 鼠标滚轮平滑滚动（`editor.smoothScrolling`）。
     SmoothScrolling,
     /// 窗口的背景图片（`ui.backgroundImage`）。
