@@ -128,6 +128,7 @@ impl Layout {
     /// - `gutter_width`：行号栏的宽度。
     /// - `status_height`：窗口底部留给状态栏的高度。
     /// - `left_end`：应用在顶栏左端绘制的窗口按钮的右端，左端没有按钮时为 0。
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn compute(
         width: f32,
@@ -139,9 +140,38 @@ impl Layout {
         status_height: f32,
         left_end: f32,
     ) -> Layout {
+        Self::compute_with_cards(
+            width,
+            height,
+            panel_width,
+            shown,
+            search_rows,
+            gutter_width,
+            status_height,
+            left_end,
+            false,
+        )
+    }
+
+    /// Compute workspace geometry for the chosen panel style.
+    #[allow(clippy::too_many_arguments)]
+    pub fn compute_with_cards(
+        width: f32,
+        height: f32,
+        panel_width: f32,
+        shown: f32,
+        search_rows: (f32, f32),
+        gutter_width: f32,
+        status_height: f32,
+        left_end: f32,
+        cards: bool,
+    ) -> Layout {
+        let margin = if cards { 6.0 } else { ISLAND_MARGIN };
+        let gap = if cards { 6.0 } else { ISLAND_GAP };
+        let top_bar_end = margin + TOP_BAR;
         let window = Rect::new(0.0, 0.0, width, height);
         let status = Rect::new(0.0, height - status_height, width, status_height);
-        let body_h = status.y.max(0.0);
+        let body_h = (status.y - margin).max(0.0);
 
         // 取整：拖动分隔条时宽度来自鼠标位置，可能是小数。`visible_w` 已取整；若 `full_w` 不取整，
         // 两者的小数差会计入侧栏起点，拖动时整个侧栏随鼠标左右抖动。
@@ -154,27 +184,21 @@ impl Layout {
         let side_x = visible_w - full_w;
         // 侧栏占据的一列宽 `full_w`：左侧和上方留出 `ISLAND_MARGIN`，右侧留出卡片间距的一半，
         // 其余是侧栏卡片。
-        let m = ISLAND_MARGIN;
-        let sidebar = Rect::new(
-            side_x + m,
-            m,
-            full_w - m - ISLAND_GAP / 2.0,
-            (body_h - m).max(0.0),
-        );
-        let sidebar_header = Rect::new(sidebar.x, TOP_BAR_END, sidebar.w, SIDEBAR_HEADER);
+        let m = margin;
+        let sidebar = Rect::new(side_x + m, m, full_w - m - gap / 2.0, (body_h - m).max(0.0));
+        let sidebar_header = Rect::new(sidebar.x, top_bar_end, sidebar.w, SIDEBAR_HEADER);
         let tree = Rect::new(
             sidebar.x,
             sidebar_header.bottom(),
             sidebar.w,
             (body_h - sidebar_header.bottom()).max(0.0),
         );
-        // 侧栏动画进行中（`shown` 小于 1）不显示分隔条，因此不能拖动；显示时宽 6 像素
-        // （`ISLAND_GAP`）。
-        let splitter_w = if shown >= 1.0 { 6.0 } else { 0.0 };
-        let splitter = Rect::new(visible_w - 3.0, 0.0, splitter_w, body_h);
+        // Disable dragging during the sidebar animation; the hit area is wider than the visible gap.
+        let splitter_w = if shown >= 1.0 { ISLAND_GRIP } else { 0.0 };
+        let splitter = Rect::new(visible_w - ISLAND_GRIP / 2.0, 0.0, splitter_w, body_h);
 
         // 编辑区卡片从侧栏卡片右侧的间距之后开始；侧栏隐藏时与窗口左边缘相隔 `ISLAND_MARGIN`。
-        let main_x = (visible_w + ISLAND_GAP / 2.0).max(m);
+        let main_x = (visible_w + gap / 2.0).max(m);
         let main_w = (width - m - main_x).max(0.0);
         let top_bar = Rect::new(main_x, m, main_w, TOP_BAR);
 
@@ -197,7 +221,7 @@ impl Layout {
             TOP_BAR,
         );
 
-        let editor = Rect::new(main_x, TOP_BAR_END, main_w, (body_h - TOP_BAR_END).max(0.0));
+        let editor = Rect::new(main_x, top_bar_end, main_w, (body_h - top_bar_end).max(0.0));
         let gutter = Rect::new(editor.x, editor.y, gutter_width, editor.h);
         let text = Rect::new(
             gutter.right(),

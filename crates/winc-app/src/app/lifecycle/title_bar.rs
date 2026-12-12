@@ -105,7 +105,12 @@ impl App {
     /// 不由应用绘制标题栏或窗口全屏时为空矩形。
     pub(in crate::app) fn place_window_controls(&mut self) {
         let window = self.layout.window;
-        let top = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
+        let margin = if self.config.ui_cards == Some(true) {
+            6.0
+        } else {
+            ISLAND_MARGIN
+        };
+        let top = margin + (TOP_BAR - BUTTON) / 2.0;
         // 一组按钮的矩形：`x` 是这一组最左边一个按钮的左边缘。
         let group = |controls: &[WindowControl], x: f32| {
             Rect::new(x, top, controls_width(controls.len()), BUTTON)
@@ -113,12 +118,12 @@ impl App {
         let shown = self.window.controls && !self.window.fullscreen;
         let buttons = &self.window.buttons;
         let right = (shown && !buttons.right.is_empty()).then(|| {
-            let x = window.right() - ISLAND_MARGIN - 6.0 - controls_width(buttons.right.len());
+            let x = window.right() - margin - 6.0 - controls_width(buttons.right.len());
             group(&buttons.right, x)
         });
         // 左端的按钮贴着窗口左上角，与右端到窗口右边缘的距离相同。
         let left = (shown && !buttons.left.is_empty())
-            .then(|| group(&buttons.left, window.x + ISLAND_MARGIN + 6.0));
+            .then(|| group(&buttons.left, window.x + margin + 6.0));
 
         let l = &mut self.layout;
         l.controls = right.unwrap_or_default();
@@ -141,7 +146,12 @@ impl App {
         if !self.window.controls || self.window.fullscreen || left.is_empty() {
             return 0.0;
         }
-        ISLAND_MARGIN + 6.0 + controls_width(left.len())
+        (if self.config.ui_cards == Some(true) {
+            6.0
+        } else {
+            ISLAND_MARGIN
+        }) + 6.0
+            + controls_width(left.len())
     }
 
     /// 本窗口侧栏的最小宽度：左端有窗口按钮时比 [`MIN_PANEL_WIDTH`] 宽，见

@@ -29,7 +29,7 @@ impl App {
         // 窗口过程只除以系统 DPI；布局区域需先乘应用缩放，与其输入坐标保持一致。
         let zoom = self.zoom();
         crate::windows::WindowHitTest {
-            caption_height: TOP_BAR_END * zoom,
+            caption_height: self.layout.top_bar.bottom() * zoom,
             resize_border: if self.window.controls {
                 crate::app::lifecycle::title_bar::RESIZE_EDGE * zoom
             } else {
@@ -134,7 +134,9 @@ impl App {
         if self.panels.sidebar.visible {
             client.push(l.splitter);
         }
-        client.retain(|r| r.w > 0.0 && r.h > 0.0 && r.y < TOP_BAR_END && r.bottom() > 0.0);
+        client.retain(|r| {
+            r.w > 0.0 && r.h > 0.0 && r.y < self.layout.top_bar.bottom() && r.bottom() > 0.0
+        });
         client
     }
 
@@ -689,7 +691,7 @@ impl App {
         if let Some(group) = self.terminal_list_edge_at(x, y) {
             return Target::TerminalListEdge(group);
         }
-        if y < TOP_BAR_END {
+        if y < self.layout.top_bar.bottom() {
             // 前台以外窗格的标签栏控件：按下时先切换到该窗格（见 `on_mouse_down`）。
             if self.background_tab_controls().any(|r| r.contains(x, y)) {
                 return Target::Blocked;

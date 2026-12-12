@@ -335,7 +335,15 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
                 let full = Rect::new(tab.x, tab.y, ghost.width, tab.h);
                 draw_tab_fill(frame, p, full, true, false, clip);
             }
-            let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
+            let icon = (
+                tab.x
+                    + if app.config.ui_tab_close_left == Some(true) {
+                        32.0
+                    } else {
+                        10.0
+                    },
+                icon_center_y(app, tab, app.fonts.ui),
+            );
             let text_x = if ghost.log {
                 let c = (icon.0 + icons::FILE_WIDTH / 2.0, icon.1);
                 icons::git(frame, c, 1.0, p.accent, clip);
@@ -603,7 +611,15 @@ fn draw_tab(
     }
 
     // 图标按 `tab_icon_name` 取；日志标签绘制 Git 的图标。
-    let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
+    let icon = (
+        tab.x
+            + if app.config.ui_tab_close_left == Some(true) {
+                32.0
+            } else {
+                10.0
+            },
+        icon_center_y(app, tab, app.fonts.ui),
+    );
     let cx = if doc.log.is_some() {
         let c = (icon.0 + icons::FILE_WIDTH / 2.0, icon.1);
         // 实色的强调色，与文件标签的彩色图标同样醒目。
@@ -645,7 +661,7 @@ fn draw_tab(
         );
     }
 
-    let close = tab_close(tab);
+    let close = tab_close(tab, app.config.ui_tab_close_left == Some(true));
     if doc.is_dirty() && !hovered {
         let dot = Rect::new(close.x + 5.0, close.y + 5.0, 6.0, 6.0);
         frame.rect_clipped(dot, 3.0, p.modified_dot, view);
@@ -705,10 +721,15 @@ pub(in crate::view) fn draw_tab_fill(
     }
 }
 
-/// 标签的关闭按钮：固定在标签右端，所有标签的关闭按钮位置一致。
-pub(in crate::view) fn tab_close(tab: Rect) -> Rect {
+/// Return the close button rectangle on the selected side of the tab.
+pub(in crate::view) fn tab_close(tab: Rect, left: bool) -> Rect {
     let y = tab.y + (tab.h - 16.0) / 2.0;
-    Rect::new(tab.right() - 6.0 - 16.0, y, 16.0, 16.0)
+    let x = if left {
+        tab.x + 6.0
+    } else {
+        tab.right() - 6.0 - 16.0
+    };
+    Rect::new(x, y, 16.0, 16.0)
 }
 
 /// 绘制关闭按钮；`on` 为真（鼠标在按钮上）时垫一个圆底。
@@ -729,4 +750,13 @@ pub(in crate::view) fn draw_tab_close(
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_close_follows_the_selected_side() {
+        let tab = Rect::new(100.0, 10.0, 140.0, 28.0);
+        assert_eq!(tab_close(tab, true).x, 106.0);
+        assert_eq!(tab_close(tab, false).right(), 234.0);
+    }
+}

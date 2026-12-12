@@ -3,10 +3,31 @@
 
 use super::*;
 
-/// 返回第 `index` 个标签（从 0 起）内的一点：距标签左边缘 20 逻辑像素，垂直居中。
+/// Return a point in the tab body, away from its close button.
 fn tab_point(app: &App, index: usize) -> (f32, f32) {
     let rect = app.hits.tabs.iter().find(|h| h.index == index).unwrap().tab;
-    (rect.x + 20.0, rect.y + rect.h / 2.0)
+    (rect.x + 40.0, rect.y + rect.h / 2.0)
+}
+
+#[test]
+fn close_button_position_changes_and_both_positions_close_the_tab() {
+    for left in [false, true] {
+        let mut app = blank_app(false);
+        app.new_file();
+        if left {
+            app.settings_toggle(Setting::TabCloseLeft);
+        }
+        paint(&mut app);
+        let hit = app.hits.tabs.iter().find(|hit| hit.index == 0).unwrap();
+        if left {
+            assert_eq!(hit.close.x, hit.tab.x + 6.0);
+        } else {
+            assert_eq!(hit.close.right(), hit.tab.right() - 6.0);
+        }
+        let (x, y) = (hit.close.x + 8.0, hit.close.y + 8.0);
+        click(&mut app, (x, y));
+        assert_eq!(app.editor.tab_count(), 0);
+    }
 }
 
 /// 未命名文档的标签拖到文件树中的目录上松开：在该目录中插入填好名字的输入行，确认后文档保存为

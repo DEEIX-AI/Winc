@@ -122,6 +122,7 @@ impl ApplicationHandler<UserEvent> for App {
 
         #[cfg(target_os = "macos")]
         {
+            crate::macos::set_app_icon(self.config.black_icon());
             crate::macos::keep_title_bar_drags(&window);
             if let Some(proxy) = self.link.proxy.clone() {
                 crate::macos::hook_text_input(&window, proxy);

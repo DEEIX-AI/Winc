@@ -121,3 +121,13 @@ fn built_in_tokens_rebuild_the_static_palettes() {
         assert_eq!(&base.build(base.tokens), base.palette, "{}", theme.id);
     }
 }
+
+#[test]
+fn panel_backgrounds_default_to_the_card_color() {
+    for tokens in [winc::WINC_NIGHT_TOKENS, winc::WINC_DAY_TOKENS] {
+        let palette = Palette::build(tokens);
+        assert_eq!(palette.sidebar_bg, tokens.card);
+        assert_eq!(palette.editor_bg, tokens.card);
+        assert_eq!(palette.terminal_bg, tokens.card);
+    }
+}

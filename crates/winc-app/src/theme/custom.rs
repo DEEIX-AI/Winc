@@ -153,6 +153,18 @@ fn apply_colors(tokens: &mut Tokens, value: &Json, problems: &mut Vec<String>) {
     for (key, value) in fields {
         let path = format!("colors.{key}");
         match key.as_str() {
+            "sidebar" | "editor" | "terminal" => {
+                let target = match key.as_str() {
+                    "sidebar" => &mut tokens.sidebar,
+                    "editor" => &mut tokens.editor,
+                    _ => &mut tokens.terminal,
+                };
+                if let Some(color) = value.as_str().and_then(parse_color) {
+                    *target = Some(color);
+                } else {
+                    problems.push(t!("config-custom-theme-invalid-color", name = path));
+                }
+            }
             "gutter" => apply_group(&mut tokens.gutter, GUTTER_KEYS, value, &path, problems),
             "git" => apply_group(&mut tokens.git, GIT_KEYS, value, &path, problems),
             "syntax" => apply_group(&mut tokens.syntax, SYNTAX_KEYS, value, &path, problems),
@@ -206,6 +218,15 @@ pub(super) fn theme_file(name: &str, base: &str, tokens: &Tokens) -> String {
             format!("    \"{key}\": {}", hex(color))
         })
         .collect();
+    for (key, color) in [
+        ("sidebar", tokens.sidebar),
+        ("editor", tokens.editor),
+        ("terminal", tokens.terminal),
+    ] {
+        if let Some(color) = color {
+            colors.push(format!("    \"{key}\": {}", hex(color)));
+        }
+    }
     let groups: [(&str, &[&str], &[Color]); 4] = [
         ("gutter", &GUTTER_KEYS, &tokens.gutter),
         ("git", &GIT_KEYS, &tokens.git),
@@ -222,7 +243,10 @@ pub(super) fn theme_file(name: &str, base: &str, tokens: &Tokens) -> String {
         format!("  \"base\": \"{base}\","),
         format!("  \"dark\": {},", tokens.dark),
         format!("  \"tintedTab\": {},", tokens.tinted_tab),
-        format!("  \"colors\": {{\n{}\n  }}", colors.join(",\n")),
+        format!(
+            "  \"colors\": {{\n    // Optional independent backgrounds: \"sidebar\", \"editor\", \"terminal\".\n{}\n  }}",
+            colors.join(",\n")
+        ),
         "}\n".to_owned(),
     ];
     lines.join("\n")
@@ -276,6 +300,38 @@ fn parse_color(text: &str) -> Option<Color> {
 mod tests {
     use super::*;
     use crate::theme::WINC_DAY;
+
+    #[test]
+    fn custom_panel_backgrounds_are_independent() {
+        let text = r##"{"dark":true,"colors":{"editor":"#112233","sidebar":"#223344","terminal":"#334455"}}"##;
+        let (theme, problems) = parse_theme("panels", text).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(theme.palette.editor_bg, Color::hex(0x112233));
+        assert_eq!(theme.palette.sidebar_bg, Color::hex(0x223344));
+        assert_eq!(theme.palette.terminal_bg, Color::hex(0x334455));
+        let saved = theme_file("panels", theme.base, &theme.tokens);
+        let (reloaded, warnings) = parse_theme("panels", &saved).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(reloaded.palette, theme.palette);
+    }
+
+    #[test]
+    fn missing_panel_colors_fall_back_to_card() {
+        let text = r##"{"dark":true,"colors":{"card":"#112233","editor":"#445566"}}"##;
+        let (theme, problems) = parse_theme("fallback", text).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(theme.palette.sidebar_bg, Color::hex(0x112233));
+        assert_eq!(theme.palette.editor_bg, Color::hex(0x445566));
+        assert_eq!(theme.palette.terminal_bg, Color::hex(0x112233));
+    }
+
+    #[test]
+    fn older_themes_keep_their_existing_panel_backgrounds() {
+        let (theme, warnings) = parse_theme("legacy", r#"{"dark":true}"#).unwrap();
+        assert!(warnings.is_empty());
+        assert_eq!(theme.palette.terminal_bg, theme.palette.editor_bg);
+        assert_eq!(theme.palette, *BuiltIn::default_for(true).palette);
+    }
 
     #[test]
     fn a_new_theme_file_reproduces_its_source_theme() {

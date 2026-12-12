@@ -42,6 +42,8 @@ pub struct Palette {
     pub sidebar_bg: Color,
     /// 编辑区卡片的底色，代码和差异都画在此颜色上。
     pub editor_bg: Color,
+    /// Terminal panel background.
+    pub terminal_bg: Color,
     /// 浮层底色：快速打开、菜单和设置卡片。
     pub popup_bg: Color,
     /// 当前标签的底色和外圈细边，带一点强调色；未选中的标签是凸起的一块灰。
@@ -321,6 +323,10 @@ struct Tokens {
     frame: Color,
     /// 两张卡片（侧栏、编辑区）共用的底色。
     card: Color,
+    /// Optional independent panel backgrounds; absent values retain the legacy palette.
+    sidebar: Option<Color>,
+    editor: Option<Color>,
+    terminal: Option<Color>,
     /// 浮层（快速打开、菜单、设置）的底色。
     popup: Color,
     /// 界面文字：文件树、标签、按钮。
@@ -412,8 +418,18 @@ impl Palette {
         Palette {
             dark,
             frame_bg: t.frame,
-            sidebar_bg: t.card,
-            editor_bg: t.card,
+            sidebar_bg: match t.sidebar {
+                Some(color) => color,
+                None => t.card,
+            },
+            editor_bg: match t.editor {
+                Some(color) => color,
+                None => t.card,
+            },
+            terminal_bg: match t.terminal {
+                Some(color) => color,
+                None => t.card,
+            },
             popup_bg: t.popup,
             tab_fill,
             tab_edge,
@@ -691,10 +707,12 @@ impl Default for ViewFonts {
 // 区域尺寸（逻辑像素）：按三档字号下的界面比例调参得出。
 /// 顶栏高度：红绿灯、侧栏开关和标签都在这一行，位于两张卡片的顶部。
 pub const TOP_BAR: f32 = 40.0;
-/// 窗口边缘到侧栏、编辑区两张卡片的留白；卡片底边贴着状态栏，下方不留。
-pub const ISLAND_MARGIN: f32 = 6.0;
-/// 侧栏卡片与编辑区卡片之间的间距，拖动调整侧栏宽度的分隔条就在这里。
-pub const ISLAND_GAP: f32 = 6.0;
+/// Margin around the main panels, including the space above the status bar.
+pub const ISLAND_MARGIN: f32 = 1.0;
+/// Visible gap between the sidebar and editor panels.
+pub const ISLAND_GAP: f32 = 1.0;
+/// Hit target width for panel dividers, independent of the visible gap.
+pub const ISLAND_GRIP: f32 = 6.0;
 /// 顶栏下边缘的纵坐标：卡片上方的留白加顶栏高度。
 pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
 /// 状态栏高度。
@@ -768,8 +786,8 @@ pub const RADIUS_POPUP: f32 = RADIUS_ROW + 2.0;
 pub const RADIUS_BAR: f32 = 10.0;
 /// 设置等较大的浮动卡片的圆角半径（逻辑像素）。
 pub const RADIUS_CARD: f32 = 12.0;
-/// 侧栏、编辑区两张卡片的圆角半径。
-pub const RADIUS_ISLAND: f32 = 10.0;
+/// Corner radius of the main panels.
+pub const RADIUS_ISLAND: f32 = 0.0;
 /// 文本选区的圆角半径。
 pub const RADIUS_SELECTION: f32 = 4.0;
 

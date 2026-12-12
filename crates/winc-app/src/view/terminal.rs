@@ -63,7 +63,7 @@ fn draw_aux_drop(app: &App, frame: &mut Frame<'_>) {
     let (x, y) = app.mouse();
     if let Some((_, area)) = app.aux_drop_at(tab, x, y) {
         let area = area.inset(6.0, 6.0);
-        frame.rect_clipped(area, RADIUS_ISLAND - 4.0, p.drop_target, area);
+        frame.rect_clipped(area, 6.0, p.drop_target, area);
     }
     let (card, icon_x, cy) = super::draw_move_card(app, frame, tabs::aux_label(tab));
     icons::panel(frame, (icon_x + 6.0, cy), true, p.text_muted, card);
@@ -81,7 +81,7 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
         Some((GroupDrop::Into { at: Some(_), .. }, line)) => frame.rect(line, p.accent),
         Some((_, area)) => {
             let area = area.inset(6.0, 6.0);
-            frame.rect_clipped(area, RADIUS_ISLAND - 4.0, p.drop_target, area);
+            frame.rect_clipped(area, 6.0, p.drop_target, area);
         }
         None => {}
     }
@@ -92,7 +92,7 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
             }
             _ => {
                 let area = area.inset(6.0, 6.0);
-                frame.rect_clipped(area, RADIUS_ISLAND - 4.0, p.drop_target, area);
+                frame.rect_clipped(area, 6.0, p.drop_target, area);
             }
         }
     }
@@ -116,7 +116,7 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
     for dock in Dock::ALL {
         let card = app.terminal_dock_card(dock);
         if card.w > 0.0 && card.h > 0.0 {
-            frame.surface(card, p.editor_bg);
+            frame.surface(card, p.terminal_bg);
         }
     }
     // 显示辅助标签的面板只画第一栏的标签栏，下面是标签的内容。
@@ -179,6 +179,21 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
     if app.outline_tab_shown() {
         workspace::outline::draw_outline(app, frame);
     }
+    // Separate each terminal panel header from its contents.
+    for &at in &groups {
+        let card = if aux_groups.contains(&at) {
+            app.terminal_dock_card(app.terminal.group_dock(at))
+        } else {
+            cards[at]
+        };
+        let header = header_height(card);
+        if card.h > header {
+            frame.rect(
+                Rect::new(card.x, card.y + header - 1.0, card.w, 1.0),
+                p.border,
+            );
+        }
+    }
     // 分栏之间的分隔线，悬停或拖动时加深。
     let active = app.active_terminal_group_split();
     for (i, line) in app.terminal_group_dividers().into_iter().enumerate() {
@@ -213,7 +228,7 @@ pub(in crate::view) fn draw_editor_terminal(app: &mut App, frame: &mut Frame<'_>
     let previous = std::mem::take(&mut app.hits.terminal);
     app.hits.terminal = Vec::new();
     app.with_terminal_group(at, |app| {
-        frame.surface(app.layout.editor, app.palette.editor_bg);
+        frame.surface(app.layout.editor, app.palette.terminal_bg);
         draw_editor_rename(app, frame);
         draw_panes(app, frame);
         draw_find(app, frame);
@@ -1094,7 +1109,7 @@ fn draw_terminal_tab(
         let at = Rect::new(rect.x + 3.0, rect.y + 3.0, 5.0, 5.0);
         frame.rect_clipped(at, 2.5, dot, clip);
     }
-    let close = workspace::top_bar::tab_close(rect);
+    let close = workspace::top_bar::tab_close(rect, app.config.ui_tab_close_left == Some(true));
     if active || hovered {
         let on = app.pointer.hover == Hover::TerminalHeader(HeaderHit::Close(i));
         workspace::top_bar::draw_tab_close(frame, p, close, on, clip);
@@ -1142,7 +1157,12 @@ fn draw_tab_label(
     label: &str,
     color: Color,
 ) {
-    let text = Rect::new(rect.x + 10.0, rect.y, rect.w - 32.0, TAB_H);
+    let left = if app.config.ui_tab_close_left == Some(true) {
+        32.0
+    } else {
+        10.0
+    };
+    let text = Rect::new(rect.x + left, rect.y, rect.w - 32.0, TAB_H);
     // 路径的两端都有用；命令和进程名从头读，开头足以辨认。
     let label = if label.contains(['/', '\\']) {
         ellipsize(frame, label, app.fonts.ui, text.w)
@@ -1179,7 +1199,7 @@ fn draw_end_notice(app: &mut App, frame: &mut Frame<'_>, row: Rect, clip: Rect) 
         return;
     };
     // 屏幕写满时写在最后一行上，遮住那一行。
-    frame.surface_clipped(row, 0.0, p.editor_bg, clip);
+    frame.surface_clipped(row, 0.0, p.terminal_bg, clip);
     ui_text(frame, app, row.x, row, &note, color, clip);
     // 运行配置的标签再次运行的是配置，不是打开 shell。
     let label = match app.terminal.tab() {

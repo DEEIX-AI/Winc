@@ -33,6 +33,20 @@ fn click_appearance(app: &mut App, part: SettingsPart) {
 }
 
 #[test]
+fn cards_switch_updates_workspace_geometry() {
+    let mut app = blank_app(false);
+    app.relayout();
+    assert_eq!(app.layout.sidebar.y, 1.0);
+    assert_eq!(app.island_corners(app.layout.sidebar), [0.0; 4]);
+    app.settings_toggle(Setting::Cards);
+    assert_eq!(app.config.ui_cards, Some(true));
+    assert_eq!(app.layout.sidebar.y, 6.0);
+    assert_eq!(app.island_corners(app.layout.sidebar), [10.0; 4]);
+    app.settings_toggle(Setting::Cards);
+    assert_eq!(app.layout.sidebar.y, 1.0);
+}
+
+#[test]
 fn deleting_a_custom_theme_confirms_the_file_and_persists_the_fallback() {
     use winit::keyboard::{Key, NamedKey};
 

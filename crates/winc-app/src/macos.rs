@@ -17,6 +17,7 @@ mod display_link;
 mod drag;
 mod files;
 mod folder_menu;
+mod icon;
 pub mod install;
 mod pasteboard;
 mod recent_documents;
@@ -43,6 +44,7 @@ pub use drag::drag_files;
 pub use drag::dragging_out;
 pub use files::{default_browser, move_to_trash};
 pub use folder_menu::{FolderItem, on_folder_menu, popup_folder_menu};
+pub use icon::set_app_icon;
 // 测试中由 `App` 上的字段代替剪贴板，不使用这两个函数。
 pub use accessibility::{SelectedText, expose_selection, publish_selection};
 #[cfg_attr(test, allow(unused_imports))]
