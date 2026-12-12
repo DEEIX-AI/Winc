@@ -157,6 +157,8 @@ pub enum Setting {
     DiffInline,
     /// 差异中折叠较长的未更改内容。
     DiffCollapse,
+    /// 差异把纯新增/纯删除挪到缩进更自然的位置（`editor.indentHeuristic`）。
+    IndentHeuristic,
     /// 何时显示空格和制表符。
     RenderWhitespace,
     /// 竖向括号对引导线（`editor.bracketPairGuides`）。

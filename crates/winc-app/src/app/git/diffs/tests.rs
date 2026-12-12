@@ -29,6 +29,7 @@ impl App {
             None,
             DiffKind::Whole,
             &self.editor.folder_links(),
+            self.editor.indent_heuristic,
         );
         assert!(view.as_ref().is_ok_and(|view| !view.is_identical()));
         self.git

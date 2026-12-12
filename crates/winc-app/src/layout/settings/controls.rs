@@ -151,6 +151,7 @@ impl Setting {
             | Setting::LineNumbers
             | Setting::DiffInline
             | Setting::DiffCollapse
+            | Setting::IndentHeuristic
             | Setting::StatusBar
             | Setting::FullTabNames
             | Setting::CloseTabOnDoubleClick

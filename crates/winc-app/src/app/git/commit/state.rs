@@ -109,7 +109,16 @@ impl CommitState {
     /// [`Pick::Apply`] 为已暂存，[`Pick::Skip`] 为未暂存，[`Pick::Lines`] 列出未暂存的行。该文件
     /// 只能按文件暂存（见 [`stages_by_hunk`]）、暂存区中的内容不是文本时为空。分开显示时，「更改」
     /// 中的各段都未暂存，「暂存的更改」中的各段都已暂存。
-    pub fn hunk_inclusions(&self, entry: &Entry, view: &DiffView, kind: DiffKind) -> Vec<Pick> {
+    ///
+    /// 缓存不含 `indent_heuristic`：开关改变时必须让缓存失效（如 `apply_indent_heuristic`），
+    /// 否则可能返回按旧开关算出的结果。
+    pub fn hunk_inclusions(
+        &self,
+        entry: &Entry,
+        view: &DiffView,
+        kind: DiffKind,
+        indent_heuristic: bool,
+    ) -> Vec<Pick> {
         let count = view.hunks.len();
         match kind {
             DiffKind::Whole => {}
@@ -145,7 +154,8 @@ impl CommitState {
             return picks.clone();
         }
         let (head, work) = (view.old.text.to_string(), view.new.text.to_string());
-        let picks = winc_core::diff::staged_picks(&head, text, &work, &view.hunks);
+        let picks =
+            winc_core::diff::staged_picks(&head, text, &work, indent_heuristic, &view.hunks);
         *cached = Some((all, picks.clone()));
         picks
     }

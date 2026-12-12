@@ -550,8 +550,13 @@ impl App {
             None if entry.unstaged.is_none() => work.clone(),
             None => return,
         };
-        let pick =
-            winc_core::diff::staged_picks(&head, &index, &work, std::slice::from_ref(&target));
+        let pick = winc_core::diff::staged_picks(
+            &head,
+            &index,
+            &work,
+            self.editor.indent_heuristic,
+            std::slice::from_ref(&target),
+        );
         let staged = match (&pick[0], line) {
             (Pick::Apply, _) => true,
             (Pick::Skip, _) | (Pick::Lines(_), None) => false,
@@ -654,8 +659,9 @@ impl App {
         }
         let old = view.old.text.clone();
         let sender = self.diff.rediff.results.0.clone();
+        let indent_heuristic = view.indent_heuristic();
         background::spawn(move || {
-            let compared = Compared::new(&old, &rope);
+            let compared = Compared::new_with(&old, &rope, indent_heuristic);
             let _ = sender.send(Rediffed {
                 id,
                 path,
@@ -1163,6 +1169,25 @@ impl App {
             set_scroll_line(doc, scroll);
         }
         self.apply_combined_layout(on);
+        self.relayout();
+        self.clamp_scroll();
+        self.request_redraw();
+    }
+
+    /// 使所有已打开和之后打开的差异按设置（`indentHeuristic`）切分改动。
+    ///
+    /// 开关改变后重新比较各差异标签；改动段数变化时已展开的折叠和聚焦作废（与
+    /// [`DiffView::set_indent_heuristic`] 相同）。
+    pub(in crate::app) fn apply_indent_heuristic(&mut self) {
+        let on = self.config.indent_heuristic != Some(false);
+        self.editor.indent_heuristic = on;
+        for doc in &mut self.editor.documents {
+            let Some(view) = doc.diff.as_deref_mut() else {
+                continue;
+            };
+            view.set_indent_heuristic(on);
+        }
+        self.apply_combined_indent_heuristic(on);
         self.relayout();
         self.clamp_scroll();
         self.request_redraw();

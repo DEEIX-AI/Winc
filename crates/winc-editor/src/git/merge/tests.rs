@@ -129,14 +129,26 @@ fn sides_align_with_the_conflicted_file() {
     );
     let conflicts = find_conflicts(&text);
     // 当前一侧没有 `auto`：合入的这一行在当前一侧没有对应。
-    let ours = SideAlign::new(&text, &conflicts, "keep\nours 1\nours 2\nend\n", Pick::Ours);
+    let ours = SideAlign::new(
+        &text,
+        &conflicts,
+        "keep\nours 1\nours 2\nend\n",
+        Pick::Ours,
+        true,
+    );
     assert_eq!(ours.blocks.first(), Some(&(1..3)));
     assert_eq!(ours.side_line(1), 0);
     // 冲突内的行对应这一侧冲突的开头，冲突之后的行跟在这一侧的内容后面。
     assert_eq!(ours.side_line(4), 1);
     assert_eq!(ours.side_line(8), 3);
 
-    let theirs = SideAlign::new(&text, &conflicts, "auto\nkeep\ntheirs\nend\n", Pick::Theirs);
+    let theirs = SideAlign::new(
+        &text,
+        &conflicts,
+        "auto\nkeep\ntheirs\nend\n",
+        Pick::Theirs,
+        true,
+    );
     assert_eq!(theirs.blocks.first(), Some(&(2..3)));
     assert_eq!(theirs.side_line(0), 0);
     assert_eq!(theirs.side_line(8), 3);
@@ -147,7 +159,7 @@ fn sides_align_with_the_conflicted_file() {
 fn lines_changed_on_one_side_only_are_reported() {
     let text = Rope::from_str("a\n<<<<<<< H\nx\n=======\ny\n>>>>>>> b\nC\n");
     let conflicts = find_conflicts(&text);
-    let ours = SideAlign::new(&text, &conflicts, "a\nx\nc\n", Pick::Ours);
+    let ours = SideAlign::new(&text, &conflicts, "a\nx\nc\n", Pick::Ours, true);
     let merged = ours.segments().iter().find(|s| s.conflict.is_none());
     assert_eq!(merged.map(|s| s.side.clone()), Some(2..3));
 }
@@ -155,7 +167,7 @@ fn lines_changed_on_one_side_only_are_reported() {
 #[test]
 fn a_file_without_conflicts_aligns_line_by_line() {
     let text = Rope::from_str("a\nb\n");
-    let align = SideAlign::new(&text, &[], "a\nb\n", Pick::Ours);
+    let align = SideAlign::new(&text, &[], "a\nb\n", Pick::Ours, true);
     assert!(align.blocks.is_empty());
     assert_eq!(align.side_line(1), 1);
 }
@@ -164,7 +176,7 @@ fn a_file_without_conflicts_aligns_line_by_line() {
 fn segments_connect_conflicts_and_merged_changes_to_the_file() {
     let text = Rope::from_str("a\n<<<<<<< H\nx\n=======\ny\n>>>>>>> b\nm\nC\n");
     let conflicts = find_conflicts(&text);
-    let ours = SideAlign::new(&text, &conflicts, "a\nx\nm\nc\n", Pick::Ours);
+    let ours = SideAlign::new(&text, &conflicts, "a\nx\nm\nc\n", Pick::Ours, true);
     let segments = ours.segments();
     assert_eq!(segments.len(), 2);
     assert_eq!(segments[0].conflict, Some(0));
@@ -218,7 +230,7 @@ fn three_files_merge_with_marked_conflicts() {
 #[test]
 fn a_revision_aligns_with_the_merge_result_by_diff() {
     let result = Rope::from_str("a\nb\nc\n");
-    let align = SideAlign::between(&result, "a\nB\nc\n");
+    let align = SideAlign::between(&result, "a\nB\nc\n", true);
     assert!(align.blocks.is_empty());
     assert_eq!(align.side_line(0), 0);
     // 结果中的改动行对应这一侧的改动行，之后的行走这一侧对应的行。
@@ -233,7 +245,7 @@ fn a_revision_aligns_with_the_merge_result_by_diff() {
     assert!(segments[0].conflict.is_none() && !segments[0].resolved);
 
     // 结果多出的行：这一侧在插入位置上是空区间。
-    let align = SideAlign::between(&Rope::from_str("a\nx\nc\n"), "a\nc\n");
+    let align = SideAlign::between(&Rope::from_str("a\nx\nc\n"), "a\nc\n", true);
     let segments = align.segments();
     assert_eq!(
         (segments[0].file.clone(), segments[0].side.clone()),
@@ -246,8 +258,8 @@ fn a_revision_aligns_with_the_merge_result_by_diff() {
 #[test]
 fn overlapping_changes_on_both_sides_are_marked_resolved() {
     let result = Rope::from_str("a\nX\nc\n");
-    let mut left = SideAlign::between(&result, "a\nL\nc\n");
-    let mut right = SideAlign::between(&result, "a\nR\nc\n");
+    let mut left = SideAlign::between(&result, "a\nL\nc\n", true);
+    let mut right = SideAlign::between(&result, "a\nR\nc\n", true);
     left.mark_resolved(&right);
     right.mark_resolved(&left);
     assert!(left.segments().iter().all(|s| s.resolved));
@@ -255,15 +267,15 @@ fn overlapping_changes_on_both_sides_are_marked_resolved() {
 
     // 两侧改的是相隔一行以上的不同行：只是自动合并，不当成冲突。
     let apart = Rope::from_str("a\nX\nkeep\nC\n");
-    let mut left = SideAlign::between(&apart, "a\nL\nkeep\nC\n");
-    let right = SideAlign::between(&apart, "a\nX\nkeep\nCC\n");
+    let mut left = SideAlign::between(&apart, "a\nL\nkeep\nC\n", true);
+    let right = SideAlign::between(&apart, "a\nX\nkeep\nCC\n", true);
     left.mark_resolved(&right);
     assert!(!left.segments()[0].resolved);
 
     // 两侧在同一位置各插一段：结果中的那段也不是任何一侧的原文。
     let result = Rope::from_str("a\nX\nc\n");
-    let mut left = SideAlign::between(&result, "a\nc\n");
-    let right = SideAlign::between(&result, "a\nc\n");
+    let mut left = SideAlign::between(&result, "a\nc\n", true);
+    let right = SideAlign::between(&result, "a\nc\n", true);
     left.mark_resolved(&right);
     assert!(left.segments().iter().all(|s| s.resolved));
 }
