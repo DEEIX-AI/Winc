@@ -13,6 +13,7 @@ fn a_skipped_dragged_block_still_registers_its_images() {
         rect: Rect::new(0.0, 0.0, 10.0, 10.0),
         path: path.clone(),
         at: None,
+        title: None,
     }];
     let slots: HashMap<PathBuf, ImageSlot> = HashMap::new();
     let (mut shown, mut wanted) = (Vec::new(), Vec::new());

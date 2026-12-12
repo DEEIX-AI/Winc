@@ -97,6 +97,7 @@ pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
         text: out.text,
         runs: out.runs,
         links: inline.links.clone(),
+        link_titles: inline.link_titles.clone(),
         images: inline.images.clone(),
         align: inline.align,
         map: out.map,

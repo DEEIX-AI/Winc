@@ -97,7 +97,7 @@ fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let color = app.palette.error.alpha(0.7);
     // 检查链接需要可变借用 `app`，检查期间暂时移出本帧的链接。
     let links = std::mem::take(&mut app.hits.markdown_links);
-    for (rect, url, _) in &links {
+    for (rect, url, ..) in &links {
         // 预览控件的地址以 `\u{1}` 开头，不检查。
         if url.starts_with('\u{1}') || app.check_markdown_link(url).is_none() {
             continue;
@@ -561,8 +561,17 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         rect,
                         path,
                         at: spot,
+                        title,
                     } => {
                         let r = at(rect);
+                        if let Some(title) = title {
+                            let visible = r.intersect(area);
+                            if visible.w > 0.0 && visible.h > 0.0 {
+                                app.hits
+                                    .markdown_image_titles
+                                    .push((visible, title.clone()));
+                            }
+                        }
                         // 可编辑的预览中，原文可以改写的图片可调整大小。
                         if spot.is_some() && resizable {
                             let image = ImageAt {
@@ -592,12 +601,20 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             app.hits.markdown_pictures.push((r, path.clone()));
                         }
                     }
-                    Item::Link { rect, url, text } => {
+                    Item::Link {
+                        rect,
+                        url,
+                        text,
+                        title,
+                    } => {
                         let r = at(rect).intersect(area);
                         if r.w > 0.0 && r.h > 0.0 {
-                            app.hits
-                                .markdown_links
-                                .push((r, url.to_string(), text.clone()));
+                            app.hits.markdown_links.push((
+                                r,
+                                url.to_string(),
+                                text.clone(),
+                                title.clone(),
+                            ));
                         }
                     }
                     Item::Check {
@@ -614,7 +631,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             let at = start.saturating_add(*source as usize);
                             app.hits
                                 .markdown_links
-                                .push((hit, format!("{TASK}{at}"), None));
+                                .push((hit, format!("{TASK}{at}"), None, None));
                         }
                     }
                     Item::Path {
@@ -668,7 +685,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 code_button(frame, p, button, area, icons::copy);
                                 button
                             };
-                            app.hits.markdown_links.push((slot, COPY.to_owned(), None));
+                            app.hits
+                                .markdown_links
+                                .push((slot, COPY.to_owned(), None, None));
                             app.hits.markdown_copy = Some(text.clone());
                             let mut left = slot.x;
                             // 图的复制按钮左侧另有全屏查看按钮。
@@ -678,9 +697,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     ..button
                                 };
                                 code_button(frame, p, expand, area, icons::expand);
-                                app.hits
-                                    .markdown_links
-                                    .push((expand, EXPAND.to_owned(), None));
+                                app.hits.markdown_links.push((
+                                    expand,
+                                    EXPAND.to_owned(),
+                                    None,
+                                    None,
+                                ));
                                 app.hits.markdown_expand = Some(text.clone());
                                 left = expand.x;
                             }
@@ -691,7 +713,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     ..button
                                 };
                                 code_button(frame, p, run, area, icons::play);
-                                app.hits.markdown_links.push((run, RUN.to_owned(), None));
+                                app.hits
+                                    .markdown_links
+                                    .push((run, RUN.to_owned(), None, None));
                                 left = run.x;
                             }
                             // 围栏代码块在可以编辑时另有语言按钮，排在最左；各块绘制完成后再画。
@@ -818,7 +842,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         if let Some(chip) = language_button(frame, p, code, slot, left - 4.0, name, area) {
             app.hits
                 .markdown_links
-                .push((chip, format!("{CODE_LANGUAGE}{at}"), None));
+                .push((chip, format!("{CODE_LANGUAGE}{at}"), None, None));
         }
     }
     // 与源代码的光标相同，只在编辑区持有焦点时绘制；焦点在终端、查找条等处时不显示，

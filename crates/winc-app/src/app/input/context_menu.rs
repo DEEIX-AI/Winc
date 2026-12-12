@@ -953,7 +953,7 @@ pub struct MarkdownMenuLink {
 impl MarkdownMenuLink {
     fn at(app: &App, x: f32, y: f32) -> Option<Self> {
         let index = app.markdown_link_at(x, y)?;
-        let (_, url, text) = app.hits.markdown_links.get(index)?;
+        let (_, url, text, _) = app.hits.markdown_links.get(index)?;
         let text = text.clone()?;
         // 脚注的地址和 EPUB 的书内锚点由预览生成，只复制显示的文字。
         let footnote = url

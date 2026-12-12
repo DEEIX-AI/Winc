@@ -92,7 +92,7 @@ pub(super) fn table_toolbar(
     align: winc_preview::markdown::Align,
     area: Rect,
     mouse: (f32, f32),
-    links: &mut Vec<(Rect, String, Option<std::sync::Arc<str>>)>,
+    links: &mut Vec<crate::app::hits::MarkdownLinkHit>,
 ) {
     use winc_preview::markdown::Align;
     // 工具栏高 26、内边距 3、按钮字号 12（逻辑像素，取自调参）。
@@ -153,7 +153,7 @@ pub(super) fn table_toolbar(
         }
         // 再次点击已选中的对齐方式时取消对齐，使对齐按钮可以切换开关。
         let op = if on { "none" } else { op };
-        links.push((button, format!("{TABLE}{op}"), None));
+        links.push((button, format!("{TABLE}{op}"), None, None));
         x += bw;
     }
 }

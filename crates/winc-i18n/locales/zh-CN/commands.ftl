@@ -149,6 +149,7 @@ cmd-copy-lines-down = 向下复制行
 cmd-join-lines = 合并行
 cmd-expand-selection = 扩大选区
 cmd-shrink-selection = 缩小选区
+cmd-select-line = 选取整行
 cmd-add-cursor-above = 在上方添加光标
 cmd-add-cursor-below = 在下方添加光标
 cmd-add-next-occurrence = 将选择添加到下一个匹配项

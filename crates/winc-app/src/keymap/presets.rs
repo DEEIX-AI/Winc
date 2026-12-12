@@ -700,6 +700,7 @@ pub(super) const VSCODE: &[PresetRow] = &[
         &["ctrl+shift+cmd+left", "ctrl+shift+left"],
         &["shift+alt+left"],
     ),
+    row(SelectLine, Editor, &["cmd+l"], &["ctrl+l"]),
     row(AddCursorAbove, Editor, &["alt+cmd+up"], &["ctrl+alt+up"]),
     row(
         AddCursorBelow,

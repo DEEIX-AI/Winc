@@ -346,6 +346,7 @@ impl App {
             JoinLines => editing(self, Command::JoinLines),
             ExpandSelection => editing(self, Command::ExpandSelection),
             ShrinkSelection => editing(self, Command::ShrinkSelection),
+            SelectLine => editing(self, Command::SelectLine),
             AddCursorAbove => self.add_cursor_vertically(false),
             AddCursorBelow => self.add_cursor_vertically(true),
             AddNextOccurrence => self.add_next_occurrence(false),

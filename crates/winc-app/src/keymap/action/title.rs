@@ -160,6 +160,7 @@ impl Action {
             JoinLines => t!("cmd-join-lines"),
             ExpandSelection => t!("cmd-expand-selection"),
             ShrinkSelection => t!("cmd-shrink-selection"),
+            SelectLine => t!("cmd-select-line"),
             AddCursorAbove => t!("cmd-add-cursor-above"),
             AddCursorBelow => t!("cmd-add-cursor-below"),
             AddNextOccurrence => t!("cmd-add-next-occurrence"),

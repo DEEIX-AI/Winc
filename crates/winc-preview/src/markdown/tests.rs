@@ -64,6 +64,27 @@ fn inline_styles_and_links_are_runs() {
 }
 
 #[test]
+fn links_and_images_preserve_markdown_and_html_titles() {
+    let md = "[a](https://a.test \"gogogo\") [b](https://b.test) ![alt](pic.png \"pic title\")\n\n\
+              <a href=\"https://c.test\" title=\"html link\">c</a> <img src=\"h.png\" title=\"html pic\">";
+    let doc = parse(md);
+    let first = paragraph(&doc.blocks[0]);
+    assert_eq!(
+        first.link_titles.first().and_then(Option::as_deref),
+        Some("gogogo")
+    );
+    assert_eq!(first.link_titles.get(1).and_then(Option::as_deref), None);
+    assert_eq!(first.images[0].title.as_deref(), Some("pic title"));
+
+    let second = paragraph(&doc.blocks[1]);
+    assert_eq!(
+        second.link_titles.first().and_then(Option::as_deref),
+        Some("html link")
+    );
+    assert_eq!(second.images[0].title.as_deref(), Some("html pic"));
+}
+
+#[test]
 fn cjk_emphasis_rejects_changes_to_underscore_pairs() {
     let doc = parse("_前文_甲**“好”**后 尾_\n\n前**“引号”**后");
     assert_eq!(

@@ -152,6 +152,7 @@ impl Action {
             JoinLines => "Join Lines",
             ExpandSelection => "Expand Selection",
             ShrinkSelection => "Shrink Selection",
+            SelectLine => "Select Line",
             AddCursorAbove => "Add Cursor Above",
             AddCursorBelow => "Add Cursor Below",
             AddNextOccurrence => "Add Selection to Next Find Match",
