@@ -544,7 +544,12 @@ impl App {
     /// 之间；记录的高度与排出的高度一致。
     pub(in crate::app) fn drag_git_panel(&mut self, wanted: f32) {
         let panel = self.layout.git_panel;
-        let room = panel.bottom() - self.layout.editor.y - EDITOR_MIN - ISLAND_GAP;
+        let gap = if self.config.ui_cards == Some(true) {
+            6.0
+        } else {
+            ISLAND_GAP
+        };
+        let room = panel.bottom() - self.layout.editor.y - EDITOR_MIN - gap;
         let h = wanted.clamp(MIN_HEIGHT, room.max(MIN_HEIGHT));
         self.git.panel.height = Some(h.round());
         self.relayout();
@@ -571,26 +576,36 @@ impl App {
         };
         let full = self.git.panel.full;
         let height = self.git.panel.height.unwrap_or(DEFAULT_HEIGHT);
+        let gap = if self.config.ui_cards == Some(true) {
+            6.0
+        } else {
+            ISLAND_GAP
+        };
+        let margin = if self.config.ui_cards == Some(true) {
+            6.0
+        } else {
+            ISLAND_MARGIN
+        };
         let l = &mut self.layout;
         l.git_panel = Rect::default();
         l.git_divider = Rect::default();
         if !shown {
             return;
         }
-        // 左右与侧栏、编辑区的卡片对齐：窗口两侧各留 `ISLAND_MARGIN`。
-        let (left, right) = (ISLAND_MARGIN, l.window.right() - ISLAND_MARGIN);
+        // 左右与侧栏、编辑区的卡片对齐：窗口两侧各留 `margin`。
+        let (left, right) = (margin, l.window.right() - margin);
         let bottom = l.editor.bottom();
         if full {
             let top = l.top_bar.bottom();
             l.git_panel = Rect::new(left, top, right - left, bottom - top);
             return;
         }
-        let room = l.editor.h - EDITOR_MIN - ISLAND_GAP;
+        let room = l.editor.h - EDITOR_MIN - gap;
         if room < MIN_HEIGHT {
             return;
         }
         let h = height.clamp(MIN_HEIGHT, room);
-        let cut = ((h + ISLAND_GAP) * share).round();
+        let cut = ((h + gap) * share).round();
         for rect in [
             &mut l.editor,
             &mut l.gutter,
@@ -601,12 +616,12 @@ impl App {
         ] {
             rect.h = (rect.h - cut).max(0.0);
         }
-        l.git_panel = Rect::new(left, bottom - cut + ISLAND_GAP, right - left, h);
+        l.git_panel = Rect::new(left, bottom - cut + gap, right - left, h);
         // Disable dragging the top edge during transitions.
         if share >= 1.0 {
             l.git_divider = Rect::new(
                 left,
-                bottom - cut + ISLAND_GAP / 2.0 - ISLAND_GRIP / 2.0,
+                bottom - cut + gap / 2.0 - ISLAND_GRIP / 2.0,
                 right - left,
                 ISLAND_GRIP,
             );

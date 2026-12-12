@@ -42,6 +42,8 @@ pub struct Palette {
     pub sidebar_bg: Color,
     /// 编辑区卡片的底色，代码和差异都画在此颜色上。
     pub editor_bg: Color,
+    /// Terminal panel background.
+    pub terminal_bg: Color,
     /// 浮层底色：快速打开、菜单和设置卡片。
     pub popup_bg: Color,
     /// 当前标签的底色和外圈细边，带一点强调色；未选中的标签是凸起的一块灰。
@@ -321,6 +323,10 @@ struct Tokens {
     frame: Color,
     /// 两张卡片（侧栏、编辑区）共用的底色。
     card: Color,
+    /// Optional independent panel backgrounds; absent values retain the legacy palette.
+    sidebar: Option<Color>,
+    editor: Option<Color>,
+    terminal: Option<Color>,
     /// 浮层（快速打开、菜单、设置）的底色。
     popup: Color,
     /// 界面文字：文件树、标签、按钮。
@@ -412,11 +418,22 @@ impl Palette {
         Palette {
             dark,
             frame_bg: t.frame,
-            sidebar_bg: mix(BLACK, t.card, if dark { 0.20 } else { 0.025 }),
-            editor_bg: if dark {
-                mix(WHITE, t.card, 0.025)
-            } else {
-                t.card
+            sidebar_bg: match t.sidebar {
+                Some(color) => color,
+                None => mix(BLACK, t.card, if dark { 0.20 } else { 0.025 }),
+            },
+            editor_bg: match t.editor {
+                Some(color) => color,
+                None if dark => mix(WHITE, t.card, 0.025),
+                None => t.card,
+            },
+            terminal_bg: match t.terminal {
+                Some(color) => color,
+                None => match t.editor {
+                    Some(color) => color,
+                    None if dark => mix(WHITE, t.card, 0.025),
+                    None => t.card,
+                },
             },
             popup_bg: t.popup,
             tab_fill,

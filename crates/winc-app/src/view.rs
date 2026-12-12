@@ -228,13 +228,13 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         (layout.terminal, layout.terminal_divider),
         (layout.other_terminal, layout.other_terminal_divider),
     ] {
-        if grip.h > 0.0 && grip.w > 0.0 {
+        if grip.h > 0.0 && grip.w > 0.0 && app.config.ui_cards != Some(true) {
             let line = if grip.w > grip.h {
                 Rect::new(card.x, card.y - ISLAND_GAP, card.w, ISLAND_GAP)
             } else {
                 Rect::new(card.x - ISLAND_GAP, card.y, ISLAND_GAP, card.h)
             };
-            frame.rect(line, app.palette.border);
+            frame.rect(line, app.palette.frame_bg);
         }
     }
     // 侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
@@ -696,7 +696,8 @@ fn draw_search_field(
 /// 侧栏中空列表说明的居中范围（逻辑像素）：顶栏以下的整个侧栏。
 fn sidebar_span(app: &App) -> Rect {
     let s = app.layout.sidebar;
-    Rect::new(s.x, TOP_BAR_END, s.w, (s.bottom() - TOP_BAR_END).max(0.0))
+    let top = app.layout.top_bar.bottom();
+    Rect::new(s.x, top, s.w, (s.bottom() - top).max(0.0))
 }
 
 /// 空状态说明和下面按钮之间的距离（逻辑像素）：比说明的两行之间宽，看得出按钮不是说明的一部分。

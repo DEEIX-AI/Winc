@@ -40,7 +40,7 @@ pub(super) struct Colors<'a> {
 impl Colors<'_> {
     fn default_fg(&self) -> Color {
         if self.reverse {
-            self.p.editor_bg
+            self.p.terminal_bg
         } else {
             self.p.syntax_text
         }
@@ -50,7 +50,7 @@ impl Colors<'_> {
         if self.reverse {
             self.p.syntax_text
         } else {
-            self.p.editor_bg
+            self.p.terminal_bg
         }
     }
 
@@ -485,7 +485,7 @@ pub(super) fn draw_cursor(
     let (caret, ink) = if colors.reverse {
         (colors.default_fg(), colors.default_bg())
     } else {
-        (app.palette.caret, app.palette.editor_bg)
+        (app.palette.caret, app.palette.terminal_bg)
     };
     let (ascent, descent) = (app.metrics.terminal.ascent, app.metrics.terminal.descent);
     let baseline = baseline_in(at, ascent, descent);
@@ -668,7 +668,7 @@ pub(super) fn draw_preedit(
     frame.surface_clipped(
         Rect::new(x, y, width, app.fonts.terminal_line_height),
         0.0,
-        p.editor_bg,
+        p.terminal_bg,
         clip,
     );
     let mut px = x;

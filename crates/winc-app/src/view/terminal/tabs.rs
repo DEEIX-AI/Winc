@@ -52,7 +52,7 @@ fn draw_search_tab(
         );
         let color = if active { p.text } else { p.text_muted };
         draw_tab(app, frame, rect, clip, label, (active, hovered), color);
-        let close = workspace::top_bar::tab_close(rect);
+        let close = workspace::top_bar::tab_close(rect, app.config.ui_tab_close_left == Some(true));
         if active || hovered {
             let on = app.pointer.hover == Hover::TerminalHeader(HeaderHit::AuxClose(tab));
             workspace::top_bar::draw_tab_close(frame, p, close, on, clip);
@@ -199,7 +199,7 @@ fn draw_horizontal(
         if hidden > 0.0 {
             let rect = Rect::new(x, y, edge, TAB_H);
             frame.with_opacity((hidden / edge).min(1.0), |frame| {
-                super::fade(frame, rect, p.editor_bg, opaque_left);
+                super::fade(frame, rect, p.terminal_bg, opaque_left);
             });
         }
     }

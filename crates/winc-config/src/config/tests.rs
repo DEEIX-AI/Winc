@@ -2,6 +2,33 @@
 
 use super::*;
 
+#[test]
+fn tab_close_position_round_trips() {
+    let (config, problems) = Config::parse(r#"{"ui":{"tabCloseLeft":true}}"#);
+    assert!(problems.is_empty());
+    assert_eq!(config.ui_tab_close_left, Some(true));
+    assert_eq!(
+        Config::parse(&config.to_json()).0.ui_tab_close_left,
+        Some(true)
+    );
+}
+
+#[test]
+fn cards_setting_round_trips() {
+    let (config, problems) = Config::parse(r#"{"ui":{"cards":true}}"#);
+    assert!(problems.is_empty());
+    assert_eq!(config.ui_cards, Some(true));
+    assert_eq!(Config::parse(&config.to_json()).0.ui_cards, Some(true));
+}
+
+#[test]
+fn blue_icon_setting_round_trips() {
+    let (config, problems) = Config::parse(r#"{"ui":{"blueIcon":true}}"#);
+    assert!(problems.is_empty());
+    assert_eq!(config.ui_blue_icon, Some(true));
+    assert_eq!(Config::parse(&config.to_json()).0.ui_blue_icon, Some(true));
+}
+
 /// `editor.autoSave` 读三个取值，也读早先版本的开关。
 #[test]
 fn auto_save_reads_its_values_and_the_old_switch() {

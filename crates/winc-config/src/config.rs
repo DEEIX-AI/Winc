@@ -94,6 +94,12 @@ pub struct Config {
     ///
     /// 没写时跟随系统的「减弱动态效果」设置；系统没有该设置或未读取时为是。
     pub ui_animations: Option<bool>,
+    /// Show workspace panels as separated cards.
+    pub ui_cards: Option<bool>,
+    /// Use the original blue application icon.
+    pub ui_blue_icon: Option<bool>,
+    /// Place tab close buttons on the left instead of the default right side.
+    pub ui_tab_close_left: Option<bool>,
     /// 制表符的显示宽度（空格数）；文件用制表符缩进时，也是每级缩进的宽度。
     ///
     /// 空格缩进的宽度不取此值，按文件内容判断，判断不出时用语言的默认缩进。

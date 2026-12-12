@@ -21,6 +21,10 @@ impl App {
 
     /// Main panels remain square, including near native window corners.
     pub(crate) fn island_corners(&self, _card: Rect) -> [f32; 4] {
-        [RADIUS_ISLAND; 4]
+        [if self.config.ui_cards == Some(true) {
+            10.0
+        } else {
+            RADIUS_ISLAND
+        }; 4]
     }
 }

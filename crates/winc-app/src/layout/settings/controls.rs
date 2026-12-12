@@ -158,6 +158,9 @@ impl Setting {
             | Setting::RestoreWindow
             | Setting::OpenFilesInNewWindow
             | Setting::Animations
+            | Setting::Cards
+            | Setting::TabCloseLeft
+            | Setting::BlueIcon
             | Setting::SmoothScrolling
             | Setting::RemoteImages
             | Setting::MarkdownFitTables

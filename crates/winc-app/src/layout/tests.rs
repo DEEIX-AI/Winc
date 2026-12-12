@@ -2,6 +2,15 @@
 
 use super::*;
 
+#[test]
+fn cards_mode_restores_panel_spacing() {
+    let layout =
+        Layout::compute_with_cards(1000.0, 700.0, 240.0, 1.0, (0.0, 0.0), 40.0, 26.0, 0.0, true);
+    assert_eq!(layout.sidebar.x, 6.0);
+    assert_eq!(layout.top_bar.x - layout.sidebar.right(), 6.0);
+    assert_eq!(layout.window.right() - layout.top_bar.right(), 6.0);
+}
+
 /// 结束标点不放在行首，开始括号不留在行尾；每个字符按 1 个单位宽计算。
 #[test]
 fn wrapped_text_keeps_punctuation_with_its_neighbours() {

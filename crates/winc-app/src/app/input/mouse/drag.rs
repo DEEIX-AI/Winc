@@ -64,7 +64,7 @@ impl App {
         }
 
         // 鼠标离开顶栏时解除关闭标签期间锁定的宽度，标签重新排布。
-        if y >= TOP_BAR_END && self.tabs.width_lock.take().is_some() {
+        if y >= self.layout.top_bar.bottom() && self.tabs.width_lock.take().is_some() {
             self.request_redraw();
         }
 

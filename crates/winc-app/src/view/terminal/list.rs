@@ -72,7 +72,7 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
     }
     if let Some((i, y)) = lifted {
         let group = Rect::new(area.x, y, area.w, sizes[i]);
-        frame.surface_clipped(group, RADIUS_ROW, p.editor_bg, clip);
+        frame.surface_clipped(group, RADIUS_ROW, p.terminal_bg, clip);
         draw_entry(app, frame, i, (area, y), clip, rename.as_mut());
     }
     app.terminal.rename = rename;
@@ -290,7 +290,7 @@ fn draw_pane_row(
         let field_rect = body.inset(2.0, 2.0);
         let focused = app.focus == Focus::TerminalRename;
         let caret = frame.within(clip, |frame| {
-            field_box(app, frame, field_rect, p.editor_bg, focused, false);
+            field_box(app, frame, field_rect, p.terminal_bg, focused, false);
             draw_bar_field(app, frame, field_rect.inset(4.0, 0.0), field, "", focused)
         });
         if let Some(caret) = caret
@@ -394,7 +394,7 @@ fn draw_row(
         let field_rect = row.inset(6.0, 2.0);
         let focused = app.focus == Focus::TerminalRename;
         let caret = frame.within(clip, |frame| {
-            field_box(app, frame, field_rect, p.editor_bg, focused, false);
+            field_box(app, frame, field_rect, p.terminal_bg, focused, false);
             draw_bar_field(app, frame, field_rect.inset(4.0, 0.0), field, "", focused)
         });
         if let Some(caret) = caret
