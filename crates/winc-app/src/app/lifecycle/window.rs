@@ -195,8 +195,12 @@ impl App {
         if let Some(window) = &self.window.handle {
             window.set_minimized(false);
             #[cfg(all(unix, not(target_os = "macos")))]
-            let activated = (self.opening.activation.take())
-                .is_some_and(|token| crate::wayland::activate(window, token));
+            let activated = self.opening.activation.take().is_some_and(|token| {
+                self.frame
+                    .wayland
+                    .as_ref()
+                    .is_some_and(|presenter| presenter.activate(token))
+            });
             #[cfg(not(all(unix, not(target_os = "macos"))))]
             let activated = false;
             if !activated {
@@ -921,17 +925,82 @@ impl App {
         let scrolled = self.begin_scroll_frame();
         let drawn = renderer.draw(|frame| view::draw(self, frame));
         self.end_scroll_frame(scrolled);
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if drawn && let Some(presenter) = &mut self.frame.wayland {
+            return match presenter.present(renderer, self.frame.frame_log.wayland()) {
+                Ok(true) => true,
+                Ok(false) => {
+                    self.frame.dirty = true;
+                    false
+                }
+                Err(error) => {
+                    eprintln!("winc: 无法提交窗口画面：{error}");
+                    self.frame.next_frame = Some(Instant::now() + Duration::from_secs(1));
+                    false
+                }
+            };
+        }
         drawn
     }
 
     /// 立即同步绘制一帧，不等待下一轮事件循环，画法与平常的一帧相同（见 `App::prepare_frame`）。
     pub(in crate::app) fn paint_now(&mut self) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if !self.prepare_wayland_frame() {
+            return;
+        }
         self.prepare_frame();
         if let Some(mut renderer) = self.frame.renderer.take() {
             self.declare_base(&mut renderer);
             self.draw_scrolled(&mut renderer);
             self.frame.renderer = Some(renderer);
         }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn prepare_wayland_frame(&mut self) -> bool {
+        if self.defer_wayland_frame() {
+            return false;
+        }
+        if let Some(presenter) = &mut self.frame.wayland
+            && presenter.resize_pending
+            && let Some(renderer) = &mut self.frame.renderer
+        {
+            let before = renderer.scale();
+            if let Err(error) = presenter.resize(renderer, self.palette.frame_bg) {
+                eprintln!("winc: 无法调整渲染尺寸：{error}");
+                self.frame.dirty = false;
+                self.frame.next_frame = Some(Instant::now() + Duration::from_secs(1));
+                return false;
+            }
+            presenter.resize_pending = false;
+            if renderer.scale() != before {
+                self.measure_fonts();
+            }
+            self.relayout();
+            self.clamp_scroll();
+        }
+        true
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(super) fn defer_wayland_frame(&mut self) -> bool {
+        let Some(presenter) = &self.frame.wayland else {
+            return false;
+        };
+        let blocked = presenter.blocked();
+        if self
+            .frame
+            .frame_log
+            .wayland()
+            .is_some_and(|timings| timings.busy_changed(blocked))
+        {
+            self.frame.frame_log.frame_skipped();
+        }
+        if blocked {
+            self.frame.dirty = true;
+        }
+        blocked
     }
 
     /// 绘制一帧并提交。
@@ -952,6 +1021,10 @@ impl App {
             self.frame.dirty = false;
             return;
         }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if !self.prepare_wayland_frame() {
+            return;
+        }
         self.prepare_frame();
 
         self.caches.highlight_pending = false;
@@ -964,16 +1037,14 @@ impl App {
         };
         let started = Instant::now();
         self.declare_base(&mut renderer);
-        // Wayland 上随本帧向合成器请求帧回调：之后的重画在合成器发出帧回调后进行，动画跟随
-        // 合成器的刷新，而不是计时器。本帧在 `renderer.draw` 中绘制并提交，因此在调用它之前请求。
-        #[cfg(all(unix, not(target_os = "macos")))]
-        if let Some(window) = &self.window.handle {
-            window.pre_present_notify();
-        }
         let drawn = self.draw_scrolled(&mut renderer);
         let elapsed = started.elapsed();
         self.frame.renderer = Some(renderer);
         if !drawn {
+            #[cfg(all(unix, not(target_os = "macos")))]
+            if self.frame.wayland.is_some() {
+                return;
+            }
             self.frame.frame_log.frame_skipped();
             self.retry_frame(started);
             return;

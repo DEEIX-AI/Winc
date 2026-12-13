@@ -3326,6 +3326,7 @@ version = "0.0.0"
 dependencies = [
  "arboard",
  "block2 0.6.2",
+ "bytemuck",
  "cpui-icons",
  "cpui-render",
  "ed25519-dalek",
@@ -3339,6 +3340,7 @@ dependencies = [
  "roxmltree",
  "security-framework",
  "sha2",
+ "smithay-client-toolkit",
  "tempfile",
  "unicode-segmentation",
  "wayland-backend",

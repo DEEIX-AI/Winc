@@ -32,6 +32,8 @@ pub struct FrameLog {
     skipped: usize,
     /// 本轮取用时内容已被系统收回的呈现缓冲的块数。
     reclaimed: u32,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    wayland: Option<crate::wayland::Timings>,
 }
 
 impl FrameLog {
@@ -47,6 +49,8 @@ impl FrameLog {
             queries: std::cell::Cell::new((0, Duration::ZERO)),
             skipped: 0,
             reclaimed: 0,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            wayland: None,
         }
     }
 
@@ -78,6 +82,11 @@ impl FrameLog {
     /// 是否启用。
     pub fn enabled(&self) -> bool {
         self.enabled
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(crate) fn wayland(&mut self) -> Option<&mut crate::wayland::Timings> {
+        self.enabled.then(|| self.wayland.get_or_insert_default())
     }
 
     /// 记录一帧：`elapsed` 为绘制与呈现的耗时，`refresh` 为屏幕的刷新间隔，`size` 为画面的物理
@@ -115,12 +124,20 @@ impl FrameLog {
             times.get(index).map_or(0.0, |&d| ms(d))
         };
         let (queries, query_time) = self.queries.take();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let extra = self
+            .wayland
+            .take()
+            .map(|timings| timings.report())
+            .unwrap_or_default();
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        let extra = "";
         eprintln!(
             "winc frame-log: frames={} draw_p50_ms={:.2} draw_p95_ms={:.2} draw_max_ms={:.2} \
              slow_frames={} refresh_ms={:.2} size={}x{} pointer_moves={} \
              pointer_to_frame_p50_ms={:.2} pointer_to_frame_p95_ms={:.2} \
              pointer_to_frame_max_ms={:.2} window_queries={} window_query_total_ms={:.2} \
-             skipped_frames={} reclaimed_surfaces={}",
+             skipped_frames={} reclaimed_surfaces={}{extra}",
             self.times.len(),
             at(&self.times, 0.5),
             at(&self.times, 0.95),

@@ -253,6 +253,8 @@ impl App {
             notices: Default::default(),
             frame: crate::app::lifecycle::FrameState {
                 renderer: None,
+                #[cfg(all(unix, not(target_os = "macos")))]
+                wayland: None,
                 fonts: font_system,
                 next_frame: None,
                 #[cfg(any(target_os = "macos", windows))]

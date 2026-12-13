@@ -34,6 +34,8 @@ mod window_icon;
 pub(crate) struct FrameState {
     /// 渲染器；尚未创建时为 `None`。
     pub(in crate::app) renderer: Option<FrameRenderer>,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    wayland: Option<crate::wayland::Presenter>,
     /// 加载好的字体和字形缓存：量字无需渲染器，渲染器与本进程中新开的窗口共用这一份。
     pub(in crate::app) fonts: FontSystem,
     /// 动画下一帧的绘制时刻（没有显示链接时按计时器安排）。

@@ -134,6 +134,13 @@ impl ApplicationHandler<UserEvent> for App {
                 .with_fullsize_content_view(true);
         }
 
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let display = self
+            .link
+            .shared
+            .wayland
+            .get_or_init(|| crate::wayland::Display::new(event_loop))
+            .clone();
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(e) => {
@@ -208,15 +215,26 @@ impl ApplicationHandler<UserEvent> for App {
         .collect();
 
         let fonts = self.frame.fonts.clone();
-        let renderer =
-            match Renderer::with_font_system(window.clone(), self.palette.frame_bg, fonts) {
-                Ok(renderer) => renderer,
-                Err(e) => {
-                    eprintln!("winc: 无法初始化渲染：{e}");
-                    self.give_up_window(event_loop);
-                    return;
-                }
-            };
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let renderer = if crate::wayland::is_wayland(&window) {
+            crate::wayland::Presenter::new(display, window.clone(), self.palette.frame_bg, fonts)
+                .map(|(presenter, renderer)| {
+                    self.frame.wayland = Some(presenter);
+                    renderer
+                })
+        } else {
+            Renderer::with_font_system(window.clone(), self.palette.frame_bg, fonts)
+        };
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        let renderer = Renderer::with_font_system(window.clone(), self.palette.frame_bg, fonts);
+        let renderer = match renderer {
+            Ok(renderer) => renderer,
+            Err(e) => {
+                eprintln!("winc: 无法初始化渲染：{e}");
+                self.give_up_window(event_loop);
+                return;
+            }
+        };
 
         #[cfg(test)]
         let renderer = FrameRenderer::unpooled(renderer);
@@ -383,6 +401,14 @@ impl App {
                 #[cfg(windows)]
                 if restoring {
                     self.ensure_restored_size();
+                }
+                #[cfg(all(unix, not(target_os = "macos")))]
+                if let Some(presenter) = &mut self.frame.wayland {
+                    presenter.resize_pending = true;
+                    self.sync_fullscreen();
+                    self.sync_window_corners();
+                    self.request_redraw();
+                    return;
                 }
                 let rescaled = self.frame.renderer.as_mut().is_some_and(|renderer| {
                     let before = renderer.scale();
@@ -1116,11 +1142,15 @@ impl App {
             }
         }
 
-        if self.frame.dirty
-            && !self.unseen()
-            && let Some(window) = &self.window.handle
-        {
-            window.request_redraw();
+        if self.frame.dirty && !self.unseen() {
+            #[cfg(all(unix, not(target_os = "macos")))]
+            if self.defer_wayland_frame() {
+                earliest(&mut wake, Some(now + Duration::from_secs(1)));
+                return wake;
+            }
+            if let Some(window) = &self.window.handle {
+                window.request_redraw();
+            }
         }
 
         wake

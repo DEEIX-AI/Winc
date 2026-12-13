@@ -229,6 +229,8 @@ impl RemoteCopy {
 /// 同步（见 [`Winc::sync_config`]）。
 #[derive(Debug, Default)]
 pub struct Shared {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(crate) wayland: std::cell::OnceCell<Option<Rc<crate::wayland::Display>>>,
     /// 本次运行中已经给出启用提示的项目和服务器。
     pub(crate) lsp_asked: RefCell<std::collections::HashSet<String>>,
     /// 各窗口共用的语言服务器进程：每个根目录和命令只启动一个进程。
