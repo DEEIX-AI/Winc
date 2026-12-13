@@ -41,20 +41,26 @@ fn format(
     text: &str,
 ) -> Result<String, FormatError> {
     let plan = Plan::new(language("python"), file, None, Some(command))?;
-    let line_ending = LineEnding::detect(&Rope::from_str(text));
+    format_with_plan(formatter, plan, Rope::from_str(text))
+}
+
+fn format_with_plan(
+    formatter: &Formatter,
+    plan: Plan,
+    mut text: Rope,
+) -> Result<String, FormatError> {
     let job = Job {
         plan,
-        text: Rope::from_str(text),
-        line_ending,
+        text: text.clone(),
+        line_ending: LineEnding::detect(&text),
         timeout: TOOL_TIMEOUT,
     };
     let formatted = formatter.run(job, &Cancel::default())?;
-    let mut rope = Rope::from_str(text);
     for change in &formatted.changes {
-        rope.remove(change.start..change.start + change.removed.chars().count());
-        rope.insert(change.start, &change.inserted);
+        text.remove(change.start..change.start + change.removed.chars().count());
+        text.insert(change.start, &change.inserted);
     }
-    Ok(rope.to_string())
+    Ok(text.to_string())
 }
 
 #[cfg(unix)] // 用不带扩展名的脚本冒充工具；Windows 上程序要带 PATHEXT 中的扩展名
@@ -295,6 +301,16 @@ fn only_tools_that_can_format_part_of_a_file_are_restricted() {
     let out = formatter.run(job, &Cancel::default()).unwrap();
     assert_eq!(out.changes[0].inserted, "--style=llvm --lines=2:2 \n");
 
+    let table = Rope::from_str("|A|B|\n|---|---|\n|1|2|\n");
+    let file = dir.join("a.md");
+    let mut plan = Plan::new(language("markdown"), &file, None, Some("clang-format")).unwrap();
+    plan.restrict(&FormatRange::new(&table, 0, table.len_chars()))
+        .unwrap();
+    assert_eq!(
+        format_with_plan(&formatter, plan, table).unwrap(),
+        "--lines=1:3 \n"
+    );
+
     // 自动选择的工具没有区段参数：提示原因，不改为格式化整个文件。
     let mut gofmt = Plan::new(language("go"), &dir.join("a.go"), None, None).unwrap();
     assert_eq!(
@@ -316,6 +332,294 @@ fn only_tools_that_can_format_part_of_a_file_are_restricted() {
     assert!(ruff(
         "ruff check --select I --fix --stdin-filename {file} -"
     ));
+}
+
+#[cfg(unix)]
+fn markdown_selection(name: &str, before: &str, selected: &str, after: &str) -> String {
+    markdown_command(name, before, selected, after, None)
+}
+
+#[cfg(unix)]
+fn markdown_command(
+    name: &str,
+    before: &str,
+    selected: &str,
+    after: &str,
+    command: Option<&str>,
+) -> String {
+    let dir = scratch(name);
+    let bin = dir.join("bin");
+    let formatter = formatter(&bin);
+    let file = dir.join("notes.md");
+    fake_tool(
+        &bin,
+        "prettier",
+        r#"case "$1 $2" in
+  "--no-config $WINC_FILE"|"--single-quote $WINC_FILE") cat "$2"; exit ;;
+esac
+case "$*" in
+  *--range-start=*--range-end=*) cat ;;
+  *--range-start=*|*--range-end=*) exit 17 ;;
+  *) cat >/dev/null; printf '%s\n' '| A   | B   |' '| --- | --- |' '| 1   | 2   |' ;;
+esac"#,
+    );
+    let source = format!("{before}{selected}{after}");
+    std::fs::write(&file, &source).unwrap();
+    let text = Rope::from_str(&source);
+    let start = before.chars().count();
+    let range = FormatRange::new(&text, start, start + selected.chars().count());
+    let mut plan = Plan::new(language("markdown"), &file, None, command).unwrap();
+    plan.restrict(&range).unwrap();
+    format_with_plan(&formatter, plan, text).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_prettier_formats_a_selected_table_as_a_fragment() {
+    let table = "|A|B|\n|---|---|\n|1|2|";
+    let formatted = "| A   | B   |\n| --- | --- |\n| 1   | 2   |";
+    let blank = "\n".repeat(18);
+    assert_eq!(
+        markdown_selection("markdown-eof", &blank, table, ""),
+        format!("{blank}{formatted}")
+    );
+    assert_eq!(
+        markdown_selection("markdown-tail", "", &format!("{table}{blank}"), ""),
+        format!("{formatted}{blank}")
+    );
+    assert_eq!(
+        markdown_selection("markdown-lf", "", &format!("{table}\n"), "\n后文"),
+        format!("{formatted}\n\n后文")
+    );
+    let before = "前文📚\r\n\r\n";
+    let after = "  \r\n\r\n后文\r\n";
+    let selected = table.replace('\n', "\r\n");
+    assert_eq!(
+        markdown_selection("markdown-crlf", before, &selected, after),
+        format!("{before}{}{after}", formatted.replace('\n', "\r\n"))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_prettier_preserves_indentation_before_the_selection() {
+    for (first, later) in [("  ", ""), ("   ", " "), ("", "  ")] {
+        let selected = format!("|A|B|\n{later}|---|---|\n{later}|1|2|");
+        assert_eq!(
+            markdown_selection("markdown-indent", first, &selected, "\n"),
+            format!("{first}| A   | B   |\n{later}| --- | --- |\n{later}| 1   | 2   |\n")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_prettier_keeps_range_arguments_inside_code_fences() {
+    let example = "|A|B|\n|---|---|\n|1|2|";
+    assert_eq!(
+        markdown_selection("markdown-fence", "```md\n", example, "\n```\n"),
+        format!("```md\n{example}\n```\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_prettier_keeps_range_arguments_for_part_of_a_table() {
+    let selected = "|A|B|\n|---|---|\n|1|2|\n";
+    assert_eq!(
+        markdown_selection("markdown-part", "", selected, "|3|4|\n"),
+        format!("{selected}|3|4|\n")
+    );
+    assert_eq!(
+        markdown_selection("markdown-no-start", "|", &selected[1..], ""),
+        selected
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_prettier_keeps_range_arguments_for_front_matter() {
+    let metadata = "---\ntitle: A | B\n---";
+    assert_eq!(
+        markdown_selection("markdown-yaml", "", metadata, "\n\n正文\n"),
+        format!("{metadata}\n\n正文\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_prettier_keeps_range_arguments_for_mixed_selections() {
+    let mixed = "|A|B|\n|---|---|\n|1|2|\n\n```ts\nconst value=1;\n";
+    assert_eq!(
+        markdown_selection("markdown-mixed", "", mixed, "```\n"),
+        format!("{mixed}```\n")
+    );
+    let mixed = "正文\n\n|A|B|\n|---|---|\n|1|2|";
+    assert_eq!(markdown_selection("markdown-prose", "", mixed, ""), mixed);
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_prettier_keeps_range_arguments_for_nested_tables() {
+    for (before, table) in [
+        ("> ", "|A|B|\n> |---|---|\n> |1|2|"),
+        ("- ", "|A|B|\n  |---|---|\n  |1|2|"),
+        ("- 前文\n\n  ", "|A|B|\n  |---|---|\n  |1|2|"),
+    ] {
+        assert_eq!(
+            markdown_selection("markdown-nested", before, table, "\n"),
+            format!("{before}{table}\n")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_prettier_respects_ignore_comments_outside_the_selection() {
+    let table = "|A|B|\n|---|---|\n|1|2|";
+    for before in [
+        "<!-- prettier-ignore -->\n",
+        "<!--prettier-ignore-->\n\n",
+        "<!--\tprettier-ignore \t-->\n\n",
+        "<!--\nprettier-ignore\n-->\n\n",
+        "<!-- prettier-ignore-start -->\n\n正文\n\n",
+    ] {
+        assert_eq!(
+            markdown_selection("markdown-ignore", before, table, "\n"),
+            format!("{before}{table}\n")
+        );
+    }
+    let mixed = format!("<!-- prettier-ignore -->\n\n{table}");
+    assert_eq!(
+        markdown_selection("markdown-comment", "", &mixed, ""),
+        mixed
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_prettier_obeys_multiline_ignore_ranges() {
+    let table = "|A|B|\n|---|---|\n|1|2|";
+    let before = "<!--\nprettier-ignore-start\n-->\n\n正文\n\n";
+    let after = "\n\n<!-- prettier-ignore-end -->\n";
+    assert_eq!(
+        markdown_selection("markdown-multiline-start", before, table, after),
+        format!("{before}{table}{after}")
+    );
+    let before = "<!-- prettier-ignore-start -->\n\n正文\n\n<!--\nprettier-ignore-end\n-->\n\n";
+    assert_eq!(
+        markdown_selection("markdown-multiline-end", before, table, "\n"),
+        format!("{before}| A   | B   |\n| --- | --- |\n| 1   | 2   |\n")
+    );
+}
+
+#[cfg(unix)]
+fn malformed_ignore_comments(directive: &str) -> [String; 5] {
+    [
+        format!(" <!-- {directive} -->"),
+        format!("  <!-- {directive} -->"),
+        format!("   <!-- {directive} -->"),
+        format!("<!-- {directive} -->   "),
+        format!("<!-- {directive} -->\t"),
+    ]
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_prettier_formats_tables_after_malformed_ignore_comments() {
+    let table = "|A|B|\n|---|---|\n|1|2|";
+    let formatted = "| A   | B   |\n| --- | --- |\n| 1   | 2   |";
+    for directive in ["prettier-ignore", "prettier-ignore-start"] {
+        for comment in malformed_ignore_comments(directive) {
+            let before = format!("{comment}\n\n");
+            assert_eq!(
+                markdown_selection("markdown-ignore-syntax", &before, table, "\n"),
+                format!("{before}{formatted}\n")
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_prettier_keeps_ignore_ranges_across_malformed_end_comments() {
+    let table = "|A|B|\n|---|---|\n|1|2|";
+    let after = "\n\n<!-- prettier-ignore-end -->\n";
+    for comment in malformed_ignore_comments("prettier-ignore-end") {
+        let before = format!("<!-- prettier-ignore-start -->\n\n{comment}\n\n");
+        assert_eq!(
+            markdown_selection("markdown-ignore-end-syntax", &before, table, after),
+            format!("{before}{table}{after}")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_prettier_only_obeys_top_level_ignore_comments() {
+    let table = "|A|B|\n|---|---|\n|1|2|";
+    let formatted = "| A   | B   |\n| --- | --- |\n| 1   | 2   |";
+    for prefix in ["    ", "> ", "- 正文\n\n  ", "[^1]: "] {
+        for directive in ["prettier-ignore", "prettier-ignore-start"] {
+            let before = format!("{prefix}<!-- {directive} -->\n\n");
+            assert_eq!(
+                markdown_selection("markdown-ignore-example", &before, table, "\n"),
+                format!("{before}{formatted}\n")
+            );
+        }
+    }
+    let before = "<!-- prettier-ignore-start -->\n\n正文\n\n<!-- prettier-ignore-end -->\n\n";
+    assert_eq!(
+        markdown_selection("markdown-after-ignore", before, table, "\n"),
+        format!("{before}{formatted}\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_prettier_keeps_ignore_ranges_across_nested_comments() {
+    let table = "|A|B|\n|---|---|\n|1|2|";
+    let after = "\n\n<!-- prettier-ignore-end -->\n";
+    for nested in [
+        "    <!-- prettier-ignore-end -->",
+        "> <!-- prettier-ignore-end -->",
+        "- 正文\n\n  <!-- prettier-ignore-end -->",
+        "<details>\n\n<!-- prettier-ignore-end -->\n\n</details>",
+        "<!-- prettier-ignore-start -->\n\n<!-- prettier-ignore-end -->",
+    ] {
+        let before = format!("<!-- prettier-ignore-start -->\n\n正文\n\n{nested}\n\n");
+        assert_eq!(
+            markdown_selection("markdown-nested-end", &before, table, after),
+            format!("{before}{table}{after}")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_prettier_only_splices_the_output_of_stdin_commands() {
+    let before = "before\n\n";
+    let table = "|A|B|\n|---|---|\n|1|2|";
+    let after = "\n\nafter\n";
+    let run = |command| markdown_command("markdown-command", before, table, after, Some(command));
+    for command in [
+        "prettier --no-config {file}",
+        "prettier --single-quote {file}",
+        "prettier --unknown {file}",
+        "prettier --no-config notes.md",
+        "prettier --write --stdin-filepath {file}",
+        "prettier --check --stdin-filepath {file}",
+    ] {
+        assert_eq!(run(command), format!("{before}{table}{after}"), "{command}");
+    }
+    for command in [
+        "prettier --single-quote --stdin-filepath {file}",
+        "prettier --no-config --stdin-filepath={file}",
+        "prettier --parser markdown",
+    ] {
+        let expected = format!("{before}| A   | B   |\n| --- | --- |\n| 1   | 2   |{after}");
+        assert_eq!(run(command), expected, "{command}");
+    }
 }
 
 #[test]

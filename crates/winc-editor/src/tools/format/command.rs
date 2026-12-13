@@ -12,6 +12,52 @@ pub(super) const TEMP_FILE: &str = "{temp-file}";
 /// 占位符：文件所属 crate 的 Rust 版次（`edition`）。
 pub(super) const RUST_EDITION: &str = "{rust-edition}";
 
+/// `Prettier` 是否从标准输入读取并输出格式化后的文本。只有明确认识的选项才允许把输出
+/// 放回选区。布尔选项之后的路径是待处理的文件，不能把读自磁盘的全文插入选区。
+pub(super) fn prettier_stdin(args: &[String]) -> bool {
+    let mut args = args.iter().skip(1).map(String::as_str);
+    while let Some(arg) = args.next() {
+        if matches!(
+            arg,
+            "--no-config"
+                | "--no-editorconfig"
+                | "--no-color"
+                | "--single-quote"
+                | "--use-tabs"
+                | "--no-semi"
+                | "--no-bracket-spacing"
+        ) {
+            continue;
+        }
+        let (option, value) = match arg.split_once('=') {
+            Some(pair) => pair,
+            None => (arg, args.next().unwrap_or_default()),
+        };
+        if !matches!(
+            option,
+            "--stdin-filepath"
+                | "--parser"
+                | "--plugin"
+                | "--config"
+                | "--config-precedence"
+                | "--ignore-path"
+                | "--print-width"
+                | "--tab-width"
+                | "--prose-wrap"
+                | "--end-of-line"
+                | "--embedded-language-formatting"
+                | "--trailing-comma"
+        ) || value.is_empty()
+            || value.starts_with('-')
+            || value.contains(TEMP_FILE)
+            || (value.contains(FILE) && (option != "--stdin-filepath" || value != FILE))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 /// 展开 `arg` 中的占位符 [`FILE`]、[`TEMP_FILE`] 和 [`RUST_EDITION`]，结果仍是同一个参数。
 ///
 /// 文件路径按 `OsStr` 原样放入（非 UTF-8 的路径也不改变），其中的空格等字符不会把参数拆开。

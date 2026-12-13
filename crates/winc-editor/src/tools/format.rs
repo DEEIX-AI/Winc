@@ -421,9 +421,7 @@ impl Plan {
         if !self.is_guess()
             && let Err(unsupported) = self.range_args()
         {
-            if (self.auto.is_some() && self.language != "Markdown")
-                || self.args.iter().any(|a| a == ESLINT_DRY_RUN)
-            {
+            if self.auto.is_some() || self.args.iter().any(|a| a == ESLINT_DRY_RUN) {
                 return Err(unsupported);
             }
             if passes_file(&self.args) || uses_temp_file(&self.args) {
@@ -445,14 +443,6 @@ impl Plan {
     /// 返回只格式化一部分时加在命令末尾的参数；工具不支持时返回原因。
     fn range_args(&self) -> Result<&'static [&'static str], FormatError> {
         let tool = self.tool();
-        // Prettier 的 `--range-start`/`--range-end` 不支持 Markdown（返回原文不变），
-        // 交由调用方按片段切出所选内容格式化。
-        if tool == "prettier" && self.language == "Markdown" {
-            return Err(FormatError::Unavailable(t!(
-                "format-no-range",
-                tool = tool.as_ref()
-            )));
-        }
         tools::range_args(&tool, &self.args)
             .ok_or_else(|| FormatError::Unavailable(t!("format-no-range", tool = tool.as_ref())))
     }
@@ -979,12 +969,6 @@ impl Formatter {
     pub fn run(&self, job: Job, cancel: &Cancel) -> Result<Formatted, FormatError> {
         let plan = &self.resolve(&job.plan)?;
         let tool = plan.tool().into_owned();
-        let range_args = match &plan.range {
-            Some(range) if !plan.fragment => {
-                plan.range_args()?.iter().map(|a| range.expand(a)).collect()
-            }
-            _ => Vec::new(),
-        };
         let program = self.locate_program(plan, &tool)?;
 
         // 发行版内的工具只接受发行版内的路径，远端主机上的工具只接受那台主机上的路径。
@@ -999,8 +983,24 @@ impl Formatter {
         // 原有的换行符。`old` 留着和输出比较；送去格式化的输入直接移交给写标准输入的线程。
         let old = job.text.to_string();
         let unified = unify_newlines(&old, "\n");
-        let range = plan.range.as_ref().filter(|_| plan.fragment);
-        let fragment = range.map(|range| Fragment::cut(&unified, range));
+        let fragment = match &plan.range {
+            Some(range) if plan.fragment => Some(Fragment::cut(&unified, range)),
+            Some(range)
+                if tool == "prettier"
+                    && plan.language == "Markdown"
+                    && plan.task == Task::Format
+                    && command::prettier_stdin(&plan.args) =>
+            {
+                Fragment::cut_markdown_table(&unified, range)
+            }
+            _ => None,
+        };
+        let range_args = match &plan.range {
+            Some(range) if fragment.is_none() => {
+                plan.range_args()?.iter().map(|a| range.expand(a)).collect()
+            }
+            _ => Vec::new(),
+        };
         // 只交出所选内容时留着全文，输出放回原处时要用。
         let (input, whole) = match &fragment {
             Some(fragment) => (fragment.sent.clone(), Some(unified)),
