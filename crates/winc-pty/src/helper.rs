@@ -29,13 +29,10 @@ use winc_pty::protocol::{
 };
 
 /// 单次读取伪终端输出的缓冲大小（字节）。
-///
-/// 取 [`READ_BUDGET`] 的十六分之一，每轮最多读 16 次。
 const READ_CHUNK: usize = 64 << 10;
-/// 每轮循环里一个终端最多读的字节数（字节）。
-///
-/// 取自调参：刷屏的终端每轮最多占 16 次读（见 [`READ_CHUNK`]）。
-const READ_BUDGET: usize = 1 << 20;
+/// 每轮给有额度和无额度的终端各一个时间片，每片按字节数和重复序列写入的格数计量。
+const READ_BUDGET: usize = READ_CHUNK;
+const RESIZE_BUDGET: usize = 1 << 20;
 /// 待写进伪终端的字节上限（字节），16 MiB。
 ///
 /// shell 不读输入时，再来的输入（粘贴、按键、对查询的回答）一律丢弃，内存占用不会持续增长。
@@ -87,6 +84,7 @@ struct Tab {
     eof: bool,
     /// 读到了、这一轮的工作量用完时还没交给终端仿真的输出，下一轮先处理。
     unfed: Vec<u8>,
+    exit_code: Option<i32>,
     /// 开始等待同步输出结束的时刻；不在同步中时为 `None`。
     sync_since: Option<Instant>,
     /// 上次查到的前台进程（进程号、名字），用于发现前台程序的变化；名字用于发现同一进程的 `exec`。
@@ -127,6 +125,7 @@ struct Closing {
 struct Helper {
     /// 各终端标签，键是主程序分配的标签号（从 0 起）。
     tabs: BTreeMap<u16, Tab>,
+    reads: ReadTurns,
     /// 已经关掉、等进程组退出的终端。
     closing: Vec<Closing>,
     /// 解析主程序发来的字节。
@@ -154,6 +153,7 @@ pub fn run() -> io::Result<()> {
     pty::close_inherited_on_exec();
     let mut helper = Helper {
         tabs: BTreeMap::new(),
+        reads: ReadTurns::default(),
         closing: Vec::new(),
         decoder: Decoder::default(),
         out: Vec::new(),
@@ -245,18 +245,16 @@ impl Helper {
         if pty::stdin_pending() && !self.read_messages()? {
             return Ok(false);
         }
-        let mut ended = Vec::new();
         for (&id, tab) in &mut self.tabs {
-            if !tab.eof {
-                read_output(tab, &mut self.buf);
-                if tab.eof {
-                    ended.push(id);
-                }
-            }
             if !tab.input.is_empty() {
                 write_input(tab);
             }
+            if !tab.eof && tab.pty.as_ref().is_some_and(Pty::has_output) {
+                self.reads.ready(id, tab.credit);
+            }
         }
+        let mut ended = Vec::new();
+        self.read_ready(|id| ended.push(id));
         // 退出不另外通知：每一轮都看一遍（终端只有几个，查询不阻塞）。
         self.reap();
         self.report_disconnected(ended);
@@ -314,14 +312,15 @@ impl Helper {
         for (fd, id) in fds[2..].iter().zip(ids) {
             if let Some(tab) = self.tabs.get_mut(&id) {
                 let readable = fd.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0;
-                if readable || !tab.unfed.is_empty() {
-                    read_output(tab, &mut self.buf);
+                if readable {
+                    self.reads.ready(id, tab.credit);
                 }
                 if fd.revents & libc::POLLOUT != 0 {
                     write_input(tab);
                 }
             }
         }
+        self.read_ready(|_| {});
         if children_exited {
             self.reap();
         }
@@ -331,6 +330,22 @@ impl Helper {
         self.flush()?;
 
         Ok(!(self.spawned && self.tabs.is_empty() && self.closing.is_empty()))
+    }
+
+    fn read_ready(&mut self, mut ended: impl FnMut(u16)) {
+        for (&id, tab) in &self.tabs {
+            if !tab.unfed.is_empty() {
+                self.reads.ready(id, tab.credit);
+            }
+        }
+        for id in self.reads.take() {
+            let tab = self.tabs.get_mut(&id).unwrap();
+            if feed_output(tab, &mut self.buf, READ_BUDGET) {
+                tab.eof = true;
+                tab.input.clear();
+                ended(id);
+            }
+        }
     }
 
     /// 返回 `poll` 最多等待的毫秒数。
@@ -353,9 +368,10 @@ impl Helper {
             .filter(|t| t.process_due)
             .map(|t| t.process_checked.map_or(now, |at| at + PROCESS_INTERVAL));
         // 上一轮没处理完的输出：不等新的输出，马上再来一轮。
-        let unfed = (self.tabs.values().any(|t| !t.unfed.is_empty())).then_some(now);
+        if self.tabs.values().any(|tab| !tab.unfed.is_empty()) {
+            return 0;
+        }
         match sync
-            .chain(unfed)
             .chain(kills)
             .chain(stops)
             .chain(jobs)
@@ -616,6 +632,7 @@ impl Helper {
                         pasting: None,
                         eof: false,
                         unfed: Vec::new(),
+                        exit_code: None,
                         sync_since: None,
                         process: None,
                         process_checked: None,
@@ -638,31 +655,26 @@ impl Helper {
         }
     }
 
-    /// 回收退出的子进程：先读完剩下的输出，再挂断它留下的进程组并报退出。
+    /// 回收退出的子进程，挂断留下的进程组。剩余的输出分轮解析，解析完才报退出。
     ///
     /// 收到 SIGCHLD 后调用。多个子进程先后退出时信号可能合并为一次，因此检查所有终端。
     fn reap(&mut self) {
-        let mut exited = Vec::new();
-        let buf = &mut self.buf;
-        for (&id, tab) in &mut self.tabs {
+        for tab in self.tabs.values_mut() {
             let Some(pty) = &tab.pty else { continue };
             if let Some(code) = pty.try_wait() {
-                // 先把剩下的输出读完再报退出。
-                read_output(tab, buf);
-                if tab.banner {
-                    tab.term.feed(format!("\x1b]133;D;{code}\x07").as_bytes());
+                #[cfg(windows)]
+                if !tab.eof {
+                    continue;
                 }
-                tab.term.process_exited();
-                // shell 退出后，留在后台、还占着这个终端的进程一起挂断。
-                if let Some(pty) = tab.pty.take() {
-                    pty.hang_up_group();
+                pty.hang_up_group();
+                #[cfg(unix)]
+                if !tab.eof {
+                    drain_tail(pty, &mut self.buf, &mut tab.unfed);
                 }
+                tab.pty = None;
                 tab.input.clear();
-                exited.push((id, code));
+                tab.exit_code = Some(code);
             }
-        }
-        for (tab, code) in exited {
-            self.send(&FromHelper::Exited { tab, code });
         }
     }
 
@@ -747,6 +759,15 @@ impl Helper {
         let mut messages = Vec::new();
 
         for (&id, tab) in &mut self.tabs {
+            if tab.unfed.is_empty()
+                && let Some(code) = tab.exit_code.take()
+            {
+                if tab.banner {
+                    tab.term.feed(format!("\x1b]133;D;{code}\x07").as_bytes());
+                }
+                tab.term.process_exited();
+                messages.push(FromHelper::Exited { tab: id, code });
+            }
             for event in coalesce(tab.term.take_events()) {
                 messages.push(FromHelper::Event { tab: id, event });
             }
@@ -966,48 +987,79 @@ fn pollfd(fd: i32, events: libc::c_short) -> libc::pollfd {
 /// 约五百屏的写入，再小则核对的次数增多。
 const FEED_PIECE: usize = 4 << 10;
 
-/// 把 `bytes` 一段一段交给终端仿真 `term`，这一轮的工作量 `total` 达到 [`READ_BUDGET`] 时
-/// 停下，返回交出去的字节数。工作量是字节数加上重复序列写入的格数。
-fn feed(term: &mut Terminal, bytes: &[u8], total: &mut usize) -> usize {
+/// 把 `bytes` 一段一段交给终端仿真 `term`，工作量用完时停下，返回交出去的字节数。
+/// 工作量是字节数加上重复序列写入的格数。
+fn feed(term: &mut Terminal, bytes: &[u8], remaining: &mut usize) -> usize {
     let mut fed = 0;
     for piece in bytes.chunks(FEED_PIECE) {
-        if *total >= READ_BUDGET {
+        if *remaining == 0 {
             break;
         }
         term.feed(piece);
         fed += piece.len();
-        *total += piece.len() + term.take_work();
+        *remaining = remaining.saturating_sub(piece.len() + term.take_work());
     }
     fed
 }
 
-/// 把伪终端里现有的输出交给终端仿真，读到结尾时标记 [`Tab::eof`]。
-fn read_output(tab: &mut Tab, buf: &mut [u8]) {
-    if feed_output(tab, buf) {
-        // 没人读了，没写进去的输入也不用再写；不再放进 poll，避免反复报告挂断。
-        tab.eof = true;
-        tab.input.clear();
+#[derive(Default)]
+struct ReadTurns {
+    next: [u16; 2],
+    ready: [Option<u16>; 2],
+}
+
+impl ReadTurns {
+    fn ready(&mut self, id: u16, credit: bool) {
+        let class = usize::from(!credit);
+        let distance = |candidate: u16| candidate.wrapping_sub(self.next[class]);
+        if self.ready[class].is_none_or(|previous| distance(id) < distance(previous)) {
+            self.ready[class] = Some(id);
+        }
+    }
+
+    fn take(&mut self) -> impl Iterator<Item = u16> {
+        let ready = std::mem::take(&mut self.ready);
+        for (next, chosen) in self.next.iter_mut().zip(ready) {
+            if let Some(id) = chosen {
+                *next = id.wrapping_add(1);
+            }
+        }
+        ready.into_iter().flatten()
     }
 }
 
-/// 把伪终端里现有的输出交给终端仿真，一轮的工作量最多 [`READ_BUDGET`]；读到了还没处理的
-/// 留在 [`Tab::unfed`]，下一轮先处理。返回是否读到了结尾。
-fn feed_output(tab: &mut Tab, buf: &mut [u8]) -> bool {
-    let mut total = 0;
-    if !tab.unfed.is_empty() {
-        let pending = std::mem::take(&mut tab.unfed);
-        let fed = feed(&mut tab.term, &pending, &mut total);
-        if fed < pending.len() {
-            tab.unfed = pending[fed..].to_vec();
-            return false;
+#[cfg(unix)]
+fn drain_tail(pty: &Pty, buf: &mut [u8], pending: &mut Vec<u8>) {
+    const MAX_TAIL: usize = 1 << 20;
+    while pending.len() < MAX_TAIL {
+        let limit = buf.len().min(MAX_TAIL - pending.len());
+        match pty.read(&mut buf[..limit]) {
+            Ok(0) => break,
+            Ok(len) => pending.extend_from_slice(&buf[..len]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break,
         }
     }
+}
+
+/// 把伪终端里现有的输出交给终端仿真，工作量用完时读到了还没处理的
+/// 留在 [`Tab::unfed`]，下一轮先处理。返回是否读到了结尾。
+fn feed_output(tab: &mut Tab, buf: &mut [u8], mut remaining: usize) -> bool {
+    if !tab.unfed.is_empty() {
+        let fed = feed(&mut tab.term, &tab.unfed, &mut remaining);
+        tab.unfed.drain(..fed);
+        if !tab.unfed.is_empty() {
+            return false;
+        }
+        tab.unfed.shrink_to(READ_CHUNK);
+    }
     let Some(pty) = &tab.pty else { return false };
-    while total < READ_BUDGET {
-        match pty.read(buf) {
+    while remaining > 0 {
+        let limit = buf.len().min(remaining);
+        match pty.read(&mut buf[..limit]) {
             Ok(0) => return true,
             Ok(n) => {
-                let fed = feed(&mut tab.term, &buf[..n], &mut total);
+                let fed = feed(&mut tab.term, &buf[..n], &mut remaining);
                 tab.unfed.extend_from_slice(&buf[fed..n]);
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
@@ -1033,21 +1085,25 @@ fn restore_output(term: &mut Terminal, replay: &[u8], repaints: bool) {
 ///
 /// Windows 系统的 ConPTY 改完尺寸后按新尺寸重画整个视口，终端仿真拉回屏幕的回滚行会被盖掉：
 /// 先把按旧尺寸输出、已经读到的内容交给终端仿真，再改尺寸，回滚缓冲中的行留在原处（见
-/// [`Terminal::resize_keeping_history`]）。读到结尾的情况留给下一轮的 [`read_output`] 报告。
+/// [`Terminal::resize_keeping_history`]）。读到结尾的情况留给下一轮的 [`Helper::read_ready`] 报告。
 fn resize(tab: &mut Tab, size: Size, buf: &mut [u8]) {
     #[cfg(windows)]
     let repaints = tab.pty.as_ref().is_some_and(Pty::repaints_on_resize);
     #[cfg(not(windows))]
     let repaints = false;
     if repaints {
-        feed_output(tab, buf);
-        tab.term.resize_keeping_history(size);
+        resize_before_repaint(tab, size, buf);
     } else {
         tab.term.resize(size);
     }
     if let Some(pty) = &tab.pty {
         pty.resize(size);
     }
+}
+
+fn resize_before_repaint(tab: &mut Tab, size: Size, buf: &mut [u8]) {
+    feed_output(tab, buf, RESIZE_BUDGET);
+    tab.term.resize_keeping_history(size);
 }
 
 /// 把待写的输入尽量写进伪终端，写不进去的部分留在缓冲里。

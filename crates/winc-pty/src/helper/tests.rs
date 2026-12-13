@@ -9,6 +9,76 @@ fn line(text: &str) -> Line {
     }
 }
 
+#[test]
+fn credited_and_background_tabs_rotate_independently() {
+    let mut turns = ReadTurns::default();
+    for expected in [[1, 0], [12, 10], [1, u16::MAX], [12, 0]] {
+        for id in [u16::MAX, 10, 0] {
+            turns.ready(id, false);
+        }
+        for id in [12, 1] {
+            turns.ready(id, true);
+        }
+        assert_eq!(turns.take().collect::<Vec<_>>(), expected);
+    }
+    assert_eq!(turns.take().next(), None);
+    turns.ready(10, true);
+    turns.ready(12, false);
+    assert_eq!(turns.take().collect::<Vec<_>>(), [10, 12]);
+}
+
+#[test]
+fn a_read_slice_counts_bytes_and_repeated_cells() {
+    let mut term = Terminal::new(40, 6, 100);
+    let mut remaining = READ_BUDGET;
+    let bytes = vec![0; 128 << 10];
+    assert_eq!(feed(&mut term, &bytes, &mut remaining), 64 << 10);
+    let mut remaining = READ_BUDGET;
+    let bytes = b"x\x1b[240b".repeat(2048);
+    let consumed = feed(&mut term, &bytes, &mut remaining);
+    assert!(consumed < bytes.len());
+    assert_eq!(remaining, 0);
+}
+
+#[test]
+fn conpty_resize_drains_multiple_slices_at_the_old_size_before_repaint() {
+    let mut tab = Tab {
+        term: Terminal::new(10, 3, 100),
+        pty: None,
+        input: PendingInput::default(),
+        credit: false,
+        pasting: None,
+        eof: false,
+        unfed: vec![0; 2 * READ_BUDGET],
+        exit_code: None,
+        sync_since: None,
+        process: None,
+        process_checked: None,
+        process_due: false,
+        process_recheck: false,
+        process_until: None,
+        stopping: None,
+        banner: false,
+        record: None,
+    };
+    tab.unfed.extend_from_slice(b"1\r\n2\r\n3\r\n4\r\n$ ");
+    let size = Size {
+        cols: 10,
+        rows: 6,
+        width: 80,
+        height: 96,
+    };
+    resize_before_repaint(&mut tab, size, &mut vec![0; READ_CHUNK]);
+    assert!(tab.unfed.is_empty());
+    tab.term.feed(b"\x1b[H3\x1b[K\r\n4\x1b[K\r\n$ \x1b[K");
+    let (_, lines) = tab.term.history(0, u64::MAX);
+    assert_eq!(
+        lines.iter().map(Line::trimmed).collect::<Vec<_>>(),
+        ["1", "2"]
+    );
+    assert_eq!(tab.term.screen_text(), "3\n4\n$");
+}
+
 /// 分条按行数累加字节数，行号跟着走，`more` 只在最后一段为 `false`。
 #[test]
 fn a_long_history_reply_is_split_without_losing_lines() {
