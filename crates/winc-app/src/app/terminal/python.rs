@@ -116,7 +116,7 @@ impl App {
             // 只有同意被长期记录（记为 1）；拒绝只在本次运行中有效，不会永久关闭这个环境的加载。
             if self.terminal.python_declined.contains(&venv) {
                 choices.push(TermPython::Off);
-            } else if self.state.trusted_repo(&venv) == Some(1) || self.window.handle.is_none() {
+            } else if self.state.python_environment_trusted(&venv) || self.window.handle.is_none() {
                 choices.push(TermPython::Found);
             } else {
                 self.ask_python_environment(venv);
@@ -154,7 +154,7 @@ impl App {
             self.terminal
                 .python_declined
                 .retain(|declined| *declined != venv);
-            self.update_state(move |state| state.trust_repo(&venv, 1));
+            self.update_state(move |state| state.trust_python_environment(venv));
         } else if !self.terminal.python_declined.contains(&venv) {
             self.terminal.python_declined.push(venv);
         }

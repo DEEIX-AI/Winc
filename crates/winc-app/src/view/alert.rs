@@ -6,7 +6,7 @@
 //! 都与功能对话框（`view/dialog.rs`）相同。各部分的位置记回提示框，悬停和点击按它判断。
 
 use super::*;
-use crate::app::{AlertPart, AlertParts, InAppAlert};
+use crate::app::{AlertKey, AlertPart, AlertParts, InAppAlert};
 
 /// 卡片的内边距（逻辑像素）。
 const PAD: f32 = SETTINGS_PAD;
@@ -136,7 +136,7 @@ fn draw_contents(
         };
         let enabled = alert.button_enabled(i);
         let hovered = enabled && alert.hover == Some(AlertPart::Button(i));
-        let primary = i == 0 && button.key.is_none();
+        let primary = i == 0 && matches!(button.key, None | Some(AlertKey::EscapeOrEnter));
         let role = match (primary, button.destructive) {
             (true, true) => ButtonRole::PrimaryDestructive,
             (true, false) => ButtonRole::Primary,

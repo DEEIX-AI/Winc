@@ -414,6 +414,7 @@ impl SettingsPage {
                         S::GitLogAllBranches,
                         S::GitScanDepth,
                         S::GitTrustAllRepositories,
+                        S::GitTrustedRepositories,
                     ],
                 ),
                 group(
@@ -742,7 +743,9 @@ impl Setting {
             | S::GitAutoFetch
             | S::GitLogAllBranches => SettingsPage::Git,
             S::GitCommitHistory | S::GitLineCounts => SettingsPage::Git,
-            S::GitRememberCredentials | S::GitTrustAllRepositories => SettingsPage::Git,
+            S::GitRememberCredentials | S::GitTrustAllRepositories | S::GitTrustedRepositories => {
+                SettingsPage::Git
+            }
             S::GitGenerateCommitMessage
             | S::AiBaseUrl
             | S::AiApiKey

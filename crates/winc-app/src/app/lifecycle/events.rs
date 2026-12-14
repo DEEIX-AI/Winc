@@ -897,8 +897,9 @@ impl App {
             UserEvent::Formatted => self.poll_formatting(),
             UserEvent::HttpDone => self.poll_http(),
             UserEvent::ToolChoice(answer) => self.answer_tool_choice(*answer),
-            UserEvent::GitTrust(root, fingerprint, trusted) => {
-                self.answer_git_trust(&root, fingerprint, trusted);
+            UserEvent::GitTrust(id, choice) => self.answer_git_trust(id, choice),
+            UserEvent::GitTrustRecords(page, choice, root) => {
+                self.git_trust_records_action(page, choice, root);
             }
             UserEvent::FormatterReady => self.formatter_ready(),
             UserEvent::ToolsProbed => self.tools_probed(),
@@ -989,7 +990,7 @@ impl App {
         let copying = self.copy_tick(now);
         earliest(&mut wake, copying);
         if self.git_trust_due() {
-            self.check_git_trust();
+            self.retry_git_trust();
         }
 
         // 鼠标在标题指示条上停留满 `TOC_HOVER_DELAY`：展开标题列表。

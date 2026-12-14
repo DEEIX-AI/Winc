@@ -44,7 +44,9 @@ mod message;
 mod press;
 mod staging;
 mod state;
+mod trust;
 
+pub(super) use picks::PickedCommit;
 use picks::Skip;
 use staging::StageJob;
 use state::*;
@@ -707,6 +709,14 @@ pub(crate) struct CommitParts {
 
 /// 后台交回来的结果。
 enum Outcome {
+    TrustBlocked(
+        PathBuf,
+        u64,
+        std::sync::Arc<winc_editor::git::Risks>,
+        Box<super::trust_ui::BlockedWrite>,
+    ),
+    TrustVerified(u64, Result<std::sync::Arc<winc_editor::git::Risks>, String>),
+    TrustWriteStopped(PathBuf, u64, super::trust_ui::Write, trust::TrustWriteStop),
     /// 提交完成：新提交的提交号，或者失败的原因。
     ///
     /// 第二项是提交的信息，第三项是在哪个仓库里提交的。

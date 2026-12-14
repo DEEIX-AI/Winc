@@ -396,27 +396,49 @@ impl App {
         };
         self.git.commit.staging_running = true;
         let sender = self.git.commit.results.0.clone();
+        let standalone = !self.git.commit.commit_queued && self.git.commit.staging_queue.is_empty();
+        let epoch = self.git.trust_ui.repo_epoch;
         self.run_git_job(move |git, root| {
-            let result = git.and_then(|git| match job {
-                StageJob::Add(paths) => git.stage(root, &paths).map(drop),
-                StageJob::Remove(paths) => git.unstage(root, &paths),
-                StageJob::Part {
-                    path,
-                    hunk,
-                    line,
-                    on,
-                    kind,
-                    indent_heuristic,
-                } => write_part(
-                    git,
-                    root,
-                    &path,
-                    (&hunk, line),
-                    (on, kind),
-                    indent_heuristic,
-                ),
+            let result = git.and_then(|git| {
+                if standalone
+                    && let StageJob::Add(paths) = &job
+                    && let [path] = paths.as_slice()
+                    && let Some(risks) = git.inspect_write(root)?
+                {
+                    let write = super::super::trust_ui::Write::Stage(path.clone());
+                    let blocked = super::super::trust_ui::BlockedWrite::new(git, root, write);
+                    let _ = sender.send(Outcome::TrustBlocked(
+                        root.to_owned(),
+                        epoch,
+                        risks,
+                        Box::new(blocked),
+                    ));
+                    return Ok(None);
+                }
+                let result = match job {
+                    StageJob::Add(paths) => git.stage(root, &paths).map(drop),
+                    StageJob::Remove(paths) => git.unstage(root, &paths),
+                    StageJob::Part {
+                        path,
+                        hunk,
+                        line,
+                        on,
+                        kind,
+                        indent_heuristic,
+                    } => write_part(
+                        git,
+                        root,
+                        &path,
+                        (&hunk, line),
+                        (on, kind),
+                        indent_heuristic,
+                    ),
+                };
+                result.map(Some)
             });
-            let _ = sender.send(Outcome::Staged(result, root.to_path_buf()));
+            if let Some(result) = result.transpose() {
+                let _ = sender.send(Outcome::Staged(result, root.to_path_buf()));
+            }
         });
     }
 

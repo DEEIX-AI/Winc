@@ -621,7 +621,38 @@ impl App {
         let sender = self.git.commit.results.0.clone();
         self.git.commit.busy = true;
         self.git.commit.stage_all = StageAll::Unasked;
+        let reviewable = own
+            && !held
+            && conflicted.is_empty()
+            && others.is_empty()
+            && !self.git.commit.push_after
+            && !self.git.commit.sync_after;
+        let epoch = self.git.trust_ui.repo_epoch;
         self.run_git_job(move |git, root| {
+            let git = if reviewable {
+                match git.and_then(|git| Ok((git, git.inspect_write(root)?))) {
+                    Ok((git, Some(risks))) => {
+                        let write = super::super::trust_ui::Write::Commit {
+                            message,
+                            options,
+                            picked: None,
+                            indent_heuristic: false,
+                        };
+                        let blocked = super::super::trust_ui::BlockedWrite::new(git, root, write);
+                        let _ = sender.send(Outcome::TrustBlocked(
+                            root.to_owned(),
+                            epoch,
+                            risks,
+                            Box::new(blocked),
+                        ));
+                        return;
+                    }
+                    Ok((git, None)) => Ok(git),
+                    Err(error) => Err(error),
+                }
+            } else {
+                git
+            };
             // 先提交当前仓库，再依次提交其他仓库暂存的内容；其中一个失败就停下，已经提交的保留。
             let result = git.and_then(|git| {
                 let mut done = CommittedIn::default();
@@ -949,6 +980,24 @@ impl App {
     pub(in crate::app) fn poll_commit(&mut self) {
         while let Ok(outcome) = self.git.commit.results.1.try_recv() {
             match outcome {
+                Outcome::TrustBlocked(root, epoch, risks, blocked) => {
+                    if self.git.root.as_deref() == Some(&root)
+                        && self.git.trust_ui.repo_epoch == epoch
+                    {
+                        self.git_write_blocked(root, risks, *blocked);
+                    }
+                }
+                Outcome::TrustVerified(sequence, result) => {
+                    self.git_trust_verified(sequence, result)
+                }
+                Outcome::TrustWriteStopped(root, epoch, write, reason) => {
+                    if self.git.root.as_deref() == Some(&root)
+                        && self.git.trust_ui.repo_epoch == epoch
+                    {
+                        self.abort_trust_write(&write);
+                        self.notify(NoticeKind::Info, reason.message());
+                    }
+                }
                 Outcome::PeekFiles(request, oid, name, files) => {
                     self.peek_files_arrived(request, oid, name, files);
                 }

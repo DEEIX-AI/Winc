@@ -9,23 +9,50 @@ use super::*;
 const METADATA_BATCH: usize = 4096;
 
 impl Connection {
-    /// 取若干远端路径的文件信息（跟随符号链接），结果与 `paths` 的顺序对应。
-    ///
-    /// 每 [`METADATA_BATCH`] 个路径一次往返：各应答合计不能超过一帧。
-    pub(crate) fn metadata_many(&self, paths: &[&[u8]]) -> io::Result<Vec<io::Result<Metadata>>> {
-        let decode = |reply: Vec<u8>| {
+    /// 批量取远端路径的文件信息，结果与 `paths` 的顺序对应。
+    pub(crate) fn metadata_many(
+        &self,
+        paths: &[&[u8]],
+        follow: bool,
+    ) -> io::Result<Vec<io::Result<Metadata>>> {
+        let kind = if follow {
+            kind::METADATA
+        } else {
+            kind::SYMLINK_METADATA
+        };
+        self.path_batch(paths, kind, METADATA_BATCH, |reply| {
             let mut reply = Reader::new(&reply);
             let metadata = wire::read_metadata(&mut reply)?;
             reply.finish()?;
             Ok(metadata)
-        };
+        })
+    }
+
+    fn path_batch<T>(
+        &self,
+        mut paths: &[&[u8]],
+        kind: u8,
+        max_items: usize,
+        decode: impl Fn(Vec<u8>) -> io::Result<T>,
+    ) -> io::Result<Vec<io::Result<T>>> {
         let mut found = Vec::with_capacity(paths.len());
-        for paths in paths.chunks(METADATA_BATCH) {
-            let requests: Vec<(u8, Vec<u8>)> = (paths.iter())
-                .map(|path| (kind::METADATA, Writer::default().bytes(path).finish()))
-                .collect();
+        while !paths.is_empty() {
+            let mut size = 4; // Number of requests.
+            let mut requests = Vec::new();
+            for path in paths.iter().take(max_items) {
+                // Kind, outer length, inner length and path.
+                size += 9 + path.len();
+                if size > wire::MAX_READ as usize {
+                    break;
+                }
+                requests.push((kind, Writer::default().bytes(path).finish()));
+            }
+            if requests.is_empty() {
+                return Err(wire::invalid("path too long"));
+            }
             let replies = self.batch(&requests)?;
-            found.extend(replies.into_iter().map(|reply| reply.and_then(decode)));
+            found.extend(replies.into_iter().map(|reply| reply.and_then(&decode)));
+            paths = &paths[requests.len()..];
         }
         Ok(found)
     }
@@ -162,10 +189,13 @@ impl Connection {
     /// 读取远端符号链接 `path` 的目标，返回其原始字节。
     pub(crate) fn read_link(&self, path: &[u8]) -> io::Result<Vec<u8>> {
         let reply = self.request(kind::READ_LINK, &Writer::default().bytes(path).finish())?;
-        let mut reply = Reader::new(&reply);
-        let target = reply.bytes()?.to_vec();
-        reply.finish()?;
-        Ok(target)
+        decode_link(reply)
+    }
+
+    /// 批量读取符号链接的目标。
+    pub(crate) fn read_links(&self, paths: &[&[u8]]) -> io::Result<Vec<io::Result<Vec<u8>>>> {
+        // A Windows path can take up to roughly 96 KiB on the wire.
+        self.path_batch(paths, kind::READ_LINK, 8, decode_link)
     }
 
     /// 创建远端目录 `path`；`all` 为真时连同各级上级目录。
@@ -277,4 +307,11 @@ impl Connection {
             _ => Err(wire::invalid("unknown save result").into()),
         }
     }
+}
+
+fn decode_link(reply: Vec<u8>) -> io::Result<Vec<u8>> {
+    let mut reply = Reader::new(&reply);
+    let target = reply.bytes()?.to_vec();
+    reply.finish()?;
+    Ok(target)
 }

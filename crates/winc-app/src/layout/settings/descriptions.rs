@@ -157,6 +157,7 @@ impl Setting {
             Setting::GitConfirmPush => Some(t!("settings-git-confirm-push-desc")),
             Setting::GitRememberCredentials => Some(t!("settings-git-remember-credentials-desc")),
             Setting::GitTrustAllRepositories => Some(t!("settings-git-trust-all-desc")),
+            Setting::GitTrustedRepositories => Some(t!("git-trust-records-desc")),
             Setting::Proxy => Some(t!("settings-proxy-desc")),
             Setting::GitInlineBlame => Some(t!("settings-git-inline-blame-desc")),
             Setting::GitCommitHistory => Some(t!("settings-git-commit-history-desc")),

@@ -582,6 +582,7 @@ impl App {
             self.relayout();
             self.request_redraw();
         }
+        self.git_trust_details_closed(ids);
         taken
     }
 

@@ -12,7 +12,7 @@ git-branch-no-upstream = 分支「{ $name }」未设置上游
 git-file-outside-repository = 文件不在 Git 仓库中
 git-run-failed = Git 运行失败
 git-run-spawn-failed = 无法运行 Git（{ $error }）
-git-trust-config-unreadable = 无法读取仓库的配置
+git-trust-config-unreadable = 无法完整读取仓库配置或 Hook
 git-trust-required = 此仓库配置了会在 Git 操作时自动运行的程序（{ $commands }），请先信任此仓库
 git-list-separator = 、
 git-worktree-copy-invalid-glob = git.worktreeCopy 中的「{ $glob }」有误：{ $error }
@@ -469,9 +469,39 @@ git-diff-side-index-missing = 暂存区 · 文件不存在
 ## 信任仓库的配置
 
 git-trust-confirm = 要信任仓库「{ $name }」吗？
-git-trust-confirm-detail = 此仓库配置了以下程序，将在提交、推送等 Git 操作时自动运行。请仅信任来源可靠的仓库。不信任时仍显示更改状态，但提交、切换分支等需运行这些程序的操作不可用。如需不再询问，可在「设置 › Git」中开启「信任所有仓库」。
+git-trust-confirm-detail = { $path }
+
+    此仓库配置的程序可能会在 Git 操作期间以你的权限运行。请仅在确认仓库来源并检查相关配置后授权。
+git-trust-continue = 信任并继续
+git-trust-details = 查看详情
+git-trust-details-title = Git 仓库信任详情
+git-trust-reviewing = 关闭详情标签或返回信任确认框。
+git-trust-return = 返回信任确认
+git-trust-preview-unavailable = 此 Hook 无法提供文本预览。
+git-trust-stage = 暂存「{ $file }」
+git-trust-commit = 提交「{ $subject }」
+git-trust-operation-pending = 另一个 Git 操作正在等待信任确认。
+git-trust-risks-changed = 仓库配置已变化，请查看更新后的详情。
+git-trust-context-changed = 原 Git 操作涉及的内容已变化。请检查更改后重新发起操作。
+git-trust-context-unavailable = Winc 无法读取恢复 Git 操作所需的信息。请重新发起操作。
+git-trust-context-unavailable-prompt = Winc 可以保存信任授权。此 Git 操作需要重新发起。
+git-trust-risks-changed-during-resume = 仓库的信任状态或配置已变化。请重新发起 Git 操作。
+git-trust-records = 受信任的仓库
+git-trust-records-desc = 查看和撤销对单个 Git 仓库的信任授权。
+git-trust-manage = 管理…
+git-trust-records-empty = 暂无单独授权的 Git 仓库。
+git-trust-record = 第 { $page } 个，共 { $count } 个
+
+    { $path }
+
+    授权时间  { $date }
+git-trust-time-unknown = 未记录
+git-trust-revoke = 撤销
+git-trust-clear = 清除全部
+git-trust-clear-confirm = 清除所有仓库信任记录？
+git-trust-next = 下一个仓库
+git-trust-global-active = 「信任所有仓库」已开启。移除单个仓库的记录后，全局设置仍然适用。
 git-trust-more = ……共 { $count } 项
-git-trust-deny = 不信任
 git-trust-allow = 信任
 
 ## 提交视图

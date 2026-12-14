@@ -12,7 +12,7 @@ git-branch-no-upstream = “{ $name }” has no upstream branch
 git-file-outside-repository = File isn’t in a Git repository
 git-run-failed = Git failed
 git-run-spawn-failed = Couldn’t run Git ({ $error })
-git-trust-config-unreadable = Couldn’t read the repository’s configuration
+git-trust-config-unreadable = Couldn’t read all of the repository’s configuration or hooks
 git-trust-required = This repository runs programs automatically during Git operations ({ $commands }). Trust the repository first
 git-list-separator = { ", " }
 git-worktree-copy-invalid-glob = Invalid pattern “{ $glob }” in git.worktreeCopy: { $error }
@@ -587,12 +587,42 @@ git-diff-side-index-missing = Staging Area · File Doesn’t Exist
 ## Trusting repository configuration
 
 git-trust-confirm = Do you trust the repository “{ $name }”?
-git-trust-confirm-detail = This repository runs the programs below automatically during Git operations such as committing and pushing. Trust only repositories from sources you know. If you don’t trust it, change status is still shown, but actions that run these programs, such as committing and switching branches, are unavailable. To stop asking, turn on “Trust All Repositories” in Settings › Git.
+git-trust-confirm-detail = { $path }
+
+    This repository configures programs that can run with your permissions during Git operations. Trust it only if you know its source and have reviewed the configuration.
+git-trust-continue = Trust and Continue
+git-trust-details = Review Details
+git-trust-details-title = Git Repository Trust Details
+git-trust-reviewing = Close the details tab or return to the trust prompt.
+git-trust-return = Back to Trust Prompt
+git-trust-preview-unavailable = A text preview is unavailable for this hook.
+git-trust-stage = Stage “{ $file }”
+git-trust-commit = Commit “{ $subject }”
+git-trust-operation-pending = Another Git operation is waiting for a trust decision.
+git-trust-risks-changed = The repository configuration changed. Review the updated details.
+git-trust-context-changed = The original Git operation’s inputs changed. Review the changes and start the operation again.
+git-trust-context-unavailable = Winc couldn’t read the inputs needed to resume the Git operation. Start the operation again.
+git-trust-context-unavailable-prompt = Winc can save your trust decision. You’ll need to start this Git operation again.
+git-trust-risks-changed-during-resume = The repository’s trust status or configuration changed. Start the Git operation again.
+git-trust-records = Trusted Repositories
+git-trust-records-desc = Review and revoke trust granted to individual Git repositories.
+git-trust-manage = Manage…
+git-trust-records-empty = No Git repositories have individual trust records.
+git-trust-record = { $page } of { $count }
+
+    { $path }
+
+    Granted { $date }
+git-trust-time-unknown = at an unrecorded time
+git-trust-revoke = Revoke
+git-trust-clear = Clear All
+git-trust-clear-confirm = Clear all repository trust records?
+git-trust-next = Next Repository
+git-trust-global-active = “Trust All Repositories” is on and applies even after you remove individual records.
 git-trust-more = { $count ->
     [one] …{ $count } item in total
    *[other] …{ $count } items in total
 }
-git-trust-deny = Don’t Trust
 git-trust-allow = Trust
 
 ## Commit view

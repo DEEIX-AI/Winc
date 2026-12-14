@@ -379,6 +379,7 @@ pub enum Setting {
     GitRememberCredentials,
     /// 信任所有仓库的配置（`git.trustAllRepositories`）。
     GitTrustAllRepositories,
+    GitTrustedRepositories,
     /// 光标所在行末尾的追溯提示（`git.inlineBlame`）。
     GitInlineBlame,
     /// 提交视图中的提交历史（`git.commitHistory`）。

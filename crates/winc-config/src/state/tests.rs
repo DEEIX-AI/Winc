@@ -347,3 +347,30 @@ fn plugin_inputs_round_trip_and_limit_to_fifty_projects() {
     assert_eq!(values.get("flag"), Some(&Json::Bool(false)));
     assert_eq!(values.get("count"), Some(&Json::Number(4.0)));
 }
+
+#[test]
+fn git_trust_keeps_legacy_grants_and_python_approvals_on_round_trip() {
+    let mut state = State::parse(
+        r#"{"trustedRepos":[{"folder":"/project","fingerprint":"ff"},{"folder":"/project/.venv","fingerprint":"1"}]}"#,
+    );
+    let project = Path::new("/project");
+    let venv = project.join(".venv");
+    assert_eq!(state.trusted_repos().count(), 1);
+    assert_eq!(state.trusted_repo(project), Some(255));
+    assert_eq!(state.trusted_repos().next().unwrap().granted_at, None);
+    state.trust_repo(TrustedRepo {
+        root: project.to_owned(),
+        fingerprint: u64::MAX,
+        granted_at: Some(1_800_000_000),
+    });
+    let mut state = State::parse(&state.to_json());
+    assert_eq!(state.trusted_repo(project), Some(u64::MAX));
+    assert_eq!(
+        state.trusted_repos().next().unwrap().granted_at,
+        Some(1_800_000_000)
+    );
+    state.clear_trusted_repos();
+    let state = State::parse(&state.to_json());
+    assert_eq!(state.trusted_repos().count(), 0);
+    assert!(state.python_environment_trusted(&venv));
+}

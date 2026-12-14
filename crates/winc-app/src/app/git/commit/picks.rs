@@ -16,8 +16,8 @@ mod checks;
 pub(crate) use checks::Checks;
 
 /// 勾选式下一次提交要写入暂存区的内容。
-#[derive(Debug, Default)]
-struct PickedCommit {
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(in crate::app::git) struct PickedCommit {
     /// 整个提交的文件，连同改名文件原来的路径。
     whole: Vec<PathBuf>,
     /// 只提交一部分改动的文件，以及其中取消勾选的各处改动。
@@ -41,6 +41,15 @@ impl PickedCommit {
         // 改名的文件，原来的路径一并提交，否则提交里同时留着新旧两个文件；改名已经暂存时原来的
         // 路径已移出暂存区，不再暂存。
         self.whole.extend(entry.unstaged_from().cloned());
+    }
+
+    /// Worktree files read by this commit.
+    pub(in crate::app::git) fn paths(&self) -> Vec<PathBuf> {
+        self.whole
+            .iter()
+            .chain(self.partial.iter().map(|(path, _)| path))
+            .cloned()
+            .collect()
     }
 
     /// 是否没有任何要提交的勾上文件。
@@ -112,21 +121,7 @@ impl App {
             return;
         }
         let state = &self.git.commit;
-        let mut plan = PickedCommit::default();
-        for entry in state.picked_entries(status) {
-            match Some(state.picks.skips(&entry.path)).filter(|s| !s.is_empty()) {
-                Some(skipped) => plan.partial.push((entry.path.clone(), skipped.to_vec())),
-                None => plan.push_whole(entry),
-            }
-            if entry.untracked() {
-                plan.added.push(entry.path.clone());
-            }
-        }
-        let left = (status.entries.iter())
-            .filter(|e| e.staged.is_some() && !e.conflicted() && !state.picked(e));
-        plan.dropped = left
-            .flat_map(|e| std::iter::once(e.path.clone()).chain(e.from.clone()))
-            .collect();
+        let plan = self.picked_commit_plan(status);
         let amend = state.amend;
         // 修改上次提交、合并或变基暂停时只动当前仓库。
         let others = if amend || status.operation.is_some() {
@@ -163,7 +158,38 @@ impl App {
         let sender = state.results.0.clone();
         let indent_heuristic = self.editor.diff_indent_heuristic;
         self.git.commit.busy = true;
+        let reviewable = own
+            && !merging
+            && !amend
+            && others.is_empty()
+            && !self.git.commit.push_after
+            && !self.git.commit.sync_after;
+        let epoch = self.git.trust_ui.repo_epoch;
         self.run_git_job(move |git, root| {
+            let git = if reviewable {
+                match git.and_then(|git| Ok((git, git.inspect_write(root)?))) {
+                    Ok((git, Some(risks))) => {
+                        let write = super::super::trust_ui::Write::Commit {
+                            message,
+                            options,
+                            picked: Some(Box::new(plan)),
+                            indent_heuristic,
+                        };
+                        let blocked = super::super::trust_ui::BlockedWrite::new(git, root, write);
+                        let _ = sender.send(Outcome::TrustBlocked(
+                            root.to_owned(),
+                            epoch,
+                            risks,
+                            Box::new(blocked),
+                        ));
+                        return;
+                    }
+                    Ok((git, None)) => Ok(git),
+                    Err(error) => Err(error),
+                }
+            } else {
+                git
+            };
             // 先提交当前仓库，再依次提交其他仓库勾上的文件；其中一个失败就停下，已经提交的保留。
             let work = |git: &Git| {
                 let mut done = super::actions::CommittedIn::default();
@@ -199,6 +225,28 @@ impl App {
             let result = git.and_then(work);
             let _ = sender.send(Outcome::Committed(result, message, root.to_path_buf()));
         });
+    }
+}
+
+impl App {
+    pub(super) fn picked_commit_plan(&self, status: &Status) -> PickedCommit {
+        let state = &self.git.commit;
+        let mut plan = PickedCommit::default();
+        for entry in state.picked_entries(status) {
+            match Some(state.picks.skips(&entry.path)).filter(|s| !s.is_empty()) {
+                Some(skipped) => plan.partial.push((entry.path.clone(), skipped.to_vec())),
+                None => plan.push_whole(entry),
+            }
+            if entry.untracked() {
+                plan.added.push(entry.path.clone());
+            }
+        }
+        let left = (status.entries.iter())
+            .filter(|e| e.staged.is_some() && !e.conflicted() && !state.picked(e));
+        plan.dropped = left
+            .flat_map(|e| std::iter::once(e.path.clone()).chain(e.from.clone()))
+            .collect();
+        plan
     }
 }
 
@@ -251,7 +299,7 @@ impl App {
 ///
 /// `merging` 为真（合并、拣选、还原进行中）时暂存区里已有自动合并的结果，只加入勾上的文件，不把
 /// 其他内容移出。提交失败时把刚加入的未跟踪文件移出暂存区。
-fn write_picked(
+pub(super) fn write_picked(
     git: &Git,
     root: &Path,
     (message, options): (&str, CommitOptions),

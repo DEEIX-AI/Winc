@@ -8,6 +8,23 @@ use std::path::{Path, PathBuf};
 
 use crate::json::Json;
 
+/// A grant for the inspected Git configuration of a worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustedRepo {
+    /// Root of the authorized worktree.
+    pub root: PathBuf,
+    /// Fingerprint of the inspected Git configuration and hooks.
+    pub fingerprint: u64,
+    /// Unix time in seconds, when recorded.
+    pub granted_at: Option<i64>,
+}
+
+impl TrustedRepo {
+    fn is_python(&self) -> bool {
+        self.fingerprint == 1 && self.granted_at.is_none()
+    }
+}
+
 /// 最近打开的目录的最大数量（个），全部列在「打开最近的项目」中。
 pub const MAX_RECENT: usize = 50;
 
@@ -220,11 +237,11 @@ pub struct State {
     pub community_plugins_allowed: bool,
     /// 插件运行时输入的按项目记住值，最近使用的项目在前，最多 [`MAX_PLUGIN_INPUT_PROJECTS`] 项。
     plugin_inputs: Vec<PluginProjectInputs>,
-    /// 用户信任了配置的 Git 仓库（根目录）和当时配置的指纹，最近的在前，最多
-    /// [`MAX_TOOL_CHOICES`] 项。
+    /// 用户信任了配置的 Git 仓库（根目录）和当时配置的指纹，最近的在前。
+    /// 旧版终端许可同样保存于此，使用指纹 1，且没有授权时间。
     ///
     /// 仓库的配置变了（指纹不同）要重新确认。
-    trusted_repos: Vec<(PathBuf, u64)>,
+    trusted_repos: Vec<TrustedRepo>,
     /// 用户为远端主机指定的密钥文件：（连接目标的文字，密钥文件的路径），按目标排序。
     ///
     /// 只记路径，不读取也不保存密钥的内容；路径原样交给 `ssh`。
@@ -246,7 +263,7 @@ const MAX_VIM_HISTORY: usize = 100;
 
 /// 最多记录的项目自带工具选择数量（个）。
 ///
-/// 上限 50 取自调参，作用于工具选择和已信任仓库两项列表。
+/// 上限 50 取自调参。
 const MAX_TOOL_CHOICES: usize = 50;
 
 /// 窗口没有最大化、全屏时的大小和位置，以及关闭时是否最大化。
@@ -498,9 +515,16 @@ impl State {
                 let folder = item.get("folder")?.as_str().filter(|f| !f.is_empty())?;
                 let fingerprint =
                     u64::from_str_radix(item.get("fingerprint")?.as_str()?, 16).ok()?;
-                Some((PathBuf::from(folder), fingerprint))
+                let granted_at = item
+                    .get("grantedAt")
+                    .and_then(Json::as_str)
+                    .and_then(|at| at.parse().ok());
+                Some(TrustedRepo {
+                    root: PathBuf::from(folder),
+                    fingerprint,
+                    granted_at,
+                })
             })
-            .take(MAX_TOOL_CHOICES)
             .collect();
 
         let remote_keys = root
@@ -923,11 +947,18 @@ impl State {
             fields.push(("pluginInputs", inputs));
         }
         if !self.trusted_repos.is_empty() {
-            let repos = self.trusted_repos.iter().map(|(folder, fingerprint)| {
-                Json::object(vec![
-                    ("folder", path(folder)),
-                    ("fingerprint", Json::String(format!("{fingerprint:016x}"))),
-                ])
+            let repos = self.trusted_repos.iter().map(|repo| {
+                let mut fields = vec![
+                    ("folder", path(&repo.root)),
+                    (
+                        "fingerprint",
+                        Json::String(format!("{:016x}", repo.fingerprint)),
+                    ),
+                ];
+                if let Some(at) = repo.granted_at {
+                    fields.push(("grantedAt", Json::String(at.to_string())));
+                }
+                Json::object(fields)
             });
             fields.push(("trustedRepos", Json::Array(repos.collect())));
         }
@@ -1091,20 +1122,51 @@ impl State {
         self.approve_command(folder, command);
     }
 
-    /// 返回用户信任 Git 仓库 `root` 的配置时记下的指纹；没有信任过时返回 `None`。
-    pub fn trusted_repo(&self, root: &Path) -> Option<u64> {
-        self.trusted_repos
-            .iter()
-            .find(|(p, _)| p == root)
-            .map(|&(_, fingerprint)| fingerprint)
+    /// Return the Git trust records in most recently granted order.
+    pub fn trusted_repos(&self) -> impl Iterator<Item = &TrustedRepo> {
+        self.trusted_repos.iter().filter(|repo| !repo.is_python())
     }
 
-    /// 记下用户信任了指纹为 `fingerprint` 的 Git 仓库 `root` 配置，移到最前面。
-    pub fn trust_repo(&mut self, root: &Path, fingerprint: u64) {
-        self.trusted_repos.retain(|(p, _)| p != root);
+    /// Return the fingerprint currently granted for the worktree.
+    pub fn trusted_repo(&self, root: &Path) -> Option<u64> {
+        self.trusted_repos()
+            .find(|repo| repo.root == root)
+            .map(|repo| repo.fingerprint)
+    }
+
+    /// Add or replace a grant.
+    pub fn trust_repo(&mut self, repo: TrustedRepo) {
+        self.revoke_repo(&repo.root);
+        self.trusted_repos.insert(0, repo);
+    }
+
+    /// Remove the grant for this worktree.
+    pub fn revoke_repo(&mut self, root: &Path) {
         self.trusted_repos
-            .insert(0, (root.to_path_buf(), fingerprint));
-        self.trusted_repos.truncate(MAX_TOOL_CHOICES);
+            .retain(|repo| repo.root != root || repo.is_python());
+    }
+
+    /// Clear every worktree grant.
+    pub fn clear_trusted_repos(&mut self) {
+        self.trusted_repos.retain(TrustedRepo::is_python);
+    }
+
+    /// Whether the user has approved loading this Python environment.
+    pub fn python_environment_trusted(&self, root: &Path) -> bool {
+        self.trusted_repos
+            .iter()
+            .any(|repo| repo.root == root && repo.is_python())
+    }
+
+    /// Record approval to load a Python environment, preserving the legacy storage format.
+    pub fn trust_python_environment(&mut self, root: PathBuf) {
+        if !self.python_environment_trusted(&root) {
+            self.trusted_repos.push(TrustedRepo {
+                root,
+                fingerprint: 1,
+                granted_at: None,
+            });
+        }
     }
 
     /// 返回目录 `folder` 的徽章颜色（值在 `0..BADGE_COLORS` 之内）；不在最近列表的前

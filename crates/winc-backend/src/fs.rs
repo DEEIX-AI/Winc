@@ -229,16 +229,42 @@ type Indexed = (usize, Vec<u8>);
 ///
 /// 远端路径由一次请求完成，不逐个往返。
 pub fn metadata_many<P: AsRef<Path>>(paths: &[P]) -> Vec<io::Result<Metadata>> {
-    let mut results: Vec<Option<io::Result<Metadata>>> = Vec::new();
+    metadata_batch(paths, true)
+}
+
+/// 对若干路径取文件信息，不跟随符号链接，结果与 `paths` 的顺序一一对应。
+///
+/// 同一远端主机上的请求分批发送。
+pub fn symlink_metadata_many<P: AsRef<Path>>(paths: &[P]) -> Vec<io::Result<Metadata>> {
+    metadata_batch(paths, false)
+}
+
+fn metadata_batch<P: AsRef<Path>>(paths: &[P], follow: bool) -> Vec<io::Result<Metadata>> {
+    let local = |path: &Path| {
+        let result = if follow {
+            std::fs::metadata(path)
+        } else {
+            std::fs::symlink_metadata(path)
+        };
+        result.map(|m| Metadata::from(&m))
+    };
+    file_batch(paths, local, |conn, paths| {
+        conn.metadata_many(paths, follow)
+    })
+}
+
+fn file_batch<P: AsRef<Path>, T>(
+    paths: &[P],
+    local: impl Fn(&Path) -> io::Result<T>,
+    fetch: impl Fn(&remote::Connection, &[&[u8]]) -> io::Result<Vec<io::Result<T>>>,
+) -> Vec<io::Result<T>> {
+    let mut results = Vec::with_capacity(paths.len());
     // 远端的路径按主机分组，每个主机一次往返；本机的路径逐个取。
     let mut groups: Vec<(crate::Target, Vec<Indexed>)> = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         let path = path.as_ref();
         match locate(path) {
-            None => {
-                let found = std::fs::metadata(path).map(|m| Metadata::from(&m));
-                results.push(Some(found));
-            }
+            None => results.push(Some(local(path))),
             Some(at) => {
                 results.push(None);
                 match groups.iter_mut().find(|(target, _)| *target == at.target) {
@@ -250,7 +276,7 @@ pub fn metadata_many<P: AsRef<Path>>(paths: &[P]) -> Vec<io::Result<Metadata>> {
     }
     for (target, group) in groups {
         let remote: Vec<&[u8]> = group.iter().map(|(_, path)| path.as_slice()).collect();
-        let found = remote::connection(&target).and_then(|c| c.metadata_many(&remote));
+        let found = remote::connection(&target).and_then(|c| fetch(&c, &remote));
         match found {
             Ok(found) => {
                 for ((index, _), metadata) in group.iter().zip(found) {
@@ -369,14 +395,25 @@ pub fn read_link(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     let path = path.as_ref();
     match locate(path) {
         None => std::fs::read_link(path),
-        Some(at) => {
-            let target = remote::connection(&at.target)?.read_link(&at.path)?;
-            #[cfg(unix)]
-            let target: std::ffi::OsString = std::os::unix::ffi::OsStringExt::from_vec(target);
-            // Windows 的字符串无法表示不是有效 UTF-8 的目标，换成替换字符。
-            #[cfg(not(unix))]
-            let target = String::from_utf8_lossy(&target).into_owned();
-            Ok(PathBuf::from(target))
-        }
+        Some(at) => remote::connection(&at.target)?
+            .read_link(&at.path)
+            .map(link_target),
     }
+}
+
+/// 分批读取符号链接目标的原始字节，结果与 `paths` 的顺序一一对应。
+pub fn read_link_targets<P: AsRef<Path>>(paths: &[P]) -> Vec<io::Result<Vec<u8>>> {
+    let local = |path: &Path| {
+        std::fs::read_link(path).map(|target| target.as_os_str().as_encoded_bytes().to_vec())
+    };
+    file_batch(paths, local, remote::Connection::read_links)
+}
+
+fn link_target(target: Vec<u8>) -> PathBuf {
+    #[cfg(unix)]
+    let target: std::ffi::OsString = std::os::unix::ffi::OsStringExt::from_vec(target);
+    // Windows 的字符串无法表示不是有效 UTF-8 的目标，换成替换字符。
+    #[cfg(not(unix))]
+    let target = String::from_utf8_lossy(&target).into_owned();
+    PathBuf::from(target)
 }

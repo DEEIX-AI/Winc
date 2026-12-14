@@ -15,6 +15,8 @@ use super::*;
 pub(crate) enum AlertKey {
     /// Esc：「取消」。
     Escape,
+    /// A safe default action, bound to both Esc and Return in an in-app alert.
+    EscapeOrEnter,
     /// ⌘ 加此字母（其他平台是 Ctrl），例如「不保存」的 ⌘D。
     Command(char),
 }
@@ -47,6 +49,14 @@ impl AlertButton {
     pub(crate) fn cancel(title: &str) -> AlertButton {
         AlertButton {
             key: Some(AlertKey::Escape),
+            ..AlertButton::new(title)
+        }
+    }
+
+    /// A cancel button that is also the safe default in an in-app alert.
+    pub(crate) fn safe_default(title: &str) -> AlertButton {
+        AlertButton {
+            key: Some(AlertKey::EscapeOrEnter),
             ..AlertButton::new(title)
         }
     }
@@ -149,12 +159,14 @@ impl InAppAlert {
             Key::Named(NamedKey::Enter) => self
                 .buttons
                 .first()
-                .filter(|b| b.key.is_none() && self.button_enabled(0))
+                .filter(|b| {
+                    matches!(b.key, None | Some(AlertKey::EscapeOrEnter)) && self.button_enabled(0)
+                })
                 .map(|_| 0),
             Key::Named(NamedKey::Escape) => self
                 .buttons
                 .iter()
-                .position(|b| b.key == Some(AlertKey::Escape)),
+                .position(|b| matches!(b.key, Some(AlertKey::Escape | AlertKey::EscapeOrEnter))),
             Key::Character(c) if mnemonic => {
                 let c = c.chars().next()?.to_ascii_lowercase();
                 self.buttons.iter().position(|b| b.mnemonic == Some(c))
@@ -203,7 +215,7 @@ impl App {
             let keys: Vec<Option<String>> = buttons
                 .iter()
                 .map(|b| match b.key {
-                    Some(AlertKey::Escape) => Some("\u{1b}".to_owned()),
+                    Some(AlertKey::Escape | AlertKey::EscapeOrEnter) => Some("\u{1b}".to_owned()),
                     Some(AlertKey::Command(c)) => Some(c.to_string()),
                     None => None,
                 })
@@ -214,11 +226,12 @@ impl App {
                 .map(|(b, key)| crate::macos::AlertButton {
                     title: &b.title,
                     key: key.as_deref().map(|k| {
-                        let modifiers = if b.key == Some(AlertKey::Escape) {
-                            0
-                        } else {
-                            MOD_COMMAND
-                        };
+                        let modifiers =
+                            if matches!(b.key, Some(AlertKey::Escape | AlertKey::EscapeOrEnter)) {
+                                0
+                            } else {
+                                MOD_COMMAND
+                            };
                         (k, modifiers)
                     }),
                     destructive: b.destructive,

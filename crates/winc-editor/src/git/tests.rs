@@ -859,3 +859,80 @@ fn only_msys_git_commands_turn_off_argument_expansion() {
     let inherited = std::env::var_os("MSYS").map(|value| value.to_string_lossy().into_owned());
     assert_eq!(msys(&git), inherited);
 }
+
+#[cfg(unix)]
+#[test]
+fn trust_context_captures_directory_members_and_symlinks_over_loopback() {
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+
+    let Some(git) = real_git() else {
+        return;
+    };
+    let root = crate::test_util::scratch("git-trust-context-loopback");
+    init_repo(&root);
+    let dir = root.join("[dir]");
+    std::fs::create_dir(&dir).unwrap();
+    let file = dir.join("file");
+    std::fs::write(&file, "first").unwrap();
+    git.stage(&root, std::slice::from_ref(&file)).unwrap();
+    git.commit(&root, "first", false).unwrap();
+    std::fs::write(dir.join("added"), "second").unwrap();
+    symlink("missing", dir.join("link")).unwrap();
+
+    let target = crate::test_util::loopback("git-trust-context");
+    let far = winc_backend::virtual_path(&target, root.as_os_str().as_bytes());
+    let paths = [far.join("[dir]")];
+    let link = paths[0].join("link");
+    let remote_file = paths[0].join("file");
+    let metadata = winc_backend::fs::symlink_metadata_many(&[&link, &remote_file]);
+    assert!(metadata[0].as_ref().unwrap().is_symlink());
+    assert!(metadata[1].as_ref().unwrap().is_file());
+    let targets = winc_backend::fs::read_link_targets(&[&link]);
+    assert_eq!(targets[0].as_deref().unwrap(), b"missing");
+    let first = git.write_context(&far, &paths).unwrap();
+    assert_eq!(git.write_context(&far, &paths), Some(first));
+    let first = git.write_context(&far, &paths).unwrap();
+    std::fs::write(&file, "changed").unwrap();
+    let second = git.write_context(&far, &paths).unwrap();
+    assert_ne!(first, second);
+    std::fs::remove_file(dir.join("link")).unwrap();
+    symlink("another", dir.join("link")).unwrap();
+    let third = git.write_context(&far, &paths).unwrap();
+    assert_ne!(second, third);
+    std::fs::write(dir.join("new"), "new").unwrap();
+    assert_ne!(git.write_context(&far, &paths), Some(third));
+
+    winc_backend::remote::disconnect(&target);
+    remove_repo(&root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn trust_context_preserves_non_utf8_file_names() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = crate::test_util::scratch("git-trust-raw-path");
+    let name = OsStr::from_bytes(b"caf\xe9.txt");
+    let path = root.join(name);
+    assert_eq!(trust::context_path_arg(&root, &path).as_deref(), Some(name));
+    let Some(git) = real_git() else {
+        return;
+    };
+    init_repo(&root);
+    if let Err(error) = std::fs::write(&path, b"before") {
+        // Some macOS volumes require UTF-8 file names. The argument is checked above.
+        if cfg!(target_os = "macos") && error.raw_os_error() == Some(92) {
+            remove_repo(&root).unwrap();
+            return;
+        }
+        panic!("{error}");
+    }
+    let paths = [path.clone()];
+    let before = git.write_context(&root, &paths).unwrap();
+    std::fs::write(&path, b"after").unwrap();
+    assert!(
+        git.write_context(&root, &paths)
+            .is_some_and(|after| before != after)
+    );
+    remove_repo(&root).unwrap();
+}

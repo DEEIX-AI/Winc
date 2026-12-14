@@ -815,6 +815,7 @@ impl App {
             if let Ok(Some(state)) = State::read(&path) {
                 self.observe_lsp_state(ticket, &state.lsp);
                 self.state = state;
+                self.sync_git_trust_records();
             }
             return;
         };
@@ -852,6 +853,7 @@ impl App {
         let system_changed = system_recents_changed(&self.state, &state);
         let plugins_changed = self.plugins_enabled() && self.state.plugin_approvals_changed(&state);
         self.state = state;
+        self.sync_git_trust_records();
         if plugins_changed {
             self.refresh_plugins();
         }

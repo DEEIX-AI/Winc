@@ -124,10 +124,24 @@ pub(super) fn parse_risks(
     for (name, path) in hooks {
         fingerprint.write(name.as_bytes());
         fingerprint.push(0);
-        fingerprint.write(&winc_backend::fs::read(&path).unwrap_or_default());
+        let Ok(content) = winc_backend::fs::read(&path) else {
+            risks.unreadable = true;
+            risks.items.push(path.to_string_lossy().into_owned());
+            continue;
+        };
+        fingerprint.write(&content);
         fingerprint.push(0);
         let label = label.as_deref().unwrap_or("hooks");
         risks.items.push(format!("{label}/{name}"));
+        // Keep the review tied to the bytes that produced the fingerprint.
+        const PREVIEW_LIMIT: usize = 128 * 1024;
+        let end = content.len().min(PREVIEW_LIMIT);
+        let preview = (end == content.len())
+            .then(|| std::str::from_utf8(&content).ok())
+            .flatten()
+            .filter(|text| !text.contains('\0'))
+            .map(str::to_owned);
+        risks.hooks.push(HookPreview { path, preview });
     }
 
     risks.fingerprint = fingerprint.finish();
@@ -237,12 +251,117 @@ fn executable(_: &winc_backend::fs::Metadata) -> bool {
 pub struct Risks {
     /// 给用户看的每一项（`core.fsmonitor = …`、`hooks/pre-commit`）。
     pub items: Vec<String>,
+    /// Detected hooks and the text read during inspection.
+    pub hooks: Vec<HookPreview>,
+    /// At least one detected hook could not be read.
+    pub unreadable: bool,
     /// 仓库里的配置和 hooks 内容的哈希（FNV-1a，由 [`Fnv`] 计算）。
     ///
     /// 信任时记下该值；之后内容有变化时新算出的值与记录的不同，需要用户重新确认。
     pub fingerprint: u64,
     /// 仓库里定义的过滤器名（`filter.<名字>.*`）；仓库的配置不信任时清空这些过滤器的命令。
     pub(super) filters: Vec<String>,
+}
+
+/// A hook and its text, when it is small enough to display and valid UTF-8.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookPreview {
+    /// The resolved path on the repository host.
+    pub path: PathBuf,
+    /// Script text captured during inspection.
+    pub preview: Option<String>,
+}
+
+/// Repository state that must still match before an interrupted write can continue.
+#[derive(Debug, PartialEq, Eq)]
+pub struct WriteContext {
+    git_dir: PathBuf,
+    head: Vec<u8>,
+    commit: Vec<u8>,
+    index: Vec<u8>,
+    worktree: WorktreeContext,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct WorktreeContext {
+    entries: Vec<(PathBuf, Option<winc_backend::fs::Metadata>)>,
+    blobs: Vec<u8>,
+    links: Vec<Vec<u8>>,
+    gitlinks: Vec<(PathBuf, Vec<u8>)>,
+}
+
+fn context_metadata(paths: &[PathBuf]) -> Option<Vec<Option<winc_backend::fs::Metadata>>> {
+    use winc_backend::fs;
+    fs::symlink_metadata_many(paths)
+        .into_iter()
+        .map(|result| match result {
+            Ok(meta) => Some(Some(meta)),
+            Err(error) if fs::is_absent(&error) => Some(None),
+            Err(_) => None,
+        })
+        .collect()
+}
+
+fn directories(paths: &[PathBuf], metadata: &[Option<winc_backend::fs::Metadata>]) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .zip(metadata)
+        .filter_map(|(path, meta)| {
+            meta.filter(winc_backend::fs::Metadata::is_dir)
+                .map(|_| path.clone())
+        })
+        .collect()
+}
+
+fn split_git_directories(dirs: Vec<PathBuf>) -> Option<(Vec<PathBuf>, Vec<PathBuf>)> {
+    use winc_backend::fs;
+    let markers: Vec<_> = dirs.iter().map(|path| path.join(".git")).collect();
+    let mut folders = Vec::new();
+    let mut nested = Vec::new();
+    for (path, marker) in dirs.into_iter().zip(fs::symlink_metadata_many(&markers)) {
+        match marker {
+            Ok(_) => nested.push(path),
+            Err(error) if fs::is_absent(&error) => folders.push(path),
+            Err(_) => return None,
+        }
+    }
+    Some((folders, nested))
+}
+
+pub(super) fn context_path_arg(root: &Path, path: &Path) -> Option<OsString> {
+    let relative = path.strip_prefix(root).ok()?;
+    if relative
+        .components()
+        .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    #[cfg(windows)]
+    if let (Some(root), Some(path)) = (winc_backend::locate(root), winc_backend::locate(path)) {
+        // Fail closed if these remote bytes cannot be passed through Command.
+        return winc_backend::host_path::os_string(path.relative_to(&root)?).ok();
+    }
+    slash_path(root, path).ok()
+}
+
+fn context_batches(mut paths: &[OsString]) -> impl Iterator<Item = &[OsString]> {
+    std::iter::from_fn(move || {
+        if paths.is_empty() {
+            return None;
+        }
+        let mut size = 0;
+        let count = paths
+            .iter()
+            .take_while(|arg| {
+                let first = size == 0;
+                size += arg.len() + 3;
+                first || size <= pathspec::PATHS_PER_CALL
+            })
+            .count();
+        let (batch, rest) = paths.split_at(count);
+        paths = rest;
+        Some(batch)
+    })
 }
 
 impl Risks {
@@ -265,7 +384,216 @@ pub(super) struct Trust {
     all: bool,
 }
 
+impl Trust {
+    fn allows(&self, root: &Path, risks: &Risks) -> bool {
+        self.all
+            || risks.is_empty()
+            || (!risks.unreadable && self.trusted.get(root) == Some(&risks.fingerprint))
+    }
+}
+
 impl Git {
+    /// Read the state of a normal write without invoking configured programs.
+    pub fn write_context(&self, root: &Path, paths: &[PathBuf]) -> Option<WriteContext> {
+        use winc_backend::fs;
+        let git_dir = git_dir(root)?;
+        if Operation::detect(&git_dir).is_some() || fs::exists(git_dir.join("sequencer")) {
+            return None;
+        }
+        let head = fs::read(git_dir.join("HEAD")).ok()?;
+        let commit = self.context_output(root, ["rev-parse", "--verify", "--quiet", "HEAD"])?;
+        let unborn = commit.status.code() == Some(1) && head.starts_with(b"ref: ");
+        if !(commit.status.success() || unborn) {
+            return None;
+        }
+        let index = self.context_output(root, ["ls-files", "--stage", "-v", "-z"])?;
+        if !index.status.success() {
+            return None;
+        }
+        Some(WriteContext {
+            git_dir,
+            head,
+            commit: commit.stdout,
+            index: index.stdout,
+            worktree: self.worktree_context(root, paths)?,
+        })
+    }
+
+    fn context_output(
+        &self,
+        root: &Path,
+        args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    ) -> Option<process::Output> {
+        let mut command = self.at(root);
+        command
+            .args(["-c", "core.fsmonitor=false"])
+            .args(args)
+            .stderr(Stdio::piped());
+        process::run(&mut command, Vec::new(), SHOW_TIMEOUT, &Cancel::default()).ok()
+    }
+
+    fn worktree_context(&self, root: &Path, selected: &[PathBuf]) -> Option<WorktreeContext> {
+        use winc_backend::fs;
+
+        for path in selected {
+            context_path_arg(root, path)?;
+        }
+        let mut paths = selected.to_vec();
+        let mut metadata = context_metadata(&paths)?;
+        let (folders, submodules) = split_git_directories(directories(&paths, &metadata))?;
+        let mut seen: std::collections::HashSet<_> = selected.iter().cloned().collect();
+        let mut members = self.directory_members(root, &folders)?;
+        members.retain(|path| seen.insert(path.clone()));
+        let members_metadata = context_metadata(&members)?;
+        let (_, nested) = split_git_directories(directories(&members, &members_metadata))?;
+        paths.extend(members);
+        metadata.extend(members_metadata);
+
+        let mut gitlinks = Vec::new();
+        for path in submodules.into_iter().chain(nested) {
+            // The parent index already contains the previous gitlink OID. Git adds
+            // the nested repository's HEAD, irrespective of its dirty files.
+            let out = self.context_output(
+                &path,
+                ["rev-parse", "--show-prefix", "--verify", "HEAD^{commit}"],
+            )?;
+            if !out.status.success() {
+                return None;
+            }
+            // A nonempty prefix means Git fell back to discovering an ancestor.
+            let oid = out
+                .stdout
+                .strip_prefix(b"\n")
+                .or_else(|| out.stdout.strip_prefix(b"\r\n"))?;
+            gitlinks.push((path, oid.to_vec()));
+        }
+
+        let present = paths
+            .iter()
+            .zip(&metadata)
+            .filter_map(|(path, meta)| Some((path, meta.as_ref()?)));
+        let mut regular = Vec::new();
+        let mut symlinks = Vec::new();
+        for (path, meta) in present {
+            if meta.is_file() {
+                regular.push(context_path_arg(root, path)?);
+            } else if meta.is_symlink() {
+                symlinks.push(path);
+            } else if !meta.is_dir() {
+                return None;
+            }
+        }
+        let links = fs::read_link_targets(&symlinks)
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        let mut blobs = Vec::new();
+        for args in context_batches(&regular) {
+            let base = ["hash-object", "--no-filters", "--"].map(OsStr::new);
+            let hashes = self.context_output(
+                root,
+                base.into_iter().chain(args.iter().map(OsString::as_os_str)),
+            )?;
+            if !hashes.status.success() {
+                return None;
+            }
+            blobs.extend(hashes.stdout);
+        }
+        // Compare the metadata across the read using one batch per host, so a
+        // disappearing or replaced file doesn't give a mixed snapshot.
+        if context_metadata(&paths)? != metadata {
+            return None;
+        }
+        Some(WorktreeContext {
+            entries: paths.into_iter().zip(metadata).collect(),
+            blobs,
+            links,
+            gitlinks,
+        })
+    }
+
+    fn directory_members(&self, root: &Path, folders: &[PathBuf]) -> Option<Vec<PathBuf>> {
+        let args = folders
+            .iter()
+            .map(|path| {
+                Some(joined_arg(&[
+                    OsStr::new(":(literal)"),
+                    &context_path_arg(root, path)?,
+                ]))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let mut members = Vec::new();
+        let remote = winc_backend::locate(root);
+        for batch in context_batches(&args) {
+            // Include tracked entries, including deletions and gitlinks, and the
+            // unignored untracked entries that Git would add under these paths.
+            let base = [
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+                "--",
+            ]
+            .map(OsStr::new);
+            let listed = self.context_output(
+                root,
+                base.into_iter()
+                    .chain(batch.iter().map(OsString::as_os_str)),
+            )?;
+            if !listed.status.success() {
+                return None;
+            }
+            for name in listed
+                .stdout
+                .split(|&b| b == 0)
+                .filter(|name| !name.is_empty())
+            {
+                let name = name.strip_suffix(b"/").unwrap_or(name);
+                let path = if let Some(at) = &remote {
+                    let mut raw = at.path.clone();
+                    if !raw.ends_with(b"/") {
+                        raw.push(b'/');
+                    }
+                    raw.extend_from_slice(name);
+                    winc_backend::virtual_path(&at.target, &raw)
+                } else {
+                    root.join(parse::bytes_to_path(name))
+                };
+                context_path_arg(root, &path)?;
+                members.push(path);
+            }
+        }
+        members.sort_unstable();
+        members.dedup();
+        Some(members)
+    }
+
+    /// Refresh risk detection at the start of a foreground write.
+    ///
+    /// # Errors
+    ///
+    /// Reading the repository configuration failed.
+    pub fn inspect_write(&self, root: &Path) -> Result<Option<Arc<Risks>>, String> {
+        if self.lock().all {
+            return Ok(None);
+        }
+        let risks = self.inspect(root)?;
+        Ok((!self.allows_risks(root, &risks)).then_some(risks))
+    }
+
+    /// Check a specific inspection against the current grants.
+    pub fn allows_risks(&self, root: &Path, risks: &Risks) -> bool {
+        self.lock().allows(root, risks)
+    }
+
+    /// Replace the runtime grants with the persisted records.
+    pub fn replace_trust<'a>(&self, grants: impl Iterator<Item = (&'a Path, u64)>) {
+        self.lock().trusted = grants
+            .map(|(root, fingerprint)| (root.to_owned(), fingerprint))
+            .collect();
+    }
+
     /// 检查仓库 `root` 自己的配置（本地和工作树范围的设置、hooks 目录）里有没有会运行命令的
     /// 设置，记下结果供之后的命令使用。
     ///
@@ -372,12 +700,12 @@ impl Git {
             None => self.inspect(root).unwrap_or_else(|_| {
                 Arc::new(Risks {
                     items: vec![winc_i18n::t!("git-trust-config-unreadable").to_owned()],
+                    unreadable: true,
                     ..Risks::default()
                 })
             }),
         };
-        let trusted = self.lock().trusted.get(root) == Some(&risks.fingerprint);
-        (!risks.is_empty() && !trusted).then_some(risks)
+        (!self.allows_risks(root, &risks)).then_some(risks)
     }
 
     /// 已检查过的仓库 `root` 是否不可信：检查出会运行命令的设置且用户没有信任现在的设置时返回
@@ -390,8 +718,7 @@ impl Git {
             return None;
         }
         let risks = trust.risks.get(root)?;
-        let trusted = trust.trusted.get(root) == Some(&risks.fingerprint);
-        (!risks.is_empty() && !trusted).then(|| Arc::clone(risks))
+        (!trust.allows(root, risks)).then(|| Arc::clone(risks))
     }
 
     /// 在会改动仓库的操作之前调用，仓库的配置不可信时拒绝。

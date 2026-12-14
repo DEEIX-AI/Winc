@@ -27,10 +27,10 @@ mod repository;
 pub(super) mod rewrite;
 mod stepping;
 mod tree_marks;
+mod trust_ui;
 mod web;
 pub(crate) mod worktree;
 
-use crate::app::NoticeAction;
 use crate::app::scroll::set_scroll_line;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -70,7 +70,27 @@ const LOG_RELOAD_COALESCE: Duration = Duration::from_millis(300);
 /// （用户可能刚安装 `git`）。每个 [`Git`] 各自记录仓库的信任状态，共用同一个实例才能使用户对
 /// 仓库配置的信任决定在各任务之间一致。
 #[derive(Debug, Clone, Default)]
-pub(crate) struct SharedGit(Arc<Mutex<Option<Git>>>);
+pub(crate) struct SharedGit(Arc<Mutex<GitTool>>);
+
+#[derive(Debug, Default)]
+struct GitTool {
+    git: Option<Git>,
+    grants: Vec<(PathBuf, u64)>,
+    trust_all: bool,
+    borrow_identity: bool,
+}
+
+impl GitTool {
+    fn apply(&self, git: &Git) {
+        git.replace_trust(
+            self.grants
+                .iter()
+                .map(|(path, fingerprint)| (path.as_path(), *fingerprint)),
+        );
+        git.trust_all(self.trust_all);
+        git.borrow_identity(self.borrow_identity);
+    }
+}
 
 impl SharedGit {
     /// 返回已找到的 `git`；尚未查找或未找到时返回 `None`。
@@ -78,7 +98,24 @@ impl SharedGit {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .git
             .clone()
+    }
+
+    fn set_policy(&self, trust_all: bool, borrow_identity: bool, grants: Vec<(PathBuf, u64)>) {
+        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.trust_all == trust_all
+            && slot.borrow_identity == borrow_identity
+            && slot.grants == grants
+        {
+            return;
+        }
+        slot.trust_all = trust_all;
+        slot.borrow_identity = borrow_identity;
+        slot.grants = grants;
+        if let Some(git) = &slot.git {
+            slot.apply(git);
+        }
     }
 
     /// 返回共用的 `git`，尚未找到时就地查找并写入；两个任务同时找到时保留先写入的结果。
@@ -94,17 +131,22 @@ impl SharedGit {
         }
         let found = Git::find_with(shell, program)?;
         let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        Ok(slot.get_or_insert(found).clone())
+        if let Some(git) = &slot.git {
+            return Ok(git.clone());
+        }
+        slot.apply(&found);
+        slot.git = Some(found.clone());
+        Ok(found)
     }
 
     /// 记录已找到的 `git`，之后不再查找。
     pub(super) fn keep(&self, git: Git) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(git);
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).git = Some(git);
     }
 
     /// 清除已找到的 `git`（关闭目录或 Git 模块时），下次使用时重新查找。
     pub(super) fn forget(&self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).git = None;
     }
 }
 
@@ -391,7 +433,8 @@ pub(crate) struct GitState {
     /// 本次运行中已询问过是否信任的仓库配置指纹（[`git::Risks::fingerprint`]）。
     ///
     /// 用户选择不信任后本次运行不再询问，下次启动时重新询问。
-    asked_trust: Vec<u64>,
+    asked_trust: HashSet<(PathBuf, u64)>,
+    trust_ui: trust_ui::TrustUi,
     /// 需要询问是否信任、但提示框未能弹出（窗口上已有其他提示框）；为 `true` 时由
     /// [`App::tick`] 再次询问。
     trust_due: bool,
@@ -507,7 +550,8 @@ impl Default for GitState {
             stepped: None,
             preview_seq: 0,
             conflict_preview: None,
-            asked_trust: Vec::new(),
+            asked_trust: HashSet::new(),
+            trust_ui: Default::default(),
             trust_due: false,
             sender,
             receiver,
@@ -924,6 +968,7 @@ impl App {
         if root == self.git.root {
             return;
         }
+        self.git_trust_root_changed();
         // 未完成的提交信息按位置保存，切换回来时恢复。多仓库时列表里的各个仓库共用一条提交信息、
         // 各文件的勾选也仍然留着：在列表里点另一个仓库只换当前仓库，不换要提交的内容。
         let carried = self
@@ -1252,17 +1297,8 @@ impl App {
     ) {
         let (tool, shell) = (self.git.tool.clone(), self.format.formatter.shell().clone());
         let program = self.config.git_path.clone();
-        // 共用的 `git` 只在这里取得：是否信任所有仓库、是否借用本机的提交者身份由各副本共用。
-        let trust_all = self.config.git_trust_all_repositories == Some(true);
-        let identity = self.config.remote_git_identity == Some(true);
-        self.spawn_blocking_then(done, move || {
-            let git = tool.resolve(&shell, program.as_deref());
-            if let Ok(git) = &git {
-                git.trust_all(trust_all);
-                git.borrow_identity(identity);
-            }
-            work(git)
-        });
+        self.sync_git_trust_records();
+        self.spawn_blocking_then(done, move || work(tool.resolve(&shell, program.as_deref())));
     }
 
     /// 接收后台刷新的结果；成功时同时更新已打开的 Git 差异。
@@ -1447,117 +1483,6 @@ impl App {
         self.refresh_other_diffs();
         self.git_take_added();
         self.adopt_nested_repositories();
-    }
-
-    /// 检查仓库配置是否会让 `git` 运行命令（[`Git::untrusted`]），必要时询问用户是否信任。
-    ///
-    /// 信任过相同配置时正常使用，否则询问用户一次。用户回答之前，读取状态时不运行这些命令，
-    /// 修改仓库的操作被拒绝；被拒绝的操作的失败提示上可以再次确认（[`App::review_git_trust`]）。
-    /// 提示框未能弹出时记下，由 [`App::tick`] 在下一次事件时再次询问。
-    pub(in crate::app) fn check_git_trust(&mut self) {
-        self.git.trust_due = false;
-        let (Some(root), Some(git)) = (self.git.root.clone(), self.git.tool.get()) else {
-            return;
-        };
-        // 只读取后台读取状态时的检查结果，不在界面线程上运行 `git`。
-        let Some(risks) = git.known_untrusted(&root) else {
-            return;
-        };
-        if self.state.trusted_repo(&root) == Some(risks.fingerprint) {
-            git.trust(&root, risks.fingerprint);
-            return;
-        }
-        if self.git.asked_trust.contains(&risks.fingerprint) {
-            return;
-        }
-        // 窗口已有其他提示框时不显示，也不记录指纹，其他提示框关闭后再询问。
-        if self.ask_git_trust(&root, &risks) {
-            self.git.asked_trust.push(risks.fingerprint);
-        } else {
-            self.git.trust_due = true;
-        }
-    }
-
-    /// 是否有未能弹出的信任询问在等待：等待时由 [`App::tick`] 再次调用
-    /// [`App::check_git_trust`]。
-    pub(in crate::app) fn git_trust_due(&self) -> bool {
-        self.git.trust_due && self.overlays.alert.is_none()
-    }
-
-    /// 询问用户是否信任仓库 `root` 检查出的配置 `risks`，返回是否显示了提示框。
-    ///
-    /// 窗口已有其他提示框时不显示。回答见 [`App::answer_git_trust`]。
-    fn ask_git_trust(&mut self, root: &Path, risks: &winc_editor::git::Risks) -> bool {
-        use crate::app::AlertButton;
-
-        let name = winc_editor::display_name(root).into_owned();
-        let message = t!("git-trust-confirm", name = name);
-        let mut detail = t!("git-trust-confirm-detail").to_owned();
-        detail.push('\n');
-        // 详情中最多列出的配置项数（行）；取自调参：条目更多时详情的高度超出窗口。
-        const SHOWN: usize = 8;
-        for item in risks.items.iter().take(SHOWN) {
-            detail.push_str("\n· ");
-            detail.push_str(item);
-        }
-        if risks.items.len() > SHOWN {
-            detail.push('\n');
-            detail.push_str(&t!("git-trust-more", count = risks.items.len()));
-        }
-        let buttons = vec![
-            AlertButton::cancel(t!("git-trust-deny")),
-            AlertButton::new(t!("git-trust-allow")),
-        ];
-        let (root, fingerprint) = (root.to_path_buf(), risks.fingerprint);
-        self.present_alert(&message, &detail, buttons, None, move |i, _| {
-            Some(UserEvent::GitTrust(root.clone(), fingerprint, i == 1))
-        })
-    }
-
-    /// 操作因仓库 `root` 的配置不可信而被拒绝时，失败提示上的「信任此仓库…」按钮；否则为
-    /// `None`。
-    ///
-    /// 只读取后台检查的结果，不运行 `git`。
-    pub(in crate::app) fn git_trust_action(&self, root: Option<&Path>) -> Option<NoticeAction> {
-        let root = root?;
-        let git = self.git.tool.get()?;
-        git.known_untrusted(root)?;
-        Some(NoticeAction::TrustGitRepository(root.to_path_buf()))
-    }
-
-    /// 再次询问是否信任仓库 `root`：失败提示上的「信任此仓库…」按钮。之前回答过「不信任」时同样
-    /// 询问；配置已不需要信任时不询问。
-    pub(in crate::app) fn review_git_trust(&mut self, root: &Path) {
-        let risks = self
-            .git
-            .tool
-            .get()
-            .and_then(|git| git.known_untrusted(root));
-        if let Some(risks) = risks {
-            self.ask_git_trust(root, &risks);
-        }
-    }
-
-    /// 「信任所有仓库」改变后按新的设置使用各仓库的配置：读取状态时是否运行仓库配置的命令随之
-    /// 改变，重新读取。
-    pub(in crate::app) fn git_trust_all_changed(&mut self) {
-        if let Some(git) = self.git.tool.get() {
-            git.trust_all(self.config.git_trust_all_repositories == Some(true));
-        }
-        self.git_refresh();
-    }
-
-    /// 处理提示框中对是否信任仓库 `root` 配置的回答。
-    pub(super) fn answer_git_trust(&mut self, root: &Path, fingerprint: u64, trusted: bool) {
-        if !trusted {
-            return;
-        }
-        let trusted = root.to_path_buf();
-        self.update_state(move |state| state.trust_repo(&trusted, fingerprint));
-        if let Some(git) = self.git.tool.get() {
-            git.trust(root, fingerprint);
-        }
-        self.git_refresh();
     }
 
     /// 合并、拣选或还原中断时，将 `git` 生成的提交信息（`MERGE_MSG`）填入提交信息框。

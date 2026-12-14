@@ -594,6 +594,18 @@ fn draw_row(
             draw_product(app, frame, row, clip);
             None
         }
+        SettingControl::Button if row.setting == Setting::GitTrustedRepositories => {
+            draw_action_button(
+                app,
+                frame,
+                row.control,
+                t!("git-trust-manage"),
+                ButtonRole::Normal,
+                true,
+                hovered,
+            );
+            None
+        }
         SettingControl::Button if row.setting == Setting::KeyMatches => {
             let count = crate::keymap::count_matches(app.settings.search.text());
             let label = t!("settings-key-matches-show", count = count);

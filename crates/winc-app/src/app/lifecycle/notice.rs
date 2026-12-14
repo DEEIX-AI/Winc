@@ -50,13 +50,17 @@ pub enum NoticeAction {
     /// 「安装方法」：在只读标签中打开各个格式化工具的安装说明。
     ///
     /// `dir` 是文件所在的目录。
-    Install { tools: Vec<String>, dir: PathBuf },
+    Install {
+        tools: Vec<String>,
+        dir: PathBuf,
+    },
     /// 「去设置」：打开设置的格式化一页，在那里指定工具命令。
     FormatSettings,
     /// 「查看输出」：在只读标签中打开 Git 操作的输出。
     GitOutput,
     /// 「信任此仓库…」：操作因这个仓库的配置不可信而被拒绝，再次询问是否信任。
     TrustGitRepository(PathBuf),
+    ReturnToGitTrust(u64),
     /// 「重新连接」：重新连接远端主机并回到其上的目录。
     Reconnect(PathBuf),
     /// 「取消」：取消正在进行的到远端主机的连接。
@@ -154,6 +158,7 @@ impl NoticeAction {
             NoticeAction::SaveAsAdmin(_) => t!("workspace-save-admin"),
             NoticeAction::OpenProject(_) => t!("workspace-notice-open-project"),
             NoticeAction::TrustGitRepository(_) => t!("workspace-notice-trust-repository"),
+            NoticeAction::ReturnToGitTrust(_) => t!("git-trust-return"),
             NoticeAction::NewTerminal => t!("cmd-new-terminal"),
             NoticeAction::GrantPluginPermissions(_) | NoticeAction::AllowProjectPlugin(_) => {
                 t!("settings-plugin-allow")
@@ -475,6 +480,7 @@ impl App {
             }
             NoticeAction::GitOutput => self.show_git_output(),
             NoticeAction::TrustGitRepository(root) => self.review_git_trust(&root),
+            NoticeAction::ReturnToGitTrust(id) => self.return_to_git_trust(id),
             NoticeAction::Reconnect(folder) => {
                 self.reopen_remote(&folder);
             }
