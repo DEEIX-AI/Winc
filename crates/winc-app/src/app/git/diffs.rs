@@ -339,12 +339,13 @@ impl App {
     }
 
     /// 其他仓库的状态读到了新的一版：按 [`App::refresh_git_diffs`] 的规则重新比较这些仓库中文件
-    /// 的差异标签；没有变化时不做处理。
+    /// 的差异标签，并重绘文件树以更新其他仓库的状态与忽略标记；没有变化时不做处理。
     pub(super) fn refresh_other_diffs(&mut self) {
         let version = self.git.summaries_version();
         if version != self.git.diffs_seen {
             self.git.diffs_seen = version;
             self.refresh_diff_tabs(true);
+            self.request_redraw();
         }
     }
 

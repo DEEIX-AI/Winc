@@ -354,7 +354,7 @@ pub(crate) struct GitState {
     pub(crate) refs_version: u64,
     /// 文件树使用的各路径状态（[`Status::decorations`]）。
     pub decorations: HashMap<PathBuf, Change>,
-    /// 其他仓库的各路径状态，见 [`GitState::change_of`]。
+    /// 其他仓库的各路径状态与忽略列表，见 [`GitState::change_of`]、[`GitState::is_ignored`]。
     other_marks: tree_marks::OtherMarks,
     /// 被忽略且未跟踪的文件和目录（[`Status::ignored`]）。
     ///
@@ -548,17 +548,6 @@ impl GitState {
     pub(crate) fn summaries_version(&self) -> u64 {
         self.summaries_version
             .load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// `path` 是否被 Git 忽略：`path` 本身或任一上级目录位于最近一次状态的忽略列表中。
-    pub fn is_ignored(&self, path: &Path) -> bool {
-        if self.ignored_paths.is_empty() {
-            return false;
-        }
-        let root = self.root.as_deref();
-        path.ancestors()
-            .take_while(|p| Some(*p) != root)
-            .any(|p| self.ignored_paths.contains(p))
     }
 
     /// 切换到仓库 `next` 之前清空状态。
@@ -1057,10 +1046,7 @@ impl App {
                 self.git.config_wanted = true;
             }
             self.schedule_git_refresh();
-        } else if paths
-            .iter()
-            .any(|p| p.starts_with(root) && !self.git.is_ignored(p))
-        {
+        } else if self.git.touches_current_repository(paths, root) {
             self.schedule_git_refresh();
         }
         // 其他仓库里的文件变了：重新读取它们的状态，文件树里的标记随之更新。
