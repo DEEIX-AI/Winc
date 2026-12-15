@@ -2,6 +2,7 @@
 //! 行」、结果菜单、滚动条，以及悬停与按下的目标一致。
 
 use super::*;
+use winit::keyboard::ModifiersState;
 
 #[test]
 fn global_regex_replace_all_uses_the_same_groups_as_the_preview() {
@@ -28,6 +29,85 @@ fn global_regex_replace_all_uses_the_same_groups_as_the_preview() {
     assert_eq!(doc.name(), "open.txt");
     assert_eq!(doc.text().substring(0, 100), "World Hello\n");
     assert_eq!(std::fs::read_to_string(&closed).unwrap(), "World Hello\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 结果标签页中第 `line` 行第 `col` 个字符中点的窗口坐标。
+fn editor_text_point(app: &App, line: usize, col: usize) -> (f32, f32) {
+    let t = app.layout.text;
+    let doc = app.editor.active().unwrap();
+    let axis = app.metrics.text_x(t.x + TEXT_PAD - doc.scroll_x);
+    let at = |c| axis.x(doc.col_to_x(line, c, app.editor.active_tab_width()));
+    (
+        (at(col) + at(col + 1)) / 2.0,
+        t.y + ((line as f64 - doc.scroll_line) as f32 + 0.5) * app.fonts.line_height,
+    )
+}
+
+/// 结果标签页中的文件分组标题和结果行都可以按住主修饰键单击；结果行也可以双击，跳回原始位置。
+#[test]
+fn search_results_editor_jumps_back_to_original_lines() {
+    let dir = search_folder("global-results-editor-jump");
+    let mut app = app_with(&dir, false);
+    app.open_global_search(true);
+    app.panels.global.query.set_text("let config");
+    app.run_global_search();
+    finish_search(&mut app);
+
+    app.open_search_results_in_editor();
+    let result_id = app.editor.active().unwrap().id;
+    let text = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .substring(0, app.editor.active().unwrap().text().end_pos());
+    let header = text
+        .lines()
+        .position(|line| line == "src/main.rs:")
+        .unwrap();
+    let line = text
+        .lines()
+        .position(|line| {
+            line.trim_start().starts_with(|c: char| c.is_ascii_digit())
+                && line.contains("let config")
+        })
+        .unwrap();
+    paint(&mut app);
+
+    // 按着主修饰键点击文件分组标题：打开对应的文件。
+    app.pointer.modifiers = command_modifiers();
+    let point = editor_text_point(&app, header, 2);
+    click(&mut app, point);
+    app.pointer.modifiers = ModifiersState::empty();
+    assert_eq!(app.editor.active().unwrap().name(), "main.rs");
+
+    // 按着主修饰键点击结果行：打开文件并跳到原始行和列。
+    app.activate_tab(app.editor.index_of(result_id).unwrap());
+    paint(&mut app);
+    app.pointer.modifiers = command_modifiers();
+    let line_text = text.lines().nth(line).unwrap();
+    let col = line_text.find("config").unwrap();
+    let point = editor_text_point(&app, line, col);
+    click(&mut app, point);
+    app.pointer.modifiers = ModifiersState::empty();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.name(), "main.rs");
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (1, 8));
+
+    // 双击结果行：同样跳到原始行和列。
+    app.activate_tab(app.editor.index_of(result_id).unwrap());
+    paint(&mut app);
+    app.pointer.last_click = None;
+    let point = editor_text_point(&app, line, col);
+    click(&mut app, point);
+    if let Some(last) = &mut app.pointer.last_click {
+        last.at = std::time::Instant::now();
+    }
+    click(&mut app, point);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.name(), "main.rs");
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (1, 8));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

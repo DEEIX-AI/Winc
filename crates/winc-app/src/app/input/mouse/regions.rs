@@ -710,6 +710,20 @@ impl App {
         } else {
             self.pointer.modifiers.control_key()
         };
+        // 搜索结果标签页中的结果行与文件分组标题：双击或按住主修饰键单击跳回原始文件和行。
+        if count == 2 || (jump && count == 1) {
+            let row = self
+                .editor
+                .active()
+                .map(|doc| ((y - l.text.y) / self.fonts.line_height) as f64 + doc.scroll_line)
+                .is_some_and(|row| row >= 0.0 && (row.floor() as usize) < self.row_count());
+            if row && let Some((path, line, col)) = self.search_result_target_at(pos) {
+                self.set_focus(Focus::Editor);
+                self.ime.preedit.clear();
+                self.open_search_result_target(&path, line, col);
+                return;
+            }
+        }
         // 内联提示：`⌘` 单击转到提示所指的位置，双击把提示写进代码。
         if !l.gutter.contains(x, y) && self.click_lsp_inlay((x, y), jump, count) {
             return;

@@ -2,6 +2,7 @@
 //! 已打开的文档。未命名的文档在结果中以键（[`winc_editor::untitled_key`]）区分，打开、替换、取
 //! 一行文字都按文档处理，不访问磁盘。
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use ropey::Rope;
@@ -111,4 +112,144 @@ fn is_result_of(doc: &Document, path: &Path, id: Option<winc_editor::DocumentId>
         None => doc.path.as_deref() == Some(path),
     };
     same && !doc.is_pending()
+}
+
+/// 较小的本地文件一次读入的上限（字节）。
+const MAX_SMALL_FILE: u64 = 8 << 20;
+/// 顺序读取大文件时每次读取的字节数（字节）。
+const READ_CHUNK: usize = 64 << 10;
+/// 打开文件时用于识别编码的开头字节数（字节）。
+const SNIFF: usize = 4096;
+
+/// 从本地文件 `path` 读取 `wanted` 中行号（从 0 起，升序、不重复）的原行文字。
+///
+/// 较小的文件按整份文件解码，超出上限或预算的文件按块顺序读取，只保留所需行，不把整个文件
+/// 读入内存。找不到的行返回 `None`；读取失败时整体返回 `None`。
+pub(super) fn read_lines(
+    path: &Path,
+    wanted: &[usize],
+    budget: &mut u64,
+) -> Option<Vec<Option<String>>> {
+    if wanted.is_empty() {
+        return Some(Vec::new());
+    }
+    if let Ok(meta) = winc_backend::fs::metadata(path)
+        && meta.len <= MAX_SMALL_FILE
+        && meta.len <= *budget
+    {
+        let bytes = winc_backend::fs::read(path).ok()?;
+        *budget = budget.saturating_sub(meta.len);
+        let (text, _) = winc_editor::encoding::decode_unknown(&bytes);
+        let rope = Rope::from_str(&text);
+        let mut out = vec![None; wanted.len()];
+        for (at, &line) in wanted.iter().enumerate() {
+            if line < rope.len_lines() {
+                out[at] = Some(line_slice(&rope, line).to_string());
+            }
+        }
+        return Some(out);
+    }
+    let mut opened = winc_backend::fs::open(path, SNIFF).ok()?;
+    let len = opened.metadata.len;
+    let head = opened.head.clone();
+    let marked = winc_editor::encoding::unicode_encoding(&head);
+    if matches!(
+        marked,
+        Some(winc_editor::encoding::Encoding::Utf16Le | winc_editor::encoding::Encoding::Utf16Be)
+    ) {
+        let handle = opened.into_handle();
+        let check = || Ok(());
+        let found = winc_editor::encoding::file_encoding(&handle, len, None, &check).ok()?;
+        let mut decoder = found.reader(&handle, len, &check)?;
+        return collect_lines(&mut decoder, 0, wanted);
+    }
+    let skip = if marked == Some(winc_editor::encoding::Encoding::Utf8Bom) {
+        winc_editor::encoding::UTF8_BOM.len() as u64
+    } else {
+        0
+    };
+    let mut reader = opened.reader().ok()?;
+    collect_lines(&mut reader, skip, wanted)
+}
+
+/// 从头读取 `read`（先跳过 `skip` 字节），按 `\n`、`\r\n` 和单独的 `\r` 分行，取出 `wanted` 中
+/// 的行；找到最后一个所需行后立即停止读取。
+fn collect_lines(read: &mut impl Read, skip: u64, wanted: &[usize]) -> Option<Vec<Option<String>>> {
+    let mut out = vec![None; wanted.len()];
+    let mut buf = vec![0u8; READ_CHUNK];
+    let mut skip_left = skip;
+    while skip_left > 0 {
+        let want = skip_left.min(buf.len() as u64) as usize;
+        let n = read_chunk(read, &mut buf[..want])?;
+        if n == 0 {
+            return Some(out);
+        }
+        skip_left -= n as u64;
+    }
+    let (mut next, mut line, mut skip_lf) = (0usize, 0usize, false);
+    let mut current = Vec::new();
+    loop {
+        let n = read_chunk(read, &mut buf)?;
+        if n == 0 {
+            break;
+        }
+        let mut at = 0;
+        while at < n {
+            if skip_lf {
+                skip_lf = false;
+                if buf[at] == b'\n' {
+                    at += 1;
+                    continue;
+                }
+            }
+            let wanted_now = next < wanted.len() && wanted[next] == line;
+            match buf[at..n].iter().position(|&b| b == b'\n' || b == b'\r') {
+                Some(offset) => {
+                    let end = at + offset;
+                    if wanted_now {
+                        current.extend_from_slice(&buf[at..end]);
+                        out[next] = Some(decode_line(&current));
+                        current.clear();
+                        next += 1;
+                        if next == wanted.len() {
+                            return Some(out);
+                        }
+                    }
+                    let byte = buf[end];
+                    line += 1;
+                    skip_lf = byte == b'\r';
+                    at = end + 1;
+                }
+                None => {
+                    if wanted_now {
+                        current.extend_from_slice(&buf[at..n]);
+                    }
+                    at = n;
+                }
+            }
+        }
+    }
+    if next < wanted.len() && wanted[next] == line {
+        out[next] = Some(decode_line(&current));
+    }
+    Some(out)
+}
+
+/// 读满 `buf` 或到达末尾；被信号中断时重试。
+fn read_chunk(read: &mut impl Read, buf: &mut [u8]) -> Option<usize> {
+    loop {
+        match read.read(buf) {
+            Ok(n) => return Some(n),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+/// 解码一行原始字节：合法的 UTF-8 直接使用，其余按打开文件的规则识别编码。
+fn decode_line(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(_) => winc_editor::encoding::decode_unknown(bytes).0,
+    }
 }
