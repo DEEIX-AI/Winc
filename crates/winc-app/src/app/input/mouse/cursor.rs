@@ -15,20 +15,14 @@ impl App {
         let (x, y) = self.pointer.mouse;
         // 提示框和菜单可叠加于设置与对话框之上，故先行判断。
         if let Some(popup) = self.popup() {
-            let pointer = if let Some((level, row)) = popup.hit(x, y) {
-                let on_hit = match row {
-                    Some(row) => {
-                        let current = &popup.levels[level];
-                        match &current.rows[row] {
-                            PopupRow::Item { enabled, .. } => *enabled,
-                            PopupRow::Grid(_) => popup.hit_cell(level, row, x, y).is_some(),
-                            PopupRow::Submenu { .. } | PopupRow::Entry { .. } => true,
-                            PopupRow::Separator | PopupRow::Query(_) => false,
-                        }
-                    }
-                    None => false,
-                };
-                on_hit
+            let pointer = if let Some((level, Some(row))) = popup.hit(x, y) {
+                let current = &popup.levels[level];
+                match &current.rows[row] {
+                    PopupRow::Item { enabled, .. } => *enabled,
+                    PopupRow::Grid(_) => popup.hit_cell(level, row, x, y).is_some(),
+                    PopupRow::Submenu { .. } | PopupRow::Entry { .. } => true,
+                    PopupRow::Separator | PopupRow::Query(_) => false,
+                }
             } else {
                 false
             };
