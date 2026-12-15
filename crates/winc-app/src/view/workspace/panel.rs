@@ -196,16 +196,10 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
     let p = &*app.palette;
     let header = parts.header;
 
-    let has_results = !app.panels.global.engine.results.is_empty();
-
     for (rect, tool) in parts.tools {
         // 没有结果时「清除」「全部折叠」置灰；显示方式随时可以切换，下次搜索沿用。对话框只搜
         // 目录，没有打开目录时置灰。
-        let enabled = match tool {
-            PanelTool::Refresh | PanelTool::Layout => true,
-            PanelTool::OpenDialog => app.editor.workspace.is_some(),
-            PanelTool::Clear | PanelTool::OpenInEditor | PanelTool::CollapseAll => has_results,
-        };
+        let enabled = app.panel_button_enabled(PanelButton::Tool(tool));
         let hovered = enabled && app.pointer.hover == Hover::Panel(PanelButton::Tool(tool));
         draw_button(frame, p, rect, header, hovered, false);
 
@@ -356,7 +350,7 @@ fn draw_panel_inputs(
 
                 // 全部替换：图标按钮，与上一行的正则开关在水平方向上对齐；没有结果时置灰。
                 let button = parts.replace_all;
-                let enabled = g.engine.total() > 0;
+                let enabled = app.panel_button_enabled(PanelButton::ReplaceAll);
 
                 draw_button(
                     frame,

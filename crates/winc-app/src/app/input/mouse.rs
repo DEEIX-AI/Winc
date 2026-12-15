@@ -22,7 +22,7 @@ use winc_config::plugin::ButtonLocation::TabBar;
 use winc_core::{Lines, Selection, movement};
 
 use crate::app::{
-    App, Click, DOUBLE_CLICK, Drag, Focus, Hover, MenuCommand, TreeDrag, WindowControl,
+    App, Click, DOUBLE_CLICK, Drag, Focus, Hover, MenuCommand, PopupRow, TreeDrag, WindowControl,
     resize_cursor, tree_max_scroll,
 };
 use crate::layout::{

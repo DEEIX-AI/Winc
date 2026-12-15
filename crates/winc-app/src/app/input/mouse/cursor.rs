@@ -13,7 +13,32 @@ impl App {
 
     fn place_cursor_icon(&mut self) {
         let (x, y) = self.pointer.mouse;
-        // 提示框和菜单可叠加于设置与对话框之上，故先行判断，打开期间一律显示箭头。
+        // 提示框和菜单可叠加于设置与对话框之上，故先行判断。
+        if let Some(popup) = self.popup() {
+            let pointer = if let Some((level, row)) = popup.hit(x, y) {
+                let on_hit = match row {
+                    Some(row) => {
+                        let current = &popup.levels[level];
+                        match &current.rows[row] {
+                            PopupRow::Item { enabled, .. } => *enabled,
+                            PopupRow::Grid(_) => popup.hit_cell(level, row, x, y).is_some(),
+                            PopupRow::Submenu { .. } | PopupRow::Entry { .. } => true,
+                            PopupRow::Separator | PopupRow::Query(_) => false,
+                        }
+                    }
+                    None => false,
+                };
+                on_hit
+            } else {
+                false
+            };
+            self.set_cursor_icon(if pointer {
+                CursorIcon::Pointer
+            } else {
+                CursorIcon::Default
+            });
+            return;
+        }
         if self.modal_open() {
             self.set_cursor_icon(CursorIcon::Default);
             return;
@@ -262,17 +287,99 @@ impl App {
                     | crate::app::git::log::LogTarget::CopyRef(_)
                     | crate::app::git::log::LogTarget::ToggleBranches
             ) | Hover::TerminalBlock(_)
-                | Hover::Diff(crate::app::DiffTarget::Sticky(..))
+                | Hover::TreeRow(_)
+                | Hover::TreeTool(_)
+                | Hover::TreeMore
+                | Hover::Tab(..)
+                | Hover::ViewTab(_)
+                | Hover::SidebarButton
+                | Hover::ProjectName
+                | Hover::Placeholder(_)
+                | Hover::Start(_)
+                | Hover::Outline(
+                    crate::app::workspace::outline::OutlineTarget::Row(_)
+                        | crate::app::workspace::outline::OutlineTarget::Arrow(_)
+                        | crate::app::workspace::outline::OutlineTarget::Header
+                        | crate::app::workspace::outline::OutlineTarget::FoldAll
+                )
+                | Hover::Status(_)
+                | Hover::Sticky(_)
+                | Hover::Search(_)
+                | Hover::Result(_)
+                | Hover::RowAction(..)
+                | Hover::SearchDialog(
+                    crate::app::workspace::search_dialog::DialogPart::Option(_)
+                        | crate::app::workspace::search_dialog::DialogPart::MaskToggle
+                        | crate::app::workspace::search_dialog::DialogPart::Dock
+                        | crate::app::workspace::search_dialog::DialogPart::Close
+                        | crate::app::workspace::search_dialog::DialogPart::Scope(_)
+                        | crate::app::workspace::search_dialog::DialogPart::Row(_)
+                )
+                | Hover::SearchDock(
+                    crate::app::workspace::search_dialog::DialogPart::Option(_)
+                        | crate::app::workspace::search_dialog::DialogPart::Row(_)
+                )
+                | Hover::GitPanel(
+                    crate::app::git::panel::PanelHit::Tab(_)
+                        | crate::app::git::panel::PanelHit::Close(_)
+                        | crate::app::git::panel::PanelHit::ToEditor
+                        | crate::app::git::panel::PanelHit::ToPanel
+                        | crate::app::git::panel::PanelHit::Maximize
+                        | crate::app::git::panel::PanelHit::Hide
+                )
+                | Hover::PickerRow(_)
+                | Hover::PickerPart(_)
+                | Hover::Commit(_)
+                | Hover::Change(_)
+                | Hover::ChangeMark(_)
+                | Hover::RulerChange(_)
+                | Hover::Combined(_)
+                | Hover::Diff(_)
+                | Hover::Merge(_)
+                | Hover::ConflictButton(_)
+                | Hover::Crumb(_)
+                | Hover::Suggest(_)
+                | Hover::SelectionTool(_)
+                | Hover::NoticeButton(..)
+                | Hover::NoticeClose(_)
+                | Hover::NewTab
+                | Hover::TabList
+                | Hover::Preview(_)
+                | Hover::Browser
+                | Hover::RunFile
+                | Hover::PluginButton(..)
+                | Hover::Folded(_)
+                | Hover::HttpRun(_)
+                | Hover::LongLine(_)
+                | Hover::Blame(_)
+                | Hover::MarkdownImage(_)
+                | Hover::MarkdownLinkText(_)
+                | Hover::GifToggle
+                | Hover::PdfTool(_)
+                | Hover::LatexStatus
+                | Hover::LatexProblem(_)
+                | Hover::TerminalHeader(_)
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownInsert(..)
                 | Hover::MarkdownToc(
                     crate::app::preview::markdown::TocTarget::Heading(_)
                         | crate::app::preview::markdown::TocTarget::Pin
                 )
-        ) || matches!(target, Target::BlameOpen(_))
+        ) || matches!(
+            target,
+            Target::BlameOpen(_)
+                | Target::Blame(_)
+                | Target::ChangeMark(_)
+                | Target::LspFix
+                | Target::LspCopy
+        ) || matches!(target, Target::Gutter) && self.fold_at(x, y).is_some()
             || matches!(target, Target::InlineBlame(_)) && self.command_held()
             || self.terminal.link.is_some()
             || self.pointer.link.is_some()
+            || matches!(
+                self.pointer.hover,
+                Hover::Panel(button) if self.panel_button_enabled(button)
+            )
             || matches!(target, Target::Panel(Hover::Panel(PanelButton::OpenFolder)))
         {
             // 提交图中的线可点击（沿线跳转）；终端中命令块的色带和吸顶的命令行同样可点击。

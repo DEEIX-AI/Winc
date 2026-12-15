@@ -95,7 +95,11 @@ impl App {
         }
 
         // 窗口内的提示框和菜单位于最上层，打开期间只有它们响应悬停。
-        if self.alert_mouse_move(x, y) || self.popup_mouse_move(x, y) {
+        if self.alert_mouse_move(x, y) {
+            return;
+        }
+        if self.popup_mouse_move(x, y) {
+            self.update_cursor_icon();
             return;
         }
         // 「未提交的更改」中在某一段的差异上：交给那一段（按着鼠标时交给按下的那一段）。

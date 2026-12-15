@@ -762,6 +762,21 @@ impl App {
         self.request_redraw();
     }
 
+    /// 搜索面板上的 `button` 是否可以点击。
+    pub(crate) fn panel_button_enabled(&self, button: PanelButton) -> bool {
+        let has_results = !self.panels.global.engine.results.is_empty();
+        let has_folder = self.editor.workspace.is_some();
+        match button {
+            PanelButton::Tool(PanelTool::OpenDialog) => has_folder,
+            PanelButton::Tool(
+                PanelTool::Clear | PanelTool::OpenInEditor | PanelTool::CollapseAll,
+            ) => has_results,
+            PanelButton::Ignored | PanelButton::OpenOnly => has_folder,
+            PanelButton::ReplaceAll => self.panels.global.engine.total() > 0,
+            _ => true,
+        }
+    }
+
     /// 弹出确认框，用户确认后执行全部替换。
     ///
     /// 未打开的文件会直接写回磁盘且无法撤销，因此须先确认；确认后经事件循环进入

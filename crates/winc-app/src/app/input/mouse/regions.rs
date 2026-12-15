@@ -142,19 +142,54 @@ impl App {
 
     pub(super) fn set_settings_cursor(&mut self, part: Option<SettingsPart>) {
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
+        let key_editing = self.settings.key_edit.as_ref().map(|edit| edit.row);
         let icon = match part {
             Some(SettingsPart::Field(s))
-                if s.control() == SettingControl::Font || editing == Some(s) =>
+                if s.is_text_field()
+                    || s.control() == SettingControl::Font
+                    || editing == Some(s) =>
             {
                 CursorIcon::Text
+            }
+            Some(SettingsPart::Field(s)) if s.control() == SettingControl::Command => {
+                CursorIcon::Pointer
             }
             Some(
                 SettingsPart::KeySearch | SettingsPart::PluginSearch | SettingsPart::SearchField,
             ) => CursorIcon::Text,
+            Some(SettingsPart::KeyRow(row) | SettingsPart::KeyEdit(row))
+                if key_editing != Some(row) && !self.row_fixed(row) =>
+            {
+                CursorIcon::Pointer
+            }
             Some(
                 SettingsPart::Link(_)
                 | SettingsPart::PluginBack
-                | SettingsPart::Action(crate::layout::Setting::Plugin(_))
+                | SettingsPart::Close
+                | SettingsPart::Page(_)
+                | SettingsPart::Reset(_)
+                | SettingsPart::FontMenu(_)
+                | SettingsPart::Switch(_)
+                | SettingsPart::Check(..)
+                | SettingsPart::PluginMenu(_)
+                | SettingsPart::PluginDoc(..)
+                | SettingsPart::PluginUpdate(_)
+                | SettingsPart::CommunityMenu(_)
+                | SettingsPart::Action(_)
+                | SettingsPart::Install(_)
+                | SettingsPart::Copy(_)
+                | SettingsPart::Keymap
+                | SettingsPart::Record
+                | SettingsPart::KeyReset(_)
+                | SettingsPart::KeyVim(..)
+                | SettingsPart::KeyRemove(_)
+                | SettingsPart::KeySave
+                | SettingsPart::KeyCancel
+                | SettingsPart::Decrease(_)
+                | SettingsPart::Increase(_)
+                | SettingsPart::Theme(_)
+                | SettingsPart::NamedTheme(..)
+                | SettingsPart::AppIcon(_)
                 | SettingsPart::PluginSearchHit(_)
                 | SettingsPart::Browse(_),
             ) => CursorIcon::Pointer,
