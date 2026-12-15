@@ -255,6 +255,7 @@ impl MatchInput<'_> {
 
 #[derive(Debug, Clone, PartialEq)]
 struct Entry {
+    pin_to_top: bool,
     /// 提供该项的插件在插件目录中的序号。
     plugin: usize,
     target: Target,
@@ -350,6 +351,7 @@ impl Interface {
                 add_patterns(&mut out.project_files, &menu.when);
                 out.menu_icons.push(menu.icon.and_then(builtin_icon));
                 out.menus.push(Entry {
+                    pin_to_top: menu.pin_to_top,
                     plugin: index,
                     target,
                     title: menu.title.clone(),
@@ -401,6 +403,7 @@ impl Interface {
                 add_patterns(&mut out.project_files, &button.when);
                 out.buttons[button.location as usize].push(BarButton {
                     entry: Entry {
+                        pin_to_top: false,
                         plugin: index,
                         target,
                         title: Some(button.title.clone()),
@@ -665,6 +668,29 @@ impl App {
         } else {
             self.add_single_plugin_menu(all, menu, &mut entries);
         }
+        if matches!(menu, MenuTarget::Editor(_)) {
+            let (pinned, rest) = entries.into_iter().partition(|entry| {
+                matches!(entry, MenuEntry::Item(MenuCommand::PluginContribution(index), _)
+                    if all.interface.menus[*index].pin_to_top)
+            });
+            self.insert_plugin_group(all, items, 0, pinned);
+            entries = rest;
+        }
+        // 项目菜单中插件一组位于「关闭」之前，其他菜单中位于末尾。
+        let mut at = items.len();
+        if matches!(menu, MenuTarget::Project) {
+            at = items.iter().position(is_close).unwrap_or(at);
+        }
+        self.insert_plugin_group(all, items, at, entries);
+    }
+
+    fn insert_plugin_group(
+        &self,
+        all: &Contributions,
+        items: &mut Vec<MenuEntry>,
+        at: usize,
+        mut entries: Vec<MenuEntry>,
+    ) {
         if entries.is_empty() {
             return;
         }
@@ -673,11 +699,6 @@ impl App {
                 self.plugin_submenu_title(all, &entries),
                 entries,
             )];
-        }
-        // 项目菜单中插件一组位于「关闭」之前，其他菜单中位于末尾。
-        let mut at = items.len();
-        if matches!(menu, MenuTarget::Project) {
-            at = items.iter().position(is_close).unwrap_or(at);
         }
         if at < items.len() && items[at] != MenuEntry::Separator {
             entries.push(MenuEntry::Separator);

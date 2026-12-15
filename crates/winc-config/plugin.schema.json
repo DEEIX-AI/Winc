@@ -899,9 +899,11 @@
     "commandOutput": {
       "anyOf": [
         {
-          "description": "Target of the output.",
+          "description": "Use hover for plain text beside the selection or caret, or notifyPlain for a notification without the command title.",
           "enum": [
             "notify",
+            "notifyPlain",
+            "hover",
             "replaceSelection",
             "insert",
             "replaceDocument",
@@ -917,9 +919,11 @@
           "additionalProperties": false,
           "properties": {
             "to": {
-              "description": "Target of the output.",
+              "description": "Use hover for plain text beside the selection or caret, or notifyPlain for a notification without the command title.",
               "enum": [
                 "notify",
+                "notifyPlain",
+                "hover",
                 "replaceSelection",
                 "insert",
                 "replaceDocument",
@@ -1081,6 +1085,11 @@
           "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name> or dialog:<plugin>.<dialog>.",
           "type": "string",
           "minLength": 1
+        },
+        "pinToTop": {
+          "description": "Show this entry before built-in actions in editor and selection menus.",
+          "type": "boolean",
+          "default": false
         },
         "where": {
           "description": "Menus that show the entry. Use project for the menu opened from the project name. Snippets can appear only in editor and selection menus.",

@@ -67,6 +67,8 @@ impl ButtonLocation {
 /// 插件菜单项及其显示条件。
 #[derive(Debug, Clone)]
 pub struct Menu {
+    /// 在编辑器菜单的开头显示。
+    pub pin_to_top: bool,
     /// 执行目标。
     pub target: KeybindingTarget,
     /// 菜单位置。
@@ -158,6 +160,7 @@ impl Menu {
         Ok(Self {
             target,
             locations,
+            pin_to_top: super::issue::optional_bool(item, "pinToTop")?.unwrap_or(false),
             title,
             icon,
             when,

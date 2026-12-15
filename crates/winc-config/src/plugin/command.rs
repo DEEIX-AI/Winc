@@ -70,6 +70,10 @@ pub enum CommandOutput {
     /// 显示通知。
     #[default]
     Notify,
+    /// 只显示输出的通知。
+    NotifyPlain,
+    /// 在选区或光标旁显示纯文本。
+    Hover,
     /// 替换主选区。
     ReplaceSelection,
     /// 在主光标处插入。
@@ -364,6 +368,8 @@ impl Command {
     fn output_name(&self) -> String {
         let name = match self.output {
             CommandOutput::Notify => "notify",
+            CommandOutput::NotifyPlain => "notifyPlain",
+            CommandOutput::Hover => "hover",
             CommandOutput::ReplaceSelection => "replaceSelection",
             CommandOutput::Insert => "insert",
             CommandOutput::ReplaceDocument => "replaceDocument",
@@ -435,6 +441,8 @@ impl CommandOutput {
         };
         Ok(match target {
             "notify" => Self::Notify,
+            "notifyPlain" => Self::NotifyPlain,
+            "hover" => Self::Hover,
             "replaceSelection" => Self::ReplaceSelection,
             "insert" => Self::Insert,
             "replaceDocument" => Self::ReplaceDocument,

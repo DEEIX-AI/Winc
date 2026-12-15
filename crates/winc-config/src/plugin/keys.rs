@@ -136,6 +136,8 @@ pub const OUTPUT_FIELDS: &[&str] = &["to", "path", "language"];
 /// 命令输出的去向。
 pub const OUTPUT_TARGETS: &[&str] = &[
     "notify",
+    "notifyPlain",
+    "hover",
     "replaceSelection",
     "insert",
     "replaceDocument",
@@ -184,7 +186,7 @@ pub const ROW_WHEN_FIELDS: &[&str] = &[
 ];
 
 /// 菜单项条目的键。
-pub const MENU_FIELDS: &[&str] = &["command", "where", "title", "icon", "when"];
+pub const MENU_FIELDS: &[&str] = &["command", "where", "title", "icon", "when", "pinToTop"];
 
 /// 菜单项 `where` 的取值。
 pub const MENU_LOCATIONS: &[&str] = &["file", "folder", "tab", "editor", "selection", "project"];

@@ -154,6 +154,9 @@ fn command_options_validate_fields_and_combinations() {
     let plugin = manifest("background", r#", "output":"openFolder""#);
     assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
     assert_eq!(plugin.commands[0].output, CommandOutput::OpenFolder);
+    let plugin = manifest("background", r#", "output":{"to":"hover"}"#);
+    assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
+    assert_eq!(plugin.commands[0].output, CommandOutput::Hover);
     let plugin = manifest(
         "terminal",
         &format!(r#", "problemPattern":{pattern},"save":"file""#),
@@ -169,6 +172,7 @@ fn command_options_validate_fields_and_combinations() {
         ("background", r#", "save":"allFiles""#),
         ("background", r#", "output":"open""#),
         ("terminal", r#", "output":"openFolder""#),
+        ("terminal", r#", "output":"hover""#),
         (
             "background",
             r#", "output":{"to":"openFolder","path":"out"}"#,

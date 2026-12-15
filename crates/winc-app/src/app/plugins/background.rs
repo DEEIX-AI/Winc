@@ -12,14 +12,17 @@ use super::*;
 
 mod open;
 
-/// `output: notify` 的命令成功时显示的输出长度上限（4 KiB，与失败时相同）。
+/// 命令成功时在通知和悬停卡片中显示的输出长度上限（4 KiB，与失败时相同）。
 const NOTIFY_TAIL: usize = 4096;
 
 /// 失败通知中显示的输出末尾的行数。
 const FAILURE_LINES: usize = 3;
 
 pub(in crate::app) enum Destination {
-    Notify,
+    Notify {
+        show_title: bool,
+    },
+    Hover(DocumentId),
     Edit(Edit),
     NewDocument(Option<String>),
     Clipboard,
@@ -81,7 +84,11 @@ impl StartedRun {
 enum Effect {
     None,
     /// 成功时在通知中显示的标准输出末尾，没有输出时为空。
-    Notify(String),
+    Notify {
+        output: String,
+        show_title: bool,
+    },
+    Hover(String),
     Edit {
         edit: Box<Edit>,
         text: String,
@@ -171,7 +178,12 @@ impl Destination {
             }))
         };
         Ok(match output {
-            CommandOutput::Notify => Self::Notify,
+            CommandOutput::Notify => Self::Notify { show_title: true },
+            CommandOutput::NotifyPlain => Self::Notify { show_title: false },
+            CommandOutput::Hover => Self::Hover(
+                doc.ok_or(t!("settings-plugin-command-document-required"))?
+                    .id,
+            ),
             CommandOutput::NewDocument { language } => Self::NewDocument(language.clone()),
             CommandOutput::Clipboard => Self::Clipboard,
             CommandOutput::OpenFolder => Self::OpenFolder(dir.to_path_buf()),
@@ -195,7 +207,7 @@ impl Destination {
     /// 返回命令结束后要用到的标准输出：通知只显示末尾，打开文件不用输出，其余用全部内容。
     pub(in crate::app) fn kept(&self) -> Kept {
         match self {
-            Self::Notify => Kept::Tail(NOTIFY_TAIL),
+            Self::Notify { .. } | Self::Hover(_) => Kept::Tail(NOTIFY_TAIL),
             Self::Open { .. } => Kept::Nothing,
             Self::Edit(_) | Self::NewDocument(_) | Self::Clipboard | Self::OpenFolder(_) => {
                 Kept::Whole
@@ -207,10 +219,17 @@ impl Destination {
     /// `mask` 是要遮盖的机密值。
     fn finish(self, text: String, cut: bool, mask: &[String]) -> Effect {
         match self {
-            Self::Notify => {
+            Self::Notify { .. } | Self::Hover(_) => {
                 let mut tail = text.trim().to_owned();
                 super::secrets::mask(&mut tail, mask, cut);
-                Effect::Notify(tail)
+                if let Self::Notify { show_title } = self {
+                    Effect::Notify {
+                        output: tail,
+                        show_title,
+                    }
+                } else {
+                    Effect::Hover(tail)
+                }
             }
             Self::Edit(edit) => Effect::Edit {
                 edit: Box::new(edit),
@@ -327,6 +346,11 @@ fn replace_text(
 impl App {
     pub(in crate::app) fn finish_background_plugin_command(&mut self, done: PluginCommandFinished) {
         let running = self.plugin_command_runs.running.finish(done.run);
+        let tip = match &done.effect {
+            Effect::Hover(text) if !done.stopped && done.problems.is_none() => text.as_str(),
+            _ => "",
+        };
+        self.finish_plugin_tip(done.run, tip);
         let (text, dropped) = match running.and_then(|running| running.live.take(true)) {
             Some((rest, dropped)) => (format!("{rest}\n{}", done.end), dropped),
             None => (done.end, false),
@@ -358,14 +382,18 @@ impl App {
             let tail = (!tail.is_empty()).then_some(tail);
             let action = Some(NoticeAction::PluginLog(done.plugin));
             self.notify_optional(NoticeKind::Error, message, tail, action);
-        } else if let Effect::Notify(output) = done.effect {
+        } else if let Effect::Notify { output, show_title } = done.effect {
             // 问题匹配器已收集输出时不再重复显示。
             if !output.is_empty() && count.is_none() {
-                let message = t!(
-                    "settings-plugin-command-output",
-                    title = done.title.as_str(),
-                    output = output
-                );
+                let message = if show_title {
+                    t!(
+                        "settings-plugin-command-output",
+                        title = done.title.as_str(),
+                        output = output
+                    )
+                } else {
+                    output
+                };
                 self.notify(NoticeKind::Info, message);
             } else if done.save_run.is_none() {
                 self.flash(t!("settings-plugin-command-done", title = done.title));
@@ -381,7 +409,7 @@ impl App {
 
     fn apply_plugin_command_effect(&mut self, effect: Effect) {
         match effect {
-            Effect::None | Effect::Notify(_) => {}
+            Effect::None | Effect::Notify { .. } | Effect::Hover(_) => {}
             Effect::Edit { edit, mut text } => {
                 let Some(doc) = self
                     .editor

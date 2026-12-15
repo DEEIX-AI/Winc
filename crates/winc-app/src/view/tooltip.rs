@@ -28,7 +28,18 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
     if !matches!(app.pointer.hover, Hover::LspDiagnostic(_)) {
         app.lsp_note_pointer_card(None);
     }
-    if let Some(signature) = app.lsp_signature_card()
+    if let Some((at, lines)) = app.plugin_tip_card()
+        && let Some(anchor) = language_anchor(app, at)
+            .or_else(|| language_anchor(app, app.editor.active()?.selection.head))
+    {
+        language = Some(draw_language_tip(
+            app,
+            frame,
+            anchor,
+            (lines, None),
+            TipCard::Hover,
+        ));
+    } else if let Some(signature) = app.lsp_signature_card()
         && let Some(anchor) = language_anchor(app, signature.at)
     {
         let shown = (signature.lines, signature.parameter);

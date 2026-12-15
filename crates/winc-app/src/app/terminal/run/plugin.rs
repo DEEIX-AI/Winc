@@ -388,6 +388,11 @@ impl App {
         let running = &mut self.plugin_command_runs.running;
         let title = &entry.config.name;
         let (run, cancel) = running.start((plugin, id), title, terminal, live.clone());
+        if let Destination::Hover(doc) = command.destination
+            && self.editor.active().is_some_and(|active| active.id == doc)
+        {
+            self.begin_plugin_tip(run);
+        }
         command.started = StartedRun {
             run,
             plugin: plugin.to_owned(),
@@ -561,7 +566,9 @@ impl<'a> PluginCommandContext<'a> {
                 command.command.output != CommandOutput::ReplaceSelection || selected()
             }),
             (Need::Document, &|| match command.command.output {
-                CommandOutput::Insert | CommandOutput::ReplaceDocument => document(),
+                CommandOutput::Insert | CommandOutput::ReplaceDocument | CommandOutput::Hover => {
+                    document()
+                }
                 _ => true,
             }),
             (Need::File, &|| {

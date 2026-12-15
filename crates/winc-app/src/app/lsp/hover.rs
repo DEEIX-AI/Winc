@@ -24,9 +24,29 @@ struct Anchor {
     word: Option<(usize, usize)>,
 }
 
+/// 记录命令发起时的选区。独立于语言服务器的缓存，纯文本文件也能显示插件输出。
+struct PluginTip {
+    run: u64,
+    doc: DocumentId,
+    revision: u64,
+    range: Range<usize>,
+    lines: Vec<HoverLine>,
+}
+
+impl PluginTip {
+    fn current(&self, active: Option<&winc_editor::Document>) -> bool {
+        active.is_some_and(|doc| {
+            self.doc == doc.id
+                && self.revision == doc.revision
+                && self.range == doc.selection.range()
+        })
+    }
+}
+
 /// 悬停说明的计时及可见结果。
 #[derive(Default)]
 pub(super) struct HoverState {
+    plugin_tip: Option<PluginTip>,
     /// 提供当前说明的服务器唤醒标识。
     pub(super) wake: u64,
     /// 最近一次在正文中的鼠标位置。
@@ -223,6 +243,41 @@ const MARKUP_BYTES: usize = 32 * 1024;
 const NAME_WINDOW: usize = 256;
 
 impl App {
+    pub(in crate::app) fn begin_plugin_tip(&mut self, run: u64) {
+        self.dismiss_lsp_hover();
+        self.lsp.hover.plugin_tip = self.editor.active().map(|doc| PluginTip {
+            run,
+            doc: doc.id,
+            revision: doc.revision,
+            range: doc.selection.range(),
+            lines: Vec::new(),
+        });
+    }
+
+    pub(in crate::app) fn finish_plugin_tip(&mut self, run: u64, text: &str) {
+        let Some(tip) = &mut self.lsp.hover.plugin_tip else {
+            return;
+        };
+        if tip.run != run {
+            return;
+        }
+        if text.is_empty() || !tip.current(self.editor.active()) {
+            self.lsp.hover.plugin_tip = None;
+        } else {
+            tip.lines = text
+                .lines()
+                .map(|line| HoverLine::text(line.to_owned()))
+                .collect();
+        }
+        self.request_redraw();
+    }
+
+    pub(crate) fn plugin_tip_card(&self) -> Option<(usize, &[HoverLine])> {
+        let tip = self.lsp.hover.plugin_tip.as_ref()?;
+        (tip.current(self.editor.active()) && !tip.lines.is_empty())
+            .then_some((tip.range.start, &tip.lines))
+    }
+
     /// 供键位表调用，立即查找光标处的说明。
     pub(in crate::app) fn show_lsp_hover(&mut self) {
         if let Some((at, _)) = self.name_span().filter(|_| self.lsp_any(|caps| caps.hover)) {
@@ -232,6 +287,9 @@ impl App {
 
     /// 收起说明，并取消还未处理的悬停请求。
     pub(in crate::app) fn dismiss_lsp_hover(&mut self) {
+        if self.lsp.hover.plugin_tip.take().is_some() {
+            self.request_redraw();
+        }
         if self.lsp.hover.anchor.take().is_some() {
             self.cancel_lsp(Lane::Hover);
             self.request_redraw();
@@ -243,6 +301,12 @@ impl App {
     /// 指针在诊断卡片或说明卡片上时保留已有的说明，不重新查询：说明与诊断合并在诊断卡片中
     /// 显示，移入卡片后可以滚动和选择其中的文字。
     pub(super) fn lsp_hover_tick(&mut self, now: Instant) -> Option<Instant> {
+        if let Some(tip) = &self.lsp.hover.plugin_tip {
+            if tip.current(self.editor.active()) {
+                return None;
+            }
+            self.dismiss_lsp_hover();
+        }
         if matches!(self.pointer.hover, crate::app::Hover::LspDiagnostic(_))
             && self.lsp_in_pointer_card()
         {
