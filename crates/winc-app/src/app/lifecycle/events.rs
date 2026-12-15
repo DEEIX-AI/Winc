@@ -231,6 +231,8 @@ impl ApplicationHandler<UserEvent> for App {
         let renderer = FrameRenderer::unpooled(renderer);
         self.frame.renderer = Some(renderer);
         self.window.handle = Some(window.clone());
+        #[cfg(all(windows, not(test)))]
+        self.sync_text_settings();
         // 默认的款式就是可执行文件和应用包自带的图标，窗口上不必再设置。
         if self.app_icon() != winc_config::AppIcon::default() {
             self.apply_window_icon();
@@ -433,6 +435,10 @@ impl App {
                 #[cfg(windows)]
                 if focused && let Some(window) = &self.window.handle {
                     crate::windows::raise_file_dialog(window);
+                }
+                #[cfg(all(windows, not(test)))]
+                if focused {
+                    self.sync_text_settings();
                 }
                 // winit 0.30 在 macOS 上可能先送达 `Focused(true)`，再送达创建窗口时排队的
                 // `Focused(false)`，此后直到再次切换应用才有 `Focused(true)`：以窗口当前是否为

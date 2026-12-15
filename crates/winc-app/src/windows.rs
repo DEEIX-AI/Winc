@@ -48,8 +48,47 @@ use windows_sys::Win32::UI::Shell::{
     SHFILEOPSTRUCTW, SHFileOperationW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
+    SPI_GETFONTSMOOTHING, SPI_GETFONTSMOOTHINGORIENTATION, SPI_GETFONTSMOOTHINGTYPE,
     SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
 };
+
+/// 系统的字体平滑设置（控制面板的「平滑屏幕字体边缘」和 `ClearType` 调谐器）：关闭时不抗锯齿，
+/// 标准平滑时为灰度，`ClearType` 时按显示器的条纹顺序做子像素抗锯齿。读取失败的项为 `None`，
+/// 由渲染层取默认值（灰度）。
+///
+/// 渲染层自己光栅化字形，不经过 `DirectWrite`，不传这些设置时文字只有灰度抗锯齿，在普通密度的
+/// 显示器上比其他应用的 `ClearType` 文字模糊。
+#[allow(unsafe_code)] // SystemParametersInfoW
+pub fn text_settings() -> cpui_render::DesktopTextSettings {
+    use cpui_render::{DesktopAntialias, DesktopTextSettings, SubpixelOrder};
+    /// `FE_FONTSMOOTHINGCLEARTYPE`（`<wingdi.h>`）。
+    const CLEARTYPE: u32 = 2;
+    /// `FE_FONTSMOOTHINGORIENTATIONBGR`（`<wingdi.h>`）。
+    const ORIENTATION_BGR: u32 = 0;
+    let read = |action| {
+        let mut value: u32 = 0;
+        // SAFETY: 这三项设置向 `pvparam` 指向的位置写入一个 `BOOL` 或 `UINT`（均为 32 位），
+        // `value` 在调用期间有效。
+        let ok = unsafe { SystemParametersInfoW(action, 0, (&raw mut value).cast(), 0) };
+        (ok != 0).then_some(value)
+    };
+    let antialias = read(SPI_GETFONTSMOOTHING).map(|smoothing| {
+        if smoothing == 0 {
+            DesktopAntialias::None
+        } else if read(SPI_GETFONTSMOOTHINGTYPE) == Some(CLEARTYPE) {
+            DesktopAntialias::Subpixel(match read(SPI_GETFONTSMOOTHINGORIENTATION) {
+                Some(ORIENTATION_BGR) => SubpixelOrder::Bgr,
+                _ => SubpixelOrder::Rgb,
+            })
+        } else {
+            DesktopAntialias::Grayscale
+        }
+    });
+    DesktopTextSettings {
+        antialias,
+        hinting: None,
+    }
+}
 
 /// 系统设置中鼠标滚轮一格滚动的行数（竖直）和字符数（横向）。
 ///

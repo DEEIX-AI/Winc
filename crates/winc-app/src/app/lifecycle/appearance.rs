@@ -103,6 +103,18 @@ impl App {
         Some(crate::color_scheme::current().unwrap_or(Theme::Dark))
     }
 
+    /// 按系统的字体平滑设置（`ClearType`、标准平滑或关闭）画文字；设置变了就重画整个窗口。
+    /// 创建窗口和窗口获得焦点时调用：用户在系统设置里改动后回到本窗口即生效。
+    #[cfg(all(windows, not(test)))]
+    pub(in crate::app) fn sync_text_settings(&mut self) {
+        if (self.frame.fonts).set_desktop_settings(crate::windows::text_settings()) {
+            if let Some(renderer) = &mut self.frame.renderer {
+                renderer.invalidate();
+            }
+            self.request_redraw();
+        }
+    }
+
     /// 系统的外观变成了 `theme`：没有固定主题且深浅不同时跟随。
     pub(crate) fn system_theme_changed(&mut self, theme: Theme) {
         #[cfg(target_os = "macos")]
