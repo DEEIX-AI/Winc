@@ -293,7 +293,7 @@ pub(crate) struct MarkdownPreview {
     ///
     /// 依次为起点（字符偏移，双击时为起始词的范围）、是否按词扩展、
     /// 按下之前光标的原文位置（字节偏移，见 [`App::live_leaf`]）。
-    live_drag: Option<((usize, usize), bool, Option<usize>)>,
+    pub(in crate::app) live_drag: Option<((usize, usize), bool, Option<usize>)>,
     /// 可编辑的预览中 ↑↓ 移动的目标横坐标（相对内容左边）和移动后光标的位置（字符偏移）：
     /// 光标仍在该位置时继续按该横坐标移动，经过短行后仍能回到原来的列。
     pub(in crate::app) goal: Option<(f32, usize)>,
@@ -1174,6 +1174,7 @@ impl App {
             Some((anchor, _)) if shift => Some((anchor, at)),
             _ => Some((at, at)),
         };
+        self.preview.markdown.live_drag = None;
         self.pointer.drag = crate::app::Drag::MarkdownText;
         // 分栏时源代码的光标移到点中的字上。随后输入的文字插入此处，焦点回到源代码。只看
         // 预览时光标不可见，不移动。

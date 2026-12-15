@@ -126,3 +126,55 @@ fn live_find_marks_follow_source_bytes_and_query_changes() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// 拖动选择期间文档缩短或内容变化时，按下前记录的字节偏移可能超出当前文档长度或落在多字节字符
+/// 中间，重绘与继续拖动不应 panic。
+#[test]
+fn shrinking_document_during_live_drag_does_not_panic() {
+    let text = "第一段中文\n\n第二段中文内容，末尾再加长一段文本用于触发越界\n";
+    let (mut app, dir) = live_doc("md-live-drag-shrink", text);
+    let end_chars = doc_text(&app).chars().count();
+    let end_bytes = doc_text(&app).len();
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::point(end_chars);
+    settle(&mut app);
+
+    // 模拟处于可编辑预览拖动状态：`before` 为缩短前的文档末尾字节偏移。
+    app.preview.markdown.live_drag = Some(((end_chars, end_chars), false, Some(end_bytes)));
+    app.pointer.drag = crate::app::Drag::MarkdownText;
+    // 1. 文档缩短到小于 `before`，此前 `rope.byte_to_line(caret)` 会因字节索引越界而 panic。
+    let doc = app.editor.active_mut().unwrap();
+    doc.selection = winc_core::Selection::new(0, end_chars);
+    app.run(winc_editor::Command::Insert("短中文\n".into()));
+    let rope = app.editor.active().unwrap().text().rope().unwrap().clone();
+    assert!(end_bytes > rope.len_bytes());
+    if let Some(live) = app.live_leaf() {
+        let _ = rope.byte_slice(live.range.clone());
+        let _ = rope.byte_slice(live.leaf.clone());
+    }
+    paint(&mut app);
+
+    // 2. `before` 落在文档长度以内但位于多字节 UTF-8 字符中间，不应在 `byte_slice` 中 panic。
+    app.preview.markdown.live_drag = Some(((end_chars, end_chars), false, Some(1)));
+    app.pointer.drag = crate::app::Drag::MarkdownText;
+    if let Some(live) = app.live_leaf() {
+        let _ = rope.byte_slice(live.range.clone());
+        let _ = rope.byte_slice(live.leaf.clone());
+    }
+    paint(&mut app);
+
+    // 3. 拖动更新选区时，超界的 `origin` 也应被裁到当前字符数以内。
+    let area = app.preview.markdown.area;
+    app.drag_markdown(area.x + 20.0, area.y + 20.0);
+    let max_chars = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .len_chars();
+    let sel = app.editor.active().unwrap().selection;
+    assert!(sel.anchor <= max_chars && sel.head <= max_chars);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

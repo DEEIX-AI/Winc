@@ -42,10 +42,12 @@ impl App {
         let parsed = self.preview.markdown.parsed.as_ref()?;
         let rope = doc.text().rope()?;
         let len = rope.len_bytes();
+        let snap = |at: usize| rope.char_to_byte(rope.byte_to_char(at.min(len)));
         // 按住鼠标期间按按下之前的光标查找，显示原文的块和标记保持不变，鼠标下方的文字不移动；
         // 否则按下时该块切换为原文，文字移位，单击会变成选中一段。未开始编辑时全部按排版显示。
+        // 拖动期间文档可能缩短或改写，按下前记录的字节偏移需先裁到文档内并对齐字符边界。
         let caret = match self.preview.markdown.live_drag {
-            Some((.., before)) if self.live_dragging() => before?,
+            Some((.., before)) if self.live_dragging() => snap(before?),
             _ => self.live_caret_source()?,
         };
         // 解析结果中的范围先换算为当前文字中的位置，再与光标比较。
@@ -117,7 +119,6 @@ impl App {
         let range = start(range.start)..end(range.end).max(leaf.end);
         // 输入之后、重新解析之前，范围来自上一版文档：起点可能已超出文档，也可能不在字符边界上；
         // 先将范围限制在当前文档内，之后才能按范围截取原文。
-        let snap = |at: usize| rope.char_to_byte(rope.byte_to_char(at.min(len)));
         let leaf = snap(leaf.start)..snap(leaf.end).max(snap(leaf.start));
         let range = snap(range.start)..snap(range.end).max(snap(range.start));
         let last = rope.byte_to_line(leaf.end.min(len));
@@ -602,6 +603,8 @@ impl App {
             return;
         };
         let pos = rope.byte_to_char(source.min(rope.len_bytes()));
+        let max = rope.len_chars();
+        let origin = (origin.0.min(max), origin.1.min(max));
         self.preview.markdown.line_end = upstream.then_some((pos, doc.revision));
         doc.selection = if !by_word {
             winc_core::Selection::new(origin.0, pos)
