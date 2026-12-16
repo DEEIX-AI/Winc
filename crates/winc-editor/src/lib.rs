@@ -551,6 +551,7 @@ impl Editor {
         let doc = &mut self.documents[index];
         let fresh = Document::diff(doc.id, title, view);
         replace_document(doc, fresh, self.file_associations.as_deref());
+        let index = self.bring(index);
         self.active = Some(index);
         index
     }

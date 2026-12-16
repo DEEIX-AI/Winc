@@ -73,6 +73,30 @@ fn tabs_open_in_the_focused_pane_and_closing_keeps_documents_shown_elsewhere() {
 }
 
 #[test]
+fn a_reused_diff_preview_is_active_in_the_focused_pane() {
+    use crate::diff_view::{DiffSide, DiffView};
+
+    let language = winc_syntax::detect("file.txt");
+    let diff = || {
+        DiffView::new(
+            DiffSide::new("old", "a", None, language),
+            DiffSide::new("new", "b", None, language),
+        )
+    };
+    let mut editor = Editor::default();
+    editor.new_untitled();
+    let index = editor.show_diff("first", diff());
+    let slot = editor.documents[index].id;
+    editor.active = Some(0);
+    editor.split(Axis::Row).unwrap();
+
+    let index = editor.show_diff_in(Some(slot), "second", diff(), None);
+    assert_eq!(editor.active, Some(index));
+    assert_eq!(editor.tabs().get(index).map(|d| d.id), Some(slot));
+    assert_eq!(editor.documents.len(), 2);
+}
+
+#[test]
 fn shared_pins_stay_first_without_changing_the_active_document() {
     let mut editor = editor();
     let first = editor.panes.focused;

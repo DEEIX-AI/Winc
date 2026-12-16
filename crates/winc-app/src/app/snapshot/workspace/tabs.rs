@@ -60,6 +60,29 @@ fn closing_a_tab_discards_edits_only_when_enabled() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn a_preview_in_another_pane_cannot_discard_the_new_tab() {
+    let dir = sample_folder("preview-across-panes");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.preview_on_click = Some(true);
+    let left = app.editor.panes.focused;
+    app.split_editor(winc_editor::panes::Axis::Row);
+    let right = app.editor.panes.focused;
+    app.focus_pane(left);
+    app.preview_path(&dir.join("a.txt"));
+    app.focus_pane(right);
+    app.preview_path(&dir.join("Dockerfile"));
+    assert_eq!(app.editor.active().unwrap().name(), "Dockerfile");
+
+    // 再次预览只替换右侧的标签。
+    app.preview_path(&dir.join("Cargo.toml"));
+    assert_eq!(app.editor.tab_count(), 2);
+    assert_eq!(app.editor.active().unwrap().name(), "Cargo.toml");
+    app.focus_pane(left);
+    assert_eq!(app.editor.active().unwrap().name(), "a.txt");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 多选跨过固定分界时，标签栏内只调整同一组，固定的预览文件不再被下一个预览替换。
 #[test]
 fn pinned_previews_survive_mixed_tab_drags() {
