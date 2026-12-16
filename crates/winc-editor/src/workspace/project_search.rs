@@ -366,7 +366,7 @@ impl ProjectSearch {
         }
 
         if done && let Some(job) = self.job.take() {
-            self.truncated = job.run.budget.truncated();
+            self.truncated |= job.run.budget.truncated();
             self.remote_failed = job.run.remote_failed.load(Relaxed);
             self.version += 1;
             changed = true;
@@ -466,10 +466,14 @@ impl ProjectSearch {
         }
         let budget = Budget::new(MAX_RESULTS);
         let mut searcher = Searcher::new(matcher, &budget);
-        let found = match rope {
+        let mut found = match rope {
             Some(rope) => searcher.text(rope).map(|matches| (matches, false)),
             None => searcher.file(path),
         };
+        // 与后台搜索一样，收满上限的结果不能用于全部替换。
+        if let Some((matches, _)) = &mut found {
+            self.truncated |= budget.take(matches).is_break();
+        }
         // 未命名文档的键不是路径，换算不出相对路径：沿用原来的名字。
         let named = (untitled_id(path).is_some())
             .then(|| self.results.iter().find(|f| f.path == path))

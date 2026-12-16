@@ -106,6 +106,34 @@ fn unsaved_documents_are_searched_in_memory_and_results_are_capped() {
 }
 
 #[test]
+fn a_single_file_refresh_reports_incomplete_results() {
+    let path = PathBuf::from("open.txt");
+    let mut found = ProjectSearch::default();
+    let files = vec![(path.clone(), Some(Rope::from_str("hit")))];
+    found.start_in_open(None, &query("hit"), files, Vec::new(), || {});
+    found.wait();
+    assert_eq!(found.total(), 1);
+    assert!(!found.is_truncated());
+
+    let many = Rope::from_str(&"hit\n".repeat(MAX_RESULTS + 1));
+    found.refresh_file(&path, Some(&many));
+    assert_eq!(found.total(), MAX_RESULTS);
+    assert!(found.is_truncated());
+}
+
+#[test]
+fn a_stale_match_cannot_replace_a_dismissed_match_on_the_next_line() {
+    // 第一行原来是 1234foo，第二行的 foo 已从结果中移除。
+    let mut doc = Document::from_text(DocumentId(1), "123\nfoo");
+    let remaining = [at(0, 4..7)];
+    assert_eq!(
+        replace_in_document(&mut doc, &query("foo"), "bar", &remaining),
+        Ok(0)
+    );
+    assert_eq!(doc.text().substring(0, doc.text().end_pos()), "123\nfoo");
+}
+
+#[test]
 fn replace_in_files_keeps_encoding_and_line_endings() {
     let dir = scratch("replace");
     write(&dir, "a.txt", b"\xEF\xBB\xBFfoo1 foo2\r\nbar foo3\r\n");

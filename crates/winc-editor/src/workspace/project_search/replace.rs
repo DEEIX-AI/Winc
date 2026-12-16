@@ -22,17 +22,21 @@ pub fn replace_in_document(
     matches: &[LineMatch],
 ) -> Result<usize, &'static str> {
     let text = doc.text();
-    // 跨行匹配的结尾可以超出起始行，只需不超出文档范围；替换前还会核对该范围是否仍是匹配。
-    let mut ranges: Vec<(usize, usize)> = matches
-        .iter()
-        .filter(|m| {
-            m.line < text.line_count() && text.line_start(m.line) + m.cols.end <= text.end_pos()
-        })
-        .map(|m| {
-            let start = text.line_start(m.line);
-            (start + m.cols.start, start + m.cols.end)
-        })
-        .collect();
+    // 行缩短后，原来的列可能落在下一行的另一处匹配上。只有结尾可以跨行，起点最远到行末。
+    let mut ranges = Vec::with_capacity(matches.len());
+    for group in matches.chunk_by(|a, b| a.line == b.line) {
+        let line = group[0].line;
+        if line >= text.line_count() {
+            continue;
+        }
+        let start = text.line_start(line);
+        let len = text.line_len(line);
+        for m in group {
+            if m.cols.start <= len && m.cols.end <= text.end_pos() - start {
+                ranges.push((start + m.cols.start, start + m.cols.end));
+            }
+        }
+    }
     ranges.sort_unstable();
     ranges.dedup();
 
