@@ -76,7 +76,13 @@ impl App {
         // 系统菜单、提示框和面板按窗口外观显示深浅。
         #[cfg(not(all(unix, not(target_os = "macos"))))]
         if let Some(window) = &self.window.handle {
-            window.set_theme(forced_theme(&choice));
+            // Windows 上 `Auto` 不能交给 winit 重算（uxtheme 缓存可能过期），用注册表读到的外观；
+            // 传具体外观时 winit 不查该缓存。macOS 保持交给 winit。
+            #[cfg(windows)]
+            let theme = forced_theme(&choice).or_else(crate::windows::current);
+            #[cfg(target_os = "macos")]
+            let theme = forced_theme(&choice);
+            window.set_theme(theme);
             #[cfg(target_os = "macos")]
             self.defer_traffic_lights();
         }
@@ -90,8 +96,16 @@ impl App {
         self.set_theme(theme.unwrap_or(current));
     }
 
+    /// 系统当前的外观：Windows 上读注册表，取不到时返回 `None`。
+    ///
+    /// 不问 `window.theme()`：winit 记录的外观在系统切换后过期（见 `crate::windows::theme`）。
+    #[cfg(windows)]
+    pub(in crate::app) fn system_theme(&self) -> Option<Theme> {
+        crate::windows::current()
+    }
+
     /// 系统当前的外观，取不到时为深色；还没有窗口时返回 `None`。
-    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    #[cfg(target_os = "macos")]
     pub(in crate::app) fn system_theme(&self) -> Option<Theme> {
         let window = self.window.handle.as_ref()?;
         Some(window.theme().unwrap_or(Theme::Dark))
@@ -109,6 +123,11 @@ impl App {
         self.defer_traffic_lights();
         if forced_theme(&self.theme_choice).is_none() && self.palette.dark != (theme == Theme::Dark)
         {
+            // Windows：把系统菜单、输入法等系统侧的深浅也换成新外观（同 `apply_theme`）。
+            #[cfg(windows)]
+            if let Some(window) = &self.window.handle {
+                window.set_theme(Some(theme));
+            }
             self.set_theme(theme);
         }
     }

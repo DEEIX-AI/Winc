@@ -359,6 +359,19 @@ pub fn run() {
         });
     }
 
+    // Windows 上监视注册表里的系统外观：winit 的 `ThemeChanged` 依赖 uxtheme 的过期缓存，系统
+    // 切换时不发出（见 `windows::theme`），在建窗口之前开始。
+    #[cfg(windows)]
+    {
+        let proxy = event_loop.create_proxy();
+        windows::watch(move |theme| {
+            let _ = proxy.send_event(Envelope {
+                to: winc::Recipient::Active,
+                event: app::UserEvent::SystemThemeChanged(theme),
+            });
+        });
+    }
+
     #[cfg(target_os = "macos")]
     macos::keep_key_equivalents();
 

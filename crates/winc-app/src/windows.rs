@@ -20,6 +20,7 @@ mod pointer;
 mod reveal;
 mod shortcut_icon;
 mod taskbar;
+mod theme;
 mod touch;
 
 pub(crate) use browser::open_in_browser;
@@ -37,6 +38,7 @@ pub use jump_list::sync_jump_list;
 pub use pointer::{mouse_location, topmost_at_cursor};
 pub use reveal::reveal_in_file_manager;
 pub use shortcut_icon::sync_shortcut_icon;
+pub use theme::{current, watch};
 pub use touch::{WindowHitTest, WindowInput};
 
 use std::io;
