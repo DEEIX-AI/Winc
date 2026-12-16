@@ -1,0 +1,116 @@
+//! 发给每个运行中的进程的通知：`winc/documentSaved` 与 `winc/activeEditorChanged`。
+//!
+//! 插件不必在清单中声明。窗口中没有代码插件进程时两者都立即返回。
+
+use std::path::{Path, PathBuf};
+
+use winc_editor::DocumentId;
+
+use super::editor::{describe, text_document};
+use super::place::file_fields;
+use super::*;
+
+/// 最近告知进程的标签、路径与语言，页面按标签编号区分。
+pub(super) type Active = Option<(DocumentId, Option<PathBuf>, &'static str)>;
+
+/// 告知过的当前文档 `sent` 是否就是 `now`。从未告知过时为假。
+fn same(sent: Option<&Active>, now: Option<(DocumentId, Option<&Path>, &'static str)>) -> bool {
+    match (sent, now) {
+        (Some(None), None) => true,
+        (Some(Some((id, path, language))), Some((now_id, now_path, now_language))) => {
+            *id == now_id && path.as_deref() == now_path && *language == now_language
+        }
+        _ => false,
+    }
+}
+
+/// 进程是否在启动中或运行中，发给它的消息会送达。
+fn live(process: &Process) -> bool {
+    process.phase == Phase::Starting || process.running()
+}
+
+impl App {
+    /// 文档 `id` 保存成功后发出 `winc/documentSaved`。没有进程时立即返回。
+    pub(in crate::app) fn code_document_saved(
+        &mut self,
+        id: DocumentId,
+        revision: u64,
+        snapshot: Option<&ropey::Rope>,
+    ) {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        if !plugins.code.running.values().any(live) {
+            return;
+        }
+        let Some(index) = self.editor.index_of(id) else {
+            return;
+        };
+        let doc = &self.editor.documents[index];
+        let (path, remote) = file_fields(doc.path.as_deref());
+        let params = Json::object([
+            ("document", Json::Number(id.0 as f64)),
+            ("revision", Json::Number(revision as f64)),
+            ("path", path),
+            ("remote", remote),
+            (
+                "language",
+                Json::String(doc.highlighter.language().id.to_owned()),
+            ),
+        ]);
+        let body: Arc<str> = messages::notification("winc/documentSaved", params).into();
+        let code = &mut plugins.code;
+        for (plugin, process) in &mut code.running {
+            if live(process) {
+                code.documents.saved(
+                    plugin,
+                    process,
+                    (doc, index),
+                    (revision, snapshot),
+                    &code.source,
+                    Arc::clone(&body),
+                );
+            }
+        }
+    }
+
+    /// 文档、页面、路径或语言变化时发出 `winc/activeEditorChanged`。
+    /// 新启动的进程随即收到一次。没有进程时立即返回。
+    pub(super) fn code_active_tick(&mut self, now: Instant) {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        if plugins.code.running.is_empty() {
+            return;
+        }
+        let active = self.editor.active();
+        let doc = active.filter(|doc| text_document(doc));
+        let page = active
+            .filter(|d| d.reading == Some(winc_editor::Reading::Page))
+            .and_then(|d| plugins.pages.get(d.id));
+        let key = doc
+            .map(|doc| (doc.id, doc.path.as_deref(), doc.highlighter.language().id))
+            .or_else(|| page.map(|p| (p.doc, p.file.as_deref(), "")));
+        let mut body = None;
+        for process in plugins.code.running.values_mut().filter(|p| live(p)) {
+            if same(process.active.as_ref(), key) {
+                continue;
+            }
+            process.active =
+                Some(key.map(|(id, path, language)| (id, path.map(Path::to_path_buf), language)));
+            let body = body.get_or_insert_with(|| {
+                let params = match (doc, page) {
+                    (Some(doc), _) => Json::Object(describe(doc)),
+                    (_, Some(page)) => {
+                        let mut fields = targets::page_target(page);
+                        fields.insert("document".into(), Json::Null);
+                        Json::Object(fields)
+                    }
+                    _ => Json::object([("document", Json::Null)]),
+                };
+                messages::notification("winc/activeEditorChanged", params)
+            });
+            process.send(body.clone(), now);
+        }
+    }
+}

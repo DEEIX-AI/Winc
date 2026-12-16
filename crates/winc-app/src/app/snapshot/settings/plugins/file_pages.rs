@@ -1,0 +1,149 @@
+//! 插件的文件页面：由页面打开的文件、页面标签的编号和文件，以及「打开方式」的原位互换。
+
+use super::*;
+use crate::app::input::context_menu::MenuTarget;
+
+fn text(value: &str) -> Json {
+    Json::String(value.into())
+}
+
+/// 返回插件发给 Winc 的通知 `method` 的正文。
+fn notification(method: &str, params: Json) -> String {
+    let message = Json::object([
+        ("jsonrpc", text("2.0")),
+        ("method", text(method)),
+        ("params", params),
+    ]);
+    message.compact()
+}
+
+/// 打开插件可用的窗口，登记插件 `acme.a` 已启动，页面 `outline` 打开 `*.py`，并写入 `tool.py`。
+fn app_with_file_page(dir: &Path) -> App {
+    winc_backend::fs::write(dir.join("tool.py"), b"def main():\n    pass\n").unwrap();
+    let mut app = app_with(dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_start("acme.a", "python3 main.py");
+    app.code_fake_file_page("acme.a", "outline", &["*.py"]);
+    app
+}
+
+fn editable(app: &mut App, dir: &Path) -> winc_editor::DocumentId {
+    app.open_path(&dir.join("tool.py"));
+    let id = app.editor.active().unwrap().id;
+    let tab = Json::Number(id.0 as f64);
+    app.code_message(
+        "acme.a",
+        &notification(
+            "winc/setDirty",
+            Json::object([
+                ("page", text("outline")),
+                ("tab", tab.clone()),
+                ("dirty", Json::Bool(false)),
+                ("edits", Json::Array(vec![text("body"), text("remove")])),
+            ]),
+        ),
+    );
+    let input = Json::object([("type", text("input")), ("id", text("body"))]);
+    app.code_message(
+        "acme.a",
+        &notification(
+            "winc/render",
+            Json::object([
+                ("page", text("outline")),
+                ("tab", tab),
+                ("nodes", Json::Array(vec![input])),
+            ]),
+        ),
+    );
+    app.focus_page_field(id, "body".into());
+    app.code_fake_sent("acme.a");
+    id
+}
+
+/// 停用时保留本地内容，替代进程不能覆盖或保存旧页面。
+#[test]
+fn disabled_plugin_retains_unsaved_page_without_transferring_ownership() {
+    use crate::app::SaveChoice;
+    let dir = sample_folder("plugin-page-disable");
+    let mut app = app_with_file_page(&dir);
+    let id = editable(&mut app, &dir);
+    app.edit_field(|field| field.insert("keep"));
+    app.code_restart("acme.a");
+    app.save_active();
+    assert!(app.page_request_pending(id));
+    app.config.plugins_enabled = Some(false);
+    app.receive_plugins(None);
+    app.config.plugins_enabled = Some(true);
+    app.code_fake_start("acme.a", "python3 main.py");
+    let tab = Json::Number(id.0 as f64);
+    app.code_message(
+        "acme.a",
+        &notification(
+            "winc/setDirty",
+            Json::object([
+                ("page", text("outline")),
+                ("tab", tab),
+                ("dirty", Json::Bool(false)),
+                ("version", Json::Number(12.0)),
+            ]),
+        ),
+    );
+    app.code_message(
+        "acme.a",
+        &notification(
+            "winc/render",
+            Json::object([("page", text("outline")), ("nodes", Json::Array(vec![]))]),
+        ),
+    );
+    app.save_active();
+    assert!(!app.page_request_pending(id));
+    assert!(app.editor.document(id).unwrap().is_dirty());
+    assert_eq!(app.plugin_page(id).unwrap().inputs[0].field.text(), "keep");
+    app.close_tabs(vec![id]);
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(app.editor.document(id).is_none());
+    delete_for_test(&dir).unwrap();
+}
+
+/// 「打开方式」把文本标签换成页面标签、再换回文本标签，标签都留在原位置。恢复的现场中要换成
+/// 已不存在的页面的标签留作文本标签。
+#[test]
+fn open_with_swaps_in_place_and_a_missing_page_keeps_the_text_tab() {
+    let dir = sample_folder("settings-plugin-file-page-swap");
+    let mut app = app_with_file_page(&dir);
+    let file = dir.join("tool.py");
+    app.open_text_path(&file);
+    app.open_path(&dir.join("short.rs"));
+    let text_doc = app.editor.tabs()[0].id;
+    assert_eq!(app.editor.tabs()[0].path.as_deref(), Some(file.as_path()));
+
+    let mut back = text_doc;
+    for starting in [true, false] {
+        if starting {
+            app.code_fake_starting("acme.a");
+        } else {
+            app.code_fake_start("acme.a", "python3 main.py");
+        }
+        app.run_open_with(&MenuTarget::Tab(back), 1);
+        let page = app.editor.tabs()[0].id;
+        assert!(app.plugin_page(page).is_some());
+        assert!(app.editor.document(back).is_none());
+        assert_eq!(app.editor.tab_count(), 2);
+        assert!(app.code_fake_page_grant("acme.a", page));
+
+        app.run_open_with(&MenuTarget::Tab(page), 0);
+        let tab = &app.editor.tabs()[0];
+        assert_eq!(tab.path.as_deref(), Some(file.as_path()));
+        assert!(app.plugin_page(page).is_none() && app.editor.tab_count() == 2);
+        back = tab.id;
+    }
+    let gone = ("acme.a".to_owned(), "gone".to_owned());
+    app.wait_for_pages(vec![(back, Some(gone))]);
+    assert_eq!(app.editor.tabs()[0].id, back);
+    delete_for_test(&dir).unwrap();
+}

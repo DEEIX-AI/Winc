@@ -36,6 +36,8 @@ pub enum StatusItem {
     Terminal,
     /// 另一侧终端面板的开关（该面板中有终端时在终端面板的开关左边）。
     OtherTerminal,
+    /// 插件面板页面的开关，值为页面在面板页面中的序号（每个面板页面一个，在终端开关左边）。
+    PluginPanel(u16),
     /// Git 面板的开关（日志在 Git 面板中时在终端开关左边）。
     GitPanel,
     /// 连接远端主机的按钮（远程模块开着时在终端开关左边）：点击打开主机面板，打开着远端目录时
@@ -49,6 +51,8 @@ pub enum StatusItem {
     ReadOnly,
     /// 有未经查看即收起的警告或出错时的提醒：点击列出最近的提示。
     Notices,
+    /// 代码插件显示的文字项，值为窗口内唯一的序号：点击告知插件。
+    Plugin(u64),
 }
 
 /// 返回状态栏上显示的缩进文案，例如「空格: 4」「制表符长度: 4」。
@@ -73,6 +77,9 @@ impl App {
         if item == StatusItem::OtherTerminal {
             return self.toggle_other_terminal_dock();
         }
+        if let StatusItem::PluginPanel(at) = item {
+            return self.toggle_plugin_panel_button(at);
+        }
         if item == StatusItem::GitPanel {
             return self.click_git_panel_button();
         }
@@ -81,6 +88,9 @@ impl App {
         }
         if item == StatusItem::Notices {
             return self.open_notice_history();
+        }
+        if let StatusItem::Plugin(serial) = item {
+            return self.code_status_clicked(serial);
         }
         // 面板开着时点在面板外先关掉它（`click_picker`），再点击一次才展开：点分支名就是开和关。
         if item == StatusItem::Branch {
@@ -130,11 +140,13 @@ impl App {
                 | StatusItem::Branch
                 | StatusItem::Terminal
                 | StatusItem::OtherTerminal
+                | StatusItem::PluginPanel(_)
                 | StatusItem::GitPanel
                 | StatusItem::Remote
                 | StatusItem::Notices
                 | StatusItem::Settings
-                | StatusItem::Update,
+                | StatusItem::Update
+                | StatusItem::Plugin(_),
                 _,
             ) => return,
         };

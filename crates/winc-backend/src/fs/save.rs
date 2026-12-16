@@ -95,7 +95,19 @@ pub fn save(
     options: &SaveOptions<'_>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> Result<Metadata, SaveError> {
-    let path = path.as_ref();
+    save_resolved(path.as_ref(), options, write).map(|(metadata, _)| metadata)
+}
+
+/// 保存并返回写入后的文件信息和远端主机解析的目标路径。
+///
+/// # Errors
+///
+/// 文件无法写入或远端连接失效时返回保存错误。
+pub fn save_resolved(
+    path: &Path,
+    options: &SaveOptions<'_>,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> Result<(Metadata, Option<std::path::PathBuf>), SaveError> {
     let private = cfg!(unix) && options.private;
     // 远端由服务进程保存；本机专用的私有保存不能降级成普通远端保存。
     if let Some(at) = locate(path) {
@@ -107,12 +119,43 @@ pub fn save(
             .into());
         }
         let connection = remote::connection(&at.target)?;
-        return connection.save(&at.path, options.bom, options.in_memory, write);
+        let (metadata, resolved) =
+            connection.save(&at.path, options.bom, options.in_memory, write)?;
+        let real = resolved.as_deref().unwrap_or(&at.path);
+        return Ok((metadata, Some(crate::virtual_path(&at.target, real))));
     }
     // 符号链接写入其指向的文件，不替换链接本身。调用方已把能解析的路径换成了真实路径；到这里
     // 仍是符号链接的，指向的文件尚不存在，在它指向的位置新建。
     let linked = link_target(path);
     let path = linked.as_deref().unwrap_or(path);
+    save_local(path, options, write, &|| Ok(())).map(|metadata| (metadata, None))
+}
+
+/// 保存到已解析的本机路径，改名前再次核对目标。
+pub(super) fn save_local(
+    path: &Path,
+    options: &SaveOptions<'_>,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    check: &dyn Fn() -> io::Result<()>,
+) -> Result<Metadata, SaveError> {
+    save_local_with(path, options, write, |tmp, dest| {
+        check()?;
+        replace_file(tmp, dest)
+    })
+}
+
+/// 保存到已解析的本机路径，由调用方决定如何发布写好的临时文件。
+///
+/// # Errors
+///
+/// 目标不可写、写入失败或发布失败时返回错误。
+pub(super) fn save_local_with(
+    path: &Path,
+    options: &SaveOptions<'_>,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    publish: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> Result<Metadata, SaveError> {
+    let private = cfg!(unix) && options.private;
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path
         .file_name()
@@ -174,7 +217,7 @@ pub fn save(
         // 其他程序不会在此期间修改它；改名不改变文件信息。
         drop(file);
         let written = Metadata::from(&std::fs::metadata(&tmp)?);
-        replace_file(&tmp, path)?;
+        publish(&tmp, path)?;
         sync_dir(dir);
         Ok(written)
     })();

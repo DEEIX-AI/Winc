@@ -3,6 +3,7 @@
 //! 服务器可以是本机的子进程（[`Process`]），也可以是调用方启动的其他进程，例如经连接在远端
 //! 运行的命令（[`Spawned`]）；两者都经 [`Control`] 检查退出和终止。
 
+use std::collections::VecDeque;
 use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -20,6 +21,11 @@ const MAX_MESSAGE: u64 = 64 << 20;
 /// 读过更大的消息后，在等待下一帧之前释放多余容量，使一次大响应不在空闲时持续占用内存。
 /// 取值与每台服务器保留的标准错误上限相同，使空闲时的两块缓冲区处于同一量级。
 const RETAINED_BODY: usize = 64 << 10;
+
+/// 每台服务器保留的标准错误上限（64 KiB）。
+///
+/// 保留最近的输出供排查启动和运行问题。持续输出时移除最早的字节，使日志内存不随运行时间增长。
+pub(crate) const LOG_BYTES: usize = 64 << 10;
 
 /// 读取一帧的结果。
 pub(crate) enum Frame {
@@ -43,11 +49,33 @@ pub(crate) fn read(reader: &mut impl BufRead, body: &mut Vec<u8>) -> io::Result<
     read_limited(reader, body, MAX_MESSAGE)
 }
 
-/// 按指定的正文上限（字节）读取一帧，供测试使用较小的上限。
+/// 按指定的正文上限（字节）读取一帧。
 ///
 /// 帧的第一个报头字段之前，不是报头且以换行结尾的行被丢弃，并重新计算报头长度上限。
 /// 已读到报头字段之后，无效的行返回错误。
-fn read_limited(reader: &mut impl BufRead, body: &mut Vec<u8>, max: u64) -> io::Result<Frame> {
+///
+/// # Errors
+///
+/// 读取失败、报头无效或帧未读完时返回错误。
+pub(crate) fn read_limited(
+    reader: &mut impl BufRead,
+    body: &mut Vec<u8>,
+    max: u64,
+) -> io::Result<Frame> {
+    read_with_overflow(reader, body, max, |_, _| Ok(()))
+}
+
+/// 超长帧可先由调用方流式读取，未读完的部分在下一帧之前丢弃。
+///
+/// # Errors
+///
+/// 读取失败、报头无效或帧未读完时返回错误。
+pub(crate) fn read_with_overflow(
+    reader: &mut impl BufRead,
+    body: &mut Vec<u8>,
+    max: u64,
+    overflow: impl FnOnce(&mut dyn Read, u64) -> io::Result<()>,
+) -> io::Result<Frame> {
     body.clear();
     body.shrink_to(RETAINED_BODY);
     let mut header = Vec::new();
@@ -94,6 +122,7 @@ fn read_limited(reader: &mut impl BufRead, body: &mut Vec<u8>, max: u64) -> io::
     let mut rest = reader.into_inner().take(length);
     // 声明的长度来自服务器，不据此预先分配：缓冲区只随实际到达的字节增长。
     let frame = if length > max {
+        overflow(&mut rest, length)?;
         io::copy(&mut rest, &mut io::sink())?;
         Frame::Skipped(length)
     } else {
@@ -123,6 +152,48 @@ pub(crate) fn write(writer: &mut impl Write, body: &str) -> io::Result<()> {
     write!(writer, "Content-Length: {}\r\n\r\n", body.len())?;
     writer.write_all(body.as_bytes())?;
     writer.flush()
+}
+
+/// 阻塞读取 `stderr` 直到结束，每读到一段数据就交给 `keep`。读取出错时同样结束。
+pub(crate) fn read_chunks(mut stderr: impl Read, mut keep: impl FnMut(&[u8])) {
+    /// 每次读取标准错误的缓冲区大小（8 KiB）。
+    ///
+    /// 取标准库 `BufReader` 目前的默认容量。标准错误只用于保留日志，不需要更大的单次读取。
+    const CHUNK: usize = 8 << 10;
+    let mut buffer = [0; CHUNK];
+    loop {
+        match stderr.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => keep(&buffer[..n]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+}
+
+/// 把 `chunk` 追加到日志 `log`，总量超过 [`LOG_BYTES`] 时移除最早的字节。
+pub(crate) fn retain_tail(log: &mut VecDeque<u8>, chunk: &[u8]) {
+    let excess = (log.len() + chunk.len()).saturating_sub(LOG_BYTES);
+    log.drain(..excess.min(log.len()));
+    log.extend(chunk);
+}
+
+/// 取出本机子进程的三个管道，与进程一起作为已启动的服务器。
+///
+/// # Errors
+///
+/// 进程缺少某个管道时返回错误。
+pub(crate) fn local(mut process: Process) -> io::Result<Spawned> {
+    let missing = |name: &str| io::Error::other(format!("Missing server {name}"));
+    let stdin = process.0.stdin.take().ok_or_else(|| missing("stdin"))?;
+    let stdout = process.0.stdout.take().ok_or_else(|| missing("stdout"))?;
+    let stderr = process.0.stderr.take().ok_or_else(|| missing("stderr"))?;
+    Ok(Spawned {
+        stdin: Box::new(stdin),
+        stdout: Box::new(stdout),
+        stderr: Box::new(stderr),
+        control: Box::new(process),
+    })
 }
 
 /// 客户端连接服务器所需的设置。
@@ -172,14 +243,43 @@ pub enum Launch {
     Spawned(Spawned),
 }
 
+/// 后台回收时中断管道操作。
+pub(crate) type Interrupt = Box<dyn FnOnce() + Send>;
+
+/// 可读的进程输出，支持在回收阶段中断本机套接字读取。
+pub trait OutputReader: Read + Send {
+    /// 返回用于唤醒阻塞读取的操作。
+    ///
+    /// # Errors
+    ///
+    /// 无法复制句柄时返回错误。
+    fn interrupt(&self) -> io::Result<Option<Box<dyn FnOnce() + Send>>> {
+        Ok(None)
+    }
+}
+
+impl OutputReader for std::process::ChildStdout {}
+impl OutputReader for std::process::ChildStderr {}
+impl OutputReader for io::PipeReader {}
+
+#[cfg(unix)]
+impl OutputReader for std::os::unix::net::UnixStream {
+    fn interrupt(&self) -> io::Result<Option<Box<dyn FnOnce() + Send>>> {
+        let stream = self.try_clone()?;
+        Ok(Some(Box::new(move || {
+            let _ = stream.shutdown(std::net::Shutdown::Read);
+        })))
+    }
+}
+
 /// 调用方已启动的服务器：三个管道与进程的控制。
 pub struct Spawned {
     /// 服务器的标准输入。
     pub stdin: Box<dyn Write + Send>,
     /// 服务器的标准输出。
-    pub stdout: Box<dyn Read + Send>,
+    pub stdout: Box<dyn OutputReader>,
     /// 服务器的标准错误。
-    pub stderr: Box<dyn Read + Send>,
+    pub stderr: Box<dyn OutputReader>,
     /// 检查退出与终止。
     pub control: Box<dyn Control>,
 }
@@ -234,21 +334,108 @@ pub(crate) struct Process(
     pub Child,
     /// 是否已经终止过。整组终止后不会再有进程加入，再次发信号只会作用于复用了组号的进程。
     bool,
-    /// 服务器所在的作业对象。无法建立时为空，此时只能终止服务器本身。
+    /// 服务器所在的作业对象。
     #[cfg(windows)]
-    Option<std::os::windows::io::OwnedHandle>,
+    std::os::windows::io::OwnedHandle,
 );
 
 impl Process {
     /// 启动服务器，将标准输入、标准输出和标准错误接至管道。
     ///
-    /// Unix 上为服务器建立独立进程组。Windows 上不为服务器新建控制台窗口，并把它放进作业对象：
-    /// 启动后才能放入，服务器在此之前启动的进程不在其中。
+    /// Unix 上为服务器建立独立进程组。Windows 上将挂起的进程加入作业后再恢复执行。
     ///
     /// # Errors
     ///
     /// 进程无法启动或无法创建管道时返回错误。
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
+        Self::spawn_with(command, Stdio::piped(), Stdio::piped(), Stdio::piped())
+    }
+
+    /// 三路管道使用独立的流，回收进程时可从监控线程中断读写。
+    ///
+    /// # Errors
+    ///
+    /// 无法创建套接字或启动进程时返回错误。
+    #[cfg(unix)]
+    pub(crate) fn rpc(command: &mut Command) -> io::Result<(Spawned, Option<Interrupt>)> {
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+
+        struct Input(std::sync::Arc<UnixStream>);
+        impl Write for Input {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                (&*self.0).write(bytes)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                (&*self.0).flush()
+            }
+        }
+
+        let (stdin, input) = UnixStream::pair()?;
+        let stdin = std::sync::Arc::new(stdin);
+        let cancel = std::sync::Arc::downgrade(&stdin);
+        let (stdout, out) = UnixStream::pair()?;
+        let (stderr, err) = UnixStream::pair()?;
+        let process = Self::spawn_with(
+            command,
+            OwnedFd::from(input).into(),
+            OwnedFd::from(out).into(),
+            OwnedFd::from(err).into(),
+        )?;
+        Ok((
+            Spawned {
+                stdin: Box::new(Input(stdin)),
+                stdout: Box::new(stdout),
+                stderr: Box::new(stderr),
+                control: Box::new(process),
+            },
+            Some(Box::new(move || {
+                if let Some(stream) = cancel.upgrade() {
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
+                }
+            })),
+        ))
+    }
+
+    /// 使用同步管道，监控线程可按工作线程取消尚未完成的读写。
+    ///
+    /// # Errors
+    ///
+    /// 无法创建管道或启动进程时返回错误。
+    #[cfg(windows)]
+    pub(crate) fn rpc(command: &mut Command) -> io::Result<(Spawned, Option<Interrupt>)> {
+        let (input, stdin) = io::pipe()?;
+        let (stdout, out) = io::pipe()?;
+        let (stderr, err) = io::pipe()?;
+        let process = Self::spawn_with(command, input.into(), out.into(), err.into())?;
+        Ok((
+            Spawned {
+                stdin: Box::new(stdin),
+                stdout: Box::new(stdout),
+                stderr: Box::new(stderr),
+                control: Box::new(process),
+            },
+            None,
+        ))
+    }
+
+    /// 启动经管道通信的进程。
+    ///
+    /// # Errors
+    ///
+    /// 无法创建管道或启动进程时返回错误。
+    #[cfg(not(any(unix, windows)))]
+    pub(crate) fn rpc(command: &mut Command) -> io::Result<(Spawned, Option<Interrupt>)> {
+        Ok((local(Self::spawn(command)?)?, None))
+    }
+
+    fn spawn_with(
+        command: &mut Command,
+        stdin: Stdio,
+        stdout: Stdio,
+        stderr: Stdio,
+    ) -> io::Result<Self> {
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(command, 0);
         // 服务器在后台运行，不需要控制台窗口，也不接收发给应用控制台的 Ctrl+C。
@@ -256,15 +443,20 @@ impl Process {
         std::os::windows::process::CommandExt::creation_flags(
             command,
             windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP
+                | windows_sys::Win32::System::Threading::CREATE_SUSPENDED
                 | windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
         );
-        let child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
+        let child = command.stdin(stdin).stdout(stdout).stderr(stderr).spawn()?;
         #[cfg(windows)]
-        let job = job_for(&child);
+        let job = match job_for(&child) {
+            Ok(job) => job,
+            Err(error) => {
+                let mut child = child;
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        };
         Ok(Self(
             child,
             false,
@@ -290,11 +482,14 @@ impl Process {
             unsafe { libc::kill(-group, libc::SIGKILL) };
         }
         #[cfg(windows)]
-        if let Some(job) = &self.2 {
+        {
             use std::os::windows::io::AsRawHandle;
-            // SAFETY: 作业句柄由 `self` 持有，调用期间有效；终止作业只影响其中的进程。
+            // SAFETY: 作业句柄由当前对象持有，调用期间有效。
             unsafe {
-                windows_sys::Win32::System::JobObjects::TerminateJobObject(job.as_raw_handle(), 1)
+                windows_sys::Win32::System::JobObjects::TerminateJobObject(
+                    self.2.as_raw_handle(),
+                    1,
+                )
             };
         }
         if !reaped {
@@ -343,28 +538,36 @@ fn may_signal_group(group: libc::pid_t, reaped: bool) -> bool {
             && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH))
 }
 
-/// 新建关闭时结束其中进程的作业对象，并把 `child` 放入其中。失败时返回 `None`。
+/// 在挂起的进程加入作业后恢复初始线程。
 #[cfg(windows)]
 #[allow(unsafe_code, reason = "调用 Windows API 建立作业对象并放入服务器进程")]
-fn job_for(child: &Child) -> Option<std::os::windows::io::OwnedHandle> {
+fn job_for(child: &Child) -> io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
         SetInformationJobObject,
     };
+    use windows_sys::Win32::System::Threading::{
+        GetProcessIdOfThread, OpenThread, ResumeThread, THREAD_QUERY_LIMITED_INFORMATION,
+        THREAD_SUSPEND_RESUME,
+    };
 
     // SAFETY: 两个参数均可为空，表示默认的安全属性且不命名；失败时返回空句柄。
     let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
     if raw.is_null() {
-        return None;
+        return Err(io::Error::last_os_error());
     }
     // SAFETY: `raw` 是刚建立、未交给他处的有效句柄，此后由 `OwnedHandle` 负责关闭。
     let job = unsafe { OwnedHandle::from_raw_handle(raw) };
     // SAFETY: 全零是该结构的合法值，表示没有任何限制。
     let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    let size = u32::try_from(std::mem::size_of_val(&limits)).ok()?;
+    let size = u32::try_from(std::mem::size_of_val(&limits)).map_err(io::Error::other)?;
     // SAFETY: 指针指向大小为 `size` 的有效结构，调用期间不被修改。
     let set = unsafe {
         SetInformationJobObject(
@@ -377,7 +580,45 @@ fn job_for(child: &Child) -> Option<std::os::windows::io::OwnedHandle> {
     // SAFETY: 作业句柄由 `job` 持有，进程句柄由 `child` 持有，调用期间都有效。
     let assigned = set != 0
         && unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } != 0;
-    assigned.then_some(job)
+    if !assigned {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: 只查询线程列表，失败时返回无效句柄。
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: 快照句柄有效且仅由此处接管。
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
+    // SAFETY: 线程记录仅含整数，读取前填写结构大小。
+    let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+    entry.dwSize = u32::try_from(std::mem::size_of_val(&entry)).map_err(io::Error::other)?;
+    // SAFETY: 快照在遍历期间有效，记录可写。
+    let mut found = unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) };
+    while found != 0 && entry.th32OwnerProcessID != child.id() {
+        // SAFETY: 沿用同一快照和记录。
+        found = unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) };
+    }
+    if found == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let access = THREAD_SUSPEND_RESUME | THREAD_QUERY_LIMITED_INFORMATION;
+    // SAFETY: 按快照中的线程号打开，失败时返回空句柄。
+    let thread = unsafe { OpenThread(access, 0, entry.th32ThreadID) };
+    if thread.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: 线程句柄有效且仅由此处接管。
+    let thread = unsafe { OwnedHandle::from_raw_handle(thread) };
+    // SAFETY: 持有进程和线程句柄，恢复前再次核对线程所属的进程。
+    if unsafe { GetProcessIdOfThread(thread.as_raw_handle()) } != child.id() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    // SAFETY: 句柄指向已加入作业的子进程的线程，具有恢复权限。
+    if unsafe { ResumeThread(thread.as_raw_handle()) } != 1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(job)
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ use winc_i18n::t;
 
 use crate::app::animation::{Card, dialog_curve, reveal};
 use crate::app::workspace::picker::picker_parts;
-use crate::app::workspace::tab_names::{tab_folder, tab_icon_name};
+use crate::app::workspace::tab_names::tab_icon_name;
 use crate::app::{
     App, DropZone, Hover, MenuButton, Parent, ScrollArea, ThumbLook, WORD_HIGHLIGHT_COUNT,
 };
@@ -36,6 +36,7 @@ mod git;
 mod overlays;
 mod plugin_buttons;
 mod plugin_input;
+pub(crate) mod plugin_page;
 mod popover;
 mod popup_menu;
 pub(crate) mod preview;
@@ -199,7 +200,6 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     app.begin_scrollbars();
-
     if layout.sidebar.right() > 0.0 {
         draw_sidebar(app, frame);
     }
@@ -210,6 +210,8 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     // 拆分后最后画前台窗格：浮层和各区域记下的位置都是它的。
     app.draw_panes(|app, front| draw_pane(app, frame, front));
+    plugin_page::draw_plugin_panel(app, frame);
+    app.finish_page_frame();
     draw_pane_dividers(app, frame);
     // 窗格增减后，变化之前的画面在新布局上淡出。
     app.draw_pane_motion(frame);
@@ -253,7 +255,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 位置浮窗显示在名称旁边，有独立的动画（滑出、淡出）。
     let bar_open = app.bars.goto_input.is_some() && !app.bars.prompt_kind.is_vim();
     app.hits.prompt_bar = app.bars.goto_input.is_some().then(|| app.prompt_bar());
-    let picker_open = app.overlays.picker.open && app.overlays.picker.places.is_none();
+    let picker_open = app.overlays.picker.open && app.overlays.picker.places().is_none();
     app.track_card(Card::Bar, bar_open);
     app.track_card(Card::Picker, picker_open);
     // 先绘制正在淡出的卡片：在 ⌘P 面板中按 ⌃G 时，跳转条绘制在淡出的面板之上。
@@ -385,7 +387,7 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool, sidebar: 
     if editor {
         round_editor_corners(app, frame);
     }
-    for card in [l.terminal, l.other_terminal] {
+    for card in [l.terminal, l.other_terminal, l.plugin_panel] {
         if card.h > 0.0 && card.w > 0.0 {
             round_island(app, frame, card);
         }
@@ -418,6 +420,13 @@ fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
             area
         }
         Some(DropZone::Open(None)) => app.editor_card(),
+        Some(DropZone::Page(doc, id)) => {
+            let Some(area) = app.page_drop_rect(*doc, id) else {
+                return;
+            };
+            frame.rect_clipped(area, RADIUS_ROW, app.palette.drop_target, area);
+            return;
+        }
         Some(DropZone::Tree(_)) | None => return,
     };
     let area = area.inset(6.0, 6.0);
@@ -457,14 +466,14 @@ fn draw_tab_drag(app: &App, frame: &mut Frame<'_>) {
         1 => ellipsize(frame, &file, app.fonts.ui, 240.0),
         n => Cow::Owned(t!("workspace-tree-drag-items", count = n)),
     };
-    let (card, icon_x, cy) = if doc.terminal {
-        draw_move_card(app, frame, &name)
-    } else {
-        draw_drag_card(app, frame, name)
-    };
     if doc.terminal {
+        let (card, icon_x, cy) = draw_move_card(app, frame, &name);
         icons::terminal(frame, (icon_x + 6.0, cy), app.palette.text_muted, card);
+    } else if crate::app::plugins::page_input::is_page(doc) {
+        let (card, x, cy) = draw_drag_card(app, frame, name);
+        app.draw_page_tab_icon(frame, doc, (x + 7.5, cy), app.palette.text_muted, card);
     } else {
+        let (card, icon_x, cy) = draw_drag_card(app, frame, name);
         draw_file_icon(frame, &app.palette, (icon_x + 1.5, cy), &file, card);
     }
 }
@@ -890,9 +899,16 @@ fn draw_action_button(
     enabled: bool,
     hovered: bool,
 ) {
-    let p = &*app.palette;
+    let (fill, color) = action_colours(&app.palette, role, enabled, hovered);
+    frame.rounded(rect, RADIUS_ROW, fill);
+    let w = frame.measure(Font::ui(app.fonts.ui), text);
+    let at = (center(rect).0 - w / 2.0).round();
+    ui_text(frame, app, at, rect, text, color, rect);
+}
+
+fn action_colours(p: &Palette, role: ButtonRole, enabled: bool, hovered: bool) -> (Color, Color) {
     let hovered = enabled && hovered;
-    let (fill, color) = match (role, enabled, hovered) {
+    match (role, enabled, hovered) {
         (_, false, _) => (p.hover, p.text_dim),
         (ButtonRole::Primary, true, false) => (p.accent_fill, p.text_on_accent),
         (ButtonRole::Primary, true, true) => (p.accent_fill.alpha(0.85), p.text_on_accent),
@@ -902,11 +918,7 @@ fn draw_action_button(
         (ButtonRole::Normal, true, true) => (p.selected_inactive, p.text),
         (ButtonRole::Destructive, true, false) => (p.hover, p.error),
         (ButtonRole::Destructive, true, true) => (p.selected_inactive, p.error),
-    };
-    frame.rounded(rect, RADIUS_ROW, fill);
-    let w = frame.measure(Font::ui(app.fonts.ui), text);
-    let at = (center(rect).0 - w / 2.0).round();
-    ui_text(frame, app, at, rect, text, color, rect);
+    }
 }
 
 /// 绘制显示进度的主按钮，文字居中：灰底上从左向右铺强调色，宽度占按钮的 `fraction`（0 到 1）。

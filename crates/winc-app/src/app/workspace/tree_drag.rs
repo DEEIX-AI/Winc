@@ -191,7 +191,10 @@ impl App {
             return;
         }
 
-        if self
+        if let Some((doc, id)) = self.page_drop_at(self.pointer.mouse.0, self.pointer.mouse.1) {
+            // 拖到插件页面的输入框或容器上：把文件交给插件，不移动文件。
+            self.send_page_drop(doc, &id, drag.paths);
+        } else if self
             .terminal_dock_at(self.pointer.mouse.0, self.pointer.mouse.1)
             .is_some()
         {
@@ -545,7 +548,7 @@ impl App {
             .collect();
         let into = dir.to_path_buf();
         let relocate = move || {
-            let results: Vec<std::io::Result<PathBuf>> = (paths.iter())
+            let results = (paths.iter())
                 .map(|from| winc_editor::move_at(&root, from, &into))
                 .collect();
             (paths, results)
@@ -557,15 +560,19 @@ impl App {
 
     /// 移动完成：更新文件树和已打开文档的路径，选中移过去的各项；`results` 是 `paths` 中各项
     /// 的结果。
-    fn entries_moved(&mut self, paths: &[PathBuf], results: Vec<std::io::Result<PathBuf>>) {
+    fn entries_moved(
+        &mut self,
+        paths: &[PathBuf],
+        results: Vec<std::io::Result<winc_backend::fs::Destination>>,
+    ) {
         let mut moved = Vec::new();
         for (from, result) in paths.iter().zip(results) {
             match result {
                 Ok(target) => {
-                    if target != *from
+                    if target.path != *from
                         && let Some(ws) = &mut self.editor.workspace
                     {
-                        ws.relocated(from, &target);
+                        ws.relocated(from, &target.path);
                     }
                     self.paths_moved(from, &target);
                     // 从别的窗口剪切来的：原窗口打开的文件、文件树也要跟着改。
@@ -578,7 +585,7 @@ impl App {
                         let request = crate::winc::Request::Moved(from.clone(), target.clone());
                         self.link.shared.request(request);
                     }
-                    moved.push(target);
+                    moved.push(target.path);
                 }
                 Err(e) => {
                     let name = winc_editor::display_name(from);

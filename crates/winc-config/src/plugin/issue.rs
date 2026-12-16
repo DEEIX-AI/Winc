@@ -76,6 +76,8 @@ pub(crate) enum Declared {
     Command,
     /// 对话框，按 `id` 引用。
     Dialog,
+    /// 页面，按 `id` 引用。
+    Page,
 }
 
 impl Declared {
@@ -86,6 +88,7 @@ impl Declared {
             "inputs" => Some((Self::Input, "key")),
             "commands" => Some((Self::Command, "id")),
             "dialogs" => Some((Self::Dialog, "id")),
+            "pages" => Some((Self::Page, "id")),
             _ => None,
         }
     }
@@ -277,7 +280,7 @@ impl Report {
 fn entry_name(field: &str, item: &Json) -> Option<String> {
     let object = item.as_object()?;
     let key = match field {
-        "commands" | "dialogs" => "id",
+        "commands" | "dialogs" | "pages" => "id",
         "languages" if object.contains_key("id") => "id",
         "languages" | "languageServers" | "formatters" | "fixers" => "language",
         "settings" | "inputs" | "keybindings" => "key",
@@ -356,6 +359,10 @@ pub(crate) enum Reason {
     BadFileName(String),
     /// 主机模式无效。
     BadHost(String),
+    /// 预编译程序的下载地址不是不含空白与控制字符的 `https://` 地址。
+    BadBinaryUrl(String),
+    /// 预编译程序的校验值不是 64 位小写十六进制。
+    BadSha256(String),
     /// `projectFiles` 中的路径无效，同时给出段数上限。
     BadProjectFile(String, usize),
     /// 列表中有重复的值。
@@ -478,6 +485,8 @@ pub(crate) enum Reason {
     InvalidCommand(String, String),
     /// 打开的本插件对话框因无效而去掉：目标与该对话框条目的位置。
     InvalidDialog(String, String),
+    /// 打开的本插件页面因无效而去掉：目标与该页面条目的位置。
+    InvalidPage(String, String),
     /// `winc:` 之后不是内置图标的名称。
     UnknownIcon(String),
     /// 菜单项的图标不是内置图标。
@@ -498,6 +507,16 @@ pub(crate) enum Reason {
     KeyTaken(String),
     /// 对话框标识已被前面的对话框使用。
     DialogTaken(String),
+    /// 页面标识已被前面的页面使用。
+    PageTaken(String),
+    /// 页面和 `main:` 目标需要有效的顶层 `main`。
+    NoMain,
+    /// `main` 的命令引用了 `${plugin:dir}` 之外的变量。
+    MainVariable(String),
+    /// 目标不是本插件的页面。
+    UnknownPage(String),
+    /// 目标不是本插件的主进程动作。
+    UnknownMain(String),
     /// 条目数超过上限，值为上限。
     Limit(usize),
     /// 扩展名含有大写字母。
@@ -782,6 +801,14 @@ impl Reason {
                 )
             }
             Self::BadHost(value) => t!("config-plugin-bad-host", key = key, value = quoted(value)),
+            Self::BadBinaryUrl(value) => t!(
+                "config-plugin-bad-binary-url",
+                key = key,
+                value = quoted(value)
+            ),
+            Self::BadSha256(value) => {
+                t!("config-plugin-bad-sha256", key = key, value = quoted(value))
+            }
             Self::BadProjectFile(value, limit) => t!(
                 "config-plugin-bad-project-file",
                 key = key,
@@ -1051,6 +1078,12 @@ impl Reason {
                 value = quoted(target),
                 field = entry.as_str()
             ),
+            Self::InvalidPage(target, entry) => t!(
+                "config-plugin-invalid-page",
+                key = key,
+                value = quoted(target),
+                field = entry.as_str()
+            ),
             Self::NestedPattern(name) => t!(
                 "config-plugin-nested-pattern",
                 key = key,
@@ -1096,6 +1129,31 @@ impl Reason {
             Self::DialogTaken(value) => {
                 t!(
                     "config-plugin-dialog-taken",
+                    key = key,
+                    value = quoted(value)
+                )
+            }
+            Self::PageTaken(value) => {
+                t!("config-plugin-page-taken", key = key, value = quoted(value))
+            }
+            Self::NoMain => t!("config-plugin-no-main").to_owned(),
+            Self::MainVariable(value) => {
+                t!(
+                    "config-plugin-main-variable",
+                    key = key,
+                    value = value.as_str()
+                )
+            }
+            Self::UnknownPage(value) => {
+                t!(
+                    "config-plugin-unknown-page",
+                    key = key,
+                    value = quoted(value)
+                )
+            }
+            Self::UnknownMain(value) => {
+                t!(
+                    "config-plugin-unknown-main",
                     key = key,
                     value = quoted(value)
                 )

@@ -113,6 +113,11 @@ impl App {
             .and_then(|(index, _)| self.editor.tabs().get(index));
         let target = if let Some(doc) = tab {
             MenuTarget::Tab(doc.id)
+        } else if self.plugins.is_some()
+            && let Some(doc) = self.page_at(x, y).or_else(|| self.docked_page_at(x, y))
+            && let Some(selection) = self.page_copy_target(doc)
+        {
+            selection
         } else if self.tabs.new_tab.contains(x, y) {
             MenuTarget::NewTabContext
         } else if self.panels.sidebar.visible
@@ -200,6 +205,7 @@ impl App {
     ///
     /// 目标文档已不存在时不弹出。
     pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
+        let above = self.overlays.menu_above.take();
         // 提交菜单里的操作都在日志所在的仓库里做：先换到这个仓库，菜单按它的分支列出。
         if matches!(target, MenuTarget::LogCommit(_) | MenuTarget::LogCommits(_)) {
             self.follow_log_root();
@@ -210,6 +216,13 @@ impl App {
             return;
         }
         let entries = match &target {
+            MenuTarget::PageCopy(..) => vec![MenuEntry::Item(MenuCommand::Copy, true)],
+            MenuTarget::PreviewProviders(_, options) => (0..options.len())
+                .map(|i| MenuEntry::Item(MenuCommand::PageOption(i), true))
+                .collect(),
+            MenuTarget::PageSelect(_, _, options, _) => (0..options.len())
+                .map(|i| MenuEntry::Item(MenuCommand::PageOption(i), true))
+                .collect(),
             &MenuTarget::AddLanguage(task) => {
                 let listed = match task {
                     Task::Format => &self.settings.listed.format,
@@ -737,7 +750,8 @@ impl App {
                     .all(crate::app::workspace::tab_windows::movable);
                 let savable = |doc: &winc_editor::Document| {
                     !doc.terminal
-                        && (self.reading_stdin(doc.id)
+                        && (self.editable_page(doc.id)
+                            || self.reading_stdin(doc.id)
                             || (doc.title.is_none() && doc.unwritable_reason().is_none()))
                 };
                 let save = (targets.iter().filter_map(|&t| self.editor.document(t))).any(savable);
@@ -1114,6 +1128,7 @@ impl App {
             _ => entries,
         };
 
+        let providers = self.add_open_with_menu(&target, &mut entries);
         self.add_plugin_menu(&target, &mut entries);
 
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位，
@@ -1127,6 +1142,7 @@ impl App {
                 Context::Markdown
             }
             MenuTarget::Editor(_)
+            | MenuTarget::PageCopy(..)
             | MenuTarget::Diff(..)
             | MenuTarget::DiffGutter(..)
             | MenuTarget::Markdown(_)
@@ -1247,6 +1263,7 @@ impl App {
             Vec::new()
         };
         self.overlays.context_menu = Some(ContextMenu {
+            providers,
             target,
             entries: entries.clone(),
             branches,
@@ -1270,6 +1287,7 @@ impl App {
             if let Some(menu) = &mut self.overlays.context_menu {
                 let mut popup = PopupMenu::new(rows, at, right_aligned);
                 popup.min_width = min_width;
+                popup.above = above;
                 menu.popup = Some(popup);
             }
             self.update_cursor_icon();
@@ -1298,6 +1316,7 @@ impl App {
                 at_checked,
                 right_aligned,
                 min_width: f64::from(min_width) * zoom,
+                above: above.map(|edge| f64::from(edge + MENU_TOP_PADDING) * zoom),
             };
             crate::macos::popup_menu(&window, &items, place);
             // 菜单关闭后才返回，系统跟踪菜单时收走了这次按下的松开：它保持的布局到此结束。

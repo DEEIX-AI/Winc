@@ -32,6 +32,8 @@ pub struct Listed {
     pub(crate) plugin_shown: Vec<PluginShownLine>,
     /// 打开着的插件未开启时「按钮与命令」一组标题下方的说明。
     pub(crate) plugin_shown_note: Option<String>,
+    /// 打开着的插件设置页「打开文件」一组的各行。
+    pub(crate) plugin_file_pages: Vec<PluginFilePageLine>,
     pub(crate) plugin_filter: String,
     pub(crate) plugin_tab: PluginTab,
     /// 「市场」右侧详情区的当前子标签（详情 / 包含插件）。

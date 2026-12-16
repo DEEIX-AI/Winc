@@ -13,8 +13,10 @@ use super::*;
 
 mod authoring;
 pub(crate) mod background;
+mod binaries;
 mod candidates;
 mod choose;
+pub(crate) mod code;
 mod community;
 mod confirm;
 mod contributions;
@@ -22,6 +24,7 @@ pub(crate) mod dialogs;
 pub(in crate::app) mod discover;
 mod docs;
 mod editor_defaults;
+pub(crate) mod file_pages;
 mod git;
 mod grants;
 pub(in crate::app) mod hidden;
@@ -32,7 +35,12 @@ mod key_rows;
 mod locales;
 pub(crate) mod logs;
 pub(crate) mod nearest;
+pub(crate) mod page_images;
+pub(crate) mod page_input;
+pub(crate) mod pages;
+mod panel;
 mod platforms;
+mod preview_pages;
 pub(in crate::app) mod problems;
 mod provides;
 mod reads;
@@ -43,6 +51,7 @@ mod scaffold;
 pub(crate) mod secrets;
 mod settings;
 mod shortcuts;
+pub(crate) mod sidebar_pages;
 mod snippet_picker;
 mod snippets;
 mod sources;
@@ -100,6 +109,8 @@ struct CatalogAssets {
     syntax: syntax::CatalogSyntax,
     snippets: snippets::CatalogSnippets,
     icons: Vec<Option<interface::Icon>>,
+    /// 各页面的 SVG 图标，顺序同清单中的页面。
+    page_icons: Vec<Option<interface::Icon>>,
 }
 
 /// 一个安装目录及其清单读取结果。
@@ -413,6 +424,14 @@ pub(crate) struct Plugins {
     community: community::CommunityState,
     updates: updates::PluginUpdateState,
     docs: docs::DocTabs,
+    /// 本窗口打开的插件页面。
+    pages: pages::PluginPages,
+    previews: preview_pages::Previews,
+    /// 本窗口运行着的代码插件进程。
+    code: code::CodeProcesses,
+    /// 插件页面中图片的槽位和后台解码。
+    images: page_images::PageImages,
+    timers: page_input::timers::Timers,
     user_snippets: user_snippets::UserSnippets,
     /// 本窗口中用户为各语言切换的自动换行，键为语言标识。
     wraps: BTreeMap<&'static str, bool>,
@@ -427,6 +446,11 @@ pub(crate) struct Plugins {
 impl Plugins {
     pub(super) fn contributions(&self) -> &Contributions {
         &self.active
+    }
+
+    /// 安装清单已读好，有项目时项目的插件设置也已读好。
+    pub(super) fn settled(&self) -> bool {
+        self.catalog.is_some() && self.project.as_ref().is_none_or(|project| project.loaded)
     }
 }
 
@@ -492,8 +516,12 @@ impl App {
     pub(super) fn plugins_config_changed(&mut self) {
         self.stop_plugin_update_check();
         if self.plugins_enabled() {
-            if self.plugins.is_none() {
-                self.plugins = Some(Box::default());
+            if self
+                .plugins
+                .as_ref()
+                .is_none_or(|plugins| plugins.catalog.is_none())
+            {
+                self.plugins.get_or_insert_with(Box::default);
                 self.load_project_plugins();
             }
             self.refresh_plugins();
@@ -568,7 +596,11 @@ impl App {
             }
             self.overlays.parked_plugin_input = None;
             self.close_plugin_input();
+            self.reset_preview_pages();
+            self.detach_pages(None);
+            self.stop_code_plugins();
             if let Some(mut plugins) = self.plugins.take() {
+                self.preview.pages = Default::default();
                 self.remove_plugin_problems(plugins.problems);
                 if let Some(syntax) = plugins.syntax.take() {
                     syntax.clear();
@@ -577,7 +609,16 @@ impl App {
                     self.replace_themes(base);
                 }
                 self.plugin_contributions_changed(plugins.active);
+                if let Some(pages) = plugins.pages.detached_pages() {
+                    self.plugins = Some(Box::new(Plugins {
+                        pages,
+                        ..Plugins::default()
+                    }));
+                }
             }
+        }
+        if self.plugins.is_none() {
+            self.resume_page_close();
         }
         self.carry_development_approvals();
         self.forget_plugin_log_tabs();
@@ -713,6 +754,7 @@ impl App {
             self.settings.listed.plugin_runs.clear();
             self.settings.listed.plugin_shown.clear();
             self.settings.listed.plugin_shown_note = None;
+            self.settings.listed.plugin_file_pages.clear();
             self.settings.listed.plugin_details_page.clear();
             self.settings.listed.plugin_values.clear();
             self.settings.listed.plugin_inputs.clear();
@@ -758,6 +800,8 @@ impl App {
             });
             self.request_redraw();
         }
+        self.code_settled();
+        self.settle_page_waits();
     }
 
     /// 允许项目开启插件，`key` 来自 [`hidden::project_switch_key`]。只对该项目生效。
@@ -967,6 +1011,29 @@ impl App {
         let Some(approval) = plugin.approval() else {
             return;
         };
+        if !on {
+            let id = approval.id.clone();
+            self.after_page_messages(Some(&approval.id), None, move |app| {
+                if app
+                    .plugin_at(index)
+                    .and_then(|p| p.approval())
+                    .is_some_and(|a| a.id == id)
+                {
+                    app.apply_plugin_switch(index, false);
+                }
+            });
+            return;
+        }
+        self.apply_plugin_switch(index, true);
+    }
+
+    fn apply_plugin_switch(&mut self, index: usize, on: bool) {
+        let Some(plugin) = self.plugin_at(index) else {
+            return;
+        };
+        let Some(approval) = plugin.approval() else {
+            return;
+        };
         // 项目请求开启本插件时，开关记录用户对此项目的决定。
         let requested = self.plugins.as_ref().and_then(|plugins| {
             let project = plugins.project.as_ref()?;
@@ -974,6 +1041,9 @@ impl App {
                 .then(|| hidden::project_switch_key(&project.root, &approval.id))
         });
         if !on {
+            if self.keep_editing_pages(Some(&approval.id)) {
+                return;
+            }
             if let Some(key) = &requested {
                 let key = key.clone();
                 self.update_state(move |state| state.approve_command_only(&key, "off"));

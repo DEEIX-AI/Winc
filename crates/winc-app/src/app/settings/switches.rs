@@ -111,6 +111,8 @@ impl App {
             Setting::PluginsModule => self.plugins_enabled(),
             Setting::PluginCheckUpdates => self.config.plugins_check_updates != Some(false),
             Setting::Plugin(index) | Setting::PluginHeader(index) => self.plugin_on(index),
+            Setting::PluginFilePage(_, row) => (self.settings.listed.plugin_file_page(row))
+                .is_some_and(|line| self.state.file_page_on(&line.plugin, &line.page)),
             Setting::PluginValue(..) => {
                 self.plugin_value(setting)
                     .and_then(winc_config::Json::as_bool)
@@ -147,6 +149,16 @@ impl App {
     }
 
     pub(super) fn settings_set_switch(&mut self, setting: Setting, on: bool) {
+        if !on && matches!(setting, Setting::PluginsModule) {
+            self.after_page_messages(None, None, |app| {
+                app.apply_switch(Setting::PluginsModule, false)
+            });
+            return;
+        }
+        self.apply_switch(setting, on);
+    }
+
+    fn apply_switch(&mut self, setting: Setting, on: bool) {
         if self.switch_on(setting) == on {
             return;
         }
@@ -284,11 +296,17 @@ impl App {
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
             Setting::LspModule => self.config.lsp_enabled = Some(on),
-            Setting::PluginsModule => self.config.plugins_enabled = Some(on),
+            Setting::PluginsModule => {
+                if !on && self.keep_editing_pages(None) {
+                    return;
+                }
+                self.config.plugins_enabled = Some(on);
+            }
             Setting::PluginCheckUpdates => self.config.plugins_check_updates = Some(on),
             Setting::Plugin(index) | Setting::PluginHeader(index) => {
                 return self.set_plugin(index, on);
             }
+            Setting::PluginFilePage(_, row) => return self.set_file_page_on(row, on),
             Setting::PluginValue(..) => {
                 return self.set_plugin_value(setting, winc_config::Json::Bool(on));
             }

@@ -78,6 +78,7 @@ impl App {
             Focus::TerminalFind => self.terminal.find.as_mut().map(|f| &mut f.field),
             Focus::TerminalRename => self.terminal.rename.as_mut().map(|(_, field)| field),
             Focus::TabRename => self.tabs.rename.as_mut().map(|(_, field)| field),
+            Focus::PageField => self.focused_page_field().map(|input| &mut input.field),
             Focus::Editor
             | Focus::GitPanel
             | Focus::Tree
@@ -86,7 +87,9 @@ impl App {
             | Focus::Settings
             | Focus::CommitList
             | Focus::Outline
-            | Focus::Terminal => None,
+            | Focus::Terminal
+            | Focus::SidebarPage
+            | Focus::PanelPage => None,
         }
     }
 
@@ -130,6 +133,7 @@ impl App {
                     self.refresh_clone_check();
                 }
                 Focus::PluginInput => self.plugin_input_field_changed(),
+                Focus::PageField => self.page_field_edited(),
                 // 筛选后列表变短，滚动位置回到顶部。
                 Focus::KeySearch => {
                     self.settings.scroll = 0.0;

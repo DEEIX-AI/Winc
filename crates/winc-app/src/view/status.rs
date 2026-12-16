@@ -428,7 +428,8 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let combined = app.combined_active();
     let shown = doc.filter(|d| d.shows_text() && !d.is_pending() && !combined);
     let mut right = bar.right() - 14.0;
-    let mut status_hits = Vec::new();
+    let mut status_hits = std::mem::take(&mut app.hits.status);
+    status_hits.clear();
 
     // 最右边始终是设置按钮，不随模块和当前文档变化：悬停时与其他可点击项一样铺按钮底色。
     let item = StatusItem::Settings;
@@ -485,6 +486,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     draw_other_terminal_toggle(app, frame, bar, &mut right, &mut status_hits);
+    draw_plugin_panel_toggles(app, frame, bar, &mut right, &mut status_hits);
     draw_git_panel_toggle(app, frame, bar, &mut right, &mut status_hits);
 
     // 远程模块开着时终端开关左边是连接远端主机的按钮：点击打开主机面板。打开的目录在远端
@@ -521,7 +523,23 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     draw_notices_button(app, frame, bar, &mut right, &mut status_hits);
-    let plugin_hits = crate::view::plugin_buttons::draw_status_buttons(app, frame, bar, &mut right);
+    let mut plugin_hits = std::mem::take(&mut app.hits.plugin_status);
+    let changed = crate::view::plugin_buttons::draw_status_buttons(
+        app,
+        frame,
+        bar,
+        &mut right,
+        &mut plugin_hits,
+    );
+    // 代码插件的文字项默认紧挨着插件按钮，左对齐的排在右侧一组的开头（见下方）。
+    crate::view::plugin_buttons::draw_status_texts(
+        app,
+        frame,
+        bar,
+        &mut right,
+        false,
+        &mut status_hits,
+    );
 
     // 只读开关位于远程按钮左侧；文档因自身的状态而只读时不显示。
     // 只看 Markdown 预览时没有文本，同一个开关锁定预览里的编辑。
@@ -788,10 +806,19 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             right = chip.x - 10.0;
         }
     }
+    crate::view::plugin_buttons::draw_status_texts(
+        app,
+        frame,
+        bar,
+        &mut right,
+        true,
+        &mut status_hits,
+    );
 
     let left = Rect::new(bar.x, bar.y, (right - 16.0 - bar.x).max(0.0), bar.h);
     let mut x = bar.x + 14.0;
-    let mut hits = Vec::new();
+    let mut hits = std::mem::take(&mut app.hits.crumbs);
+    hits.clear();
 
     // 消息和 Vim 模式的状态先占位，消息最多占左侧的一半；路径和键路径排在余下的宽度内。
     let size = app.fonts.ui_small;
@@ -899,8 +926,8 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.crumbs = hits;
     app.hits.status = status_hits;
     // 状态栏的插件按钮在绘制时才排好，排布变化时插件设置页「按钮与命令」一组随之更新。
-    if app.hits.plugin_status != plugin_hits {
-        app.hits.plugin_status = plugin_hits;
+    app.hits.plugin_status = plugin_hits;
+    if changed {
         app.refresh_plugin_shown();
     }
 }
@@ -1031,6 +1058,29 @@ fn draw_other_terminal_toggle(
     let side = app.dock_right(Dock::Other);
     icons::panel(frame, center, side, color.alpha(opacity), bar);
     if enabled {
+        hits.push((pill, item));
+    }
+}
+
+/// 绘制状态栏上插件面板页面的开关：每个面板页面一个，位于终端面板的开关左边，从左到右按插件
+/// 和页面的顺序排列。图标是页面自己的图标，页面显示在面板中时亮，否则灰。`right` 是左边剩下的
+/// 右沿，画完后左移，位置记入 `hits`。
+fn draw_plugin_panel_toggles(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    right: &mut f32,
+    hits: &mut Vec<(Rect, StatusItem)>,
+) {
+    let p = &*app.palette;
+    for at in (0..app.plugin_panel_page_count()).rev() {
+        let item = StatusItem::PluginPanel(at);
+        let (pill, center) = icon_slot(bar, right, BOX_INK, 1.0);
+        let hovered = app.pointer.hover == Hover::Status(item);
+        draw_button(frame, p, pill, bar, hovered, false);
+        let lit = app.plugin_panel_page_shown(at) || hovered;
+        let color = if lit { p.text } else { p.text_muted };
+        app.draw_panel_page_icon(frame, at, center, color, bar);
         hits.push((pill, item));
     }
 }

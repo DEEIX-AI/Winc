@@ -54,6 +54,13 @@ pub struct Saved {
     changed: Option<(Option<Stamp>, u64)>,
 }
 
+impl Saved {
+    /// 后台写入的文本版本。
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
 /// 交给另一个进程写出的保存（以管理员身份写入），由 [`Document::begin_handed_save`] 创建：内容已
 /// 按文档的编码写进一个临时文件，那个进程把它写进 [`HandedSave::target`]。
 pub struct HandedSave {
@@ -76,8 +83,8 @@ impl HandedSave {
             let metadata = winc_backend::fs::metadata(&self.target)?;
             Ok(Written {
                 fresh: None,
-                mtime: metadata.modified,
-                len: metadata.len,
+                remote: None,
+                metadata,
             })
         });
         Saved {
@@ -94,8 +101,8 @@ impl HandedSave {
 struct Written {
     /// 重新打开的刚写好的文件；打不开时为 `None`，继续引用原来的原文件。
     fresh: Option<LargeText>,
-    mtime: Option<Stamp>,
-    len: u64,
+    remote: Option<PathBuf>,
+    metadata: Metadata,
 }
 
 impl SaveJob {
@@ -117,7 +124,8 @@ impl SaveJob {
                 self.private,
                 |out| text.write_as(out, *encoding),
             )
-            .map(|written| Written {
+            .map(|(written, remote)| Written {
+                remote,
                 fresh: winc_backend::fs::open(&self.target, 0)
                     .and_then(|opened| read_large(&self.target, opened, Some(*encoding), None))
                     .inspect_err(|e| {
@@ -128,8 +136,7 @@ impl SaveJob {
                     })
                     .ok()
                     .and_then(|(text, found)| (found == *encoding).then_some(text)),
-                mtime: written.modified,
-                len: written.len,
+                metadata: written,
             }),
             Snapshot::Rope {
                 rope,
@@ -144,13 +151,13 @@ impl SaveJob {
                     Err(io::Error::other(t!("editor-original-changed")))
                 } else {
                     let origin = origin.as_deref();
-                    write_rope(&self.target, rope, *encoding, origin, self.private).map(|written| {
-                        Written {
+                    write_rope(&self.target, rope, *encoding, origin, self.private).map(
+                        |(written, remote)| Written {
+                            remote,
                             fresh: None,
-                            mtime: written.modified,
-                            len: written.len,
-                        }
-                    })
+                            metadata: written,
+                        },
+                    )
                 }
             }
         };
@@ -265,8 +272,12 @@ impl Document {
         } else {
             self.history.mark_saved_version(saved.version);
         }
-        self.disk_mtime = written.mtime;
-        self.disk_len = written.len;
+        self.source = Some(loaded::Source::new(
+            written.remote.map(Arc::from),
+            &written.metadata,
+        ));
+        self.disk_mtime = written.metadata.modified;
+        self.disk_len = written.metadata.len;
         self.conflict = false;
         self.deleted_on_disk = false;
         Ok(())
@@ -288,7 +299,7 @@ pub(in crate::document) fn write_atomic(
     in_memory: bool,
     private: bool,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-) -> io::Result<Metadata> {
+) -> io::Result<(Metadata, Option<PathBuf>)> {
     let in_distro = crate::wsl::locate_here(path).is_some();
     let keep_identity = |target: &Path, temp: &Path| crate::wsl::keep_identity(target, temp);
     let options = SaveOptions {
@@ -298,7 +309,7 @@ pub(in crate::document) fn write_atomic(
         prefer_in_place: in_distro,
         before_replace: in_distro.then_some(&keep_identity),
     };
-    match winc_backend::fs::save(path, &options, write) {
+    match winc_backend::fs::save_resolved(path, &options, write) {
         Ok(written) => Ok(written),
         Err(SaveError::ReadOnly) => Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -322,7 +333,7 @@ pub(super) fn write_rope(
     encoding: Encoding,
     origin: Option<&charset::EscapeOrigin>,
     private: bool,
-) -> io::Result<Metadata> {
+) -> io::Result<(Metadata, Option<PathBuf>)> {
     if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
         return write_atomic(
             target,

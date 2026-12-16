@@ -13,6 +13,7 @@ use crate::app::lsp::LspSource;
 use crate::system;
 
 mod pick;
+mod pick_files;
 mod reveal;
 mod save;
 pub use pick::{Pick, PickField};
@@ -48,6 +49,10 @@ pub enum PlaceholderAction {
     ShowSource,
     /// 阅读标签的内容未能取回时，在浏览器中查看。
     OpenInBrowser,
+    /// 插件页面的进程退出后，重新启动插件。
+    RestartPlugin,
+    /// 打开插件页面所属插件的输出记录。
+    ShowPluginLog,
 }
 
 /// 一个标签在标签栏上的位置，绘制时记录，点击时使用。
@@ -130,6 +135,8 @@ pub struct TabGhost {
     pub log: bool,
     /// 是终端标签（画终端图标）。
     pub terminal: bool,
+    /// 非文件页面在关闭前使用的图标。
+    pub page: Option<crate::app::plugins::sidebar_pages::PageTabSymbol>,
     /// 关掉时是当前标签（凸起的底色跟着淡出）。
     pub active: bool,
     /// 内容淡出的时钟。
@@ -302,8 +309,33 @@ impl App {
     }
 
     /// 打开文件或目录 `path`；`preview` 为真时在预览标签中打开文件（见 [`Self::preview_path`]），
-    /// `new` 为真时文件不存在则打开新文件（见 [`Self::open_path_or_new`]）。
+    /// `new` 为真时文件不存在则打开新文件（见 [`Self::open_path_or_new`]）。由插件页面打开的
+    /// 文件在页面中打开（见 [`Self::open_in_file_page`]）。
     pub(super) fn open_file(
+        &mut self,
+        path: &Path,
+        preview: bool,
+        new: bool,
+        opened: Option<winc_editor::Opened>,
+        lsp_source: Option<LspSource>,
+    ) {
+        if self.open_in_file_page(
+            path,
+            preview,
+            crate::app::plugins::file_pages::OpenOrigin::User,
+        ) {
+            return;
+        }
+        self.open_file_text(path, preview, new, opened, lsp_source);
+    }
+
+    /// 在文本编辑器中打开文件 `path`，不经过插件页面。文件已在标签中打开时切换过去。
+    pub(in crate::app) fn open_text_path(&mut self, path: &Path) {
+        self.open_file_text(path, false, false, None, None);
+    }
+
+    /// 同 [`Self::open_file`]，文件总在文本编辑器中打开。
+    pub(in crate::app) fn open_file_text(
         &mut self,
         path: &Path,
         preview: bool,
@@ -316,17 +348,28 @@ impl App {
             return;
         }
 
-        self.open_file_tab(path, preview, new, opened, lsp_source);
+        self.open_text_tab(preview, opened, lsp_source, |editor| {
+            if new {
+                editor.open_tab_or_new(path)
+            } else {
+                editor.open_tab(path)
+            }
+        });
     }
 
-    /// 打开已知是文件的路径，无须再查询它是否为目录。
-    pub(in crate::app) fn open_file_tab(
+    /// 直接使用在工作线程核对的路径和同一次读取的内容。
+    pub(in crate::app) fn open_checked_text(&mut self, path: &Path, opened: winc_editor::Opened) {
+        self.open_text_tab(false, Some(opened), None, |editor| {
+            editor.open_resolved(path)
+        });
+    }
+
+    fn open_text_tab(
         &mut self,
-        path: &Path,
         preview: bool,
-        new: bool,
         opened: Option<winc_editor::Opened>,
         lsp_source: Option<LspSource>,
+        open: impl FnOnce(&mut Editor) -> usize,
     ) {
         let replace = self.preview_index();
         if replace.is_none()
@@ -339,10 +382,7 @@ impl App {
         let startup = self.startup_file_index();
         self.auto_save_active();
         let count = self.editor.tab_count();
-        let index = match new {
-            true => self.editor.open_tab_or_new(path),
-            false => self.editor.open_tab(path),
-        };
+        let index = open(&mut self.editor);
         let id = self.editor.documents[index].id;
         let added = self.editor.tab_count() > count;
         if added && let Some(source) = lsp_source {
@@ -385,7 +425,33 @@ impl App {
 
     /// 用新打开的第 `new` 个标签替换预览标签或启动时新建的文件（第 `old` 个）：新标签移到
     /// 原位置，原标签关闭，不播放动画，不记入最近关闭的标签。
-    fn replace_preview_tab(&mut self, old: usize, new: usize) {
+    pub(in crate::app) fn replace_preview_tab(&mut self, old: usize, new: usize) {
+        let id = self.editor.documents[new].id;
+        let replaced = self.editor.documents[old].id;
+        if self.plugins.is_some() && self.page_messages_pending(replaced) {
+            let pane = self.editor.panes.focused;
+            let owner = self.plugin_page(replaced).map(|p| p.plugin.clone());
+            self.after_page_messages(owner.as_deref(), Some(replaced), move |app| {
+                if app.editor.panes.focused == pane
+                    && let Some(old) = app.editor.index_of(replaced)
+                    && let Some(new) = app.editor.index_of(id)
+                    && old < app.editor.tab_count()
+                    && new < app.editor.tab_count()
+                    && !app.editor.documents[old].is_dirty()
+                    && !app.page_request_pending(replaced)
+                    && !(app.page_composing() && app.keyboard_page() == Some(replaced))
+                {
+                    app.finish_tab_replacement(old, new);
+                    app.remember_session();
+                    app.request_redraw();
+                }
+            });
+            return;
+        }
+        self.finish_tab_replacement(old, new);
+    }
+
+    fn finish_tab_replacement(&mut self, old: usize, new: usize) {
         let id = self.editor.documents[new].id;
         let replaced = self.editor.documents[old].id;
         self.editor.move_document(new, old);
@@ -402,8 +468,14 @@ impl App {
     ///
     /// 已打开的文档、`⌘P` 面板的最近文件、已关闭标签（`⇧⌘T`）的记录和后退前进历史都换成新路径；
     /// `⌘P` 的文件表只更新 `from` 和 `to` 这两项；全局搜索结果重新搜索。
-    pub(in crate::app) fn paths_moved(&mut self, from: &Path, to: &Path) {
-        self.editor.moved(from, to);
+    pub(in crate::app) fn paths_moved(
+        &mut self,
+        from: &Path,
+        destination: &winc_backend::fs::Destination,
+    ) {
+        self.editor.moved_to(from, destination);
+        let to = destination.path.as_path();
+        self.page_files_moved(from, to);
         self.lsp_documents_changed();
         let relocate = |path: &mut PathBuf| {
             if let Ok(rest) = path.strip_prefix(from) {
@@ -435,10 +507,10 @@ impl App {
 
     /// 别的窗口把 `from` 移到了 `to`（在那里粘贴了本窗口中剪切的文件）：更新打开的文件、
     /// 最近的文件和文件树。
-    pub(crate) fn moved_elsewhere(&mut self, from: &Path, to: &Path) {
+    pub(crate) fn moved_elsewhere(&mut self, from: &Path, to: &winc_backend::fs::Destination) {
         self.paths_moved(from, to);
         if let Some(ws) = self.editor.workspace.as_mut()
-            && ws.refresh_paths(&[from.to_path_buf(), to.to_path_buf()])
+            && ws.refresh_paths(&[from.to_path_buf(), to.path.clone()])
         {
             self.relayout();
         }
@@ -509,7 +581,10 @@ impl App {
     /// 当前标签的编辑区是否显示文本（不是图片、无法打开的文件或 SVG、Markdown 的预览）。
     pub(in crate::app) fn active_shows_text(&self) -> bool {
         // 「未提交的更改」下面是一个空文档，显示的是各段的差异，不是它的文字。
-        self.editor.active().is_some_and(|d| d.shows_text()) && !self.combined_active()
+        self.editor.active().is_some_and(|d| d.shows_text())
+            && !self.combined_active()
+            && !(self.preview_page().is_some()
+                && self.display_mode() == Some(winc_editor::PreviewMode::Preview))
     }
 
     /// 执行无法打开的文件在编辑区中的按钮操作 `action`。
@@ -517,6 +592,20 @@ impl App {
         let Some(index) = self.editor.active else {
             return;
         };
+        if action == PlaceholderAction::RestartPlugin {
+            self.restart_plugin_page(index);
+            return;
+        }
+        if action == PlaceholderAction::ShowPluginLog {
+            let doc = self.editor.documents.get(index).map(|doc| doc.id);
+            let plugin = doc
+                .and_then(|doc| self.plugin_page(doc))
+                .map(|page| page.plugin.clone());
+            if let Some(plugin) = plugin {
+                self.show_plugin_log(&plugin);
+            }
+            return;
+        }
         // 「更新日志」标签没有对应的文件：重新取回或在浏览器中查看。
         if self.is_release_notes_tab(index) {
             match action {
@@ -545,7 +634,9 @@ impl App {
             }
             PlaceholderAction::OpenWithDefaultApp => self.open_with_default_app(&path),
             PlaceholderAction::Reveal => self.reveal_in_file_manager(&path),
-            PlaceholderAction::OpenInBrowser => {}
+            PlaceholderAction::OpenInBrowser
+            | PlaceholderAction::RestartPlugin
+            | PlaceholderAction::ShowPluginLog => {}
         }
 
         self.relayout();
@@ -1007,7 +1098,10 @@ impl App {
             return;
         }
         // 窗口内绘制的提示框，以及尚未答复的关闭询问，与系统的提示框同样处理。
-        if self.overlays.alert.is_some() || self.closing_pending() || self.closing.quit_requested {
+        if self.overlays.alert.is_some()
+            || self.close_dialog_pending()
+            || self.closing.quit_requested
+        {
             return;
         }
         for &id in ids {
@@ -1017,6 +1111,7 @@ impl App {
             // 处于临时编辑中（就地重命名）的内容在结束时撤回，不写入文件。
             let candidate = doc.is_dirty()
                 && doc.title.is_none()
+                && !self.discarding_document(id)
                 && doc.unwritable_reason().is_none()
                 && !doc.in_provisional();
             // 文件已从磁盘上删除：不自动写回，改为提示一次重新创建的方法；文件恢复后被再次删除时
@@ -1073,7 +1168,7 @@ impl App {
 
     /// 同 [`Self::write_document_with`]；`as_is` 为真时不做保存前的整理（见
     /// `Document::tidy_for_save`），原样写出。
-    fn write_document_as(
+    pub(in crate::app) fn write_document_as(
         &mut self,
         id: DocumentId,
         to: Option<PathBuf>,
@@ -1215,6 +1310,7 @@ impl App {
             }
         };
         let name = doc.name().into_owned();
+        let revision = doc.revision;
 
         match result {
             Ok(()) => {
@@ -1225,6 +1321,7 @@ impl App {
                 self.latex_saved(id);
                 let lost_origin = saved_as && self.forget_saved_lsp_origin(id);
                 self.lsp_saved(id);
+                self.code_document_saved(id, revision, None);
                 self.run_file_saved(id);
                 self.exclude_file_saved(id);
                 if let Some(snapshot) = self.config_snapshot(id) {

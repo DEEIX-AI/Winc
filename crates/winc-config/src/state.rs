@@ -26,6 +26,7 @@ pub const BADGE_COLORS: usize = 10;
 /// 记住的提交信息的条数上限，与输入框的输入历史相同。
 pub const MAX_COMMIT_MESSAGES: usize = 50;
 
+use file_pages::{file_pages_off_json, read_file_pages_off};
 use plugin_inputs::{PluginProjectInputs, plugin_inputs_json, read_plugin_inputs};
 use plugin_updates::{PluginUpdates, plugin_updates_json, read_plugin_updates};
 use plugins::{
@@ -181,6 +182,8 @@ pub struct State {
     pub recent_languages: Vec<String>,
     /// 侧栏宽度（逻辑像素）；`None` 表示没有调整过。所有视图、窗口和仓库共用，下次启动沿用。
     pub panel_width: Option<f32>,
+    /// 插件面板的宽度（逻辑像素），`None` 表示没有调整过。所有窗口共用，下次启动沿用。
+    pub plugin_panel_width: Option<f32>,
     /// 各类能预览的文件打开时的显示方式：键为种类（`markdown`、`svg`、`table`），值为
     /// `"split"`（分栏）或 `"preview"`（只看预览），没有记录的种类显示源代码。记录用户最近一次
     /// 在标签栏右端为该类文件选择的方式，下次启动沿用。
@@ -226,6 +229,10 @@ pub struct State {
     pub community_plugins_allowed: bool,
     /// 插件运行时输入的按项目记住值，最近使用的项目在前，最多 [`MAX_PLUGIN_INPUT_PROJECTS`] 项。
     plugin_inputs: Vec<PluginProjectInputs>,
+    /// 用户关掉的插件文件页面，每项为插件标识、点号和页面标识。
+    file_pages_off: std::collections::BTreeSet<String>,
+    file_page_defaults: Vec<file_pages::DefaultPage>,
+    preview_defaults: Vec<file_pages::DefaultPage>,
     /// 用户信任了配置的 Git 仓库（根目录）和当时配置的指纹，最近的在前，最多
     /// [`MAX_TOOL_CHOICES`] 项。
     ///
@@ -325,6 +332,8 @@ pub struct Session {
     pub repositories: SessionRepositories,
     /// 辅助栏；没有辅助标签时为 `None`。
     pub aux: Option<AuxSession>,
+    /// `tabs` 中以插件的文件页面打开的标签。
+    pub page_tabs: Vec<file_pages::PageTab>,
 }
 
 /// 现场里的终端面板：各标签的工作目录（按标签栏中的顺序）、正在看的标签、面板开着没有、大小。
@@ -539,6 +548,9 @@ impl State {
                 .and_then(Json::as_bool)
                 .unwrap_or(false),
             plugin_inputs,
+            file_pages_off: read_file_pages_off(root),
+            file_page_defaults: file_pages::defaults(root, "filePageDefaults"),
+            preview_defaults: file_pages::defaults(root, "previewDefaults"),
             trusted_repos,
             remote_keys,
             vim_marks,
@@ -648,10 +660,8 @@ impl State {
             .get("stayOutsideApplications")
             .and_then(Json::as_bool)
             .unwrap_or(false);
-        state.panel_width = root
-            .get("panelWidth")
-            .and_then(Json::as_number)
-            .map(|width| width as f32);
+        state.panel_width = widths::read(root, "panelWidth");
+        state.plugin_panel_width = widths::read(root, "pluginPanelWidth");
         state.window = root
             .get("window")
             .and_then(Json::as_object)
@@ -886,9 +896,8 @@ impl State {
         if self.stay_outside_applications {
             fields.push(("stayOutsideApplications", Json::Bool(true)));
         }
-        if let Some(width) = self.panel_width {
-            fields.push(("panelWidth", Json::Number(f64::from(width))));
-        }
+        fields.extend(widths::json("panelWidth", self.panel_width));
+        fields.extend(widths::json("pluginPanelWidth", self.plugin_panel_width));
         if !self.preview_modes.is_empty() {
             let modes = self.preview_modes.iter();
             let modes = modes.map(|(kind, mode)| (kind.clone(), Json::String(mode.clone())));
@@ -952,6 +961,13 @@ impl State {
         if let Some(inputs) = plugin_inputs_json(&self.plugin_inputs) {
             fields.push(("pluginInputs", inputs));
         }
+        fields.extend(
+            file_pages::defaults_json(&self.preview_defaults).map(|v| ("previewDefaults", v)),
+        );
+        fields.extend(
+            file_pages::defaults_json(&self.file_page_defaults).map(|v| ("filePageDefaults", v)),
+        );
+        fields.extend(file_pages_off_json(&self.file_pages_off).map(|off| ("filePagesOff", off)));
         if !self.trusted_repos.is_empty() {
             let repos = self.trusted_repos.iter().map(|(folder, fingerprint)| {
                 Json::object(vec![
@@ -1530,6 +1546,7 @@ fn window_frame(json: &std::collections::BTreeMap<String, Json>) -> Option<Windo
 
 mod aux_layout;
 mod chosen;
+mod file_pages;
 mod places;
 mod plugin_inputs;
 mod plugin_updates;
@@ -1539,8 +1556,10 @@ mod rename;
 mod repositories;
 mod session;
 mod terminal;
+mod widths;
 pub mod writer;
 pub use aux_layout::{AuxKind, AuxPanel, AuxSearch, AuxSession};
+pub use file_pages::PageTab;
 pub use places::{FilePlace, MAX_PLACES};
 use places::{read_file_places, write_file_places};
 pub use plugin_inputs::MAX_PLUGIN_INPUT_PROJECTS;

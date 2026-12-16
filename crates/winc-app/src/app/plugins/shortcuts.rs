@@ -8,8 +8,9 @@ use std::collections::{BTreeSet, HashMap};
 use winc_config::plugin::{KeybindingTarget, Platform, When};
 use winc_syntax::Language;
 
+use super::code::{CodeSource, CodeTarget};
 use super::interface::{Conditions, MatchInput, PluginTarget, add_patterns};
-use super::key_rows::{Assigned, KeyRows, Resolved, UserKeys};
+use super::key_rows::{self, Assigned, KeyRows, Resolved, UserKeys};
 use super::snippets::SnippetBody;
 use super::*;
 use crate::keymap::{self, Action, Context, KeyCode, Mods, Stroke};
@@ -20,6 +21,10 @@ pub(in crate::app) enum PluginKey {
     Command(usize),
     Snippet(usize),
     Dialog(usize),
+    /// 代码插件的页面或动作，序号是 `Contributions` 中 `code_keys` 的下标。
+    Code(usize),
+    /// 用户为页面或动作指定的键，序号是 `user_code` 的下标。
+    UserCode(usize),
     Chord,
 }
 
@@ -122,6 +127,8 @@ pub(super) struct Shortcuts {
     body_languages: Vec<Option<BTreeSet<&'static str>>>,
     /// 写了 `when` 的条目预先整理好的条件，按键时只比较，不读取文件。
     conditions: Vec<Conditions>,
+    /// 用户为页面或动作指定了键的目标。
+    user_code: Vec<CodeTarget>,
     /// 设置中列出的插件快捷键行。
     pub(super) rows: KeyRows,
 }
@@ -185,6 +192,10 @@ impl Shortcuts {
                     }
                     KeybindingTarget::Dialog(id) => {
                         let target = active.dialog_ids.get(id).copied().map(PluginKey::Dialog);
+                        (target, id.as_str())
+                    }
+                    KeybindingTarget::Page(id) | KeybindingTarget::Main(id) => {
+                        let target = active.code_key(index, row).map(PluginKey::Code);
                         (target, id.as_str())
                     }
                 };
@@ -313,6 +324,13 @@ impl Shortcuts {
             let target = match *resolved {
                 Resolved::Command(index) => PluginKey::Command(index),
                 Resolved::Dialog(index) => PluginKey::Dialog(index),
+                Resolved::Code => {
+                    let Some(code) = key_rows::code_target(id) else {
+                        continue;
+                    };
+                    self.user_code.push(code);
+                    PluginKey::UserCode(self.user_code.len() - 1)
+                }
                 Resolved::Snippet => {
                     if !active.snippets.names.contains_key(*id) {
                         continue;
@@ -437,6 +455,19 @@ impl App {
                     continue;
                 }
             }
+            if let PluginKey::Code(index) = target
+                && !self.code_key_available(index)
+            {
+                continue;
+            }
+            if let PluginKey::UserCode(index) = target
+                && !shortcuts
+                    .user_code
+                    .get(index)
+                    .is_some_and(|code| self.code_available(code))
+            {
+                continue;
+            }
             match (pending, second) {
                 (None, None) => return Some(target),
                 (None, Some(_)) => return Some(PluginKey::Chord),
@@ -480,6 +511,19 @@ impl App {
             PluginKey::Command(index) => Some(self.run_plugin_command(index)),
             PluginKey::Snippet(index) => Some(self.run_plugin_snippet(index)),
             PluginKey::Dialog(index) => Some(self.open_plugin_dialog(index, PluginTarget::Active)),
+            PluginKey::Code(index) => {
+                let target = self.contributions()?.code_keys.get(index)?.2.clone();
+                Some(self.run_code_target(&target, CodeSource::Key, PluginTarget::Active))
+            }
+            PluginKey::UserCode(index) => {
+                let target = self
+                    .contributions()?
+                    .shortcuts
+                    .user_code
+                    .get(index)?
+                    .clone();
+                Some(self.run_code_target(&target, CodeSource::Key, PluginTarget::Active))
+            }
             PluginKey::Chord => None,
         }
     }

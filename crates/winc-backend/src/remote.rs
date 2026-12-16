@@ -13,6 +13,7 @@ mod forward;
 mod host;
 mod running;
 mod server;
+mod session;
 #[cfg(test)]
 mod tests;
 mod wire;
@@ -38,6 +39,7 @@ pub use running::{Feed, Running, Stopper, spawn};
 #[cfg(feature = "test-support")]
 pub use server::{Builtin, register_builtin};
 pub use server::{answer_from_server, serve};
+pub use session::Session;
 pub(crate) use wire::MAX_READ;
 use wire::{Frame, Reader, Writer, kind};
 
@@ -65,9 +67,12 @@ impl std::fmt::Debug for Connection {
 
 /// 连接中由发出请求的线程和读取应答的线程共用的部分。
 struct Link {
+    serial: u64,
     /// 写请求的一端；连接中断后为 `None`。
     output: Mutex<Option<BufWriter<Box<dyn Write + Send>>>>,
     waiting: Mutex<Waiting>,
+    queued: std::sync::OnceLock<mpsc::SyncSender<session::Pending>>,
+    search_path: std::sync::OnceLock<String>,
     /// 承载连接的子进程；连接建立在其他字节流上时（见 [`Connection::over`]）没有。
     child: Mutex<Option<Child>>,
     /// 本程序是否已开始断开（见 [`Connection::shutdown`]）：此后连接的结束不算意外中断。
@@ -78,6 +83,7 @@ struct Link {
     on_close: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// 最近一次收到对端的帧，或从没有请求变为有请求在等待的时刻：对端没有动静的时间由此算起。
     heard: Mutex<Instant>,
+    writing: Mutex<Option<Instant>>,
     /// 是否有请求在等待而对端迟迟没有动静（见 [`is_stalled`]）。
     stalled: AtomicBool,
     /// 上一项变化时调用的函数（见 [`Connection::on_stall`]）。
@@ -96,8 +102,7 @@ struct Waiting {
 }
 
 impl Link {
-    /// 登记一个新请求并写出，返回请求号和接收其应答的一端。
-    fn send(&self, kind: u8, payload: &[u8]) -> io::Result<(u32, mpsc::Receiver<Frame>)> {
+    fn reserve(&self) -> io::Result<(u32, mpsc::Receiver<Frame>)> {
         let (sender, receiver) = mpsc::channel();
         let id = {
             let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
@@ -114,6 +119,12 @@ impl Link {
             id
         };
         self.sent.fetch_add(1, Ordering::Relaxed);
+        Ok((id, receiver))
+    }
+
+    /// 登记一个新请求并写出，返回请求号和接收其应答的一端。
+    fn send(&self, kind: u8, payload: &[u8]) -> io::Result<(u32, mpsc::Receiver<Frame>)> {
+        let (id, receiver) = self.reserve()?;
         // 放不进一帧的载荷：前面的部分先作为若干 `PART` 发出，对端接在一起。各段之间可以
         // 穿插其他请求的帧。
         let mut rest = payload;
@@ -143,8 +154,22 @@ impl Link {
         let Some(output) = output.as_mut() else {
             return Err(unavailable(Unavailable::Lost));
         };
-        wire::write_frame(output, kind, id, payload)?;
-        output.flush()
+        self.write_locked(output, kind, id, payload)
+    }
+
+    fn write_locked(
+        &self,
+        mut output: &mut dyn Write,
+        kind: u8,
+        id: u32,
+        payload: &[u8],
+    ) -> io::Result<()> {
+        let writing = || self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        *writing() = Some(Instant::now());
+        let result =
+            wire::write_frame(&mut output, kind, id, payload).and_then(|()| output.flush());
+        *writing() = None;
+        result
     }
 
     /// 在后台线程上通知对端取消请求 `id`，调用方不等待：写入一端可能正被停滞的网络占着，
@@ -162,9 +187,9 @@ impl Link {
     }
 
     /// 不再等待请求 `id` 的应答。
-    fn forget(&self, id: u32) {
+    fn forget(&self, id: u32) -> bool {
         let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
-        waiting.replies.remove(&id);
+        waiting.replies.remove(&id).is_some()
     }
 
     /// 读取应答并分发给各请求，直到连接中断；此时所有等待中的请求都以连接中断结束。
@@ -172,7 +197,9 @@ impl Link {
         // 读到不合协议的帧、输入结束、读取出错：都无法继续使用该连接。
         while let Ok(Some(frame)) = wire::read_frame(&mut input) {
             *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
-            self.set_stalled(false);
+            if self.stalled.load(Ordering::Relaxed) && !self.write_blocked(Instant::now()) {
+                self.set_stalled(false);
+            }
             let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
             // 输出的一段、输入请求之后还有后续的帧，保留接收端；其余类型是最后一帧。
             let sender = if matches!(frame.kind, kind::CHUNK | kind::ASK) {
@@ -212,24 +239,45 @@ impl Link {
         if self.stalled.swap(stalled, Ordering::Relaxed) == stalled {
             return;
         }
+        CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
         let hook = self.on_stall.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(hook) = hook.as_ref() {
             hook();
         }
     }
 
+    fn write_blocked(&self, now: Instant) -> bool {
+        self.writing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|start| now.saturating_duration_since(start) >= STALL)
+    }
+
+    fn check_progress(&self, now: Instant, probed: &mut Option<Instant>) -> bool {
+        let heard = *self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        let (stalled, probe) = check(heard, probed, now);
+        if stalled || self.write_blocked(now) {
+            self.set_stalled(true);
+        }
+        probe
+    }
+
     /// 每隔 [`PROBE`] 检查一次，直到连接中断：有请求在等待而对端没有动静时发出探测，探测
-    /// 之后仍没有动静、达到 [`STALL`] 时记为没有响应（见 [`check`]）。收到任何一帧（包括探测
-    /// 的应答）即恢复。
+    /// 之后仍没有动静、达到 [`STALL`] 时记为没有响应（见 [`check`]）。
+    /// 写入未阻塞时收到任何一帧即恢复。
     ///
     /// 只持有连接的弱引用：连接被丢弃后下一次检查时退出。
     fn watch(link: std::sync::Weak<Self>) {
         let mut probed = None;
+        let mut ping = None;
         loop {
             thread::sleep(PROBE);
             let Some(link) = link.upgrade() else {
                 return;
             };
+            if let Some(id) = ping.take() {
+                link.forget(id);
+            }
             let waiting = {
                 let waiting = link.waiting.lock().unwrap_or_else(PoisonError::into_inner);
                 if waiting.closed {
@@ -244,15 +292,17 @@ impl Link {
             // 先取当前时刻，再读 `heard`：两次读取之间到达的帧使 `heard` 不早于 `now`，不会
             // 被当作探测之前收到的帧。
             let now = Instant::now();
-            let heard = *link.heard.lock().unwrap_or_else(PoisonError::into_inner);
-            let (stalled, probe) = check(heard, &mut probed, now);
-            if stalled {
-                link.set_stalled(true);
-            }
-            // 运行很久而没有输出的命令也让对端安静：探测的应答把它与连接停滞区分开。应答
-            // 不必等待，接收端随即丢弃。
-            if probe {
-                let _ = link.send(kind::PING, &[]);
+            let probe = link.check_progress(now, &mut probed);
+            // 探测复用有界写入队列，检查线程不等待管道，每轮只保留一次探测。
+            if probe && let Ok((id, _)) = link.reserve() {
+                if link
+                    .enqueue(kind::PING, id, Vec::new(), now + PROBE, &|| false)
+                    .is_ok()
+                {
+                    ping = Some(id);
+                } else {
+                    link.forget(id);
+                }
             }
         }
     }
@@ -289,6 +339,7 @@ impl Link {
         {
             let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
             waiting.closed = true;
+            CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
             // 丢弃发送端，等待中的线程从接收端得到「已断开」。
             waiting.replies.clear();
         }
@@ -297,9 +348,6 @@ impl Link {
         }
     }
 }
-
-/// 读到的一段数据，以及是否已到文件末尾。
-pub(crate) type Chunk = (Vec<u8>, bool);
 
 /// 把最后一帧换成结果：成功时是载荷，失败时是对端报告的错误。
 fn finish(frame: Frame) -> io::Result<Vec<u8>> {
@@ -362,13 +410,18 @@ impl Connection {
         output: impl Write + Send + 'static,
         child: Option<Child>,
     ) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         let link = Arc::new(Link {
+            serial: NEXT.fetch_add(1, Ordering::Relaxed),
             output: Mutex::new(Some(BufWriter::new(Box::new(output)))),
             waiting: Mutex::default(),
+            queued: Default::default(),
+            search_path: Default::default(),
             child: Mutex::new(child),
             shutting: AtomicBool::new(false),
             sent: AtomicU64::new(0),
             on_close: Mutex::default(),
+            writing: Mutex::default(),
             heard: Mutex::new(Instant::now()),
             stalled: AtomicBool::new(false),
             on_stall: Mutex::default(),
@@ -680,24 +733,56 @@ struct Upload<'a> {
     link: &'a Link,
     id: u32,
     pending: Vec<u8>,
+    replies: &'a mpsc::Receiver<Frame>,
+    bytes: usize,
+    outstanding: usize,
+}
+
+impl Upload<'_> {
+    fn acknowledge(&mut self) -> io::Result<()> {
+        let frame = self
+            .replies
+            .recv()
+            .map_err(|_| unavailable(Unavailable::Lost))?;
+        if frame.kind != kind::CHUNK || !frame.payload.is_empty() {
+            finish(frame)?;
+            return Err(wire::invalid("missing upload acknowledgement"));
+        }
+        self.outstanding -= 1;
+        Ok(())
+    }
+    fn send_part(&mut self) -> io::Result<()> {
+        if self.outstanding == 4 {
+            self.acknowledge()?;
+        }
+        self.link.write(kind::SAVE_DATA, self.id, &self.pending)?;
+        self.bytes += self.pending.len();
+        if self.bytes > wire::UPLOAD_MAX {
+            self.outstanding += 1;
+        }
+        Ok(())
+    }
 }
 
 impl Write for Upload<'_> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        self.pending.extend_from_slice(data);
-        while self.pending.len() >= UPLOAD_CHUNK {
-            let rest = self.pending.split_off(UPLOAD_CHUNK);
-            self.link.write(kind::SAVE_DATA, self.id, &self.pending)?;
-            self.pending = rest;
+        let n = data.len().min(UPLOAD_CHUNK - self.pending.len());
+        self.pending.extend_from_slice(&data[..n]);
+        if self.pending.len() == UPLOAD_CHUNK {
+            self.send_part()?;
+            self.pending.clear();
         }
-        Ok(data.len())
+        Ok(n)
     }
 
     /// 发出尚未攒够一段的内容。
     fn flush(&mut self) -> io::Result<()> {
         if !self.pending.is_empty() {
-            self.link.write(kind::SAVE_DATA, self.id, &self.pending)?;
+            self.send_part()?;
             self.pending.clear();
+        }
+        while self.outstanding != 0 {
+            self.acknowledge()?;
         }
         Ok(())
     }
@@ -793,6 +878,13 @@ pub struct Ask {
 pub const ASKPASS_SOCKET: &str = "WINC_ASKPASS_SOCKET";
 
 impl Exec {
+    /// 在虚拟根运行内部命令时沿用服务进程的工作目录。
+    fn set_directory(&mut self, host: Host, path: Vec<u8>) {
+        if !(host.is_windows() && path == b"/" && self.program == wire::SELF) {
+            self.cwd = path;
+        }
+    }
+
     /// 创建运行程序 `program` 的命令；`program` 不含 `/` 时在远端的 `PATH` 中查找。
     pub fn new(program: impl AsRef<[u8]>) -> Self {
         Self {
@@ -913,8 +1005,9 @@ pub fn exec_asking(
         return Err(io::ErrorKind::InvalidInput.into());
     };
     let mut exec = exec.clone();
-    exec.cwd = at.path;
-    connection(&at.target)?.exec(&exec, cancel, answer)
+    let connection = connection(&at.target)?;
+    exec.set_directory(connection.host(), at.path);
+    connection.exec(&exec, cancel, answer)
 }
 
 /// 连接不可用的情形。
@@ -952,6 +1045,20 @@ pub(crate) fn unavailable(what: Unavailable) -> io::Error {
     io::Error::new(kind, message)
 }
 
+static CONNECTION_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// 连接登记或状态变化的序号。
+pub fn connection_epoch() -> u64 {
+    CONNECTION_EPOCH.load(Ordering::Acquire)
+}
+
+/// 返回有效连接的序号及是否停滞。
+pub fn connection_state(target: &Target) -> Option<(u64, bool)> {
+    let all = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    let link = &all.as_ref()?.get(target)?.link;
+    (!link.closed()).then(|| (link.serial, link.stalled.load(Ordering::Relaxed)))
+}
+
 /// 进程中已建立的连接，按连接目标登记。
 static CONNECTIONS: Mutex<Option<HashMap<Target, Arc<Connection>>>> = Mutex::new(None);
 
@@ -963,6 +1070,7 @@ pub fn register(target: Target, connection: Connection) {
     let replaced = connections
         .get_or_insert_with(HashMap::new)
         .insert(target, Arc::new(connection));
+    CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
     drop(connections);
     if let Some(replaced) = replaced {
         replaced.shutdown_in_background();
@@ -977,6 +1085,7 @@ pub fn disconnect(target: &Target) {
     forward::stop_forwards(Some(target));
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
     let removed = connections.as_mut().and_then(|all| all.remove(target));
+    CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
     drop(connections);
     if let Some(removed) = removed {
         removed.shutdown_in_background();
@@ -988,6 +1097,7 @@ pub fn disconnect_all() {
     forward::stop_forwards(None);
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
     let removed = connections.take();
+    CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
     drop(connections);
     for connection in removed.into_iter().flat_map(HashMap::into_values) {
         connection.shutdown_in_background();

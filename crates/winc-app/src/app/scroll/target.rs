@@ -68,6 +68,8 @@ pub(crate) enum ScrollTarget {
     Picture,
     /// 表格预览。
     Table,
+    /// 插件页面标签。
+    Page(DocumentId),
     /// 编辑区中显示的文档。
     Editor(DocumentId),
     /// 不在任何可滚动的区域上。
@@ -207,6 +209,8 @@ impl App {
             ScrollTarget::CommitStashes
         } else if self.outline_shown() && self.outline_list().contains(x, y) {
             ScrollTarget::Outline
+        } else if let Some(id) = self.docked_page_at(x, y) {
+            ScrollTarget::Page(id)
         } else if self.panel_shown() && l.sidebar.contains(x, y) {
             ScrollTarget::Results
         } else if l.sidebar.contains(x, y) || self.in_tree_overflow(x, y) {
@@ -225,6 +229,8 @@ impl App {
             ScrollTarget::TerminalStrip
         } else if self.terminal_contains(x, y) {
             ScrollTarget::Terminal
+        } else if let Some(id) = self.page_at(x, y) {
+            ScrollTarget::Page(id)
         } else if self.preview.markdown.area.contains(x, y) {
             ScrollTarget::Markdown
         } else if self.preview.pdf.strip.contains(x, y) {
@@ -299,7 +305,7 @@ impl App {
                     find.field.wheel_scroll(-along);
                 }
             }
-            ScrollTarget::Picker if self.overlays.picker.places.is_some() => self.step_places(dy),
+            ScrollTarget::Picker if self.overlays.picker.places().is_some() => self.step_places(dy),
             ScrollTarget::Tabs => self.scroll_pane_by(target, along),
             ScrollTarget::CommitMessage => {
                 // 上限在绘制时按文字的行数收紧。
@@ -344,6 +350,16 @@ impl App {
             ScrollTarget::Pdf => self.scroll_pdf_by(sx, sy),
             ScrollTarget::Picture => self.scroll_picture_by(sx, sy),
             ScrollTarget::Table => self.scroll_table(sx, sy, origin),
+            ScrollTarget::Page(id) => {
+                self.pan_document(id, (x, y), sx);
+                // 表格优先接收横向滚动，代码框优先接收纵向滚动。
+                if !self.preview_error_input(id, (x, y), Some(dy))
+                    && (sx == 0.0 || !self.scroll_page_table(id, (x, y), sx))
+                    && !self.scroll_code_cell(id, (x, y), dy)
+                {
+                    self.scroll_page_boxes(id, (x, y), dy);
+                }
+            }
             ScrollTarget::Editor(id) => self.scroll_editor_by_pixels(id, sx, sy),
             ScrollTarget::GitPanel => self.scroll_panel_log(dy),
             ScrollTarget::Picker

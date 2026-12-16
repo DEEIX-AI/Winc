@@ -593,6 +593,10 @@ impl App {
     /// 窗口获得或失去焦点时的处理：光标闪烁、检查磁盘上的改动、自动保存等。
     pub(in crate::app) fn focus_changed(&mut self, focused: bool) {
         self.window.focused = focused;
+        if !focused && self.plugins.is_some() {
+            self.page_interaction(None);
+            self.report_page_focus();
+        }
         self.update_foreground(focused);
         // 离开窗口时停止录制按键，菜单项的快捷键随之恢复，不影响别的窗口和应用。
         if !focused {
@@ -646,6 +650,7 @@ impl App {
         match event {
             UserEvent::ThemeImportReady => self.finish_theme_import(),
             UserEvent::Picked(kind, path) => self.on_picked(kind, path),
+            UserEvent::PluginFiles(ask, result) => self.plugin_files_picked(&ask, result),
             UserEvent::BrowserOpened(result, dirty) => self.browser_opened(result, dirty),
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
@@ -806,6 +811,8 @@ impl App {
             UserEvent::PluginIcons(icons) => self.receive_plugin_icons(icons),
             UserEvent::PluginCommandFinished(done) => self.finish_background_plugin_command(*done),
             UserEvent::PluginCommandOutput => self.drain_plugin_output(),
+            UserEvent::CodePlugin(plugin) => self.code_wake(&plugin),
+            UserEvent::CodePluginStarted(started) => self.code_started(*started),
             UserEvent::PluginSecrets(done) => self.receive_plugin_secrets(*done),
             UserEvent::ProjectPlugins(project) => self.project_plugins_loaded(*project),
             UserEvent::SnippetFiles(files) => self.snippet_files_loaded(*files),
@@ -996,6 +1003,7 @@ impl App {
         earliest(&mut wake, self.auto_save_tick(now));
         let copying = self.copy_tick(now);
         earliest(&mut wake, copying);
+        earliest(&mut wake, self.code_tick(now));
         if self.git_trust_due() {
             self.check_git_trust();
         }
@@ -1018,7 +1026,8 @@ impl App {
         let delay = self.tooltip_delay();
         let tooltip_at = self.overlays.tooltip.since.map(|since| since + delay);
 
-        if self.pointer.hover.has_tooltip() && !self.overlays.tooltip.shown {
+        let tipped = self.pointer.hover.has_tooltip() || self.page_tip().is_some();
+        if tipped && !self.overlays.tooltip.shown {
             let show = tooltip_at.is_none_or(|at| now >= at);
 
             if show {
@@ -1093,6 +1102,7 @@ impl App {
         earliest(&mut wake, self.tree_drag_tick(now));
 
         earliest(&mut wake, self.file_hover_tick(now));
+        self.flush_page_drop();
 
         earliest(&mut wake, self.window_frame_tick(now));
 
@@ -1159,7 +1169,7 @@ impl App {
 
     /// 在事件循环结束前收尾：等待后台保存完成，停止格式化，补写同意退出后的修改，记录会话状态。
     pub(crate) fn prepare_exit(&mut self) {
-        // 等待后台保存的大文件写完，避免留下写入不完整的临时文件。
+        self.stop_code_plugins();
         self.wait_for_saves();
         self.cancel_all_formatting();
         // 同意退出后不再定时写备份，但其他窗口仍在询问期间本窗口的文档可能再被修改，因此按当前
@@ -1171,27 +1181,6 @@ impl App {
         self.remember_window();
         self.vim_persist();
         self.save_session();
-    }
-
-    /// 退出前是否需要询问用户：开了关闭前确认，存在退出时不会写入备份的未保存文档
-    /// （[`App::kept_on_quit`]），或终端中有程序在运行（[`App::terminal_busy`]）。
-    ///
-    /// macOS 上为假时 `⌘Q`、注销和关机直接退出，退出前在 [`App::prepare_exit`] 中写入备份；为真时
-    /// 取消本次退出，回到事件循环询问，注销和关机也随之中断。
-    pub(crate) fn asks_before_quit(&self) -> bool {
-        self.config.confirm_close == Some(true)
-            || self.terminal_busy()
-            || !self.unsaved_on_quit().is_empty()
-    }
-
-    /// 返回退出后会丢失的修改：有未保存的修改、退出时又不写入备份的各个文档，及其内容的
-    /// 版本号。
-    ///
-    /// 应用层在窗口同意退出时记下，退出前再比较：其间又修改过的文档需要重新询问。
-    pub(crate) fn unsaved_on_quit(&self) -> Vec<(DocumentId, u64)> {
-        let lost = |d: &&winc_editor::Document| d.is_dirty() && !self.kept_on_quit(d);
-        let documents = self.editor.documents.iter().filter(lost);
-        documents.map(|d| (d.id, d.revision)).collect()
     }
 }
 

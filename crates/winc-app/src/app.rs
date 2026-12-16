@@ -44,7 +44,7 @@ pub use editor::folding::FoldMotion;
 pub(crate) use editor::folding::fold_column;
 pub use editor::format::{FormatState, ToolAnswer};
 pub use editor::hint::NameHint;
-pub(crate) use editor::scrollbar::{ScrollArea, Scrollbars, ThumbLook};
+pub(crate) use editor::scrollbar::{Reveal, ScrollArea, Scrollbars, ThumbLook};
 pub use editor::sticky::StickyRow;
 pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
 pub(crate) use git::branch::picker::{GitAnchor, PickerPart};
@@ -72,9 +72,9 @@ use lifecycle::appearance::{
     unusable_font,
 };
 pub(crate) use lifecycle::appearance::{font_set, new_font_system};
-pub(crate) use lifecycle::backup::{
-    Prepared, prepare_restore, restore_at_launch, restore_prepared,
-};
+#[cfg(test)]
+pub(crate) use lifecycle::backup::restore_at_launch;
+pub(crate) use lifecycle::backup::{Prepared, prepare_restore, restore_launch, restore_prepared};
 pub use lifecycle::closing::{CloseRequest, SaveChoice, SavePrompt};
 pub(crate) use lifecycle::notice::NoticeHit;
 pub use lifecycle::notice::{Notice, NoticeAction, NoticeButton, NoticeKey, NoticeKind};
@@ -166,6 +166,12 @@ pub enum UserEvent {
 
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     Picked(Pick, Option<PathBuf>),
+    /// 插件请求的打开面板已关闭：选中的路径，取消时为空，面板不可用时为原因（没有桌面门户时
+    /// 原因为 `None`）。
+    PluginFiles(
+        Box<crate::app::plugins::code::FilesAsk>,
+        Result<Vec<PathBuf>, Option<String>>,
+    ),
     /// 后台启动浏览器的结果以及打开网页时是否有未保存的修改。
     BrowserOpened(std::io::Result<()>, bool),
     /// 全局搜索产生了新结果，或已搜索完成。
@@ -235,6 +241,10 @@ pub enum UserEvent {
     PluginCommandFinished(Box<plugins::background::PluginCommandFinished>),
     /// 后台插件命令运行途中有了待写入输出记录的行。
     PluginCommandOutput,
+    /// 代码插件的进程有消息等待处理，值为插件标识。
+    CodePlugin(String),
+    /// 后台已启动代码插件的进程，或确认无法启动。
+    CodePluginStarted(Box<plugins::code::CodeStarted>),
     /// 凭据线程已完成插件机密设置的读写。
     PluginSecrets(Box<plugins::secrets::SecretsDone>),
     /// 项目根目录的名称表已读出。
@@ -588,6 +598,12 @@ pub enum Focus {
     PluginInput,
     /// 文件标签页上的内联重命名输入框。
     TabRename,
+    /// 当前插件页面上持有页面焦点的输入框。
+    PageField,
+    /// 侧栏中的插件页面：按键在按钮、链接和输入框之间移动焦点并滚动页面。
+    SidebarPage,
+    /// 编辑区右边面板中的插件页面，按键的处理同侧栏中的页面。
+    PanelPage,
 }
 
 impl Focus {
@@ -602,6 +618,8 @@ impl Focus {
                 | Focus::CommitList
                 | Focus::Outline
                 | Focus::Terminal
+                | Focus::SidebarPage
+                | Focus::PanelPage
         )
     }
 
@@ -688,6 +706,22 @@ enum Drag {
     MarkdownBlock,
     /// 拖动预览中图片的把手调整大小（`App::drag_image_resize`）。
     ImageResize,
+    /// 仅在按下时所在的页面节点内扩展选区。
+    PageText {
+        doc: DocumentId,
+        code: Option<u64>,
+    },
+    /// 拖动插件页面动画的进度条。
+    PageScrub {
+        doc: DocumentId,
+        rect: Rect,
+    },
+    /// 拖动插件页面中的滑钮，记录完整轨道和所选滑钮。
+    PageSlider {
+        doc: DocumentId,
+        rect: Rect,
+        high: bool,
+    },
     /// 在表格中拖选单元格（`App::drag_table`）。
     TableCells,
     /// 拖动图片预览中的图片（`App::drag_picture`）；`at` 是上一次的鼠标位置（窗口坐标）。
@@ -704,6 +738,11 @@ enum Drag {
     TerminalDivider {
         /// 此次拖动所调整的停靠面板。
         dock: terminal::Dock,
+        start: f32,
+        size: f32,
+    },
+    /// 拖动编辑区与插件面板之间的间距：按下时的横坐标和面板当时的宽度（逻辑像素）。
+    PluginPanelDivider {
         start: f32,
         size: f32,
     },
@@ -905,6 +944,8 @@ pub struct App {
     pub(crate) plugin_command_runs: plugins::save_commands::SaveCommands,
     /// 插件机密设置是否已保存的缓存。
     pub(crate) plugin_secrets: plugins::secrets::SecretCache,
+    /// 等插件读好之后换成文件页面的文本标签。
+    pub(crate) page_waits: plugins::file_pages::PageWaits,
     /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
     pub(crate) store: settings::Store,
     /// 配置中的主题选择；`Auto` 时跟随系统外观。
@@ -1265,17 +1306,27 @@ impl App {
         }
         let dismissed =
             self.overlays.tooltip.lsp_dismissed && matches!(hover, Hover::LspDiagnostic(_));
-        let recent_row = matches!(hover, Hover::PickerRow(_)) && self.overlays.picker.folders;
+        let recent_row = matches!(hover, Hover::PickerRow(_)) && self.overlays.picker.folders();
         // 行尾追溯卡片只由鼠标移动开始计时（见 `App::restart_blame_hover`）：标注随光标移到静止的
         // 指针下时不弹出，并记录起始坐标过滤点击后的微抖。
         let inline_blame = matches!(hover, Hover::InlineBlame(_));
         let dismissed = dismissed || inline_blame;
         self.overlays.tooltip.blame_anchor = inline_blame.then_some(self.mouse());
-        self.overlays.tooltip.since =
-            ((hover.has_tooltip() || recent_row) && !dismissed).then(Instant::now);
+        let tipped = hover.has_tooltip() || recent_row || self.page_tip().is_some();
+        self.overlays.tooltip.since = (tipped && !dismissed).then(Instant::now);
         self.overlays.tooltip.pointer_x = self.mouse().0;
         self.overlays.tooltip.shown = false;
         self.request_redraw();
+    }
+
+    /// 同时结束指针和页面上的滑钮拖动。
+    fn end_pointer_drag(&mut self) {
+        if let Drag::PageSlider { doc, .. } = self.pointer.drag
+            && let Some(page) = self.plugin_page_mut(doc)
+        {
+            page.controls.drag = None;
+        }
+        self.pointer.drag = Drag::None;
     }
 
     /// 结束所有进行中的拖动。
@@ -1288,7 +1339,8 @@ impl App {
         self.cancel_terminal_tab_drag();
         self.cancel_markdown_block_drag();
         self.end_lsp_tip_drag();
-        self.pointer.drag = Drag::None;
+        self.end_pointer_drag();
+        self.pointer.deferred_press = None;
         self.pointer.close_pressed = None;
         self.pointer.control_pressed = None;
         self.pointer.settings_plugin_pressed = None;

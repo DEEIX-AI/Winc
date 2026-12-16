@@ -6,7 +6,11 @@
 //! 光标按字素（grapheme）移动。接受位置的接口先把 `pos` 限制在文字长度以内，再退到最近的有效边界，
 //! 越界时不会 panic。
 
+mod rows;
 use cpui_render::Rect;
+pub(crate) use rows::{Rows, Starts};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use unicode_segmentation::UnicodeSegmentation;
 use winc_core::movement::{WordClass, word_class};
 
@@ -41,10 +45,41 @@ pub enum Unit {
     Paragraph,
 }
 
+/// 页面输入框共享初值和待发送的快照，第一次编辑时才分离文字。
+#[derive(Debug, Clone)]
+enum Buffer {
+    Local(String),
+    Shared(Arc<String>),
+}
+
+impl std::ops::Deref for Buffer {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        match self {
+            Self::Local(text) => text,
+            Self::Shared(text) => text,
+        }
+    }
+}
+
+/// 各窗口页面输入框的撤销和重做记录共用字节上限。
+const PAGE_HISTORY: usize = 32 << 20;
+static HISTORY_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Debug)]
+struct Charge(usize);
+
+impl Drop for Charge {
+    fn drop(&mut self) {
+        HISTORY_BYTES.fetch_sub(self.0, Ordering::Relaxed);
+    }
+}
+
 /// 输入框的状态：文字、光标、选区、撤销栈和输入历史。
 #[derive(Debug, Clone)]
 pub struct TextField {
-    text: String,
+    text: Buffer,
     /// 光标位置（字节偏移）。
     caret: usize,
     /// 选区的另一端（字节偏移）；与 `caret` 相等时没有选区。
@@ -145,14 +180,65 @@ impl History {
 /// 撤销栈中的一个快照：某一时刻的文字、光标和选区另一端。
 #[derive(Debug, Clone)]
 struct Snapshot {
-    text: String,
+    text: Buffer,
+    _charge: Option<Arc<Charge>>,
     caret: usize,
     anchor: usize,
+}
+
+impl Snapshot {
+    fn push(stack: &mut Vec<Self>, text: Buffer, caret: usize, anchor: usize) {
+        let charge = match &text {
+            Buffer::Local(_) => None,
+            Buffer::Shared(value) => {
+                let bytes = value.capacity() + size_of::<Self>() + 64;
+                let charge = Charge(bytes);
+                if HISTORY_BYTES.fetch_add(bytes, Ordering::Relaxed) + bytes > PAGE_HISTORY {
+                    // 缺少中间步骤时不能跨过该次修改撤销。
+                    stack.clear();
+                    return;
+                }
+                Some(Arc::new(charge))
+            }
+        };
+        stack.push(Self {
+            text,
+            caret,
+            anchor,
+            _charge: charge,
+        });
+    }
+}
+
+/// 多行输入框折行后的文字和组字位置。
+#[derive(Debug, Clone)]
+pub(crate) struct AreaWrap<R = Vec<usize>> {
+    /// 排版用的文字：输入法组字中的文字插在光标处。
+    pub(crate) display: String,
+    /// 已经排好并可绘制的文字范围终点。
+    pub(crate) end: usize,
+    /// 组字中的文字的字节数。
+    pub(crate) preedit: usize,
+    /// 每个显示行的起点（`display` 里的字节偏移）。
+    pub(crate) row_starts: R,
+    /// 组字文字的起点和终点，各记录行号和横坐标。
+    pub(crate) preedit_span: ((u32, f32), (u32, f32)),
+    /// 组字期间的光标位置，输入法要求隐藏时为 `None`。
+    pub(crate) caret: Option<(u32, f32)>,
+}
+
+impl<R: Starts> AreaWrap<R> {
+    /// 折行以后有几行。
+    pub(crate) fn lines(&self) -> usize {
+        self.row_starts.count()
+    }
 }
 
 /// 绘制时记录的几何，供鼠标点击和拖选使用。
 #[derive(Debug, Clone, Default)]
 pub struct FieldView {
+    /// 页面输入框的详细坐标由布局持有，布局回收后自动失效。
+    pub(crate) cached: std::sync::Weak<FieldView>,
     /// 输入框的绘制区域。
     pub area: Rect,
     /// 文字起点的 x 坐标（逻辑像素），已减去横向滚动量。
@@ -163,6 +249,8 @@ pub struct FieldView {
     pub stops: Vec<(usize, f32)>,
     /// 多行输入框：每个边界在第几个显示行（与 `stops` 一一对应）；单行输入框为空。
     pub rows: Vec<u32>,
+    /// 多行输入框仅保存可见区坐标时，仍保留已排版的总行数。
+    pub(crate) laid_rows: u32,
     /// 多行输入框：因宽度不足而折行的各显示行的末尾，每项是（显示行号，折行处的字节偏移，
     /// 该行末尾的 x 坐标）。
     ///
@@ -189,8 +277,51 @@ pub struct FieldView {
 }
 
 impl FieldView {
+    /// 保留当前窗格的滚动位置，坐标表由窗格布局持有。
+    pub(crate) fn linked(geometry: &std::sync::Arc<Self>) -> Self {
+        Self {
+            cached: std::sync::Arc::downgrade(geometry),
+            area: geometry.area,
+            origin: geometry.origin,
+            top: geometry.top,
+            scroll: geometry.scroll,
+            line_height: geometry.line_height,
+            follow: geometry.follow,
+            wheeled: geometry.wheeled,
+            ..Self::default()
+        }
+    }
+
+    /// 最后一行的序号，未排版时为零。
+    pub(crate) fn last_row(&self) -> u32 {
+        let cached = self.cached.upgrade();
+        let view = cached.as_deref().unwrap_or(self);
+        view.rows
+            .last()
+            .copied()
+            .unwrap_or(0)
+            .max(view.laid_rows.saturating_sub(1))
+    }
+
+    fn in_row(&self, row: u32) -> &[(usize, f32)] {
+        let start = self.rows.partition_point(|&r| r < row);
+        let end = start + self.rows[start..].partition_point(|&r| r == row);
+        &self.stops[start..end]
+    }
+
+    fn end(&self, row: u32) -> Option<(usize, f32)> {
+        let i = self.ends.partition_point(|&(r, ..)| r < row);
+        self.ends
+            .get(i)
+            .filter(|(r, ..)| *r == row)
+            .map(|&(_, pos, x)| (pos, x))
+    }
+
     /// 返回输入框内横坐标 `x`（逻辑像素）处最近的字素边界的字节偏移。
     pub fn position_at(&self, x: f32) -> usize {
+        if let Some(view) = self.cached.upgrade() {
+            return view.position_at(x);
+        }
         let x = x - self.origin;
         self.stops
             .iter()
@@ -202,6 +333,9 @@ impl FieldView {
     ///
     /// 多行输入框先按 `y` 确定显示行，再在该行内按 `x` 查找；单行输入框只按 `x` 查找。
     pub fn position_at_point(&self, x: f32, y: f32) -> usize {
+        if let Some(view) = self.cached.upgrade() {
+            return view.position_at_point(x, y);
+        }
         if self.rows.is_empty() || self.line_height <= 0.0 {
             return self.position_at(x);
         }
@@ -212,24 +346,21 @@ impl FieldView {
 
     /// 返回多行输入框中第 `row` 个显示行内距 `x`（相对文字起点，逻辑像素）最近的边界。
     fn nearest_in_row(&self, row: u32, x: f32) -> Option<usize> {
-        self.stops
+        self.in_row(row)
             .iter()
-            .zip(&self.rows)
-            .filter(|(_, r)| **r == row)
-            .min_by(|a, b| (a.0.1 - x).abs().total_cmp(&(b.0.1 - x).abs()))
-            .map(|(&(pos, _), _)| pos)
+            .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()))
+            .map(|&(pos, _)| pos)
     }
 
     /// 返回第 `row` 个显示行内距 `x` 最近的光标位置：（字节偏移，是否位于该行因折行而成的末尾）。
     ///
     /// 与 [`Self::nearest_in_row`] 相比多一个候选位置：该行因宽度不足而折行时的行尾。
     fn nearest_place(&self, row: u32, x: f32) -> Option<(usize, bool)> {
-        let inner = (self.stops.iter().zip(&self.rows))
-            .filter(|(_, r)| **r == row)
-            .map(|(&(pos, at), _)| (pos, at, false));
-        let end = (self.ends.iter())
-            .filter(|(r, ..)| *r == row)
-            .map(|&(_, pos, at)| (pos, at, true));
+        if let Some(view) = self.cached.upgrade() {
+            return view.nearest_place(row, x);
+        }
+        let inner = self.in_row(row).iter().map(|&(pos, at)| (pos, at, false));
+        let end = self.end(row).map(|(pos, at)| (pos, at, true));
         inner
             .chain(end)
             .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()))
@@ -240,30 +371,35 @@ impl FieldView {
     ///
     /// 返回（字节偏移，是否位于该行因折行而成的末尾）；`row` 不存在时返回 `None`。
     fn row_edge(&self, row: u32, forward: bool) -> Option<(usize, bool)> {
-        if forward && let Some(&(_, pos, _)) = self.ends.iter().find(|(r, ..)| *r == row) {
+        if let Some(view) = self.cached.upgrade() {
+            return view.row_edge(row, forward);
+        }
+        if forward && let Some((pos, _)) = self.end(row) {
             return Some((pos, true));
         }
-        let mut inner = (self.stops.iter().zip(&self.rows)).filter(|(_, r)| **r == row);
-        let stop = if forward {
-            inner.next_back()
-        } else {
-            inner.next()
-        };
-        stop.map(|(&(pos, _), _)| (pos, false))
+        let inner = self.in_row(row);
+        let stop = if forward { inner.last() } else { inner.first() };
+        stop.map(|&(pos, _)| (pos, false))
     }
 
     /// 返回多行输入框中 `pos` 所在的显示行号和该处的 x 坐标（逻辑像素，相对文字起点）。
     ///
     /// `pos` 不在字素边界上时取其后第一个边界。
     pub fn row_and_x(&self, pos: usize) -> Option<(u32, f32)> {
-        let i = self.stops.iter().position(|&(p, _)| p >= pos)?;
-        Some((*self.rows.get(i)?, self.stops[i].1))
+        if let Some(view) = self.cached.upgrade() {
+            return view.row_and_x(pos);
+        }
+        let i = self.stops.partition_point(|&(p, _)| p < pos);
+        Some((*self.rows.get(i)?, self.stops.get(i)?.1))
     }
 
     /// 返回字节偏移 `pos` 相对文字起点的 x 坐标（逻辑像素）。
     ///
     /// `pos` 没有恰好对应的字素边界时取其后第一个边界。
     pub fn x_of(&self, pos: usize) -> f32 {
+        if let Some(view) = self.cached.upgrade() {
+            return view.x_of(pos);
+        }
         let i = self.stops.partition_point(|&(p, _)| p < pos);
         self.stops.get(i).or(self.stops.last()).map_or(0.0, |s| s.1)
     }
@@ -293,7 +429,7 @@ impl TextField {
     /// [`Self::multiline`]，制表符见 [`Self::keeping_tabs`]）。
     pub fn with_filter(accept: fn(char) -> bool) -> Self {
         Self {
-            text: String::new(),
+            text: Buffer::Local(String::new()),
             caret: 0,
             anchor: 0,
             accept,
@@ -347,11 +483,17 @@ impl TextField {
     /// 光标位于折行处并显示在上一行末尾时，返回上一行的行号和行尾的坐标。输入框尚未绘制过、
     /// 或不是多行输入框时返回 `None`。
     pub fn caret_place(&self) -> Option<(u32, f32)> {
-        let end = (self.view.ends.iter()).find(|&&(_, pos, _)| self.upstream && pos == self.caret);
-        match end {
-            Some(&(row, _, x)) => Some((row, x)),
-            None => self.view.row_and_x(self.caret),
+        if self.caret_upstream() {
+            let cache = self.view.cached.upgrade();
+            let ends = &cache.as_deref().unwrap_or(&self.view).ends;
+            let i = ends.partition_point(|&(_, pos, _)| pos < self.caret);
+            if let Some(&(row, pos, x)) = ends.get(i)
+                && pos == self.caret
+            {
+                return Some((row, x));
+            }
         }
+        self.view.row_and_x(self.caret)
     }
 
     /// 光标位于折行处时是否显示在上一行的末尾。
@@ -386,7 +528,7 @@ impl TextField {
         };
         let before = (self.caret, self.upstream);
         let x = self.goal_x.unwrap_or(x);
-        let last = self.view.rows.last().copied().unwrap_or(0);
+        let last = self.view.last_row();
         let target = i64::from(row) + delta;
         if target < 0 {
             self.set_caret(0, extend);
@@ -413,7 +555,44 @@ impl TextField {
         let place = self.caret_place().filter(|_| self.multiline);
         place
             .and_then(|(row, _)| self.view.row_edge(row, forward))
+            .filter(|&(pos, _)| self.text.is_char_boundary(pos))
             .unwrap_or_else(|| (self.boundary(self.caret, Unit::Line, forward), false))
+    }
+
+    /// 页面输入框以共享文字开始编辑。
+    pub(crate) fn shared(mut self, value: Arc<String>) -> Self {
+        self.clear_undo();
+        self.text = Buffer::Shared(value);
+        self
+    }
+
+    /// 返回可交给后台编码的文字快照。
+    pub(crate) fn snapshot(&self) -> Arc<String> {
+        match &self.text {
+            Buffer::Shared(value) => value.clone(),
+            Buffer::Local(text) => Arc::new(text.clone()),
+        }
+    }
+
+    fn invalidate_geometry(&mut self) {
+        self.view.cached = Default::default();
+        self.view.rows.clear();
+        self.view.ends.clear();
+        self.view.stops.clear();
+        self.view.measured = None;
+        self.view.follow = None;
+        self.view.wheeled = None;
+    }
+
+    /// 使用共享文字替换页面输入框，保留撤销记录。
+    pub(crate) fn set_shared(&mut self, value: Arc<String>) {
+        self.select_all();
+        if self.text() != value.as_str() {
+            let old = std::mem::replace(&mut self.text, Buffer::Shared(value));
+            self.remember_edit(old);
+            self.invalidate_geometry();
+        }
+        self.set_caret(self.text.len(), false);
     }
 
     /// 返回输入框的文字。
@@ -442,11 +621,18 @@ impl TextField {
     /// 文字与现有的相同时只全选，不记撤销步骤，也不清掉重做记录。
     pub fn set_text(&mut self, text: &str) {
         self.select_all();
-        if text == self.text {
+        if text == self.text() {
             return;
         }
         self.replace_selection(text, false);
         self.anchor = 0;
+    }
+
+    /// 清空撤销和重做记录，此前的修改不能再撤销。
+    pub fn clear_undo(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.typing = false;
     }
 
     /// 选中全部文字。
@@ -607,7 +793,7 @@ impl TextField {
         };
 
         match text {
-            Some(text) if text != self.text => {
+            Some(text) if text != self.text() => {
                 // `set_text` 会清除翻阅历史的下标，因此在调用前保存，调用后恢复。
                 let cursor = self.history.cursor;
                 self.set_text(&text);
@@ -641,11 +827,9 @@ impl TextField {
             return false;
         };
 
-        to.push(Snapshot {
-            text: std::mem::replace(&mut self.text, snapshot.text),
-            caret: self.caret,
-            anchor: self.anchor,
-        });
+        let old = std::mem::replace(&mut self.text, snapshot.text);
+        Snapshot::push(to, old, self.caret, self.anchor);
+        self.invalidate_geometry();
         self.caret = snapshot.caret;
         self.anchor = snapshot.anchor;
         self.typing = false;
@@ -658,28 +842,38 @@ impl TextField {
     ///
     /// `typing` 表示本次修改是键入单个字素；连续键入的内容合并为一步撤销。
     fn replace_selection(&mut self, text: &str, typing: bool) -> bool {
-        let (from, to) = self.selection();
+        self.replace(self.selection(), text, typing)
+    }
 
+    /// 整体改写文字，撤销时恢复改写前的选区。
+    pub(crate) fn rewrite(&mut self, text: &str) -> bool {
+        self.replace((0, self.text.len()), text, false)
+    }
+
+    fn remember_edit(&mut self, old: Buffer) {
+        self.redo.clear();
+        self.history.cursor = None;
+        Snapshot::push(&mut self.undo, old, self.caret, self.anchor);
+        let mut bytes: usize = self.undo.iter().map(|s| s.text.len()).sum();
+        while self.undo.len() > 1 && (self.undo.len() > UNDO_LIMIT || bytes > UNDO_BYTES) {
+            bytes -= self.undo.remove(0).text.len();
+        }
+    }
+
+    fn replace(&mut self, (from, to): (usize, usize), text: &str, typing: bool) -> bool {
         if from == to && text.is_empty() {
             return false;
         }
 
         if !(typing && self.typing) {
-            self.undo.push(Snapshot {
-                text: self.text.clone(),
-                caret: self.caret,
-                anchor: self.anchor,
-            });
-            let mut bytes: usize = self.undo.iter().map(|s| s.text.len()).sum();
-            while self.undo.len() > 1 && (self.undo.len() > UNDO_LIMIT || bytes > UNDO_BYTES) {
-                bytes -= self.undo.remove(0).text.len();
-            }
+            self.remember_edit(self.text.clone());
         }
-
-        self.redo.clear();
-        // 文字由该函数修改后，输入框不再处于翻阅历史的状态。
-        self.history.cursor = None;
-        self.text.replace_range(from..to, text);
+        let buffer = match &mut self.text {
+            Buffer::Local(value) => value,
+            Buffer::Shared(value) => Arc::make_mut(value),
+        };
+        buffer.replace_range(from..to, text);
+        self.invalidate_geometry();
         self.caret = from + text.len();
         self.anchor = self.caret;
         self.typing = typing;
@@ -693,7 +887,7 @@ impl TextField {
     ///
     /// `pos` 总在字符边界上（由 [`Self::set_caret`] 保证），按字节切片不会 panic。
     fn boundary(&self, pos: usize, unit: Unit, forward: bool) -> usize {
-        let graphemes = self.text.grapheme_indices(true);
+        let mut cursor = unicode_segmentation::GraphemeCursor::new(pos, self.text.len(), true);
 
         match (unit, forward) {
             (Unit::Line | Unit::Paragraph, true) if self.multiline => self.text[pos..]
@@ -704,19 +898,20 @@ impl TextField {
             }
             (Unit::Line | Unit::Paragraph, true) => self.text.len(),
             (Unit::Line | Unit::Paragraph, false) => 0,
-            (Unit::Char, true) => graphemes
-                .map(|(start, g)| start + g.len())
-                .find(|&end| end > pos)
+            (Unit::Char, true) => cursor
+                .next_boundary(&self.text, 0)
+                .ok()
+                .flatten()
                 .unwrap_or(self.text.len()),
-            (Unit::Char, false) => graphemes
-                .map(|(start, _)| start)
-                .take_while(|&start| start < pos)
-                .last()
+            (Unit::Char, false) => cursor
+                .prev_boundary(&self.text, 0)
+                .ok()
+                .flatten()
                 .unwrap_or(0),
             // 按词移动：先跳过空白类字素，再取同一类字素的末尾。
             (Unit::Word, true) => {
-                let mut rest = graphemes
-                    .filter(|&(start, _)| start >= pos)
+                let mut rest = self.text[pos..]
+                    .grapheme_indices(true)
                     .skip_while(|&(_, g)| class_of(g) == WordClass::Space)
                     .peekable();
                 let Some(&(_, first)) = rest.peek() else {
@@ -725,22 +920,21 @@ impl TextField {
                 let class = class_of(first);
                 rest.take_while(|&(_, g)| class_of(g) == class)
                     .last()
-                    .map_or(self.text.len(), |(start, g)| start + g.len())
+                    .map_or(self.text.len(), |(start, g)| pos + start + g.len())
             }
             (Unit::Word, false) => {
-                let before: Vec<_> = graphemes.take_while(|&(start, _)| start < pos).collect();
-                let mut rest = before
-                    .iter()
+                let mut rest = self.text[..pos]
+                    .grapheme_indices(true)
                     .rev()
-                    .skip_while(|&&(_, g)| class_of(g) == WordClass::Space)
+                    .skip_while(|&(_, g)| class_of(g) == WordClass::Space)
                     .peekable();
-                let Some(&&(_, first)) = rest.peek() else {
+                let Some(&(_, first)) = rest.peek() else {
                     return 0;
                 };
                 let class = class_of(first);
-                rest.take_while(|&&(_, g)| class_of(g) == class)
+                rest.take_while(|&(_, g)| class_of(g) == class)
                     .last()
-                    .map_or(0, |&(start, _)| start)
+                    .map_or(0, |(start, _)| start)
             }
         }
     }

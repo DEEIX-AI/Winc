@@ -60,6 +60,8 @@ pub(crate) enum PluginInputMode {
     Dialog(Box<super::dialogs::PluginDialogState>),
     /// 选择来源中要安装的插件，每个插件是一个勾选框。
     Choose(Box<super::sources::PluginChoice>),
+    /// 代码插件请用户输入的一个输入框，值为请求的序号。
+    Ask(u64),
 }
 
 /// 插件运行时输入模态对话框的状态。
@@ -109,6 +111,7 @@ impl PluginInputDialog {
             PluginInputMode::Save => t!("settings-plugin-input-save").into(),
             PluginInputMode::Dialog(_) => t!("settings-plugin-dialog-apply").into(),
             PluginInputMode::Choose(_) => self.choose_label().into(),
+            PluginInputMode::Ask(_) => t!("plugin-input-ok").into(),
         }
     }
 
@@ -370,7 +373,9 @@ impl App {
         if self.bars.goto_input.is_some() {
             self.close_prompt();
         }
-        self.finish_name_input();
+        if !matches!(mode, PluginInputMode::Ask(_)) {
+            self.finish_name_input();
+        }
         if self.overlays.form_dialog.is_some() {
             self.close_form_dialog();
         }
@@ -379,7 +384,9 @@ impl App {
             | Focus::Tree
             | Focus::CommitList
             | Focus::Terminal
-            | Focus::Settings) => focus,
+            | Focus::Settings
+            | Focus::SidebarPage
+            | Focus::PanelPage) => focus,
             _ if self.settings.open => Focus::Settings,
             _ => Focus::Editor,
         };
@@ -594,6 +601,10 @@ impl App {
             }
             PluginInputMode::Dialog(_) => {}
             PluginInputMode::Choose(choice) => self.install_chosen_plugins(*choice, &dialog.fields),
+            PluginInputMode::Ask(token) => {
+                let value = dialog.fields.first().map_or("", |field| field.text.text());
+                self.code_input_submitted(&plugin_id, token, value);
+            }
         }
         self.update_cursor_icon();
         self.request_redraw();
@@ -642,7 +653,9 @@ impl App {
                             .eq(dialog.fields.iter().map(|field| &field.spec))
                     })
             }
-            PluginInputMode::Dialog(_) | PluginInputMode::Choose(_) => true,
+            PluginInputMode::Dialog(_) | PluginInputMode::Choose(_) | PluginInputMode::Ask(_) => {
+                true
+            }
         }
     }
 

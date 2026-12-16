@@ -86,6 +86,8 @@ const MENU_ICON: (f32, f32) = (15.0, 12.0);
 /// 菜单打开期间，按钮绘制为按下的样子。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuButton {
+    /// 插件页面的下拉选择框。
+    PageSelect,
     /// 侧栏顶部的项目名。
     Project,
     /// 提交视图标题行的「⋯」。
@@ -121,6 +123,8 @@ pub enum MenuButton {
 /// 菜单中的一条命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
+    /// 插件页面下拉菜单中的选项序号。
+    PageOption(usize),
     /// 插件提供的菜单命令。
     PluginContribution(usize),
     /// 插件工具栏「更多」菜单中的按钮，参数为打开菜单时记下的按钮标识的序号。
@@ -137,6 +141,8 @@ pub enum MenuCommand {
     PickDevelopmentPluginFolder,
     /// 打开新建插件的对话框。
     NewPlugin,
+    /// 打开新建代码插件的对话框。
+    NewCodePlugin,
     /// 用文件管理器打开已安装插件的父目录。
     OpenPluginsFolder,
     /// 从社区插件列表安装插件。
@@ -157,6 +163,10 @@ pub enum MenuCommand {
     ViewPluginChangelog,
     /// 用文件管理器打开插件目录。
     OpenPluginFolder,
+    /// 停止代码插件的进程并重新启动。
+    RestartPluginProcess,
+    /// 打开代码插件的输出记录。
+    ShowPluginProcessLog,
     /// 移除插件。
     RemovePlugin,
     /// 更改一项插件权限。
@@ -165,6 +175,8 @@ pub enum MenuCommand {
     PluginChoice(usize),
     /// 带 `discover` 的选项菜单中的一项。
     PluginPick(usize),
+    /// 「打开方式」子菜单中的一项：0 为文本编辑器，其余为打开该文件的第几个插件页面（从 1 起）。
+    OpenWith(usize),
     NewFile,
     NewFolder,
     /// 把一个目录加为窗口的附加目录。
@@ -863,6 +875,7 @@ impl MenuCommand {
             MenuCommand::PluginContribution(_)
                 | MenuCommand::PluginButton(_)
                 | MenuCommand::CustomizeSnippet(_)
+                | MenuCommand::OpenWith(_)
         )
     }
 
@@ -1026,6 +1039,8 @@ impl MarkdownMenuLink {
 /// 菜单项是否打勾、显示什么文字都根据该目标计算。
 #[derive(Debug, Clone)]
 pub struct ContextMenu {
+    /// 文件打开方式的菜单快照。
+    pub(in crate::app) providers: Option<Box<crate::app::plugins::file_pages::Providers>>,
     /// 菜单作用的目标。
     pub target: MenuTarget,
     /// 菜单项。

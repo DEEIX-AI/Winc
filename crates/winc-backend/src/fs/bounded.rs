@@ -1,0 +1,467 @@
+//! 在文件所在的主机上核对访问范围和文件大小。
+
+mod anchor;
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
+
+use super::{Metadata, SaveError, SaveOptions, save};
+use crate::remote::Session;
+
+/// 同一真实路径共用发布锁，锁的数量不随写入的文件数增加。
+fn publication(path: &Path) -> &'static Mutex<()> {
+    static LOCKS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
+    let mut hash = DefaultHasher::new();
+    path.hash(&mut hash);
+    &LOCKS[hash.finish() as usize % LOCKS.len()]
+}
+
+/// 一次文件请求的限制。远端请求须持有受理时的连接。
+pub struct FileAccess<'a> {
+    /// 允许的根目录，为空时不限制目录。
+    pub root: Option<&'a Path>,
+    /// 文件字节数上限。
+    pub limit: usize,
+    /// 远端连接，本机文件不需要。
+    pub session: Option<&'a Session>,
+    /// 传输截止时间。
+    pub deadline: Instant,
+    /// 请求是否已取消。
+    pub cancelled: &'a dyn Fn() -> bool,
+}
+
+impl FileAccess<'_> {
+    /// 读取普通文件，或将给定的内容原子保存并返回空数组。
+    ///
+    /// # Errors
+    ///
+    /// 目标越界、文件过大、读写失败、超时或取消时返回错误。
+    pub fn transfer(&self, path: &Path, data: Option<&[u8]>) -> io::Result<Vec<u8>> {
+        self.transfer_inner(path, data, None, &[], None)
+    }
+
+    /// 读取时记录文件版本，写入时核对并更新版本。没有版本时只能新建文件。
+    ///
+    /// # Errors
+    ///
+    /// 版本冲突返回文件已存在错误，其他错误与普通传输相同。
+    pub fn transfer_checked(
+        &self,
+        path: &Path,
+        data: Option<&[u8]>,
+        version: &mut Option<Metadata>,
+    ) -> io::Result<Vec<u8>> {
+        self.transfer_inner(path, data, Some(version), &[], None)
+    }
+
+    /// 写入时排除其他页面保留的文件及其别名。
+    ///
+    /// # Errors
+    ///
+    /// 目标受保护或无法核对时拒绝写入，其他错误与普通传输相同。
+    pub fn write_excluding(
+        &self,
+        path: &Path,
+        data: &[u8],
+        version: Option<&mut Option<Metadata>>,
+        protected: &[PathBuf],
+    ) -> io::Result<Vec<u8>> {
+        self.transfer_inner(path, Some(data), version, protected, None)
+    }
+
+    /// 在工作线程核对本机写入准备期间新增的保留路径，也检查尚未创建的目标。
+    ///
+    /// # Errors
+    ///
+    /// 目标越界、与保留路径重合或无法核实时返回错误。
+    pub fn check_local_write(&self, path: &Path, reserved: &[PathBuf]) -> io::Result<()> {
+        self.check()?;
+        crate::ensure_local(path)?;
+        let (resolved, anchor) = self.target(path, true)?;
+        let target = anchor.as_ref().map_or(&resolved, |a| &a.path);
+        let current = match std::fs::symlink_metadata(target) {
+            Ok(metadata) => Some(metadata),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        self.exclude(&resolved, current.as_ref(), reserved)
+    }
+
+    fn exclude(
+        &self,
+        resolved: &Path,
+        current: Option<&std::fs::Metadata>,
+        protected: &[PathBuf],
+    ) -> io::Result<()> {
+        for other in protected {
+            self.check()?;
+            if aliases(resolved, current, other)? {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+        }
+        Ok(())
+    }
+
+    /// 核对范围并取得真实路径与文件标识，不读取文件内容。
+    ///
+    /// # Errors
+    ///
+    /// 目标越界、无法取得文件信息或请求失效时返回错误。
+    pub fn inspect(&self, path: &Path) -> io::Result<(PathBuf, Metadata)> {
+        self.check()?;
+        if crate::is_remote(path) {
+            return self
+                .session
+                .ok_or(io::ErrorKind::NotConnected)?
+                .inspect(path, self);
+        }
+        let (target, anchor) = self.target(path, false)?;
+        let file = anchor.as_ref().map_or(&target, |a| &a.path);
+        let metadata = std::fs::symlink_metadata(file)?;
+        self.validate(&metadata)?;
+        self.check()?;
+        #[cfg(windows)]
+        let target = crate::host_path::native(&crate::host_path::wire(&target))?;
+        Ok((target, Metadata::from(&metadata)))
+    }
+
+    /// 在文件所在的主机上核对范围，返回普通文件的真实路径。
+    ///
+    /// # Errors
+    ///
+    /// 文件不可访问、越界、超限或请求失效时返回错误。
+    pub fn resolve_file(&self, path: &Path) -> io::Result<PathBuf> {
+        self.check()?;
+        if crate::is_remote(path) {
+            return self
+                .session
+                .ok_or(io::ErrorKind::NotConnected)?
+                .resolve_file(path, self);
+        }
+        let (target, anchor) = self.target(path, false)?;
+        let file = anchor.as_ref().map_or(&target, |a| &a.path);
+        self.validate(&std::fs::symlink_metadata(file)?)?;
+        self.check()?;
+        if let Some(root) = self.root {
+            let base = canonical(root)?;
+            let relative = target
+                .strip_prefix(base)
+                .map_err(|_| io::ErrorKind::PermissionDenied)?;
+            return Ok(root.join(relative));
+        }
+        #[cfg(windows)]
+        let target = crate::host_path::native(&crate::host_path::wire(&target))?;
+        Ok(target)
+    }
+
+    fn target(&self, path: &Path, create: bool) -> io::Result<(PathBuf, Option<anchor::Anchor>)> {
+        let Some(root) = self.root else {
+            let target = resolve(path, create)?;
+            crate::ensure_local(&target)?;
+            #[cfg(unix)]
+            if create {
+                let anchor = anchor::pin(&target)?;
+                return Ok((target, Some(anchor)));
+            }
+            return Ok((target, None));
+        };
+        anchor::check_path(path, root)?;
+        #[cfg(windows)]
+        let anchor = anchor::pin(path)?;
+        let dir = canonical(root)?;
+        let target = resolve(path, create)?;
+        crate::ensure_local(&target)?;
+        if !target.starts_with(&dir) || target == dir {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        #[cfg(unix)]
+        let anchor = anchor::pin(&target)?;
+        Ok((target, Some(anchor)))
+    }
+
+    /// 将已核对版本的文件分块写入调用方持有的临时文件。
+    ///
+    /// # Errors
+    ///
+    /// 读取期间版本变化、传输失败或写入失败时返回错误。
+    pub fn read_into_checked(
+        &self,
+        path: &Path,
+        out: &mut dyn io::Write,
+        version: &mut Option<Metadata>,
+    ) -> io::Result<()> {
+        self.transfer_inner(path, None, Some(version), &[], Some(out))
+            .map(drop)
+    }
+
+    /// 从已打开的文件流发布完整内容。校验长度后才允许替换目标。
+    ///
+    /// # Errors
+    ///
+    /// 内容过长、读取中断、目标发生变化或写入失败时返回错误。
+    pub fn write_from_checked(
+        &self,
+        path: &Path,
+        source: &mut dyn Read,
+        length: usize,
+        version: &mut Option<Metadata>,
+        protected: &[PathBuf],
+    ) -> io::Result<()> {
+        self.check()?;
+        if length > self.limit {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        if crate::is_remote(path) {
+            return self
+                .session
+                .ok_or(io::ErrorKind::NotConnected)?
+                .upload(path, self, source, length, version, protected);
+        }
+        let copy = |out: &mut dyn io::Write| {
+            let mut buf = vec![0; 64 << 10];
+            let mut left = length;
+            while left > 0 {
+                self.check()?;
+                let n = left.min(buf.len());
+                source.read_exact(&mut buf[..n])?;
+                out.write_all(&buf[..n])?;
+                left -= n;
+            }
+            if source.read(&mut buf[..1])? != 0 {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            Ok(())
+        };
+        self.local(path, Some(copy), Some(version), protected, None)
+            .map(drop)
+    }
+
+    pub(crate) fn transfer_inner(
+        &self,
+        path: &Path,
+        data: Option<&[u8]>,
+        version: Option<&mut Option<Metadata>>,
+        protected: &[PathBuf],
+        out: Option<&mut dyn io::Write>,
+    ) -> io::Result<Vec<u8>> {
+        self.check()?;
+        if data.is_some_and(|bytes| bytes.len() > self.limit) {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        if crate::is_remote(path) {
+            let session = self.session.ok_or(io::ErrorKind::NotConnected)?;
+            return session.file(path, self, data, version, protected, out);
+        }
+        let write = data.map(|bytes| move |out: &mut dyn io::Write| out.write_all(bytes));
+        self.local(path, write, version, protected, out)
+    }
+
+    fn local(
+        &self,
+        path: &Path,
+        write: Option<impl FnOnce(&mut dyn io::Write) -> io::Result<()>>,
+        version: Option<&mut Option<Metadata>>,
+        protected: &[PathBuf],
+        mut out: Option<&mut dyn io::Write>,
+    ) -> io::Result<Vec<u8>> {
+        let writing = write.is_some();
+        let (resolved, anchor) = self.target(path, writing)?;
+        let target = anchor.as_ref().map_or(&resolved, |a| &a.path);
+        let expected = version.as_deref().copied().filter(|_| writing);
+        let check = || {
+            self.check()?;
+            if resolve(path, writing)? != resolved
+                || self
+                    .root
+                    .is_some_and(|root| !canonical(root).is_ok_and(|dir| resolved.starts_with(dir)))
+            {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            let current = match std::fs::symlink_metadata(target) {
+                Ok(metadata) => {
+                    if expected == Some(None) {
+                        return Err(io::ErrorKind::AlreadyExists.into());
+                    }
+                    self.validate(&metadata)?;
+                    Some(metadata)
+                }
+                Err(error) if writing && error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error),
+            };
+            self.exclude(&resolved, current.as_ref(), protected)?;
+            let current = current.as_ref().map(Metadata::from);
+            if expected.is_some_and(|old| old != current) {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            self.check()?;
+            Ok(current)
+        };
+        let initial = check()?;
+        if let Some(write) = write {
+            let options = SaveOptions::default();
+            let written = save::save_local_with(target, &options, write, |tmp, dest| {
+                let _guard = publication(&resolved)
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let current = check()?;
+                if expected.is_some() && current != initial {
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
+                #[cfg(unix)]
+                if let Some(anchor) = &anchor {
+                    anchor.check_parent(&resolved)?;
+                }
+                self.check()?;
+                if current.is_none() {
+                    // 用硬链接发布完整内容，目标名称已被占用时保留原文件。
+                    std::fs::hard_link(tmp, dest)?;
+                    let _ = std::fs::remove_file(tmp);
+                    Ok(())
+                } else {
+                    std::fs::rename(tmp, dest)
+                }
+            })
+            .map_err(|error| match error {
+                SaveError::ReadOnly | SaveError::IdentityWouldChange if expected == Some(None) => {
+                    io::ErrorKind::AlreadyExists.into()
+                }
+                SaveError::Io(error) => error,
+                other => io::Error::other(other),
+            })?;
+            if let Some(version) = version {
+                *version = Some(written);
+            }
+            return Ok(Vec::new());
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.custom_flags(
+                windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
+            );
+        }
+        let file = options.open(target)?;
+        check()?;
+        let metadata = file.metadata()?;
+        self.validate(&metadata)?;
+        #[cfg(unix)]
+        if anchor.is_some() {
+            use std::os::unix::fs::MetadataExt;
+            let current = std::fs::symlink_metadata(&resolved)?;
+            if (metadata.dev(), metadata.ino()) != (current.dev(), current.ino()) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+        }
+        let mut input = file.take((self.limit as u64).saturating_add(1));
+        let mut bytes = Vec::new();
+        let mut count = 0;
+        let mut buffer = vec![0; 64 << 10];
+        loop {
+            self.check()?;
+            let len = input.read(&mut buffer)?;
+            if len == 0 {
+                if let Some(version) = version {
+                    let before = Metadata::from(&metadata);
+                    if Metadata::from(&input.get_ref().metadata()?) != before {
+                        return Err(io::ErrorKind::AlreadyExists.into());
+                    }
+                    *version = Some(before);
+                }
+                return Ok(bytes);
+            }
+            if len > self.limit - count {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
+            count += len;
+            if let Some(dest) = &mut out {
+                dest.write_all(&buffer[..len])?
+            } else {
+                bytes.extend_from_slice(&buffer[..len]);
+            }
+        }
+    }
+
+    fn validate(&self, metadata: &std::fs::Metadata) -> io::Result<()> {
+        if !metadata.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        if metadata.len() > self.limit as u64 {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        Ok(())
+    }
+
+    fn check(&self) -> io::Result<()> {
+        if (self.cancelled)() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if Instant::now() >= self.deadline {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(())
+    }
+}
+
+/// 同时核对解析后的路径和文件身份，覆盖符号链接、硬链接及大小写别名。
+fn aliases(resolved: &Path, current: Option<&std::fs::Metadata>, other: &Path) -> io::Result<bool> {
+    crate::ensure_local(other)?;
+    let real = match resolve(other, true) {
+        Ok(path) => path,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if resolved == real {
+        return Ok(true);
+    }
+    let Some(current) = current else {
+        return Ok(false);
+    };
+    let metadata = match std::fs::metadata(real) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok((current.dev(), current.ino()) == (metadata.dev(), metadata.ino()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // 无法区分创建时间、修改时间和长度均相同的文件时拒绝替换。
+        Ok(current.creation_time() == metadata.creation_time()
+            && current.last_write_time() == metadata.last_write_time()
+            && current.file_size() == metadata.file_size())
+    }
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "根目录与目标统一使用系统返回的绝对路径"
+)]
+fn canonical(path: &Path) -> io::Result<PathBuf> {
+    std::fs::canonicalize(path)
+}
+
+/// 仅允许在已有目录中新建文件，悬空链接不能作为新文件。
+fn resolve(path: &Path, create: bool) -> io::Result<PathBuf> {
+    match canonical(path) {
+        Err(error) if create && error.kind() == io::ErrorKind::NotFound => {
+            let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+            let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+            Ok(canonical(parent)?.join(name))
+        }
+        result => result,
+    }
+}

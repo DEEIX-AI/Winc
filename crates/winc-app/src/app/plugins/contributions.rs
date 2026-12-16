@@ -39,6 +39,17 @@ pub(in crate::app) struct Contributions {
     pub(super) skipped_commands: BTreeMap<(usize, usize), (String, hidden::Hidden)>,
     pub(super) dialogs: Vec<PluginDialog>,
     pub(super) dialog_ids: BTreeMap<String, usize>,
+    /// 主进程已可使用的代码插件，键为插件标识。
+    pub(super) code: BTreeMap<String, code::CodePlugin>,
+    /// 用来打开文件的页面：插件标识与页面在 [`code::CodePlugin::pages`] 中的序号，按插件在安装
+    /// 列表中的顺序和页面在清单中的顺序排列。没有声明 `opens` 或被用户关掉的页面不在其中。
+    pub(super) opens: Vec<(String, usize)>,
+    /// 获得批准的预览页面，按声明顺序匹配。
+    pub(super) previews: Vec<(String, usize)>,
+    /// 主进程不能使用的代码插件及其原因，键为插件标识。
+    pub(super) code_blocked: BTreeMap<String, hidden::Hidden>,
+    /// 清单中指向可用页面或主进程动作的键绑定：插件序号、绑定在清单中的序号和目标。
+    pub(super) code_keys: Vec<(usize, usize, code::CodeTarget)>,
     pub(super) input_plugins: Vec<PluginInputGroup>,
     pub(super) snippets: SnippetIndex,
     pub(super) reads_selection: bool,
@@ -97,6 +108,8 @@ pub(crate) struct PluginCommand {
     pub(in crate::app) needs_host_os: bool,
     /// 命令引用了 `${host:arch}`，须已知运行主机的处理器架构。
     pub(in crate::app) needs_host_arch: bool,
+    /// 命令引用的 Git 变量，只在提供这些值的 Git 菜单中可以运行。
+    pub(in crate::app) git_variables: Vec<ContextVariable>,
     /// 命令引用了 `${plugin:dir}` 时为插件所在的目录，命令只能在本机运行。
     pub(in crate::app) plugin_dir: Option<PathBuf>,
     /// 输入对话框的预览代入的当前文件与项目变量，打开对话框时取得。
@@ -406,6 +419,17 @@ impl CommandFrom<'_> {
                 .any(|reference| reference == Reference::Context(ContextVariable::HostOs)),
             needs_host_arch: command_references(command)
                 .any(|reference| reference == Reference::Context(ContextVariable::HostArch)),
+            git_variables: command_references(command)
+                .filter_map(|reference| match reference {
+                    Reference::Context(variable) if variable.is_git() => Some(variable),
+                    _ => None,
+                })
+                .fold(Vec::new(), |mut found, variable| {
+                    if !found.contains(&variable) {
+                        found.push(variable);
+                    }
+                    found
+                }),
             plugin_dir: command_references(command)
                 .any(|reference| reference == Reference::Context(ContextVariable::PluginDir))
                 .then(|| self.installed.folder.clone()),
@@ -453,6 +477,7 @@ impl CatalogAssets {
         self.syntax = CatalogSyntax::load(folder, plugin);
         self.snippets = CatalogSnippets::load(folder, plugin);
         self.icons = interface::load_icons(folder, plugin);
+        self.page_icons = interface::load_page_icons(folder, plugin);
     }
 }
 
@@ -604,6 +629,46 @@ impl Contributions {
                     let mut entry = from.command(command, id, platforms, inputs, save_when, config);
                     entry.row = row;
                     out.commands.push(entry);
+                }
+            }
+            if let Some(main) = &plugin.main {
+                match code::resolve(installed, plugin, main, (grants, saved), &source) {
+                    Ok(code) => {
+                        let on = |page: &code::CodePage| {
+                            !page.opens.is_empty() && state.file_page_on(&plugin.id, &page.id)
+                        };
+                        let opens = (code.pages.iter().enumerate())
+                            .filter(|(_, page)| on(page))
+                            .map(|(row, _)| (plugin.id.clone(), row));
+                        out.opens.extend(opens);
+                        let room = code::MAX_PAGES.saturating_sub(out.previews.len());
+                        out.previews.extend(
+                            code.pages
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, p)| p.preview.is_some())
+                                .take(room)
+                                .map(|(i, _)| (plugin.id.clone(), i)),
+                        );
+                        out.code.insert(plugin.id.clone(), code);
+                    }
+                    Err(blocked) => {
+                        let reason = match blocked {
+                            code::Blocked::Permission => {
+                                problems.push(uncovered("main", &main.command));
+                                hidden::Hidden::Permission
+                            }
+                            code::Blocked::Platform => hidden::Hidden::Platform(main.platforms),
+                        };
+                        out.code_blocked.insert(plugin.id.clone(), reason);
+                    }
+                }
+                for (row, binding) in plugin.keybindings.iter().enumerate() {
+                    if let Some(target) = code::CodeTarget::of(&binding.target)
+                        && out.code_usable(&target)
+                    {
+                        out.code_keys.push((index, row, target));
+                    }
                 }
             }
             for theme in &installed.assets.themes {
@@ -1032,6 +1097,9 @@ impl App {
             watcher.track_root_entries(track_root);
         }
         self.invalidate_plugin_interface();
+        self.code_contributions_changed(&old);
+        self.reset_preview_pages();
+        self.sidebar_pages_changed();
         let active = self.contributions();
         let file_types = active
             .map(|active| &active.files)
@@ -1091,12 +1159,12 @@ impl App {
         if plugin_row(self.settings.key_spot) {
             self.settings.key_spot = None;
         }
-        if self.overlays.picker.open && self.overlays.picker.snippets && !self.plugins_enabled() {
+        if self.overlays.picker.open && self.overlays.picker.snippets() && !self.plugins_enabled() {
             self.close_picker();
         } else if self.overlays.picker.open
             && (self.picker_lists_commands()
-                || self.overlays.picker.languages
-                || self.overlays.picker.snippets)
+                || self.overlays.picker.languages()
+                || self.overlays.picker.snippets())
         {
             self.picker_refresh();
         }

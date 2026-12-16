@@ -5,13 +5,69 @@ use winit::event::Ime;
 
 use super::*;
 
+/// 空组字事件可能先于提交到达，保留接收位置直至提交或下一次组字。
+#[derive(PartialEq, Eq)]
+enum Recipient {
+    Editor(Option<winc_editor::DocumentId>),
+    Page(Option<winc_editor::DocumentId>, Option<u64>),
+    Terminal(Option<u16>),
+    Other(Focus),
+}
+
 impl App {
+    fn ime_recipient(&mut self) -> Recipient {
+        match self.focus {
+            Focus::Editor => Recipient::Editor(self.editor.active().map(|doc| doc.id)),
+            Focus::PageField => Recipient::Page(
+                self.keyboard_page(),
+                self.focused_page_field().map(|field| field.revision),
+            ),
+            Focus::Terminal => Recipient::Terminal(self.terminal.tab().map(|tab| tab.id)),
+            focus => Recipient::Other(focus),
+        }
+    }
+
     /// 处理输入法事件 `ime`。
     ///
-    /// 组字中的文本（`Preedit`）和其中的光标暂存起来用于显示。提交的文本（`Commit`）插入焦点
-    /// 所在的编辑区或输入框。
+    /// 组字文字和光标暂存用于显示，提交时核对接收位置。
     pub(in crate::app) fn on_ime(&mut self, ime: Ime) {
+        if self.focus == Focus::Editor
+            && self.preview_has_focus()
+            && matches!(ime, Ime::Preedit(..) | Ime::Commit(_))
+        {
+            return;
+        }
+        match &ime {
+            Ime::Preedit(text, _)
+                if !text.is_empty()
+                    && (self.has_code_processes()
+                        || self.focus == Focus::PageField
+                        || self.ime.recipient.is_some()) =>
+            {
+                let recipient = self.ime_recipient();
+                if self.ime.preedit.is_empty() && self.ime.field_preedit.is_empty() {
+                    self.ime.recipient = Some(recipient);
+                } else if self.ime.recipient.as_ref() != Some(&recipient) {
+                    return;
+                }
+            }
+            Ime::Commit(_) => {
+                if let Some(owner) = self.ime.recipient.take()
+                    && owner != self.ime_recipient()
+                {
+                    self.ime.preedit.clear();
+                    self.ime.field_preedit.clear();
+                    self.request_redraw();
+                    return;
+                }
+            }
+            Ime::Disabled => self.ime.recipient = None,
+            _ => {}
+        }
         if matches!(ime, Ime::Preedit(..) | Ime::Commit(_)) {
+            if self.plugins.is_some() {
+                self.keyboard_page_interaction();
+            }
             self.dismiss_hover_card();
             self.dismiss_lsp_hover();
         }
@@ -53,7 +109,7 @@ impl App {
                 }
                 let focus = self.focus;
                 match focus {
-                    focus if focus.is_field() => self.edit_field(|field| field.insert(&text)),
+                    focus if focus.is_field() => self.insert_field_text(&text),
                     Focus::Editor if self.diff_edit_text(&text) => {}
                     Focus::Editor => self.insert_typed_text(text),
                     Focus::Terminal => self.terminal_commit(&text),
@@ -109,6 +165,7 @@ impl App {
             {
                 false
             }
+            Focus::Editor if self.preview_has_focus() => false,
             Focus::Editor => self.editor.active().is_some_and(|doc| {
                 let diff = doc.diff.as_deref();
                 doc.edits_text() || diff.is_some_and(|v| v.editing || v.read_caret().is_some())
@@ -157,6 +214,7 @@ impl App {
 /// 输入法的状态：正在组字的文字，以及候选框的定位。
 #[derive(Default)]
 pub struct ImeState {
+    recipient: Option<Recipient>,
     /// 编辑区中输入法正在组字的文字。
     pub preedit: String,
     /// 输入框中输入法正在组字的文字。

@@ -8,10 +8,23 @@ impl App {
     /// 返回命令 `command` 的菜单项文字。
     pub(crate) fn menu_label(&self, command: MenuCommand) -> MenuLabel {
         match command {
+            MenuCommand::PageOption(i) => {
+                let target = self.overlays.context_menu.as_ref().map(|menu| &menu.target);
+                match target {
+                    Some(MenuTarget::PreviewProviders(_, options)) => {
+                        MenuLabel::plain(options.get(i).map_or("", |(_, s)| s.as_str()))
+                    }
+                    Some(MenuTarget::PageSelect(_, _, options, _)) => {
+                        MenuLabel::plain(options.get(i).map_or("", String::as_str))
+                    }
+                    _ => MenuLabel::plain(""),
+                }
+            }
             MenuCommand::PluginContribution(index) => {
                 MenuLabel::plain(self.plugin_menu_title(index))
             }
             MenuCommand::PluginButton(index) => MenuLabel::plain(&self.plugin_button_title(index)),
+            MenuCommand::OpenWith(index) => MenuLabel::plain(&self.open_with_label(index)),
             MenuCommand::Language(index)
             | MenuCommand::UseLanguage(index)
             | MenuCommand::SkipOnSave(index) => MenuLabel::plain(
@@ -491,8 +504,8 @@ impl App {
 
     /// 返回标签列表第 `i` 项的菜单文字。
     ///
-    /// 标题为标签上的名字；存在同名标签时，标题下方以小字显示标签栏所标的上级目录，
-    /// 用于区分同名文件。完整路径显示在悬停提示中（主目录显示为 `~`）。
+    /// 标题为标签上的名字。存在同名标签时，标题下方以小字显示标签栏所标的上级目录或插件名称，
+    /// 用于区分同名标签。完整路径显示在悬停提示中（主目录显示为 `~`）。
     fn tab_list_label(&self, i: usize) -> MenuLabel {
         let docs = self.editor.tabs();
         let Some(doc) = docs.get(i) else {
@@ -500,7 +513,7 @@ impl App {
         };
         MenuLabel {
             title: doc.name().into_owned(),
-            subtitle: crate::app::workspace::tab_names::tab_folder(docs, i),
+            subtitle: self.tab_hint(i),
             tooltip: doc
                 .path
                 .as_deref()

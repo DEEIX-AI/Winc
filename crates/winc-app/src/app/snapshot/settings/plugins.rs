@@ -1,11 +1,17 @@
 //! 插件页及工具选择。
 
 mod authoring;
+mod code;
+mod code_asks;
+mod code_edit;
+mod code_host;
+mod code_nodes;
 mod commands;
 mod community;
 mod confirm;
 mod docs;
 mod editor_defaults;
+mod file_pages;
 mod git;
 mod github;
 mod highlighting;

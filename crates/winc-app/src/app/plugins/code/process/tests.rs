@@ -1,0 +1,242 @@
+//! 进程消息的投递、顺序与退出。
+
+use super::*;
+
+const ID: &str = "acme.a";
+
+fn running() -> App {
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.plugins = Some(Box::default());
+    app.code_fake_start(ID, "test");
+    app
+}
+
+fn process(app: &mut App) -> &mut Process {
+    app.plugins
+        .as_mut()
+        .unwrap()
+        .code
+        .running
+        .get_mut(ID)
+        .unwrap()
+}
+
+fn file_page(app: &mut App, plugin: &str, name: &str) -> DocumentId {
+    app.code_fake_file_page(plugin, "list", &["*.py"]);
+    let path = std::env::temp_dir().join(name);
+    let (id, _) = app
+        .open_page_tab(plugin, "list", Some(&path), name)
+        .unwrap();
+    app.page_dirty(plugin, "list", id, false, (None, None), None);
+    id
+}
+
+/// 退出期间保留组字提交的内容，放弃确认不涵盖脱离进程后的新输入。
+#[test]
+fn detached_page_edits_survive_exit_and_pending_discard() {
+    use crate::app::{CloseRequest, SaveChoice};
+    use winit::event::Ime;
+
+    let mut app = running();
+    let tab = file_page(&mut app, ID, "first.py");
+    app.code_message(
+        ID,
+        r#"{"method":"winc/render","params":{"page":"list","nodes":[{"type":"input","id":"a"}]}}"#,
+    );
+    app.focus_page_field(tab, "a".into());
+    app.on_ime(Ime::Preedit("汉".into(), None));
+    app.code_message(
+        ID,
+        r#"{"method":"winc/render","params":{"page":"list","nodes":[]}}"#,
+    );
+    assert!(!process(&mut app).parked.is_empty());
+    process(&mut app).drain_after_exit();
+    app.on_ime(Ime::Commit("汉".into()));
+    app.code_tick(Instant::now());
+    app.show_code_page(ID, "list", Some(Path::new("new.py")));
+    app.code_fake_stop(ID);
+    let page = app.plugin_page(tab).unwrap();
+    assert!(page.detached() && matches!(page.state, PageState::Ready(_)));
+    assert_eq!(page.inputs[0].field.text(), "汉");
+
+    let other = "acme.b";
+    app.code_fake_start(other, "test");
+    let live = file_page(&mut app, other, "live.py");
+    app.page_dirty(other, "list", live, true, (None, None), None);
+    app.request_close(CloseRequest::CloseFolder);
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(app.page_request_pending(live));
+    app.activate_tab(app.editor.index_of(tab).unwrap());
+    app.focus_page_field(tab, "a".into());
+    app.edit_field(|field| field.insert("字"));
+    app.code_tick(Instant::now() + Duration::from_secs(3));
+    assert!(
+        matches!(app.closing.prompt.as_ref().unwrap().dirty.as_slice(), [(doc, _)] if *doc == tab)
+    );
+    assert_eq!(app.plugin_page(tab).unwrap().inputs[0].field.text(), "汉字");
+}
+
+/// 延迟的定位请求不能借用另一标签的操作，也不能把正在组字的文字送往别处。
+#[test]
+fn page_focus_is_bound_to_the_last_visible_tab_and_preserves_preedit() {
+    use winit::event::Ime;
+    use winit::keyboard::{Key, NamedKey};
+
+    let mut app = running();
+    let (first, _) = app
+        .open_page_tab(ID, "list", Some(Path::new("a")), "A")
+        .unwrap();
+    let (second, _) = app
+        .open_page_tab(ID, "list", Some(Path::new("b")), "B")
+        .unwrap();
+    app.code_message(ID, r#"{"method":"winc/render","params":{"page":"list","nodes":[{"type":"input","id":"a"},{"type":"code","id":"b","editable":true,"text":"内容"}]}}"#);
+    let focus = r#"{"id":1,"method":"winc/focus","params":{"page":"list","id":"b","at":"start"}}"#;
+    let delayed = messages::decode(focus.into(), &app.plugins.as_ref().unwrap().code.source);
+    app.page_key_in(second, &Key::Named(NamedKey::Tab));
+    app.apply_page_focus(second);
+    app.code_inbound(ID, delayed);
+    assert_eq!(app.plugin_page(second).unwrap().focus.as_deref(), Some("a"));
+    app.code_message(
+        ID,
+        &format!(
+            r#"{{"id":2,"method":"winc/reveal","params":{{"page":"list","tab":{},"id":"b"}}}}"#,
+            first.0
+        ),
+    );
+    assert!(app.plugin_page(first).unwrap().view.reveal.is_none());
+    app.on_ime(Ime::Preedit("拼".into(), None));
+    app.code_message(ID, focus);
+    app.on_ime(Ime::Commit("拼".into()));
+    assert_eq!(
+        app.plugin_page(second).unwrap().inputs[0].field.text(),
+        "拼"
+    );
+    app.page_field_key(&Key::Named(NamedKey::Escape), false);
+    let sent = app.code_fake_sent(ID);
+    let input = sent
+        .iter()
+        .position(|body| body.contains("winc/input"))
+        .unwrap();
+    let blur = sent
+        .iter()
+        .position(|body| body.contains("winc/focused") && body.contains(r#""id":null"#))
+        .unwrap();
+    assert!(input < blur);
+    assert_eq!(
+        sent.iter().filter(|body| body.contains("-32010")).count(),
+        2,
+        "{sent:?}"
+    );
+    assert_eq!(
+        sent.iter().filter(|body| body.contains("-32011")).count(),
+        1
+    );
+    app.set_focus(Focus::Terminal);
+    app.code_message(ID, focus);
+    assert_eq!(app.focus, Focus::Terminal);
+    app.focus_page_field(second, "a".into());
+    app.code_message(ID, focus);
+    assert_eq!(app.focused_page_field().unwrap().id, "a");
+    app.apply_page_focus(second);
+    assert_eq!(app.focused_page_field().unwrap().id, "b");
+    assert_eq!(app.focused_field().unwrap().caret(), 0);
+    assert!(app.plugin_page(first).unwrap().focus.is_none());
+}
+
+/// 重绘和局部替换按实际文字计量，超额时保留原输入，删除后释放用量。
+#[test]
+fn page_retained_fields_keep_local_edits_at_the_window_limit() {
+    use crate::app::plugins::pages::WINDOW_FIELD_CHARS;
+    let mut app = running();
+    let (doc, _) = app.open_plugin_page(ID, "list", "A").unwrap();
+    app.code_message(
+        ID,
+        r#"{"method":"winc/render","params":{"page":"list","nodes":[
+        {"type":"code","id":"c","editable":true,"text":"汉"},{"type":"input","id":"i"}]}}"#,
+    );
+    app.focus_page_field(doc, "c".into());
+    app.insert_field_text("拼");
+    let pages = &mut app.plugins.as_mut().unwrap().pages;
+    assert_eq!(pages.field_chars, 2);
+    // 其余标签占用剩余空间。
+    pages.field_chars = WINDOW_FIELD_CHARS;
+    app.code_message(
+        ID,
+        r#"{"method":"winc/render","params":{"page":"list","nodes":[
+        {"type":"code","id":"c","editable":true,"text":""},{"type":"input","id":"i"},
+        {"type":"code","id":"new","editable":true,"text":"字"}]}}"#,
+    );
+    app.code_message(
+        ID,
+        r#"{"method":"winc/setInput","params":{"page":"list","id":"i","value":"字"}}"#,
+    );
+    let page = app.plugin_page(doc).unwrap();
+    assert_eq!(page.inputs.len(), 2);
+    assert_eq!(page.inputs[0].field.text(), "拼汉");
+    assert_eq!(page.inputs[1].field.text(), "");
+    app.code_message(
+        ID,
+        r#"{"method":"winc/update","params":{"page":"list","id":"c","node":null}}"#,
+    );
+    app.code_message(
+        ID,
+        r#"{"method":"winc/setInput","params":{"page":"list","id":"i","value":"字"}}"#,
+    );
+    assert_eq!(app.plugin_page(doc).unwrap().inputs[0].field.text(), "字");
+    assert_eq!(
+        app.plugins.as_ref().unwrap().pages.field_chars,
+        WINDOW_FIELD_CHARS - 1
+    );
+}
+
+/// 退出后跳过限速中的请求，保留其后的未保存内容。
+#[test]
+fn exit_releases_grants_and_retains_the_queued_page_checkpoint() {
+    let mut app = running();
+    let (tab, _) = app
+        .open_page_tab(ID, "list", Some(Path::new("a.py")), "a")
+        .unwrap();
+    app.code_interacted(ID);
+    assert!(process(&mut app).edit_grant.is_some());
+    assert!(process(&mut app).interaction.is_some());
+    let now = Instant::now();
+    app.code_fake_read_ready(ID, now + Duration::from_secs(60));
+    app.code_message(ID, r#"{"id":1,"method":"winc/getEditor","params":{}}"#);
+    app.code_message(ID, &format!(r#"{{"method":"winc/setDirty","params":{{"page":"list","tab":{},"dirty":true,"checkpoint":"新内容"}}}}"#, tab.0));
+    assert_eq!(process(&mut app).backlog.len(), 2);
+    process(&mut app).drain_after_exit();
+    app.code_tick(now);
+    assert!(process(&mut app).edit_grant.is_none());
+    assert!(process(&mut app).interaction.is_none());
+    assert!(app.code_fake_sent(ID).is_empty());
+    app.code_fake_stop(ID);
+    let page = app.plugin_page(tab).unwrap();
+    assert!(page.detached());
+    assert_eq!(page.checkpoint.as_deref(), Some("新内容"));
+}
+
+/// 在远端工作区收到的命令不能在切换后的本机启动。
+#[test]
+fn queued_run_cannot_move_to_local_host() {
+    let mut app = running();
+    let target = winc_backend::Target::new("example").unwrap();
+    let root = winc_backend::virtual_path(&target, b"/project");
+    let code = &mut app.plugins.as_mut().unwrap().code;
+    code.running.clear();
+    let mut peer = Process::new(Instant::now());
+    peer.phase = Phase::Running;
+    code.begin(Some(&root), ID, peer);
+    let request = messages::decode(
+        r#"{"jsonrpc":"2.0","id":1,"method":"winc/run","params":{"argv":["unused"]}}"#.into(),
+        &code.source,
+    );
+    app.code_watch_host();
+    app.code_fake_sent(ID);
+    app.code_inbound(ID, request);
+    let (code, reason) = host::lost();
+    assert_eq!(
+        app.code_fake_sent(ID),
+        [messages::error_response(Json::Number(1.0), code, &reason)]
+    );
+    assert!(process(&mut app).jobs.is_empty());
+}
