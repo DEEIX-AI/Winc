@@ -985,12 +985,12 @@ impl App {
                     self.start_run(config);
                     return;
                 }
-                // shell 正常退出（`exit`、⌃D）时关掉标签，不留一个等回车的空标签；异常退出的
-                // 和运行配置的标签留着，用户要看退出码和输出。
-                // 拆分出的终端也一样，只关它自己。
+                // 普通 shell 退出（`exit`、⌃D 等）时关掉标签，不留一个等回车的空标签；
+                // 运行配置的标签留着，用户要看退出码和输出。zsh 在空提示符按 ⌃D
+                // 会按当前 `$?` 退出，启动后的提示符状态可能是 1；拆分出的终端只关它自己。
                 let shell = (self.terminal.tabs.iter().flat_map(TermTab::panes))
                     .any(|tab| tab.id == id && tab.run.is_none());
-                if code == 0 && shell {
+                if shell {
                     self.close_terminal_now(id);
                 }
             }

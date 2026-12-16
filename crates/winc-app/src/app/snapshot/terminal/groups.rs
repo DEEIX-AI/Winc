@@ -41,3 +41,12 @@ fn a_shell_exiting_in_another_group_closes_it_there() {
     assert!(app.terminal.primary.open);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_shell_exiting_with_a_nonzero_code_closes_its_tab() {
+    let (mut app, dir, _log) = grouped("terminal-exit-nonzero");
+    app.terminal_message(FromHelper::Exited { tab: 2, code: 1 });
+    assert_eq!(tab_ids(&app), [vec![1]]);
+    assert_eq!(app.terminal.tab().map(|t| t.id), Some(1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
