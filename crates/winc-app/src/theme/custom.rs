@@ -41,6 +41,8 @@ const COLOR_KEYS: [&str; 11] = [
 const GUTTER_KEYS: [&str; 2] = ["normal", "current"];
 /// `colors.git` 的键。
 const GIT_KEYS: [&str; 5] = ["modified", "added", "deleted", "conflict", "untracked"];
+/// `colors.diff` 的键：差异里删除的颜色。可以不写，不写时删除用中性灰。
+const DIFF_KEYS: [&str; 1] = ["deleted"];
 /// `colors.syntax` 的键，顺序同 `Tokens::syntax`。
 const SYNTAX_KEYS: [&str; 10] = [
     "text",
@@ -167,6 +169,19 @@ fn apply_colors(tokens: &mut Tokens, value: &Json, problems: &mut Vec<String>) {
                     tokens.git[4] = tokens.git[1];
                 }
             }
+            "diff" => {
+                // 删除色可以不写；只有写了且是有效颜色时才替换默认的中性灰。
+                let mut deleted = [tokens.diff_deleted.unwrap_or(tokens.git[2])];
+                apply_group(&mut deleted, DIFF_KEYS, value, &path, problems);
+                let given = value
+                    .as_object()
+                    .and_then(|fields| fields.get("deleted"))
+                    .and_then(Json::as_str)
+                    .and_then(parse_color);
+                if given.is_some() {
+                    tokens.diff_deleted = Some(deleted[0]);
+                }
+            }
             "syntax" => apply_group(&mut tokens.syntax, SYNTAX_KEYS, value, &path, problems),
             "ansi" => apply_group(&mut tokens.ansi, ANSI_KEYS, value, &path, problems),
             key => match color_mut(tokens, key) {
@@ -226,6 +241,9 @@ pub(super) fn theme_file(name: &str, base: &str, tokens: &Tokens) -> String {
     ];
     for (key, keys, values) in groups {
         colors.push(format!("    \"{key}\": {}", group(keys, values)));
+    }
+    if let Some(deleted) = tokens.diff_deleted {
+        colors.push(format!("    \"diff\": {}", group(&DIFF_KEYS, &[deleted])));
     }
     let lines = [
         "{".to_owned(),
@@ -431,5 +449,32 @@ mod tests {
         assert!(problems.is_empty());
         assert_eq!(theme.palette.git_added, Color::hex(0x11aa22));
         assert_eq!(theme.palette.git_untracked, Color::hex(0x11aa22));
+    }
+
+    #[test]
+    fn diff_deleted_replaces_the_default_gray_only_when_set() {
+        let base = BuiltIn::by_id("winc-night").unwrap();
+        let text = r##"{
+            "base": "winc-night",
+            "colors": { "git": { "deleted": "#E5534B" } }
+        }"##;
+        let (theme, problems) = parse_theme("gray", text).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(theme.palette.diff_deleted, base.palette.diff_deleted);
+
+        let text = r##"{
+            "base": "winc-night",
+            "colors": { "diff": { "deleted": "#E5534B" } }
+        }"##;
+        let (theme, problems) = parse_theme("red", text).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(theme.tokens.diff_deleted, Some(Color::hex(0xE5534B)));
+        assert_ne!(theme.palette.diff_deleted, base.palette.diff_deleted);
+        assert_eq!(theme.palette.diff_added, base.palette.diff_added);
+
+        let copy = theme_file("copy", theme.base, &theme.tokens);
+        let (copied, problems) = parse_theme("copy", &copy).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(copied.palette, theme.palette);
     }
 }
