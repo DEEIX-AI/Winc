@@ -663,35 +663,28 @@ impl App {
         self.lsp.tips.drag = None;
     }
 
-    /// (`x`, `y`) 处是否有内容放不下、可以滚动的卡片。
-    pub(in crate::app) fn lsp_tip_scrolls_at(&self, x: f32, y: f32) -> bool {
-        (self.lsp_tip_at(x, y))
-            .and_then(|i| self.hits.lsp_tips.get(i))
-            .is_some_and(|hit| hit.max_scroll() > 0.0)
-    }
-
-    /// 鼠标在可以滚动的卡片上时按滚轮的位移 `delta` 滚动该卡片，返回是否已处理。
+    /// 鼠标在语言提示卡片上时按滚轮的位移 `delta` 滚动卡片，返回是否已处理。
     ///
-    /// 卡片的内容放得下时不处理，滚轮照常滚动下方的编辑区。
+    /// 内容放得下时只消费事件以阻止下方编辑区滚动并保持卡片显示。
     pub(in crate::app) fn lsp_tip_wheel(&mut self, delta: MouseScrollDelta) -> bool {
         let (x, y) = self.pointer.mouse;
         let Some(hit) = (self.lsp_tip_at(x, y)).and_then(|i| self.hits.lsp_tips.get(i).copied())
         else {
             return false;
         };
-        if hit.max_scroll() <= 0.0 {
-            return false;
+        if hit.max_scroll() > 0.0 {
+            let dy = match delta {
+                MouseScrollDelta::LineDelta(_, lines) => lines * WHEEL_STEP,
+                MouseScrollDelta::PixelDelta(p) => {
+                    let scale =
+                        (self.frame.renderer.as_ref()).map_or(1.0, |renderer| renderer.scale());
+                    p.y as f32 / scale
+                }
+            };
+            let next = (self.tip_scroll_of(&hit) - dy).clamp(0.0, hit.max_scroll());
+            self.lsp.tips.scrolls[hit.card as usize] = (hit.stamp, next);
+            self.request_redraw();
         }
-        let dy = match delta {
-            MouseScrollDelta::LineDelta(_, lines) => lines * WHEEL_STEP,
-            MouseScrollDelta::PixelDelta(p) => {
-                let scale = (self.frame.renderer.as_ref()).map_or(1.0, |renderer| renderer.scale());
-                p.y as f32 / scale
-            }
-        };
-        let next = (self.tip_scroll_of(&hit) - dy).clamp(0.0, hit.max_scroll());
-        self.lsp.tips.scrolls[hit.card as usize] = (hit.stamp, next);
-        self.request_redraw();
         true
     }
 

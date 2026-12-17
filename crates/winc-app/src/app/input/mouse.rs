@@ -190,22 +190,44 @@ impl App {
             || (self.overlays.picker.open && self.layout.picker.contains(x, y))
     }
 
+    /// 鼠标位于语言提示卡片或行尾追溯卡片上时处理或拦截滚轮，防止滚动下方编辑区并收起卡片。
+    ///
+    /// `fresh` 为 `Some` 时表示窗口滚轮/触控板事件：触控板手势只在开始于卡片上时拦截，避免
+    /// 从别处滑入卡片的惯性滚动被卡片吞掉；为 `None` 时直接按当前位置拦截。
+    pub(in crate::app) fn hover_card_wheel(
+        &mut self,
+        delta: MouseScrollDelta,
+        fresh: Option<bool>,
+    ) -> bool {
+        let (x, y) = self.pointer.mouse;
+        let hidden =
+            self.covered_by_overlay(x, y) || (self.git.panel.full && self.in_git_panel(x, y));
+        let over_tip = !hidden && self.lsp_tip_at(x, y).is_some();
+        let over_blame = !hidden && (self.hits.blame_card).is_some_and(|card| card.holds(x, y));
+        let over_card = over_tip || over_blame;
+        if fresh == Some(true) {
+            self.scroll.wheel.on_tip = over_card;
+        }
+        let pixels = matches!(delta, MouseScrollDelta::PixelDelta(_));
+        let active = fresh.is_none() || !pixels || self.scroll.wheel.on_tip;
+        if over_card && active {
+            if over_tip {
+                self.lsp_tip_wheel(delta);
+            }
+            return true;
+        }
+        false
+    }
+
     /// 处理窗口的滚轮事件：按住主修饰键时调整字号（见 [`Self::wheel_zoom`]），否则滚动。
     ///
     /// 触控板的手势阶段 `phase` 用于区分两次手势：调整字号与滚动的方向都在手势开始时确定。
     pub(in crate::app) fn on_wheel_event(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         let fresh = self.note_wheel_gesture(delta, phase);
-        let (x, y) = self.pointer.mouse;
-        // 可以滚动的语言提示卡片在鼠标下：滚动卡片，卡片保持显示。触控板的手势只在开始于卡片上时
-        // 滚动卡片：开始于别处的手势（含惯性滚动）途中，卡片可能出现在指针下。
-        let pixels = matches!(delta, MouseScrollDelta::PixelDelta(_));
-        let over_tip = !self.covered_by_overlay(x, y) && self.lsp_tip_scrolls_at(x, y);
-        if fresh {
-            self.scroll.wheel.on_tip = over_tip;
-        }
-        if over_tip && (!pixels || self.scroll.wheel.on_tip) && self.lsp_tip_wheel(delta) {
+        if self.hover_card_wheel(delta, Some(fresh)) {
             return;
         }
+        let (x, y) = self.pointer.mouse;
         self.dismiss_hover_card();
         if self.git.log.refs_popover.is_some() && !self.covered_by_overlay(x, y) {
             let dy = match delta {

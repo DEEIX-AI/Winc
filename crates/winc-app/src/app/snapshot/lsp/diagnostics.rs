@@ -160,3 +160,79 @@ fn file_lists_report_diagnostic_counts_severities_and_updates() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn wheel_over_lsp_hover_card_blocks_editor_scroll_with_or_without_overflow() {
+    use winit::event::{MouseScrollDelta, TouchPhase};
+
+    let dir = sample_folder("lsp-hover-wheel");
+    let file = dir.join("main.rs");
+    let body: String = (0..120).map(|i| format!("let v{i} = {i};\n")).collect();
+    std::fs::write(&file, &body).unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&file);
+    paint(&mut app);
+
+    let doc = app.editor.active().unwrap();
+    let key = (doc.id, doc.revision, doc.selection);
+
+    // Non-overflowing hover card: must still block editor scroll and stay open.
+    app.show_command_popup(key, "short hover info".into());
+    paint(&mut app);
+    let hit = app
+        .hits
+        .lsp_tips
+        .iter()
+        .find(|hit| hit.card == crate::app::lsp::tip::TipCard::Hover)
+        .copied()
+        .expect("short hover hit");
+    assert_eq!(hit.max_scroll(), 0.0);
+
+    app.on_mouse_move(hit.zone.x + hit.zone.w * 0.5, hit.zone.y + hit.zone.h * 0.5);
+    app.on_wheel_event(
+        MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, -40.0)),
+        TouchPhase::Started,
+    );
+    app.on_wheel_event(
+        MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, -40.0)),
+        TouchPhase::Moved,
+    );
+    app.on_wheel(MouseScrollDelta::LineDelta(0.0, -3.0));
+    assert_eq!(app.editor.active().unwrap().scroll_line, 0.0);
+    assert!(app.lsp_hover_card().is_some());
+
+    // Overflowing hover card: scrolls card without scrolling editor, ignores gestures started outside.
+    let long: String = (0..60).map(|i| format!("detail line {i}\n")).collect();
+    app.show_command_popup(key, long);
+    paint(&mut app);
+    let hit = app
+        .hits
+        .lsp_tips
+        .iter()
+        .find(|hit| hit.card == crate::app::lsp::tip::TipCard::Hover)
+        .copied()
+        .expect("long hover hit");
+    assert!(hit.max_scroll() > 0.0);
+
+    app.on_mouse_move(hit.zone.x + hit.zone.w * 0.5, hit.zone.y + hit.zone.h * 0.5);
+    app.on_wheel_event(
+        MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, -40.0)),
+        TouchPhase::Started,
+    );
+    assert!(app.lsp_tip_scroll(hit.card, hit.stamp) > 0.0);
+    assert_eq!(app.editor.active().unwrap().scroll_line, 0.0);
+    assert!(app.lsp_hover_card().is_some());
+
+    let outside_x = app.layout.text.x + app.layout.text.w * 0.5;
+    let outside_y = app.layout.text.y + app.layout.text.h - 20.0;
+    assert!(!hit.zone.contains(outside_x, outside_y));
+    app.on_mouse_move(outside_x, outside_y);
+    app.on_wheel_event(
+        MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, -40.0)),
+        TouchPhase::Started,
+    );
+    assert!(app.editor.active().unwrap().scroll_line > 0.0);
+    assert!(app.lsp_hover_card().is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

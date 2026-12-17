@@ -81,3 +81,74 @@ fn shoot_blame() {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[test]
+fn wheel_over_blame_card_does_not_scroll_editor_or_dismiss() {
+    use winit::event::{MouseScrollDelta, TouchPhase};
+
+    let Some((mut app, root)) = git_app_in("git-blame-wheel", false, false) else {
+        return;
+    };
+    blame_repo(&root);
+    app.git_refresh();
+    app.open_path(&root.join("src/server.rs"));
+    let end = app.editor.active().unwrap().text().end_pos();
+    app.select(end, end);
+    let padding: String = (0..80).map(|i| format!("// line {i}\n")).collect();
+    app.run(winc_editor::Command::Insert(padding));
+    let at = app.editor.active().unwrap().text().line_start(6);
+    app.select(at, at);
+    for _ in 0..50 {
+        paint(&mut app);
+        if app.hits.inline_blame.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    let (inline_rect, _) = app.hits.inline_blame.expect("inline blame hit");
+    app.on_mouse_move(
+        inline_rect.x + inline_rect.w * 0.5,
+        inline_rect.y + inline_rect.h * 0.5,
+    );
+    app.overlays.tooltip.since = Some(
+        std::time::Instant::now()
+            - crate::theme::BLAME_HOVER_DELAY
+            - crate::app::animation::TOOLTIP_FADE,
+    );
+    paint(&mut app);
+
+    let l = app.layout;
+    let card = app.hits.blame_card.expect("blame card hit").card;
+    let inside_x = card.x + card.w * 0.5;
+    let inside_y = card.y + card.h * 0.5;
+    let before = app.editor.active().unwrap().scroll_line;
+
+    app.on_mouse_move(inside_x, inside_y);
+    app.on_wheel_event(
+        MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, -40.0)),
+        TouchPhase::Started,
+    );
+    app.on_wheel_event(
+        MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, -40.0)),
+        TouchPhase::Moved,
+    );
+    app.on_wheel(MouseScrollDelta::LineDelta(0.0, -3.0));
+
+    assert_eq!(app.editor.active().unwrap().scroll_line, before);
+    assert!(app.overlays.tooltip.since.is_some());
+
+    let outside_x = l.text.x + l.text.w * 0.5;
+    let outside_y = l.text.y + l.text.h - 20.0;
+    assert!(!card.contains(outside_x, outside_y));
+    app.on_mouse_move(outside_x, outside_y);
+    app.on_wheel_event(
+        MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, -40.0)),
+        TouchPhase::Started,
+    );
+
+    assert!(app.editor.active().unwrap().scroll_line > before);
+    assert!(app.overlays.tooltip.since.is_none());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
