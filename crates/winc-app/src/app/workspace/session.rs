@@ -286,6 +286,9 @@ impl App {
             }
             None => {}
         }
+        if !self.extra_folders().is_empty() {
+            self.refresh_exclude();
+        }
         self.watch_extra_folders();
         // 目录打开时已查过仓库（`folder_opened`），那时附加的目录还没有恢复，其中的仓库补查一遍。
         if !self.extra_folders().is_empty() {

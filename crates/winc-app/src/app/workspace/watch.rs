@@ -335,6 +335,9 @@ impl App {
             return;
         }
 
+        // 先更新排除规则再扫描文件树，使本次扫描和可能触发的整树重扫都使用最新规则。
+        self.exclude_projects_changed(changes.rescan, &changes.paths);
+
         if let Some(ws) = &self.editor.workspace {
             let scan = ws.scan((!changes.rescan).then_some(changes.paths.as_slice()));
             if !scan.dirs().is_empty() {

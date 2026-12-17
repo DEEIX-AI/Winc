@@ -213,3 +213,98 @@ fn large_files_save_in_the_background_and_skip_their_own_write() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn launch_exclude_rules_apply_when_folder_opens_before_app() {
+    let dir = sample_folder("watch-launch-exclude");
+    let dir = winc_config::files::canonicalize(&dir).unwrap();
+    std::fs::create_dir_all(dir.join("Temp")).unwrap();
+    std::fs::write(dir.join("Temp/cache.txt"), "tmp\n").unwrap();
+    std::fs::write(dir.join("scene.meta"), "meta\n").unwrap();
+    std::fs::write(dir.join("notes.bak"), "bak\n").unwrap();
+    std::fs::create_dir_all(dir.join(".winc")).unwrap();
+    std::fs::write(
+        dir.join(".winc/config.json"),
+        r#"{ "files": { "exclude": ["Temp/", "*.meta"] } }"#,
+    )
+    .unwrap();
+
+    // 模拟冷启动与恢复会话：在 `App` 创建之前先打开目录，随后补齐排除规则。
+    let mut editor = Editor::default();
+    let session = winc_config::Session {
+        folder: dir.clone(),
+        ..winc_config::Session::default()
+    };
+    assert!(crate::open_session_folder(&mut editor, &session));
+    let config = Config {
+        files_exclude: Some(vec!["*.bak".to_owned()]),
+        ..Config::default()
+    };
+    let mut app = App::for_test(editor, config);
+    app.refresh_exclude();
+
+    let names = tree_names(&app);
+    assert!(names.contains(&"short.rs".to_owned()));
+    assert!(!names.contains(&"Temp".to_owned()), "{names:?}");
+    assert!(!names.contains(&"scene.meta".to_owned()), "{names:?}");
+    assert!(!names.contains(&"notes.bak".to_owned()), "{names:?}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn external_project_config_changes_refresh_exclude_rules() {
+    let dir = sample_folder("watch-external-exclude");
+    let dir = winc_config::files::canonicalize(&dir).unwrap();
+    std::fs::create_dir_all(dir.join("Library")).unwrap();
+    std::fs::write(dir.join("Library/data.bin"), [1, 2]).unwrap();
+    std::fs::write(dir.join("a.meta"), "meta\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.open_picker();
+    app.close_picker();
+    assert!(tree_names(&app).contains(&"Library".to_owned()));
+    assert!(tree_names(&app).contains(&"a.meta".to_owned()));
+    assert!(
+        app.overlays
+            .picker
+            .index
+            .position_of(&dir.join("a.meta"))
+            .is_some()
+    );
+
+    // 外部工具写入 `.winc/config.json`：文件树和 ⌘P 文件表立即按新规则排除。
+    std::fs::create_dir_all(dir.join(".winc")).unwrap();
+    std::fs::write(
+        dir.join(".winc/config.json"),
+        r#"{ "files": { "exclude": ["Library/", "*.meta"] } }"#,
+    )
+    .unwrap();
+    app.apply_changes(changes(&dir, &[".winc/config.json"]));
+    assert!(!tree_names(&app).contains(&"Library".to_owned()));
+    assert!(!tree_names(&app).contains(&"a.meta".to_owned()));
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    app.open_picker();
+    while !app.overlays.picker.index.is_ready() {
+        assert!(std::time::Instant::now() < deadline, "⌘P 的文件表没重建好");
+        std::thread::sleep(Duration::from_millis(5));
+        app.picker_indexed();
+    }
+    app.close_picker();
+    assert!(
+        app.overlays
+            .picker
+            .index
+            .position_of(&dir.join("a.meta"))
+            .is_none()
+    );
+
+    // 外部删除 `.winc/config.json`：恢复默认排除规则，被排除项重新出现。
+    std::fs::remove_file(dir.join(".winc/config.json")).unwrap();
+    app.apply_changes(changes(&dir, &[".winc/config.json"]));
+    assert!(tree_names(&app).contains(&"Library".to_owned()));
+    assert!(tree_names(&app).contains(&"a.meta".to_owned()));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

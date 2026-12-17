@@ -431,6 +431,8 @@ pub fn run() {
     if restored_folder {
         app.restore_launch_group();
     }
+    // 命令行或恢复会话打开的目录在建 `App` 之前已列出过一次，此处补齐用户和项目配置中的排除规则。
+    app.refresh_exclude();
     app.restore_text_places();
     app.restore_panel_width();
     app.load_at_launch(opened.jumps);

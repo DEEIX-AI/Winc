@@ -142,12 +142,45 @@ impl App {
     }
 
     /// 为打开的各个目录重新登记规则；有变化时重新列出文件树、快速打开的文件表和搜索结果。
-    pub(in crate::app) fn refresh_exclude(&mut self) {
+    pub(crate) fn refresh_exclude(&mut self) {
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             return;
         };
         let mut changed = self.register_exclude(&root);
         for folder in self.extra_folders() {
+            changed |= self.register_exclude(&folder);
+        }
+        if changed {
+            self.relist_excluded();
+        }
+    }
+
+    /// 文件监视收到变化时，为受影响的目录重新登记排除规则；规则变化时重新列出受影响视图。
+    pub(in crate::app) fn exclude_projects_changed(&mut self, rescan: bool, paths: &[PathBuf]) {
+        let Some(folders): Option<Vec<PathBuf>> = self.editor.workspace.as_ref().map(|ws| {
+            ws.folders()
+                .filter(|folder| {
+                    rescan
+                        || paths
+                            .iter()
+                            .any(|path| project_config_touched(folder, path))
+                })
+                .map(Path::to_path_buf)
+                .collect()
+        }) else {
+            return;
+        };
+        let mut changed = false;
+        for folder in folders {
+            let config = project_config_path(&folder);
+            if self.disk.saves.running.iter().any(|id| {
+                self.editor
+                    .document(*id)
+                    .and_then(|doc| doc.path.as_deref())
+                    .is_some_and(|path| path == config)
+            }) {
+                continue;
+            }
             changed |= self.register_exclude(&folder);
         }
         if changed {
@@ -258,6 +291,12 @@ impl App {
         }
         config.flatten()
     }
+}
+
+/// `path` 是否指向目录 `folder` 的 `.winc/config.json` 或其所在的 `.winc` 目录。
+fn project_config_touched(folder: &Path, path: &Path) -> bool {
+    let config = project_config_path(folder);
+    path == config || config.parent().is_some_and(|dir| path == dir)
 }
 
 #[cfg(test)]
