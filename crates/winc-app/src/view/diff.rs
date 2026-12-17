@@ -203,7 +203,7 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         let doc = &app.editor.documents[index];
         let pos = drawn_scroll_line(doc.scroll_line, app.fonts.line_height).max(0.0);
         let mut hits = Vec::new();
-        image::draw(app, frame, &mut view, &parts);
+        image::draw_in(app, frame, &mut view, parts.body, parts.body, &mut hits);
         draw_header(app, frame, &view, &parts, pos, &mut hits);
         draw_banner(app, frame, &view, &parts, &mut hits);
         files::draw(app, frame, &parts, &mut hits);
@@ -249,17 +249,6 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     hits.extend(split::hit(&parts));
     app.hits.diff = hits;
     app.editor.documents[index].diff = Some(view);
-}
-
-/// 图片差异标题栏上的尺寸摘要：两侧都有图片时写「宽×高 → 宽×高」，只有一侧时写那一侧。
-fn image_summary(image: &winc_editor::diff_view::ImageDiff) -> Option<String> {
-    let label = |p: &winc_preview::image::Picture| format!("{}×{}", p.width, p.height);
-    match (&image.old.picture, &image.new.picture) {
-        (Some(old), Some(new)) => Some(format!("{} → {}", label(old), label(new))),
-        (None, Some(new)) => Some(label(new)),
-        (Some(old), None) => Some(label(old)),
-        (None, None) => None,
-    }
 }
 
 /// 绘制标题栏上方的提交说明条：左边是文件栏的开关、提交号、说明和作者、时间，右边是
@@ -437,7 +426,7 @@ fn draw_header(
         let w = frame.measure(Font::ui(app.fonts.ui_small), text);
         right -= w;
         ui_text_small(frame, app, right, header, text, p.text_muted, header);
-    } else if let Some(summary) = view.image.as_ref().and_then(image_summary) {
+    } else if let Some(summary) = view.image.as_ref().and_then(image::summary) {
         let w = frame.measure(Font::ui(app.fonts.ui_small), &summary);
         right -= w;
         ui_text_small(frame, app, right, header, &summary, p.text_muted, header);

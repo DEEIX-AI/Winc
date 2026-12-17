@@ -197,6 +197,8 @@ pub enum DiffTarget {
     NextFile,
     /// 在编辑区打开差异对应的工作区文件。
     OpenFile,
+    /// 图片差异中的一侧图片（`0` 为左侧，`1` 为右侧）：点击切换适应栏宽与原始大小。
+    Image(usize),
     /// 逐行追溯一栏中的一行：（侧，行号，从 0 起）。悬停提示提交，点击在日志中选中它。
     Blame(usize, usize),
     /// 切换单栏显示和并排显示。
@@ -397,6 +399,7 @@ impl App {
             DiffTarget::PreviousFile => self.step_diff_file(false),
             DiffTarget::NextFile => self.step_diff_file(true),
             DiffTarget::OpenFile => self.open_diff_file(),
+            DiffTarget::Image(_) => self.toggle_diff_image_fit(),
             DiffTarget::Blame(side, line) => self.click_diff_blame(side, line),
             DiffTarget::FilesToggle => self.toggle_log_files_panel(),
             DiffTarget::FilesLayout => self.toggle_diff_files_layout(),
@@ -443,6 +446,15 @@ impl App {
             DiffTarget::IncludeLine(side, line) => self.toggle_diff_line(side, line),
         }
         self.request_redraw();
+    }
+
+    /// 切换当前差异中图片的显示方式：适应栏宽与原始大小。
+    fn toggle_diff_image_fit(&mut self) {
+        if let Some(view) = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut())
+            && let Some(image) = view.image.as_mut()
+        {
+            image.toggle_fit();
+        }
     }
 
     /// 返回差异标签在提交视图中对应的条目；不在提交视图中（没有改动、模块关闭）时为 `None`。

@@ -1,8 +1,10 @@
 //! 图片差异的测试：从 Git 日志点开图片文件时，左右两栏分别显示修改前后的图片。
 
+use crate::app::git::combined::Body;
 use crate::app::git::log::LogTarget;
 
 use super::*;
+use winc_i18n::t;
 
 /// 生成 `width`×`height` 的单色 RGBA PNG。
 fn png(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
@@ -67,6 +69,7 @@ fn wait_git(app: &mut App, done: impl Fn(&App) -> bool) {
         assert!(std::time::Instant::now() < deadline, "等待图片差异超时");
         app.poll_git();
         app.poll_log();
+        app.poll_combined();
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
@@ -107,6 +110,7 @@ fn log_image_file_opens_before_and_after_previews() {
     let new = image.new.picture.as_ref().expect("修改后的图片");
     assert_eq!((old.width, old.height), (4, 3));
     assert_eq!((new.width, new.height), (6, 5));
+    let old_size = (old.width, old.height);
     assert!(image.old.error.is_none() && image.new.error.is_none());
     assert!(view.hunks.is_empty());
     assert!(!view.is_identical());
@@ -137,6 +141,129 @@ fn log_image_file_opens_before_and_after_previews() {
             .any(|(_, target)| *target == DiffTarget::OpenFile),
         "图片差异应保留打开文件按钮"
     );
+
+    // 两侧用同一个缩放倍数，保留两张图的相对大小。
+    let left = image.cache[0].as_ref().unwrap().size;
+    let right = image.cache[1].as_ref().unwrap().size;
+    let (left_ratio, right_ratio) = (left.0 as f32 / 4.0, right.0 as f32 / 6.0);
+    assert!(
+        (left_ratio - right_ratio).abs() <= 1.0,
+        "两侧缩放倍数应相同：{left:?} {right:?}"
+    );
+
+    // 点击左侧图片切换为原始大小：按原图尺寸生成位图。
+    let hit = (app.hits.diff.iter())
+        .find(|(_, target)| *target == DiffTarget::Image(0))
+        .expect("左侧图片应可点击")
+        .0;
+    click(&mut app, (hit.x + hit.w / 2.0, hit.y + hit.h / 2.0));
+    paint(&mut app);
+    let view = app
+        .editor
+        .active()
+        .and_then(|d| d.diff.as_ref())
+        .expect("图片差异标签");
+    let image = view.image.as_ref().expect("图片差异");
+    assert!(!image.fit);
+    assert_eq!(
+        image.cache[0].as_ref().unwrap().size,
+        (old_size.0 * 2, old_size.1 * 2),
+        "原始大小按图片像素尺寸绘制"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 工作区改动的图片：单文件预览和「未提交的更改」标签里都显示图片差异，点图片可切换显示方式。
+#[test]
+fn worktree_and_combined_views_show_image_diffs() {
+    let dir = search_folder("git-image-diff-worktree");
+    git_in(&dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("icon.png"), png(4, 3, [255, 0, 0, 255])).unwrap();
+    commit_icon(&dir, "add icon");
+    std::fs::write(dir.join("icon.png"), png(6, 5, [0, 0, 255, 255])).unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.settings_toggle(Setting::GitModule);
+    if git_unusable(&app) {
+        return;
+    }
+    let root = app.editor.root().unwrap().to_path_buf();
+    app.git_refresh();
+    wait_git(&mut app, |app| {
+        app.git
+            .status
+            .as_ref()
+            .is_some_and(|s| s.entries.iter().any(|e| e.path.ends_with("icon.png")))
+    });
+
+    // 单文件预览：左侧是 HEAD 中的图片，右侧是工作区中的图片。
+    app.config.git_combined_diff = Some(false);
+    app.git_preview_changes(&root.join("icon.png"));
+    wait_git(&mut app, |app| {
+        app.editor
+            .active()
+            .and_then(|d| d.diff.as_ref())
+            .is_some_and(|view| view.image.is_some())
+    });
+    let view = app
+        .editor
+        .active()
+        .and_then(|d| d.diff.as_ref())
+        .expect("工作区图片差异");
+    let image = view.image.as_ref().expect("图片差异");
+    assert_eq!(image.old.picture.as_ref().unwrap().width, 4);
+    assert_eq!(image.new.picture.as_ref().unwrap().width, 6);
+    assert_eq!(view.new.title, t!("git-diff-side-worktree"));
+    paint(&mut app);
+    assert!(
+        app.hits
+            .diff
+            .iter()
+            .any(|(_, target)| *target == DiffTarget::Image(0))
+    );
+    app.run_action(Action::CloseTab);
+
+    // 「未提交的更改」：图片文件成为一段，段头显示尺寸变化，正文绘制图片。
+    assert!(app.run_action(Action::GitShowAllChanges));
+    wait_git(&mut app, |app| {
+        app.combined_tab().is_some_and(|tab| {
+            tab.sections.iter().any(|s| {
+                s.path.ends_with("icon.png")
+                    && matches!(&s.body, Body::Ready(view) if view.image.is_some())
+            })
+        })
+    });
+    paint(&mut app);
+    let index = app
+        .combined_tab()
+        .unwrap()
+        .sections
+        .iter()
+        .position(|s| s.path.ends_with("icon.png"))
+        .unwrap();
+    let hits = app
+        .combined_tab()
+        .unwrap()
+        .section_hits
+        .iter()
+        .find(|(at, _)| *at == index)
+        .expect("图片段应已绘制")
+        .1
+        .clone();
+    let hit = hits
+        .iter()
+        .find(|(_, target)| *target == DiffTarget::Image(0))
+        .expect("图片段中的图片应可点击")
+        .0;
+    click(&mut app, (hit.x + hit.w / 2.0, hit.y + hit.h / 2.0));
+    paint(&mut app);
+    let Body::Ready(view) = &app.combined_tab().unwrap().sections[index].body else {
+        panic!("图片段应已准备好");
+    };
+    let image = view.image.as_ref().expect("图片差异");
+    assert!(!image.fit, "点击图片应切换显示方式");
+    assert!(image.cache[0].is_some() && image.cache[1].is_some());
 
     let _ = std::fs::remove_dir_all(&root);
 }

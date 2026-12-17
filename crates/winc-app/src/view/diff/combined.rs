@@ -129,9 +129,25 @@ fn draw_section_body(
         app.pointer.hover = Hover::None;
     }
     let parts = app.diff_parts(&view);
+    let pos = app.editor.documents[index].scroll_line.max(0.0);
+    if view.image.is_some() {
+        // 图片段：按整段高度排版图片，只绘制露出来的一段。段正文换进标签期间这一段的
+        // `body` 是 `Waiting`，高度取图片段的固定行数。
+        let lh = app.fonts.line_height;
+        let rows = crate::app::git::combined::IMAGE_SECTION_ROWS as f32;
+        let body = Rect::new(
+            parts.body.x,
+            parts.body.y - pos as f32 * lh,
+            parts.body.w,
+            rows * lh,
+        );
+        super::image::draw_in(app, frame, &mut view, body, parts.body, hits);
+        app.pointer.hover = hover;
+        app.editor.documents[index].diff = Some(view);
+        return;
+    }
     let doc = &app.editor.documents[index];
     let visible = f64::from(parts.body.h / app.fonts.line_height);
-    let pos = doc.scroll_line.max(0.0);
     let scroll = Scroll {
         rows: [
             view.side_scroll(LEFT, pos, visible),
@@ -241,6 +257,11 @@ fn draw_section_header(
     )];
     match (&section.body, section.stats()) {
         (Body::Skipped(reason), _) => texts.push((reason.clone(), p.text_dim)),
+        (Body::Ready(view), _) if view.image.is_some() => {
+            if let Some(summary) = view.image.as_ref().and_then(super::image::summary) {
+                texts.push((summary, p.text_dim));
+            }
+        }
         (_, Some((added, removed))) => {
             if removed > 0 {
                 texts.push((format!("−{removed}"), p.git_deleted));

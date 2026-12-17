@@ -840,6 +840,7 @@ git-merge-edit-conflict = 手动编辑
 git-combined-title = 未提交的更改
 git-combined-select-file = 请先在差异视图中选择文件
 git-combined-no-text-change = 无文本更改
+git-combined-no-image-change = 图片内容没有变化
 git-combined-comparing = 正在比较…
 git-combined-empty = 没有未提交的更改
 git-combined-files = { $count } 个文件

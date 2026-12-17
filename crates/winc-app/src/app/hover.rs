@@ -329,6 +329,7 @@ impl Hover {
                         | DiffTarget::PreviousFile
                         | DiffTarget::NextFile
                         | DiffTarget::OpenFile
+                        | DiffTarget::Image(_)
                         | DiffTarget::Blame(..)
                         | DiffTarget::Layout
                         | DiffTarget::Collapse

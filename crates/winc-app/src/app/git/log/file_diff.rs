@@ -2,13 +2,12 @@
 //!
 //! 这些函数运行 `git` 或读取磁盘，都在后台线程调用。
 
+use winc_editor::diff_view::ImageSide;
 use winc_editor::git::VersionContent;
 
 use super::*;
+use crate::app::git::image::{self, IMAGE_LIMIT};
 use crate::app::git::merge::MergeReview;
-
-/// 图片差异读取图片的大小上限（字节，64 MiB）：比文本差异的上限大，常见截图和照片都能读取。
-const IMAGE_LIMIT: u64 = 64 << 20;
 
 /// 日志里一个文件打开成的视图。
 pub(in crate::app) enum Prepared {
@@ -167,48 +166,98 @@ pub(in crate::app) fn commit_diffs(
     mut each: impl FnMut(&CommitFile, Result<DiffView, String>),
 ) {
     let old_path = |file: &CommitFile| file.from.clone().unwrap_or_else(|| file.path.clone());
-    let paths: Vec<(PathBuf, PathBuf)> = (files.iter())
-        .map(|f| (old_path(f), f.path.clone()))
+    let mut views: Vec<Option<Result<DiffView, String>>> = (0..files.len()).map(|_| None).collect();
+    // 图片文件单独读取并解码为并排预览；文字文件仍按原来的方式批量读取、比较。
+    let image_indices: Vec<usize> = (files.iter())
+        .enumerate()
+        .filter(|(_, file)| winc_preview::image::is_image(&file.path))
+        .map(|(i, _)| i)
         .collect();
-    let mut wanted: Vec<(&str, &Path)> = Vec::with_capacity(files.len() * 2);
-    for (from, to) in &paths {
-        if let Some(old) = old {
-            wanted.push((old, from));
-        }
-        wanted.push((new, to));
-    }
-    let read = git.contents_at(root, &wanted, LARGE_FILE, cancel);
-    let mut contents = match read {
-        Ok(contents) => contents.into_iter(),
-        Err(e) => {
-            for file in files {
-                let name = winc_editor::display_name(&file.path);
-                each(
-                    file,
-                    Err(t!("git-read-file-failed", name = &*name, error = &*e)),
-                );
+    if !image_indices.is_empty() {
+        let from_paths: Vec<PathBuf> = (image_indices.iter())
+            .map(|&i| old_path(&files[i]))
+            .collect();
+        let mut wanted: Vec<(&str, &Path)> = Vec::with_capacity(image_indices.len() * 2);
+        for (k, &i) in image_indices.iter().enumerate() {
+            if let Some(old) = old {
+                wanted.push((old, from_paths[k].as_path()));
             }
-            return;
+            wanted.push((new, files[i].path.as_path()));
         }
-    };
-    for (file, (from, _)) in files.iter().zip(&paths) {
-        let name = winc_editor::display_name(&file.path).into_owned();
-        let old_text = match old {
-            Some(_) => stored_text(contents.next().unwrap_or_default(), &name),
-            None => Ok(None),
-        };
-        let new_text = stored_text(contents.next().unwrap_or_default(), &name);
-        let view = old_text.and_then(|old_text| {
-            let new_text = new_text?;
-            Ok(revisions_view(
-                root,
-                (old, new),
-                (from, file),
-                (old_text, new_text),
-                indent_heuristic,
-            ))
-        });
-        each(file, view);
+        match git.contents_at(root, &wanted, IMAGE_LIMIT, cancel) {
+            Ok(contents) => {
+                let mut contents = contents.into_iter();
+                for &i in &image_indices {
+                    let old_content = match old {
+                        Some(_) => contents.next().unwrap_or_default(),
+                        None => VersionContent::Absent,
+                    };
+                    let new_content = contents.next().unwrap_or_default();
+                    views[i] = Some(image_revisions_view(
+                        (old, new),
+                        &files[i],
+                        (old_content, new_content),
+                        indent_heuristic,
+                    ));
+                }
+            }
+            Err(e) => {
+                for &i in &image_indices {
+                    let name = winc_editor::display_name(&files[i].path);
+                    views[i] = Some(Err(t!("git-read-file-failed", name = &*name, error = &*e)));
+                }
+            }
+        }
+    }
+    let text_indices: Vec<usize> = (0..files.len()).filter(|i| views[*i].is_none()).collect();
+    if !text_indices.is_empty() {
+        let text_files: Vec<&CommitFile> = text_indices.iter().map(|&i| &files[i]).collect();
+        let paths: Vec<(PathBuf, PathBuf)> = (text_files.iter())
+            .map(|f| (old_path(f), f.path.clone()))
+            .collect();
+        let mut wanted: Vec<(&str, &Path)> = Vec::with_capacity(text_files.len() * 2);
+        for (from, to) in &paths {
+            if let Some(old) = old {
+                wanted.push((old, from));
+            }
+            wanted.push((new, to));
+        }
+        let read = git.contents_at(root, &wanted, LARGE_FILE, cancel);
+        match read {
+            Ok(contents) => {
+                let mut contents = contents.into_iter();
+                for (k, file) in text_files.iter().enumerate() {
+                    let name = winc_editor::display_name(&file.path).into_owned();
+                    let old_text = match old {
+                        Some(_) => stored_text(contents.next().unwrap_or_default(), &name),
+                        None => Ok(None),
+                    };
+                    let new_text = stored_text(contents.next().unwrap_or_default(), &name);
+                    let view = old_text.and_then(|old_text| {
+                        let new_text = new_text?;
+                        Ok(revisions_view(
+                            root,
+                            (old, new),
+                            (&paths[k].0, file),
+                            (old_text, new_text),
+                            indent_heuristic,
+                        ))
+                    });
+                    views[text_indices[k]] = Some(view);
+                }
+            }
+            Err(e) => {
+                for &i in &text_indices {
+                    let name = winc_editor::display_name(&files[i].path);
+                    views[i] = Some(Err(t!("git-read-file-failed", name = &*name, error = &*e)));
+                }
+            }
+        }
+    }
+    for (i, file) in files.iter().enumerate() {
+        if let Some(view) = views[i].take() {
+            each(file, view);
+        }
     }
 }
 
@@ -332,27 +381,39 @@ pub(super) fn local_diff(
 /// 返回说明原因的文字。
 fn image_side(content: VersionContent, name: &str) -> Result<ImageSide, String> {
     match content {
-        VersionContent::Absent => Ok(ImageSide {
-            picture: None,
-            error: None,
-        }),
+        VersionContent::Absent => image::side_from_bytes(None, name),
         VersionContent::TooLarge(_) => Err(t!("git-diff-too-large", name = name)),
-        VersionContent::Bytes(bytes) => Ok(decoded_image(&bytes)),
+        VersionContent::Bytes(bytes) => image::side_from_bytes(Some(&bytes), name),
     }
 }
 
-/// 解码图片字节；解码失败时保留原因，另一侧仍可正常显示。
-fn decoded_image(bytes: &[u8]) -> ImageSide {
-    match winc_preview::image::load_bytes(bytes) {
-        Ok(picture) => ImageSide {
-            picture: Some(Arc::new(picture)),
-            error: None,
-        },
-        Err(error) => ImageSide {
-            picture: None,
-            error: Some(error),
-        },
-    }
+/// 由两个版本的内容构造图片差异视图：左侧为 `old` 中的版本（重命名的文件取旧路径；`None`
+/// 表示根提交之前），右侧为 `new` 中的版本。
+fn image_revisions_view(
+    (old, new): (Option<&str>, &str),
+    file: &CommitFile,
+    (old_content, new_content): (VersionContent, VersionContent),
+    indent_heuristic: bool,
+) -> Result<DiffView, String> {
+    let name = winc_editor::display_name(&file.path).into_owned();
+    let same = old_content == new_content;
+    let old_present = !matches!(old_content, VersionContent::Absent);
+    let new_present = !matches!(new_content, VersionContent::Absent);
+    let side_title = |oid: Option<&str>, present: bool| match (oid, present) {
+        (Some(oid), true) => short(oid).to_owned(),
+        (Some(oid), false) => t!("git-diff-side-commit-missing", commit = short(oid)),
+        (None, _) => t!("git-diff-side-before-root").to_owned(),
+    };
+    let old_title = side_title(old, old_present);
+    let new_title = side_title(Some(new), new_present);
+    let old_image = image_side(old_content, &name)?;
+    let new_image = image_side(new_content, &name)?;
+    let language = winc_syntax::detect(&name);
+    let old = DiffSide::new(old_title, "", None, language).with_missing(!old_present);
+    let new = DiffSide::new(new_title, "", None, language).with_missing(!new_present);
+    let mut view = image::diff_view(old, new, old_image, new_image, same, indent_heuristic);
+    view.snapshot_path = Some(file.path.clone());
+    Ok(view)
 }
 
 /// 在后台准备一个图片文件在两个版本之间的并排预览：左侧为 `old_rev` 中的版本（重命名的文件
@@ -381,28 +442,12 @@ fn image_commit_diff(
         None => VersionContent::Absent,
     };
     let new_content = contents.next().unwrap_or_default();
-    let same = old_content == new_content;
-    let old_present = !matches!(old_content, VersionContent::Absent);
-    let new_present = !matches!(new_content, VersionContent::Absent);
-    let old_title = match (old_rev, old_present) {
-        (Some(rev), true) => short(rev).to_owned(),
-        (Some(rev), false) => t!("git-diff-side-commit-missing", commit = short(rev)),
-        (None, _) => t!("git-diff-side-before-root").to_owned(),
-    };
-    let new_title = if new_present {
-        short(new_rev).to_owned()
-    } else {
-        t!("git-diff-side-commit-missing", commit = short(new_rev))
-    };
-    let old_side = image_side(old_content, &name)?;
-    let new_side = image_side(new_content, &name)?;
-    let language = winc_syntax::detect(&name);
-    let old = DiffSide::new(old_title, "", None, language).with_missing(!old_present);
-    let new = DiffSide::new(new_title, "", None, language).with_missing(!new_present);
-    let mut view = DiffView::new_with(old, new, indent_heuristic);
-    view.snapshot_path = Some(file.path.clone());
-    view.image = Some(ImageDiff::new(old_side, new_side, same));
-    Ok(view)
+    image_revisions_view(
+        (old_rev, new_rev),
+        file,
+        (old_content, new_content),
+        indent_heuristic,
+    )
 }
 
 /// 文件 `path`（重命名时旧路径为 `from`）在版本 `rev` 里与工作区中的图片的并排预览：左侧是
@@ -448,14 +493,13 @@ fn image_local_diff(
     } else {
         t!("git-diff-side-worktree-deleted").to_owned()
     };
-    let old_side = image_side(old_content, &name)?;
-    let new_side = image_side(new_content, &name)?;
+    let old_image = image_side(old_content, &name)?;
+    let new_image = image_side(new_content, &name)?;
     let language = winc_syntax::detect(&name);
     let old = DiffSide::new(old_title, "", None, language).with_missing(!old_present);
     let new = DiffSide::new(new_title, "", None, language).with_missing(!new_present);
-    let mut view = DiffView::new_with(old, new, indent_heuristic);
+    let mut view = image::diff_view(old, new, old_image, new_image, same, indent_heuristic);
     view.snapshot_path = Some(path.to_path_buf());
-    view.image = Some(ImageDiff::new(old_side, new_side, same));
     Ok(view)
 }
 

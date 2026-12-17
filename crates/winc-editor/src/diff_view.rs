@@ -342,6 +342,8 @@ pub struct ImageSide {
     pub picture: Option<Arc<winc_preview::image::Picture>>,
     /// 解码失败的原因；没有文件或解码成功时为 `None`。
     pub error: Option<String>,
+    /// 图片原始字节的指纹；该版本中没有这个文件时为 `None`。用于判断两次读取的内容是否相同。
+    pub fingerprint: Option<u64>,
 }
 
 /// 按显示大小缩放好的位图缓存，由界面绘制图片差异时更新。
@@ -362,17 +364,20 @@ pub struct ImageDiff {
     pub new: ImageSide,
     /// 两侧文件内容是否完全相同（例如只改了文件权限）。
     pub same: bool,
+    /// 是否适应栏宽：为真时把图片缩放（包括放大）到栏内，为假时按原始大小显示。
+    pub fit: bool,
     /// 两侧按显示大小缩放后的位图缓存，下标为 [`LEFT`]、[`RIGHT`]。
     pub cache: [Option<ImageRaster>; 2],
 }
 
 impl ImageDiff {
-    /// 用两侧的图片创建图片差异。
+    /// 用两侧的图片创建图片差异；默认适应栏宽显示。
     pub fn new(old: ImageSide, new: ImageSide, same: bool) -> ImageDiff {
         ImageDiff {
             old,
             new,
             same,
+            fit: true,
             cache: [None, None],
         }
     }
@@ -380,6 +385,19 @@ impl ImageDiff {
     /// 返回第 `side` 侧（[`LEFT`] 或 [`RIGHT`]）的图片内容。
     pub fn side(&self, side: usize) -> &ImageSide {
         if side == LEFT { &self.old } else { &self.new }
+    }
+
+    /// 切换适应栏宽与原始大小显示。
+    pub fn toggle_fit(&mut self) {
+        self.fit = !self.fit;
+    }
+
+    /// 两侧的图片内容是否与 `other` 相同（包括两侧都缺失）。
+    pub fn same_content(&self, other: &ImageDiff) -> bool {
+        self.old.fingerprint == other.old.fingerprint
+            && self.new.fingerprint == other.new.fingerprint
+            && self.old.picture.is_some() == other.old.picture.is_some()
+            && self.new.picture.is_some() == other.new.picture.is_some()
     }
 
     /// 返回第 `side` 侧图片按 `size`（宽、高，物理像素）缩放后的像素；大小未变时沿用缓存。

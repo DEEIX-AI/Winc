@@ -40,6 +40,9 @@ const RUNNING: usize = 2;
 /// 段头那一行的高度（逻辑像素），与提交视图的文件行相近。上方的间隔见 [`App::combined_gap`]。
 pub(crate) const SECTION_ROW: f32 = 32.0;
 
+/// 图片段正文占的显示行数：固定高度，图片按栏缩放后居中显示。
+pub(crate) const IMAGE_SECTION_ROWS: f64 = 18.0;
+
 /// 跳到一处更改后，它的第一行离视口顶边几行：与差异标签打开时的位置相同。
 const LEAD: f64 = 3.0;
 
@@ -84,9 +87,13 @@ pub(crate) struct Section {
 /// 本机文件的大小和修改时间，用于判断磁盘文件或 `.git/index` 自上次比较以来是否变化。
 pub(super) type FileStamp = (u64, Option<winc_backend::fs::Stamp>);
 
-/// `a` 与 `b` 两侧的内容是否都相同。
-fn same_text(a: &DiffView, b: &DiffView) -> bool {
-    a.old.text == b.old.text && a.new.text == b.new.text
+/// `a` 与 `b` 两侧的内容是否都相同：文字逐字比较，图片比较原始字节的指纹。
+fn same_content(a: &DiffView, b: &DiffView) -> bool {
+    match (&a.image, &b.image) {
+        (Some(x), Some(y)) => x.same_content(y),
+        (None, None) => a.old.text == b.old.text && a.new.text == b.new.text,
+        _ => false,
+    }
 }
 
 /// 本机文件 `path` 现在的大小和修改时间；远端的文件、取不到时为 `None`（每次都重新比较）。
@@ -104,6 +111,7 @@ impl Section {
         match &self.body {
             _ if self.folded => 0.0,
             Body::Waiting => 1.0,
+            Body::Ready(view) if view.image.is_some() => IMAGE_SECTION_ROWS,
             Body::Ready(view) => view.scroll_rows() as f64,
             Body::Skipped(_) => 0.0,
         }
@@ -869,13 +877,18 @@ impl App {
             section.revision = compared.revision;
             section.stamp = compared.stamp;
             let kept = matches!((&section.body, &compared.view),
-                (Body::Ready(old), Ok(view)) if !view.is_identical() && same_text(old, view));
+                (Body::Ready(old), Ok(view)) if !view.is_identical() && same_content(old, view));
             if !kept {
                 tab.generation += 1;
             }
             section.body = match compared.view {
                 Ok(view) if view.is_identical() => {
-                    Body::Skipped(t!("git-combined-no-text-change").to_owned())
+                    let reason = if view.image.is_some() {
+                        t!("git-combined-no-image-change").to_owned()
+                    } else {
+                        t!("git-combined-no-text-change").to_owned()
+                    };
+                    Body::Skipped(reason)
                 }
                 // 两侧的内容都没变：留着原来的差异，高亮、光标、展开的内容、追溯和查找都不用重来。
                 Ok(view) if kept => {
@@ -888,12 +901,14 @@ impl App {
                     body
                 }
                 Ok(mut view) => {
-                    arrange(
-                        &mut view,
-                        self.editor.diff_unified,
-                        self.editor.diff_collapse,
-                    );
-                    self.editor.apply_file_types(&mut view);
+                    if view.image.is_none() {
+                        arrange(
+                            &mut view,
+                            self.editor.diff_unified,
+                            self.editor.diff_collapse,
+                        );
+                        self.editor.apply_file_types(&mut view);
+                    }
                     if let Body::Ready(old) = &section.body {
                         view.inherit(old);
                     }

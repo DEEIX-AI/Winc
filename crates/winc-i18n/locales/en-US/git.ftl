@@ -1042,6 +1042,7 @@ git-merge-edit-conflict = Edit Manually
 git-combined-title = Uncommitted Changes
 git-combined-select-file = Select a file in the diff first
 git-combined-no-text-change = No text changes
+git-combined-no-image-change = No image changes
 git-combined-comparing = Comparing…
 git-combined-empty = No uncommitted changes
 git-combined-files = { $count ->

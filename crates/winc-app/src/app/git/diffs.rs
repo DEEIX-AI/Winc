@@ -4,6 +4,7 @@
 use winc_editor::FolderLinks;
 
 use super::*;
+use crate::app::git::image;
 
 /// 提交视图打开的差异比较哪两份内容。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -113,6 +114,9 @@ pub(super) fn prepare(
     if winc_backend::fs::is_dir(path) {
         return Err(t!("git-diff-submodule", name = name));
     }
+    if winc_preview::image::is_image(path) {
+        return prepare_image(git, root, path, oid, kind, indent_heuristic);
+    }
     let too_large = |len: usize| len as u64 > LARGE_FILE;
     let usable = |bytes: &Option<Vec<u8>>| match bytes {
         Some(b) if too_large(b.len()) => Err(t!("git-diff-too-large", name = name.as_str())),
@@ -218,6 +222,71 @@ pub(super) fn prepare(
     }
     let mut view = DiffView::new_with(left, right, indent_heuristic);
     view.source = revision.filter(|_| worktree);
+    view.repo_path = Some(path.to_path_buf());
+    Ok(view)
+}
+
+/// 在后台准备一个图片文件的差异 `kind`：左侧是 `HEAD`（「更改」时是暂存区）中的版本，右侧是
+/// 磁盘上的图片（「暂存的更改」时是暂存区中的版本）。两侧都只读，不提供文字编辑。
+fn prepare_image(
+    git: &Git,
+    root: &Path,
+    path: &Path,
+    oid: Option<&str>,
+    kind: DiffKind,
+    indent_heuristic: bool,
+) -> Result<DiffView, String> {
+    let name = winc_editor::display_name(path).into_owned();
+    let staged = || {
+        git.index_content(root, path, &Cancel::default())
+            .map_err(|e| t!("git-diff-index-unreadable", name = name.as_str(), error = e))
+    };
+    let left_bytes = match kind {
+        DiffKind::Unstaged => staged()?,
+        DiffKind::Whole | DiffKind::Staged => git
+            .head_content(root, path, &Cancel::default())
+            .map_err(|e| t!("git-diff-head-unreadable", name = name.as_str(), error = e))?,
+    };
+    let left_present = left_bytes.is_some();
+    let (right_bytes, right_title) = match kind {
+        DiffKind::Staged => {
+            let bytes = staged()?;
+            let title = if bytes.is_some() {
+                t!("git-diff-side-index").to_owned()
+            } else {
+                t!("git-diff-side-index-missing").to_owned()
+            };
+            (bytes, title)
+        }
+        _ => match winc_backend::fs::read(path) {
+            Ok(bytes) => (Some(bytes), worktree_title(false).to_owned()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                (None, t!("git-diff-side-worktree-deleted").to_owned())
+            }
+            Err(e) => {
+                return Err(t!(
+                    "git-read-file-failed",
+                    name = name.as_str(),
+                    error = e.to_string()
+                ));
+            }
+        },
+    };
+    let right_present = right_bytes.is_some();
+    let same = left_bytes == right_bytes;
+    let old_title = match (kind, left_present, oid) {
+        (DiffKind::Unstaged, false, _) => t!("git-diff-side-index-missing").to_owned(),
+        (DiffKind::Unstaged, true, _) => t!("git-diff-side-index").to_owned(),
+        (_, false, _) => t!("git-diff-side-head-missing").to_owned(),
+        (_, true, Some(oid)) => format!("HEAD · {}", &oid[..oid.len().min(7)]),
+        (_, true, None) => "HEAD".to_owned(),
+    };
+    let old_image = image::side_from_bytes(left_bytes.as_deref(), &name)?;
+    let new_image = image::side_from_bytes(right_bytes.as_deref(), &name)?;
+    let language = winc_syntax::detect(&name);
+    let old = DiffSide::new(old_title, "", None, language).with_missing(!left_present);
+    let new = DiffSide::new(right_title, "", None, language).with_missing(!right_present);
+    let mut view = image::diff_view(old, new, old_image, new_image, same, indent_heuristic);
     view.repo_path = Some(path.to_path_buf());
     Ok(view)
 }
