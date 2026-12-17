@@ -2,6 +2,55 @@
 
 use super::*;
 
+fn sym(text: &str, class: Class, font: Font) -> Node {
+    Node::Sym(text.into(), class, font)
+}
+
+#[test]
+fn modulo_commands_keep_their_operands_inside_the_modulus() {
+    let expected = vec![
+        Node::Space(8),
+        sym("(", Class::Open, Font::Roman),
+        sym("mod", Class::Ord, Font::Roman),
+        Node::Space(6),
+        sym("n", Class::Ord, Font::Italic),
+        sym(")", Class::Close, Font::Roman),
+    ];
+    assert_eq!(parse(r"\pmod n"), Node::Row(expected.clone()));
+    assert_eq!(
+        parse(r"\pmod{n}"),
+        Node::Row(vec![
+            Node::Space(8),
+            sym("(", Class::Open, Font::Roman),
+            sym("mod", Class::Ord, Font::Roman),
+            Node::Space(6),
+            Node::Row(vec![sym("n", Class::Ord, Font::Italic)]),
+            sym(")", Class::Close, Font::Roman),
+        ])
+    );
+
+    assert_eq!(
+        parse(r"\mod n"),
+        Node::Row(vec![
+            Node::Space(12),
+            sym("mod", Class::Ord, Font::Roman),
+            Node::Space(6),
+            sym("n", Class::Ord, Font::Italic),
+        ])
+    );
+    assert_eq!(
+        parse(r"\pod n"),
+        Node::Row(vec![
+            Node::Space(8),
+            sym("(", Class::Open, Font::Roman),
+            sym("n", Class::Ord, Font::Italic),
+            sym(")", Class::Close, Font::Roman),
+        ])
+    );
+    let bmod = Node::Class(Class::Bin, Box::new(sym("mod", Class::Ord, Font::Roman)));
+    assert_eq!(parse(r"\bmod"), bmod);
+}
+
 /// 在与后台线程相同大小（2 MB）的栈上解析并释放公式，返回最内层无法解析的原文。
 ///
 /// 栈大小取后台解析线程的配置，用于复现深嵌套引起的栈溢出。

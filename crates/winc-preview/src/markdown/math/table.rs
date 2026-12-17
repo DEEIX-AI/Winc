@@ -357,7 +357,6 @@ pub(super) fn lookup(name: &str) -> Option<(&'static str, Kind)> {
         "dim" => ("dim", Kind::Func(false)),
         "ker" => ("ker", Kind::Func(false)),
         "hom" => ("hom", Kind::Func(false)),
-        "mod" | "bmod" => ("mod", Kind::Func(false)),
         _ => return None,
     };
     Some(found)

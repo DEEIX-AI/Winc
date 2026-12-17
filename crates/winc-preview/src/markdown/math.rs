@@ -589,6 +589,28 @@ impl Parser {
                 };
                 Node::Class(class, boxed(self.argument()))
             }
+            // amsmath 的取模命令：`\pmod`、`\pod` 带括号，`\mod` 前留空，`\bmod` 是二元运算。
+            "pmod" | "pod" | "mod" | "bmod" => {
+                let modulo = || Node::Sym("mod".into(), Class::Ord, Font::Roman);
+                if name == "bmod" {
+                    return Node::Class(Class::Bin, boxed(modulo()));
+                }
+                let arg = self.argument();
+                let parens = matches!(name, "pmod" | "pod");
+                let mut nodes = vec![Node::Space(if name == "mod" { 12 } else { 8 })];
+                if parens {
+                    nodes.push(Node::Sym("(".into(), Class::Open, Font::Roman));
+                }
+                if name != "pod" {
+                    nodes.push(modulo());
+                    nodes.push(Node::Space(6));
+                }
+                nodes.push(arg);
+                if parens {
+                    nodes.push(Node::Sym(")".into(), Class::Close, Font::Roman));
+                }
+                Node::Row(nodes)
+            }
             "mathrm" | "mathup" | "rm" => restyle(self.argument(), Font::Roman),
             "mathit" | "it" => restyle(self.argument(), Font::Italic),
             "mathbf" | "bf" | "textbf*" => restyle(self.argument(), Font::Bold),
