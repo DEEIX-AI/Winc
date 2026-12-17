@@ -126,3 +126,49 @@ fn live_find_marks_follow_source_bytes_and_query_changes() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Markdown 源代码中，在自动续写的空有序列表项上按 Tab：整行缩进到上一项之下，序号从 1 开始；
+/// 再按 ⇧Tab 回到原来的层级和序号。
+#[test]
+fn tab_nests_an_empty_ordered_item_in_markdown_source() {
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+    let dir = sample_folder("md-source-list-tab");
+    let path = dir.join("notes.md");
+    std::fs::write(&path, "1. xx\n2. fsdf\n3. \n").unwrap();
+    let mut app = app_with(&path, false);
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        PreviewMode::Source
+    );
+    app.set_preview_mode(PreviewMode::Source);
+    paint(&mut app);
+    let tab = Key::Named(NamedKey::Tab);
+    let press = |app: &mut App, shift: bool| {
+        app.pointer.modifiers = if shift {
+            ModifiersState::SHIFT
+        } else {
+            ModifiersState::empty()
+        };
+        app.on_key_editor(
+            &crate::app::input::keyboard::EditorKey {
+                key: &tab,
+                text: None,
+                repeat: false,
+            },
+            false,
+        );
+    };
+
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::point(16);
+    press(&mut app, false);
+    assert_eq!(doc_text(&app), "1. xx\n2. fsdf\n   1. \n");
+    assert_eq!(
+        app.editor.active().unwrap().selection,
+        winc_core::Selection::point(19)
+    );
+
+    press(&mut app, true);
+    assert_eq!(doc_text(&app), "1. xx\n2. fsdf\n3. \n");
+    let _ = std::fs::remove_dir_all(&dir);
+}

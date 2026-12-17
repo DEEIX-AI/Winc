@@ -576,6 +576,29 @@ impl App {
         self.live_enter(false, true)
     }
 
+    /// 在 Markdown 源代码中按 Tab（`outdent` 为假）或 ⇧Tab：调整列表项的层级，返回是否已处理。
+    /// 围栏代码块和公式块中不处理，交给编辑区按普通方式缩进或减少缩进。
+    pub(in crate::app) fn source_markdown_list_shift(&mut self, outdent: bool) -> bool {
+        if !self.markdown_keys() || self.markdown_live() {
+            return false;
+        }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !doc.extra_selections().is_empty() {
+            return false;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let head = rope.char_to_line(doc.selection.from().min(rope.len_chars()));
+        let lines: Vec<String> = (0..head).map(|l| rope.line(l).to_string()).collect();
+        if winc_preview::markdown::enter::inside_fence(lines.iter().map(String::as_str)) {
+            return false;
+        }
+        self.shift_list(outdent)
+    }
+
     /// 补全闭围栏：在围栏行（```` ```rust ````、`$$`）末尾按回车时，光标移到两行围栏之间的空行。
     ///
     /// 规则见 `winc_preview::markdown::enter::fence`。光标位于代码块中间的行、有选区、
@@ -636,6 +659,13 @@ impl App {
         if self.live_leaf().is_some_and(|l| !l.prose) {
             return false;
         }
+        self.shift_list(outdent)
+    }
+
+    /// 按 Tab（`outdent` 为假）或 ⇧Tab 调整列表项的层级，规则见
+    /// `winc_preview::markdown::enter::shift`；光标和选区随该行移动，子项和续行随该项移动。
+    /// 不是列表项、有多个光标或选区跨行时返回 `false`。
+    fn shift_list(&mut self, outdent: bool) -> bool {
         let Some(doc) = self.editor.active() else {
             return false;
         };
