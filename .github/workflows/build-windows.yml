@@ -1,0 +1,147 @@
+name: Build Windows (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      architecture:
+        description: Windows build architecture
+        type: choice
+        options:
+          - x64
+          - arm64
+        default: x64
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-\${{ github.ref }}-\${{ inputs.architecture }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Windows \${{ inputs.architecture }}
+    runs-on: \${{ inputs.architecture == 'arm64' && 'windows-11-arm' || 'windows-2022' }}
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: always
+      ARCH: \${{ inputs.architecture }}
+      TARGET: \${{ inputs.architecture == 'arm64' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
+      WATCH_TARGET: \${{ inputs.architecture == 'arm64' && 'aarch64-unknown-linux-musl' || 'x86_64-unknown-linux-musl' }}
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out selected branch
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26.12.1"
+          package-manager-cache: false
+
+      - name: Install Rust toolchain and targets
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET" "$WATCH_TARGET"
+
+      # This workflow intentionally makes an unsigned test build. No release signing key,
+      # certificate, environment approval, or GitHub Release is required.
+      # Without WINC_UPDATE_CHANNELS and WINC_UPDATE_PUBLIC_KEY the in-app updater stays disabled.
+      - name: Prepare unsigned packaging metadata
+        run: |
+          node --input-type=module <<'JS'
+          import { writeFileSync } from "node:fs";
+          import { join } from "node:path";
+          import { msiVersion } from "./release/common/config.mjs";
+          import { workspaceVersion } from "./release/common/version.mjs";
+
+          const version = workspaceVersion();
+          const config = {
+            version,
+            msiVersion: msiVersion(version),
+            certificateThumbprint: "",
+          };
+          writeFileSync(
+            join(process.env.RUNNER_TEMP, "build-config.json"),
+            JSON.stringify(config) + "\n",
+          );
+          console.log("Preparing unsigned Winc " + version);
+          JS
+
+      - name: Compile Winc and terminal helper
+        run: |
+          cargo build --release --locked --target "$TARGET" -p winc -p winc-pty
+          cargo xtask icons "target/$TARGET/release/bundle/icons"
+
+      - name: Compile WSL file watcher
+        run: cargo build --release --locked --target "$WATCH_TARGET" -p winc-watch
+
+      - name: Fetch Windows console host
+        shell: pwsh
+        run: ./release/windows/conpty.ps1 -Destination "target/$env:TARGET/release" -Target $env:TARGET
+
+      - name: Install NSIS and WiX
+        shell: pwsh
+        run: |
+          choco install nsis --version=3.11 --allow-downgrade --yes --no-progress
+          choco install wixtoolset --version=3.14.1 --allow-downgrade --yes --no-progress
+
+      - name: Create unsigned NSIS and MSI installers
+        shell: pwsh
+        run: ./release/windows/package.ps1 -Phase installers -Target $env:TARGET
+
+      - name: Create portable ZIP
+        shell: pwsh
+        run: ./release/windows/package.ps1 -Phase portable -Target $env:TARGET
+
+      - name: Collect packages and checksums
+        shell: pwsh
+        run: |
+          $bundle = "target/$env:TARGET/release/bundle"
+          $destination = Join-Path $env:RUNNER_TEMP "winc-artifacts"
+          New-Item -ItemType Directory -Force $destination | Out-Null
+
+          $packages = @(
+            Get-ChildItem "$bundle/nsis/*.exe" -File
+            Get-ChildItem "$bundle/msi/*.msi" -File
+            Get-ChildItem "$bundle/portable/*.zip" -File
+          )
+          if ($packages.Count -ne 3) {
+            throw "Expected 3 Windows packages, found $($packages.Count)"
+          }
+
+          foreach ($package in $packages) {
+            Copy-Item $package.FullName $destination
+          }
+          $checksums = Get-ChildItem $destination -File |
+            Get-FileHash -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" }
+          $checksums | Set-Content (Join-Path $destination "SHA256SUMS.txt") -Encoding utf8
+
+      - name: Upload Windows build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: Winc-windows-\${{ inputs.architecture }}-\${{ github.run_number }}
+          path: \${{ runner.temp }}/winc-artifacts/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Build summary
+        shell: pwsh
+        run: |
+          $version = (& node release/common/version.mjs).Trim()
+          @"
+          ## Winc Windows build completed
+          - Version: $version
+          - Architecture: $env:ARCH
+          - Packages: NSIS installer, MSI installer, portable ZIP
+          - Signing: unsigned test build
+          - Automatic in-app updates: disabled for this build
+          "@ | Add-Content $env:GITHUB_STEP_SUMMARY
