@@ -7,6 +7,9 @@ use winc_editor::git::VersionContent;
 use super::*;
 use crate::app::git::merge::MergeReview;
 
+/// 图片差异读取图片的大小上限（字节，64 MiB）：比文本差异的上限大，常见截图和照片都能读取。
+const IMAGE_LIMIT: u64 = 64 << 20;
+
 /// 日志里一个文件打开成的视图。
 pub(in crate::app) enum Prepared {
     /// 两个版本之间的并排差异。
@@ -131,6 +134,9 @@ pub(in crate::app) fn commit_diff(
     file: &CommitFile,
     indent_heuristic: bool,
 ) -> Result<DiffView, String> {
+    if winc_preview::image::is_image(&file.path) {
+        return image_commit_diff(git, root, old_rev, new_rev, file, indent_heuristic);
+    }
     let mut view = Err(t!("git-run-failed").to_owned());
     let files = std::slice::from_ref(file);
     commit_diffs(
@@ -286,6 +292,9 @@ pub(super) fn local_diff(
     path: &Path,
     indent_heuristic: bool,
 ) -> Result<DiffView, String> {
+    if winc_preview::image::is_image(path) {
+        return image_local_diff(git, root, rev, from, path, indent_heuristic);
+    }
     let name = winc_editor::display_name(path).into_owned();
     let old = revision_text(git, (root, rev, from), &name, &Cancel::default())?;
     let new = optional_worktree_text(path, &name)?;
@@ -317,4 +326,257 @@ pub(super) fn local_diff(
     );
     view.snapshot_path = Some(path.to_path_buf());
     Ok(view)
+}
+
+/// 把仓库中读到的一个版本转成图片差异的一侧：该版本中没有这个文件时为空，超过大小上限时
+/// 返回说明原因的文字。
+fn image_side(content: VersionContent, name: &str) -> Result<ImageSide, String> {
+    match content {
+        VersionContent::Absent => Ok(ImageSide {
+            picture: None,
+            error: None,
+        }),
+        VersionContent::TooLarge(_) => Err(t!("git-diff-too-large", name = name)),
+        VersionContent::Bytes(bytes) => Ok(decoded_image(&bytes)),
+    }
+}
+
+/// 解码图片字节；解码失败时保留原因，另一侧仍可正常显示。
+fn decoded_image(bytes: &[u8]) -> ImageSide {
+    match winc_preview::image::load_bytes(bytes) {
+        Ok(picture) => ImageSide {
+            picture: Some(Arc::new(picture)),
+            error: None,
+        },
+        Err(error) => ImageSide {
+            picture: None,
+            error: Some(error),
+        },
+    }
+}
+
+/// 在后台准备一个图片文件在两个版本之间的并排预览：左侧为 `old_rev` 中的版本（重命名的文件
+/// 取旧路径；`None` 表示根提交之前），右侧为 `new_rev` 中的版本。
+fn image_commit_diff(
+    git: &Git,
+    root: &Path,
+    old_rev: Option<&str>,
+    new_rev: &str,
+    file: &CommitFile,
+    indent_heuristic: bool,
+) -> Result<DiffView, String> {
+    let name = winc_editor::display_name(&file.path).into_owned();
+    let old_path = file.from.clone().unwrap_or_else(|| file.path.clone());
+    let mut wanted: Vec<(&str, &Path)> = Vec::with_capacity(2);
+    if let Some(old) = old_rev {
+        wanted.push((old, old_path.as_path()));
+    }
+    wanted.push((new_rev, file.path.as_path()));
+    let mut contents = git
+        .contents_at(root, &wanted, IMAGE_LIMIT, &Cancel::default())
+        .map_err(|e| t!("git-read-file-failed", name = name.as_str(), error = e))?
+        .into_iter();
+    let old_content = match old_rev {
+        Some(_) => contents.next().unwrap_or_default(),
+        None => VersionContent::Absent,
+    };
+    let new_content = contents.next().unwrap_or_default();
+    let same = old_content == new_content;
+    let old_present = !matches!(old_content, VersionContent::Absent);
+    let new_present = !matches!(new_content, VersionContent::Absent);
+    let old_title = match (old_rev, old_present) {
+        (Some(rev), true) => short(rev).to_owned(),
+        (Some(rev), false) => t!("git-diff-side-commit-missing", commit = short(rev)),
+        (None, _) => t!("git-diff-side-before-root").to_owned(),
+    };
+    let new_title = if new_present {
+        short(new_rev).to_owned()
+    } else {
+        t!("git-diff-side-commit-missing", commit = short(new_rev))
+    };
+    let old_side = image_side(old_content, &name)?;
+    let new_side = image_side(new_content, &name)?;
+    let language = winc_syntax::detect(&name);
+    let old = DiffSide::new(old_title, "", None, language).with_missing(!old_present);
+    let new = DiffSide::new(new_title, "", None, language).with_missing(!new_present);
+    let mut view = DiffView::new_with(old, new, indent_heuristic);
+    view.snapshot_path = Some(file.path.clone());
+    view.image = Some(ImageDiff::new(old_side, new_side, same));
+    Ok(view)
+}
+
+/// 文件 `path`（重命名时旧路径为 `from`）在版本 `rev` 里与工作区中的图片的并排预览：左侧是
+/// 该版本，右侧是磁盘上的图片（文件不存在时为空）。
+fn image_local_diff(
+    git: &Git,
+    root: &Path,
+    rev: &str,
+    from: &Path,
+    path: &Path,
+    indent_heuristic: bool,
+) -> Result<DiffView, String> {
+    let name = winc_editor::display_name(path).into_owned();
+    let mut contents = git
+        .contents_at(root, &[(rev, from)], IMAGE_LIMIT, &Cancel::default())
+        .map_err(|e| t!("git-read-file-failed", name = name.as_str(), error = e))?
+        .into_iter();
+    let old_content = contents.next().unwrap_or_default();
+    let old_present = !matches!(old_content, VersionContent::Absent);
+    let new_content = match winc_backend::fs::read(path) {
+        Ok(bytes) if bytes.len() as u64 > IMAGE_LIMIT => {
+            return Err(t!("git-diff-too-large", name = name.as_str()));
+        }
+        Ok(bytes) => VersionContent::Bytes(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => VersionContent::Absent,
+        Err(e) => {
+            return Err(t!(
+                "git-read-file-failed",
+                name = name.as_str(),
+                error = e.to_string()
+            ));
+        }
+    };
+    let same = old_content == new_content;
+    let new_present = !matches!(new_content, VersionContent::Absent);
+    let old_title = if old_present {
+        short(rev).to_owned()
+    } else {
+        t!("git-diff-side-commit-missing", commit = short(rev))
+    };
+    let new_title = if new_present {
+        t!("git-diff-side-worktree").to_owned()
+    } else {
+        t!("git-diff-side-worktree-deleted").to_owned()
+    };
+    let old_side = image_side(old_content, &name)?;
+    let new_side = image_side(new_content, &name)?;
+    let language = winc_syntax::detect(&name);
+    let old = DiffSide::new(old_title, "", None, language).with_missing(!old_present);
+    let new = DiffSide::new(new_title, "", None, language).with_missing(!new_present);
+    let mut view = DiffView::new_with(old, new, indent_heuristic);
+    view.snapshot_path = Some(path.to_path_buf());
+    view.image = Some(ImageDiff::new(old_side, new_side, same));
+    Ok(view)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+    use winc_editor::git::Change;
+
+    fn git_in(root: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "tester")
+            .env("GIT_AUTHOR_EMAIL", "tester@example.com")
+            .env("GIT_COMMITTER_NAME", "tester")
+            .env("GIT_COMMITTER_EMAIL", "tester@example.com")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    fn repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        git_in(dir.path(), &["init", "-q", "-b", "main"]);
+        dir
+    }
+
+    fn png(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut out, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            let data: Vec<u8> = (0..width * height).flat_map(|_| rgba).collect();
+            writer.write_image_data(&data).unwrap();
+        }
+        out
+    }
+
+    fn local_git() -> Option<Git> {
+        Git::find(&winc_editor::shell::Shell::with_vars(
+            std::env::vars_os().collect(),
+        ))
+        .ok()
+    }
+
+    fn file(path: &Path) -> CommitFile {
+        CommitFile {
+            path: path.to_path_buf(),
+            from: None,
+            change: Change::Modified,
+            lines: None,
+        }
+    }
+
+    #[test]
+    fn image_diffs_carry_both_previews() {
+        let Some(git) = local_git() else {
+            return;
+        };
+        let dir = repo();
+        let root = dir.path();
+        let path = root.join("icon.png");
+        std::fs::write(&path, png(2, 2, [255, 0, 0, 255])).unwrap();
+        git_in(root, &["add", "icon.png"]);
+        git_in(root, &["commit", "-q", "-m", "first"]);
+        let first = git_in(root, &["rev-parse", "HEAD"]);
+        std::fs::write(&path, png(4, 3, [0, 0, 255, 255])).unwrap();
+        git_in(root, &["add", "icon.png"]);
+        git_in(root, &["commit", "-q", "-m", "second"]);
+        let second = git_in(root, &["rev-parse", "HEAD"]);
+
+        // 两个版本之间：左右各是修改前后的图片。
+        let view = commit_diff(&git, root, Some(&first), &second, &file(&path), true).unwrap();
+        let image = view.image.as_ref().expect("image diff");
+        assert!(!image.same);
+        let old = image.old.picture.as_ref().expect("old picture");
+        let new = image.new.picture.as_ref().expect("new picture");
+        assert_eq!((old.width, old.height), (2, 2));
+        assert_eq!((new.width, new.height), (4, 3));
+        assert_eq!(view.old.title, &first[..7]);
+        assert_eq!(view.new.title, &second[..7]);
+        assert!(view.hunks.is_empty());
+        assert!(!view.is_identical());
+
+        // 根提交中的新图片：左侧没有这个文件。
+        let view = commit_diff(&git, root, None, &first, &file(&path), true).unwrap();
+        let image = view.image.as_ref().expect("image diff");
+        assert!(view.old.missing);
+        assert!(image.old.picture.is_none());
+        assert!(image.new.picture.is_some());
+        assert_eq!(view.old.title, t!("git-diff-side-before-root"));
+
+        // 版本与工作区之间：右侧随磁盘上的图片变化，删除后为空。
+        std::fs::write(&path, png(3, 3, [0, 0, 255, 255])).unwrap();
+        let view = local_diff(&git, root, &second, &path, &path, true).unwrap();
+        let image = view.image.as_ref().expect("image diff");
+        assert_eq!(image.old.picture.as_ref().unwrap().width, 4);
+        assert_eq!(image.new.picture.as_ref().unwrap().width, 3);
+        assert_eq!(view.new.title, t!("git-diff-side-worktree"));
+        std::fs::remove_file(&path).unwrap();
+        let view = local_diff(&git, root, &second, &path, &path, true).unwrap();
+        let image = view.image.as_ref().expect("image diff");
+        assert!(view.new.missing);
+        assert!(image.new.picture.is_none());
+        assert_eq!(view.new.title, t!("git-diff-side-worktree-deleted"));
+
+        // 损坏的图片：保留解码失败的原因，另一侧仍可正常显示。
+        std::fs::write(&path, b"not a png").unwrap();
+        let view = local_diff(&git, root, &second, &path, &path, true).unwrap();
+        let image = view.image.as_ref().expect("image diff");
+        assert!(image.old.picture.is_some());
+        assert!(image.new.picture.is_none());
+        assert!(image.new.error.is_some());
+    }
 }

@@ -11,6 +11,7 @@ mod code_fold;
 pub(super) mod combined;
 mod files;
 mod find;
+mod image;
 mod ribbon;
 mod split;
 mod sticky;
@@ -197,6 +198,19 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     };
     view.set_render_controls(app.render_control_characters());
     let parts = app.diff_parts(&view);
+    if view.image.is_some() {
+        // 图片差异没有行号、折叠和逐行追溯：只画图片正文、标题栏、提交说明条和文件栏。
+        let doc = &app.editor.documents[index];
+        let pos = drawn_scroll_line(doc.scroll_line, app.fonts.line_height).max(0.0);
+        let mut hits = Vec::new();
+        image::draw(app, frame, &mut view, &parts);
+        draw_header(app, frame, &view, &parts, pos, &mut hits);
+        draw_banner(app, frame, &view, &parts, &mut hits);
+        files::draw(app, frame, &parts, &mut hits);
+        app.hits.diff = hits;
+        app.editor.documents[index].diff = Some(view);
+        return;
+    }
     let doc = &app.editor.documents[index];
     let visible = f64::from(parts.body.h / app.fonts.line_height);
     // 滚动位置由两侧共用，各侧分别换算为自己的显示行（见 `DiffView::row_at`）。
@@ -235,6 +249,17 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     hits.extend(split::hit(&parts));
     app.hits.diff = hits;
     app.editor.documents[index].diff = Some(view);
+}
+
+/// 图片差异标题栏上的尺寸摘要：两侧都有图片时写「宽×高 → 宽×高」，只有一侧时写那一侧。
+fn image_summary(image: &winc_editor::diff_view::ImageDiff) -> Option<String> {
+    let label = |p: &winc_preview::image::Picture| format!("{}×{}", p.width, p.height);
+    match (&image.old.picture, &image.new.picture) {
+        (Some(old), Some(new)) => Some(format!("{} → {}", label(old), label(new))),
+        (None, Some(new)) => Some(label(new)),
+        (Some(old), None) => Some(label(old)),
+        (None, None) => None,
+    }
 }
 
 /// 绘制标题栏上方的提交说明条：左边是文件栏的开关、提交号、说明和作者、时间，右边是
@@ -355,12 +380,18 @@ fn draw_header(
     // 提交视图中文件的差异：最右端是「合并差异视图」开关，打开后换成「未提交的更改」。
     let combined = app.diff_combinable().then_some(DiffTarget::Combined);
     let combined_on = app.config.git_combined_diff == Some(true);
-    let targets = combined
-        .into_iter()
-        .chain([DiffTarget::Layout, DiffTarget::Collapse])
-        .chain(files)
-        .chain([DiffTarget::Next, DiffTarget::Previous])
-        .chain(open);
+    // 图片差异没有文字布局、折叠和改动导航，只保留切换文件与打开文件。
+    let image = view.image.is_some();
+    let mut targets = Vec::new();
+    if !image {
+        targets.extend(combined);
+        targets.extend([DiffTarget::Layout, DiffTarget::Collapse]);
+    }
+    targets.extend(files);
+    if !image {
+        targets.extend([DiffTarget::Next, DiffTarget::Previous]);
+    }
+    targets.extend(open);
     for target in targets {
         let rect = Rect::new(right - BUTTON, y, BUTTON, BUTTON);
         right = rect.x - 2.0;
@@ -399,13 +430,17 @@ fn draw_header(
         hits.push((rect, target));
     }
 
-    // 按钮左侧为增删行数，再往左为当前处序号和总处数。
+    // 按钮左侧为增删行数，再往左为当前处序号和总处数；图片差异显示图片尺寸的变化。
     right -= 10.0;
     if view.is_identical() {
         let text = t!("editor-diff-identical");
         let w = frame.measure(Font::ui(app.fonts.ui_small), text);
         right -= w;
         ui_text_small(frame, app, right, header, text, p.text_muted, header);
+    } else if let Some(summary) = view.image.as_ref().and_then(image_summary) {
+        let w = frame.measure(Font::ui(app.fonts.ui_small), &summary);
+        right -= w;
+        ui_text_small(frame, app, right, header, &summary, p.text_muted, header);
     } else {
         let (added, removed) = view.stats();
         let at = view.current_hunk(scroll).unwrap_or(0);

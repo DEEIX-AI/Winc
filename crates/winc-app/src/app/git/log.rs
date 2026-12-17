@@ -51,7 +51,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use cpui_render::Rect;
-use winc_editor::diff_view::{BlameSource, DiffSide, DiffView};
+use winc_editor::diff_view::{BlameSource, DiffSide, DiffView, ImageDiff, ImageSide};
 use winc_editor::encoding::decode_unknown;
 use winc_editor::format::Cancel;
 use winc_editor::git::log::{Arrival, Compare, Details, Part, Recount, Span};

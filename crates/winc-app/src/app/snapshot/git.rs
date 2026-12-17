@@ -24,6 +24,7 @@ mod branch;
 mod combined;
 mod commit;
 mod diff;
+mod image;
 mod log;
 mod merge;
 mod module;

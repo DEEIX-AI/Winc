@@ -335,6 +335,72 @@ pub struct ReadSelection {
     pub range: (usize, usize),
 }
 
+/// 图片差异中一侧的预览内容。
+#[derive(Debug, Clone)]
+pub struct ImageSide {
+    /// 解码后的图片；该版本中没有这个文件或解码失败时为 `None`。
+    pub picture: Option<Arc<winc_preview::image::Picture>>,
+    /// 解码失败的原因；没有文件或解码成功时为 `None`。
+    pub error: Option<String>,
+}
+
+/// 按显示大小缩放好的位图缓存，由界面绘制图片差异时更新。
+#[derive(Debug, Clone)]
+pub struct ImageRaster {
+    /// 显示大小（宽、高，物理像素）。
+    pub size: (u32, u32),
+    /// 缩放后的像素。
+    pub pixels: winc_preview::image::Pixels,
+}
+
+/// 图片文件的并排差异：两侧是修改前后的图片预览。
+#[derive(Debug, Clone)]
+pub struct ImageDiff {
+    /// 修改前（左侧）。
+    pub old: ImageSide,
+    /// 修改后（右侧）。
+    pub new: ImageSide,
+    /// 两侧文件内容是否完全相同（例如只改了文件权限）。
+    pub same: bool,
+    /// 两侧按显示大小缩放后的位图缓存，下标为 [`LEFT`]、[`RIGHT`]。
+    pub cache: [Option<ImageRaster>; 2],
+}
+
+impl ImageDiff {
+    /// 用两侧的图片创建图片差异。
+    pub fn new(old: ImageSide, new: ImageSide, same: bool) -> ImageDiff {
+        ImageDiff {
+            old,
+            new,
+            same,
+            cache: [None, None],
+        }
+    }
+
+    /// 返回第 `side` 侧（[`LEFT`] 或 [`RIGHT`]）的图片内容。
+    pub fn side(&self, side: usize) -> &ImageSide {
+        if side == LEFT { &self.old } else { &self.new }
+    }
+
+    /// 返回第 `side` 侧图片按 `size`（宽、高，物理像素）缩放后的像素；大小未变时沿用缓存。
+    ///
+    /// 该侧没有图片或解码失败时返回 `None`。
+    pub fn raster(
+        &mut self,
+        side: usize,
+        size: (u32, u32),
+    ) -> Option<&winc_preview::image::Pixels> {
+        if self.cache[side].as_ref().is_none_or(|r| r.size != size) {
+            let pixels = {
+                let picture = self.side(side).picture.as_ref()?;
+                picture.render(size.0.max(1), size.1.max(1))
+            };
+            self.cache[side] = Some(ImageRaster { size, pixels });
+        }
+        self.cache[side].as_ref().map(|r| &r.pixels)
+    }
+}
+
 /// 两个文件的比较来源。版本包含文档标识，关闭再打开时也能判断内容是否需要更新。
 #[derive(Debug)]
 pub struct FilePair {
@@ -436,6 +502,8 @@ pub struct DiffView {
     ///
     /// 多个文件的差异上下排在一起时用：每段改动在较短的一侧留空，整段内容不随滚动错位。
     pub aligned: bool,
+    /// 图片文件的并排预览：两侧是修改前后的图片；文字差异时为 `None`。
+    pub image: Option<ImageDiff>,
 }
 
 /// 差异标题栏上方的提交说明条的内容。
@@ -500,6 +568,7 @@ impl DiffView {
             panel_shown: 1.0,
             blamed: [false; 2],
             aligned: false,
+            image: None,
         };
         view.layout();
         view
@@ -1100,7 +1169,10 @@ impl DiffView {
 
     /// 两侧是否没有改动；逐行比较时不区分换行符的写法，只有换行符不同时同样为 `true`。
     pub fn is_identical(&self) -> bool {
-        self.hunks.is_empty()
+        match &self.image {
+            Some(image) => image.same,
+            None => self.hunks.is_empty(),
+        }
     }
 
     /// 返回（新增行数，删除行数），即右侧改动中的行数与左侧改动中的行数。
