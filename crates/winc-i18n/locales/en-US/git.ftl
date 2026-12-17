@@ -58,6 +58,7 @@ git-copy-web-link = Copy Web Link
 git-web-link-copied = Copied web link
 git-web-link-failed = Couldn’t open the browser ({ $error })
 git-history-group = Commit History
+git-commit-message-group = Commit Message
 git-history-more = View Earlier Commits in Log
 git-history-card-time = { $relative } ({ $absolute })
 git-history-card-byline = { ", " }{ $time }

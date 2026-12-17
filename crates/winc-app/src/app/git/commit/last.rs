@@ -72,7 +72,7 @@ impl App {
             MenuCommand::CommitUndo => self.confirm_undo_commit(&last),
             MenuCommand::CommitAmend => {
                 self.toggle_amend();
-                self.set_focus(Focus::CommitMessage);
+                self.focus_commit_message();
             }
             MenuCommand::CommitCopyOid => {
                 let short = last.oid.chars().take(7).collect::<String>();

@@ -129,6 +129,7 @@ impl App {
             CommitTarget::Commit => self.git_commit(),
             CommitTarget::Amend if self.git.commit.into.is_some() => self.cancel_commit_into(),
             CommitTarget::Amend => self.toggle_amend(),
+            CommitTarget::ComposeTitle => self.toggle_commit_compose(),
             CommitTarget::NextStep => self.git_sync(),
             CommitTarget::InitRepository => self.git_init(),
             CommitTarget::CloneRepository => self.open_clone_dialog(),

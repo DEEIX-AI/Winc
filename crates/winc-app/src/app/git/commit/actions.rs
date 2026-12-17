@@ -566,7 +566,7 @@ impl App {
         let rebasing = status.operation == Some(Operation::Rebase);
         if self.git.commit.message_unwritten() && !rebasing {
             self.flash(t!("git-commit-message-required"));
-            self.set_focus(Focus::CommitMessage);
+            self.focus_commit_message();
             return;
         }
         let amend = self.git.commit.amend;
@@ -1167,6 +1167,8 @@ impl App {
         };
         self.git.commit.history = old.history.switched();
         self.git.commit.card = old.card;
+        self.git.commit.compose_collapsed = old.compose_collapsed;
+        self.git.commit.compose_open = old.compose_open;
         self.git.commit.undo = old.undo;
         self.git.commit.undo_drawn = old.undo_drawn;
         self.git.commit.sections_known = old.sections_known;

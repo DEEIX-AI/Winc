@@ -21,7 +21,7 @@ impl App {
         self.git.commit.message.set_caret(message.len(), false);
         self.git.commit.into = Some(target);
         self.show_commit();
-        self.set_focus(Focus::CommitMessage);
+        self.focus_commit_message();
         self.request_redraw();
     }
 

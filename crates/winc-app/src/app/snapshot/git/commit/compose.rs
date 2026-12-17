@@ -203,3 +203,104 @@ fn reformatting_staged_files_leaves_unstaged_edits_out() {
     assert!(said.contains("未能格式化"), "{said}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 提交信息输入框可以像提交历史一样手动收起、展开：收起时只剩顶部的标题行，改动列表变高；
+/// 输入框里的文字保留，焦点移到改动列表；再次展开后输入框恢复可编辑，列表按 Tab 会展开并聚焦。
+#[test]
+fn the_commit_message_can_be_collapsed_and_expanded() {
+    let Some((mut app, root)) = git_app("git-collapse-compose", false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    app.git.commit.message.set_text("修复配置读取");
+    paint(&mut app);
+    assert_eq!(app.focus, Focus::CommitMessage);
+    let expanded = app.commit_parts();
+    let expanded_card = expanded.card.unwrap();
+    let expanded_list = expanded.list;
+    assert_eq!(expanded_card.h, app.commit_parts().card.unwrap().h);
+    assert!(
+        app.hits
+            .commit
+            .iter()
+            .any(|(_, target)| *target == CommitTarget::ComposeTitle)
+    );
+
+    // 点击标题行收起：只剩标题行，列表随之变高，焦点移到改动列表。
+    let head = expanded.card_header;
+    click(&mut app, (head.x + 24.0, head.y + head.h / 2.0));
+    assert!(app.commit_compose_collapsed());
+    assert_eq!(app.focus, Focus::CommitList);
+    paint(&mut app);
+    let collapsed = app.commit_parts();
+    let collapsed_card = collapsed.card.unwrap();
+    assert_eq!(collapsed_card.h, COMMIT_ROW);
+    assert!(collapsed.list.h > expanded_list.h);
+    assert_eq!(
+        collapsed.list.h - expanded_list.h,
+        expanded_card.h - collapsed_card.h
+    );
+    // 收起时提交信息和底行的按钮都不响应点击，只留下标题行。
+    let message = expanded.message;
+    assert_eq!(app.field_at(message.x + 16.0, message.y + 10.0), None);
+    assert!(
+        app.hits
+            .commit
+            .iter()
+            .any(|(_, target)| *target == CommitTarget::ComposeTitle)
+    );
+    assert!(!app.hits.commit.iter().any(|(_, target)| matches!(
+        target,
+        CommitTarget::Commit | CommitTarget::CommitMenu | CommitTarget::Amend
+    )));
+    assert_eq!(app.git.commit.message.text(), "修复配置读取");
+
+    // 再次点击标题行展开：文字还在，输入框恢复可编辑。
+    let head = collapsed.card_header;
+    click(&mut app, (head.x + 24.0, head.y + head.h / 2.0));
+    assert!(!app.commit_compose_collapsed());
+    paint(&mut app);
+    let reopened = app.commit_parts();
+    assert_eq!(reopened.card.unwrap().h, expanded_card.h);
+    assert_eq!(reopened.list.h, expanded_list.h);
+    assert_eq!(app.git.commit.message.text(), "修复配置读取");
+    let message = reopened.message;
+    click(&mut app, (message.x + 16.0, message.y + 10.0));
+    assert_eq!(app.focus, Focus::CommitMessage);
+    assert_eq!(
+        app.field_at(message.x + 16.0, message.y + 10.0),
+        Some(Focus::CommitMessage)
+    );
+
+    // 在改动列表按 Tab：收起的输入框先展开，焦点放进输入框。
+    app.toggle_commit_compose();
+    app.set_focus(Focus::CommitList);
+    assert!(app.commit_compose_collapsed());
+    app.commit_list_key(&Key::Named(NamedKey::Tab));
+    assert!(!app.commit_compose_collapsed());
+    assert_eq!(app.focus, Focus::CommitMessage);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 截图：提交信息输入框收起后的提交卡片，深浅两套配色。
+#[test]
+#[ignore]
+fn shoot_commit_compose_collapsed() {
+    for dark in [false, true] {
+        let Some((mut app, root)) = git_app_in("commit-collapse-shot", false, dark) else {
+            return;
+        };
+        app.run_action(Action::ShowCommit);
+        app.git.commit.message.set_text("修复配置读取");
+        app.toggle_commit_compose();
+        shoot(
+            &mut app,
+            if dark {
+                "commit-collapsed-dark"
+            } else {
+                "commit-collapsed-light"
+            },
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

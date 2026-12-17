@@ -189,7 +189,7 @@ impl App {
         }
         if l.tabs.contains(x, y) {
             ScrollTarget::Tabs
-        } else if self.commit_shown() && self.commit_parts().message.contains(x, y) {
+        } else if self.commit_compose_ready() && self.commit_parts().message.contains(x, y) {
             ScrollTarget::CommitMessage
         } else if self.commit_shown() && in_list(self) {
             ScrollTarget::Commit

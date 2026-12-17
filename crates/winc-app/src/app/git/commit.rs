@@ -81,6 +81,8 @@ pub(crate) const COMMIT_ROW: f32 = 24.0;
 const TOOL: f32 = 24.0;
 /// 提交卡片底行的高度（逻辑像素）：提交按钮一行，与 `BUTTON_SMALL` 同高。
 const FOOTER_H: f32 = 24.0;
+/// 提交卡片顶部标题行的高度（逻辑像素）：与改动列表、提交历史等各组的标题行同高。
+pub(crate) const CARD_HEADER_H: f32 = COMMIT_ROW;
 /// 提交卡片里「修改上次提交」一行的高度（逻辑像素）：边长 12 的勾选框上下各留 3。
 const AMEND_H: f32 = 18.0;
 /// 「修改上次提交」一行离卡片上沿的距离（逻辑像素）：勾选框到上沿、左沿的距离同为 7。
@@ -600,6 +602,8 @@ pub enum CommitTarget {
     CommitMenu,
     /// 提交卡片底行左边的「修改上次提交」勾选框和文字。
     Amend,
+    /// 提交卡片顶部的标题行：收起或展开提交信息输入框。
+    ComposeTitle,
     /// 没有更改时空状态下面的按钮：推送、拉取或发布，见 [`App::git_sync`]。
     NextStep,
     /// 「上一次提交」那一栏的「撤销」。
@@ -662,6 +666,8 @@ pub(crate) struct CommitParts {
     ///
     /// 不显示（见 [`App::commit_compose_shown`]）时为 `None`，下面几项都是空矩形。
     pub card: Option<Rect>,
+    /// 提交卡片顶部的标题行：箭头和「提交信息」，点击收起或展开卡片。
+    pub card_header: Rect,
     /// 提交信息区的外框，在卡片的上部。
     pub message: Rect,
     /// 框高过渡结束后提交信息区的外框；文字按它排版，过渡途中只绘制在 `message` 之内。
@@ -787,6 +793,10 @@ pub(crate) struct CommitState {
     pub button_motion: Option<(f32, crate::app::animation::Clock)>,
     /// 提交卡片滑进、滑出（见 [`App::track_commit_bars`]）。
     pub(crate) card: Slide,
+    /// 提交信息输入框是否收起（只显示顶部的标题行）；默认展开。
+    pub(crate) compose_collapsed: bool,
+    /// 提交信息输入框展开、收起的过渡（1 为展开，0 为收起）。
+    pub(crate) compose_open: Slide,
     /// 「上一次提交」那一栏拉开、收起。
     pub(crate) undo: Slide,
     /// 最近一帧画的上一次提交：栏收起途中（已经推送、撤销）仍然显示它。
@@ -1027,6 +1037,8 @@ impl Default for CommitState {
             message_motion: None,
             button_motion: None,
             card: Slide::default(),
+            compose_collapsed: false,
+            compose_open: Slide::default(),
             undo: Slide::default(),
             undo_drawn: None,
             amend: false,
@@ -1208,6 +1220,51 @@ impl App {
         self.git.commit.card.share(self.commit_compose_shown())
     }
 
+    /// 提交信息输入框展开的比例：1 为完全展开，0 为完全收起（只露出标题行）；过渡途中跟着时钟。
+    pub(crate) fn commit_compose_open(&self) -> f32 {
+        self.git
+            .commit
+            .compose_open
+            .share(!self.git.commit.compose_collapsed)
+    }
+
+    /// 提交信息输入框是否已收起（只显示顶部的标题行）。
+    pub(crate) fn commit_compose_collapsed(&self) -> bool {
+        self.git.commit.compose_collapsed
+    }
+
+    /// 提交信息输入框是否正在展开或收起。
+    pub(crate) fn commit_compose_moving(&self) -> bool {
+        self.git.commit.compose_open.motion.is_some()
+    }
+
+    /// 提交信息输入框是否已展开、停稳：这时才显示并响应里面的输入框和按钮。
+    pub(crate) fn commit_compose_ready(&self) -> bool {
+        self.commit_shown()
+            && self.commit_compose_shown()
+            && !self.git.commit.compose_collapsed
+            && !self.commit_compose_moving()
+    }
+
+    /// 收起或展开提交信息输入框：收起时只露出顶部的标题行，焦点从输入框移到改动列表。
+    pub(in crate::app) fn toggle_commit_compose(&mut self) {
+        if !self.commit_compose_shown() {
+            return;
+        }
+        self.git.commit.compose_collapsed = !self.git.commit.compose_collapsed;
+        if self.git.commit.compose_collapsed && self.focus == Focus::CommitMessage {
+            self.set_focus(Focus::CommitList);
+        }
+        self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());
+        self.request_redraw();
+    }
+
+    /// 把焦点放进提交信息：卡片收起时先展开。
+    pub(in crate::app) fn focus_commit_message(&mut self) {
+        self.git.commit.compose_collapsed = false;
+        self.set_focus(Focus::CommitMessage);
+    }
+
     /// 栏里写的上一次提交：能撤销时是它，收起途中是最近一帧画的那个。
     pub(crate) fn commit_undo_shown(&self) -> Option<&LastCommit> {
         (self.commit_undoable()).or(self.git.commit.undo_drawn.as_ref())
@@ -1222,6 +1279,7 @@ impl App {
     pub(in crate::app) fn track_commit_bars(&mut self) {
         let known = self.git.status.is_some();
         let card = known.then(|| self.commit_compose_shown());
+        let compose_open = known.then_some(!self.git.commit.compose_collapsed);
         let undoable = self.commit_undoable();
         let undo = known.then_some(undoable.is_some());
         if let Some(last) = undoable
@@ -1229,13 +1287,16 @@ impl App {
         {
             self.git.commit.undo_drawn = Some(last.clone());
         }
-        let changing = self.git.commit.card.changes(card) || self.git.commit.undo.changes(undo);
+        let changing = self.git.commit.card.changes(card)
+            || self.git.commit.compose_open.changes(compose_open)
+            || self.git.commit.undo.changes(undo);
         let clock = if changing && self.commit_shown() {
             self.clock(crate::app::animation::TREE_ANIMATION)
         } else {
             None
         };
         self.git.commit.card.track(card, clock);
+        self.git.commit.compose_open.track(compose_open, clock);
         self.git.commit.undo.track(undo, clock);
     }
 
@@ -1247,19 +1308,21 @@ impl App {
             .is_some_and(|s| s.operation.is_none() && s.oid.is_some())
     }
 
-    /// 打开提交视图时焦点落在哪：显示提交卡片时在提交信息里，否则在改动列表上。
+    /// 打开提交视图时焦点落在哪：显示提交卡片且展开时在提交信息里，否则在改动列表上。
     pub(crate) fn commit_view_focus(&self) -> Focus {
-        if self.commit_compose_shown() {
+        if self.commit_compose_shown() && !self.git.commit.compose_collapsed {
             Focus::CommitMessage
         } else {
             Focus::CommitList
         }
     }
 
-    /// 提交卡片收起以后（提交完、改动都没了）把焦点从提交信息移到改动列表上，否则键入的字会
-    /// 进到看不见的输入框。
+    /// 提交卡片收起以后（提交完、改动都没了，或手动收起了输入框）把焦点从提交信息移到改动列表上，
+    /// 否则键入的字会进到看不见的输入框。
     pub(in crate::app) fn settle_commit_focus(&mut self) {
-        if self.focus == Focus::CommitMessage && !self.commit_compose_shown() {
+        if self.focus == Focus::CommitMessage
+            && (!self.commit_compose_shown() || self.git.commit.compose_collapsed)
+        {
             self.set_focus(Focus::CommitList);
         }
     }
@@ -1334,6 +1397,7 @@ impl App {
             + CONTEXT_ROW
             + self.commit_banner_height()
             + 2.0 * SIDEBAR_LIST_GAP
+            + CARD_HEADER_H
             + FOOTER_GAP
             + FOOTER_H
             + CARD_INSET
@@ -1436,7 +1500,7 @@ impl App {
         ((rows + 1.0) * COMMIT_ROW - list).max(0.0)
     }
 
-    /// 打开提交视图（⌃⇧G），焦点放进提交信息。
+    /// 打开提交视图（⌃⇧G），焦点放进提交信息（输入框收起时放进改动列表）。
     pub(in crate::app) fn show_commit(&mut self) {
         // 不是仓库：仍然打开提交视图，那里写明原因并给出初始化和克隆的入口；没有可以写的提交
         // 信息，焦点不动。

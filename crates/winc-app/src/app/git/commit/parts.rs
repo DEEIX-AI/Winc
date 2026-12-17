@@ -63,6 +63,9 @@ impl App {
         } else {
             Default::default()
         };
+        let card_header = card.map_or(Rect::default(), |card| {
+            Rect::new(card.x, card.y, card.w, CARD_HEADER_H)
+        });
         let (commit, commit_menu, push, generate) = buttons;
         let top = banner.map_or(branch.bottom(), |(rect, _)| rect.bottom());
         let list_y = top + SIDEBAR_LIST_GAP;
@@ -114,6 +117,7 @@ impl App {
             branch,
             banner,
             card,
+            card_header,
             message,
             message_settled,
             amend,
@@ -151,7 +155,10 @@ impl App {
         // 「修改上次提交」（修正、压缩到历史提交时是那一项）单独占提交信息上方的一行，始终可见。
         let amendable = self.commit_amendable() || self.git.commit.into.is_some();
         let top_row = if amendable { AMEND_TOP + AMEND_H } else { 0.0 };
-        let card_h = top_row + message_h + FOOTER_GAP + FOOTER_H + CARD_INSET;
+        let expanded_h = CARD_HEADER_H + top_row + message_h + FOOTER_GAP + FOOTER_H + CARD_INSET;
+        let open = self.commit_compose_open();
+        // 收起时只剩顶部标题行，展开时内容从标题行下面接着排。
+        let card_h = CARD_HEADER_H + (expanded_h - CARD_HEADER_H) * open;
         let sunk = (1.0 - share) * (card_h + MARGIN);
         let card = Rect::new(
             inner_x,
@@ -159,8 +166,9 @@ impl App {
             inner_w,
             card_h,
         );
-        let message = Rect::new(card.x, card.y + top_row, card.w, message_h);
-        let message_settled = Rect::new(card.x, card.y + top_row, card.w, settled_h);
+        let content_y = card.y + CARD_HEADER_H;
+        let message = Rect::new(card.x, content_y + top_row, card.w, message_h);
+        let message_settled = Rect::new(card.x, content_y + top_row, card.w, settled_h);
         let footer = Rect::new(
             card.x + CARD_INSET,
             message.bottom() + FOOTER_GAP,
@@ -173,7 +181,7 @@ impl App {
         // 的左边对齐。
         let amend_x = footer.x - 1.0;
         let amend =
-            amendable.then(|| Rect::new(amend_x, card.y + AMEND_TOP, labels.amend, AMEND_H));
+            amendable.then(|| Rect::new(amend_x, content_y + AMEND_TOP, labels.amend, AMEND_H));
         (Some(card), message, message_settled, amend, buttons)
     }
 

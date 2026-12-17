@@ -848,7 +848,7 @@ impl App {
             }
             // 没有提交卡片（没有更改）时提交信息不在屏幕上，焦点留在列表里。
             Key::Named(NamedKey::Tab) if self.commit_compose_shown() => {
-                self.set_focus(Focus::CommitMessage);
+                self.focus_commit_message();
             }
             Key::Named(NamedKey::Escape) if self.commit_multi_selected() => {
                 if let Some(path) = self.git.commit.selected.clone() {

@@ -416,6 +416,7 @@ impl App {
         settle(&mut self.preview.markdown.toc_flash, |f| f.1);
         settle(&mut self.preview.markdown.anchor_flash, |f| f.1);
         settle(&mut self.git.commit.card.motion, |m| m.1);
+        settle(&mut self.git.commit.compose_open.motion, |m| m.1);
         settle(&mut self.git.commit.undo.motion, |m| m.1);
         settle(&mut self.panels.global.field_motion, |m| m.2);
         settle(&mut self.panels.global.motion, |m| m.clock);
@@ -561,6 +562,7 @@ impl App {
             || self.preview.markdown.toc_flash.is_some()
             || self.preview.markdown.anchor_flash.is_some()
             || self.git.commit.card.motion.is_some()
+            || self.git.commit.compose_open.motion.is_some()
             || self.git.commit.undo.motion.is_some()
             || self.panels.global.field_motion.is_some()
             || self.panels.global.motion.is_some()

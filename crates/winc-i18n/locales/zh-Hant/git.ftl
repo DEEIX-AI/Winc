@@ -58,6 +58,7 @@ git-copy-web-link = 複製網頁連結
 git-web-link-copied = 已複製網頁連結
 git-web-link-failed = 無法開啟瀏覽器（{ $error }）
 git-history-group = 提交歷史
+git-commit-message-group = 提交資訊
 git-history-more = 在日誌中檢視更早的提交
 git-history-card-time = { $relative }（{ $absolute }）
 git-history-card-byline = ，{ $time }

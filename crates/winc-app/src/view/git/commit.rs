@@ -913,6 +913,9 @@ fn draw_compose(
 }
 
 /// 绘制提交卡片本身，见 [`draw_compose`]。
+///
+/// 卡片顶部是一行标题（箭头和「提交信息」），点击收起或展开；收起时只画这一行，展开时下面依次是
+/// 「修改上次提交」、提交信息和按钮。收起、展开途中内容跟着卡片下移、被卡片下沿裁掉，不响应点击。
 fn draw_card(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -925,6 +928,46 @@ fn draw_card(
     let panel = app.layout.sidebar;
     let focused = app.focus == Focus::CommitMessage;
     field_box(app, frame, card, p.sidebar_bg, focused, false);
+    let clip = panel.intersect(card);
+
+    // 标题行：箭头和「提交信息」，和提交历史、储藏等组的标题行对齐。
+    let head = parts.card_header;
+    let on_title = app.pointer.hover == Hover::Commit(CommitTarget::ComposeTitle);
+    if on_title {
+        let shade = Rect::new(head.x, head.y + 1.0, head.w, head.h - 2.0);
+        frame.rect_clipped(shade, RADIUS_ROW, p.hover, clip);
+    }
+    let compose_open = app.commit_compose_open();
+    let cy = head.y + head.h / 2.0;
+    icons::chevron_turned(
+        frame,
+        (head.x + ARROW, cy),
+        6.0,
+        compose_open * FRAC_PI_2,
+        p.text_dim,
+        clip,
+    );
+    let size = app.fonts.ui_small;
+    label(
+        frame,
+        app,
+        size,
+        (head.x + STASH_TITLE, head),
+        t!("git-commit-message-group"),
+        p.text_muted,
+        clip,
+    );
+    if clip.h > 0.0 {
+        hits.push((head.intersect(clip), CommitTarget::ComposeTitle));
+    }
+    if compose_open <= 0.0 {
+        return None;
+    }
+    // 展开、收起途中输入框和按钮还没有停稳，不响应点击。
+    let expanded = !app.commit_compose_collapsed() && !app.commit_compose_moving();
+    let mut ignored = Vec::new();
+    let hits = if expanded { hits } else { &mut ignored };
+
     // 框高过渡途中文字按过渡结束后的高度排版，只绘制在当前的框内，行的位置和滚动量不随框高变化。
     let rect = parts.message;
     let area = message_area(app, parts.message_settled);
@@ -940,11 +983,17 @@ fn draw_card(
     } else {
         t!("git-commit-message-placeholder", key = key)
     };
-    let caret = frame.within(rect, |frame| {
-        draw_area_field(app, frame, area, &mut field, wrap, &placeholder, focused)
-    });
+    let visible = rect.intersect(card);
+    let caret = if visible.h > 0.0 {
+        frame.within(visible, |frame| {
+            draw_area_field(app, frame, area, &mut field, wrap, &placeholder, focused)
+        })
+    } else {
+        None
+    };
     app.git.commit.message = field;
-    let clip = panel.intersect(card);
+    // 展开、收起途中不返回光标位置，输入法候选框不跟着移动中的输入框走。
+    let caret = if expanded { caret } else { None };
 
     // 「修改上次提交」整段可点击。悬停时加深勾选框的边框和文字，不铺底色：勾选框与按钮左对齐，
     // 底色的边缘会与它重合。
@@ -999,7 +1048,7 @@ fn draw_card(
     } else {
         (p.accent.alpha(0.12), p.accent.alpha(0.6), p.hover)
     };
-    frame.rounded(whole, RADIUS_ROW, fill);
+    frame.rect_clipped(whole, RADIUS_ROW, fill, clip);
     let open = app.overlays.menu_button == Some(crate::app::MenuButton::CommitButton);
     let hover = |target: CommitTarget| !busy && app.pointer.hover == Hover::Commit(target);
     if hover(CommitTarget::Commit) && ready {
@@ -1008,15 +1057,15 @@ fn draw_card(
     hits.push((main, CommitTarget::Commit));
     let menu_lit = hover(CommitTarget::CommitMenu) || open;
     if let Some(push) = parts.push {
-        draw_push_button(app, frame, push, ready, panel.intersect(card));
+        draw_push_button(app, frame, push, ready, clip);
         hits.push((push, CommitTarget::CommitPush));
     }
     if let Some(rect) = parts.generate {
-        draw_generate_button(app, frame, rect, panel.intersect(card));
+        draw_generate_button(app, frame, rect, clip);
         hits.push((rect, CommitTarget::Generate));
     }
     if !joined {
-        draw_button(frame, p, menu, panel.intersect(card), menu_lit, open);
+        draw_button(frame, p, menu, clip, menu_lit, open);
         let arrow = if menu_lit { p.text } else { p.text_muted };
         icons::chevron(frame, center(menu), 6.0, Direction::Down, arrow, menu);
     } else {

@@ -58,6 +58,7 @@ git-copy-web-link = 复制网页链接
 git-web-link-copied = 已复制网页链接
 git-web-link-failed = 无法打开浏览器（{ $error }）
 git-history-group = 提交历史
+git-commit-message-group = 提交信息
 git-history-more = 在日志中查看更早的提交
 git-history-card-time = { $relative }（{ $absolute }）
 git-history-card-byline = ，{ $time }
