@@ -70,3 +70,24 @@ fn readonly_rejects_edits_but_moves() {
     assert_eq!(text(&d), "abc");
     assert_eq!(d.selection, Selection::point(1));
 }
+
+#[test]
+fn quotes_wrap_selection_without_auto_closing() {
+    // 未启用单引号/反引号字符串定界符的语言，有选区时仍包裹，无选区时不自动补全。
+    for (file, quote, wrapped) in [
+        ("a.md", "`", "`hello`"),
+        ("a.md", "'", "'hello'"),
+        ("a.rs", "'", "'hello'"),
+    ] {
+        let mut d = doc(file, "hello", 0);
+        d.selection = Selection::new(0, 5);
+        d.execute(Command::Insert(quote.into()), 10, 4);
+        assert_eq!(text(&d), wrapped);
+        assert_eq!(d.selection, Selection::new(1, 6));
+
+        let mut d = doc(file, "", 0);
+        d.execute(Command::Insert(quote.into()), 10, 4);
+        assert_eq!(text(&d), quote);
+        assert_eq!(d.selection, Selection::point(1));
+    }
+}
