@@ -16,20 +16,20 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-windows-\${{ github.ref }}-\${{ inputs.architecture }}
+  group: build-windows-${{ github.ref }}-${{ inputs.architecture }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build Windows \${{ inputs.architecture }}
-    runs-on: \${{ inputs.architecture == 'arm64' && 'windows-11-arm' || 'windows-2022' }}
+    name: Build Windows ${{ inputs.architecture }}
+    runs-on: ${{ inputs.architecture == 'arm64' && 'windows-11-arm' || 'windows-2022' }}
     timeout-minutes: 90
     env:
       CARGO_INCREMENTAL: 0
       CARGO_TERM_COLOR: always
-      ARCH: \${{ inputs.architecture }}
-      TARGET: \${{ inputs.architecture == 'arm64' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
-      WATCH_TARGET: \${{ inputs.architecture == 'arm64' && 'aarch64-unknown-linux-musl' || 'x86_64-unknown-linux-musl' }}
+      ARCH: ${{ inputs.architecture }}
+      TARGET: ${{ inputs.architecture == 'arm64' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
+      WATCH_TARGET: ${{ inputs.architecture == 'arm64' && 'aarch64-unknown-linux-musl' || 'x86_64-unknown-linux-musl' }}
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
       CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
     defaults:
@@ -127,8 +127,8 @@ jobs:
       - name: Upload Windows build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: Winc-windows-\${{ inputs.architecture }}-\${{ github.run_number }}
-          path: \${{ runner.temp }}/winc-artifacts/*
+          name: Winc-windows-${{ inputs.architecture }}-${{ github.run_number }}
+          path: ${{ runner.temp }}/winc-artifacts/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
