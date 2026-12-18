@@ -269,6 +269,7 @@ pub const ACTIONS: &[Action] = {
         ToggleMinimap,
         ToggleLineNumbers,
         ToggleStatusBar,
+        ToggleTabBar,
         ToggleWhitespace,
         TogglePreview,
         ShowPreviewSource,

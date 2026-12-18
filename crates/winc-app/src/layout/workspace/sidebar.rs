@@ -204,6 +204,9 @@ pub fn view_tabs(
     sidebar: Rect,
     views: &[(SidebarView, f32)],
 ) -> Vec<(Rect, SidebarView)> {
+    if sidebar.right() <= 0.0 {
+        return Vec::new();
+    }
     // 每段前面的缝；第一段前面没有。
     let gap = |i: usize| if i == 0 { 0.0 } else { SEGMENT_SPACING };
     let widths = views

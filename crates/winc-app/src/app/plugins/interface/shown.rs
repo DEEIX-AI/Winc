@@ -48,6 +48,9 @@ impl App {
         if status && !self.status_bar_shown() {
             return Err(Hidden::StatusBarOff);
         }
+        if bar == ButtonLocation::TabBar && !self.tab_bar_shown() {
+            return Err(Hidden::TabBarOff);
+        }
         if (self.plugin_button_rects(bar).iter()).any(|&(_, placed)| placed == index) {
             return Ok(Shown::Bar);
         }

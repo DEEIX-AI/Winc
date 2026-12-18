@@ -123,6 +123,8 @@ impl Layout {
     ///   第二项为 0。
     /// - `gutter_width`：行号栏的宽度。
     /// - `status_height`：窗口底部留给状态栏的高度。
+    /// - `top_bar_height`：编辑区卡片顶部留给顶栏的高度；标签栏隐藏且无需为窗口按钮让位时为 0。
+    /// - `tab_bar`：是否在顶栏中划分标签栏区域。
     /// - `left_end`：顶栏左端的窗口按钮（红绿灯或应用绘制的窗口按钮）的右端，左端没有按钮时
     ///   为 0。
     #[allow(clippy::too_many_arguments)]
@@ -134,6 +136,8 @@ impl Layout {
         search_rows: (f32, f32),
         gutter_width: f32,
         status_height: f32,
+        top_bar_height: f32,
+        tab_bar: bool,
         left_end: f32,
     ) -> Layout {
         let window = Rect::new(0.0, 0.0, width, height);
@@ -173,28 +177,44 @@ impl Layout {
         // 编辑区卡片从侧栏卡片右侧的间距之后开始；侧栏隐藏时与窗口左边缘相隔 `ISLAND_MARGIN`。
         let main_x = (visible_w + ISLAND_GAP / 2.0).max(m);
         let main_w = (width - m - main_x).max(0.0);
-        let top_bar = Rect::new(main_x, m, main_w, TOP_BAR);
+        let top_bar = Rect::new(main_x, m, main_w, top_bar_height);
+        let editor_top = top_bar.bottom();
 
-        // 侧栏开关固定在红绿灯右侧，侧栏展开、收起和动画期间位置不变，连续点击时无需重新定位。
-        // 侧栏收起时标签从开关右侧开始，与开关相隔 `TAB_GAP`，和标签之间的间距相同；
-        // 侧栏展开时开关右边是视图切换图标（`view_tabs`）。
+        // 侧栏开关固定在红绿灯右侧，侧栏展开、收起和动画期间位置不变，连续点击时无需重新定位；
+        // 编辑区顶栏收起时，开关留在侧栏内随侧栏滑动，避免压在代码首行上，侧栏完全收起后改由
+        // 状态栏左端入口打开。
         let button_y = m + (TOP_BAR - BUTTON) / 2.0;
-        let sidebar_button = Rect::new(
-            first_button_x(icons::SIDEBAR_WIDTH, left_end),
-            button_y,
-            BUTTON,
-            BUTTON,
-        );
-        let tabs_x = (main_x + TAB_INSET).max(sidebar_button.right() + TAB_GAP);
-        // 标签栏延伸到顶栏右端：查找由快捷键打开，设置的入口位于菜单栏和命令面板中。
-        let tabs = Rect::new(
-            tabs_x,
-            m,
-            (top_bar.right() - 8.0 - tabs_x).max(0.0),
-            TOP_BAR,
-        );
+        let sidebar_button = if top_bar_height > 0.0 {
+            Rect::new(
+                first_button_x(icons::SIDEBAR_WIDTH, left_end),
+                button_y,
+                BUTTON,
+                BUTTON,
+            )
+        } else if shown > 0.0 {
+            Rect::new(
+                side_x + first_button_x(icons::SIDEBAR_WIDTH, left_end),
+                button_y,
+                BUTTON,
+                BUTTON,
+            )
+        } else {
+            Rect::default()
+        };
+        let tabs = if tab_bar && top_bar_height > 0.0 {
+            let tabs_x = (main_x + TAB_INSET).max(sidebar_button.right() + TAB_GAP);
+            // 标签栏延伸到顶栏右端：查找由快捷键打开，设置的入口位于菜单栏和命令面板中。
+            Rect::new(
+                tabs_x,
+                m,
+                (top_bar.right() - 8.0 - tabs_x).max(0.0),
+                top_bar_height,
+            )
+        } else {
+            Rect::default()
+        };
 
-        let editor = Rect::new(main_x, TOP_BAR_END, main_w, (body_h - TOP_BAR_END).max(0.0));
+        let editor = Rect::new(main_x, editor_top, main_w, (body_h - editor_top).max(0.0));
         let gutter = Rect::new(editor.x, editor.y, gutter_width, editor.h);
         let text = Rect::new(
             gutter.right(),

@@ -170,6 +170,7 @@ impl Setting {
             | Setting::DiffCollapse
             | Setting::DiffIndentHeuristic
             | Setting::StatusBar
+            | Setting::TabBar
             | Setting::FullTabNames
             | Setting::CloseTabOnDoubleClick
             | Setting::RenameOnTabClick

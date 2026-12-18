@@ -94,6 +94,7 @@ impl Setting {
             Setting::EditorRulers => Some(t!("settings-editor-rulers-desc")),
             Setting::WordSeparators => Some(t!("settings-editor-word-separators-desc")),
             Setting::StatusBar => Some(t!("settings-status-bar-desc")),
+            Setting::TabBar => Some(t!("settings-tab-bar-desc")),
             Setting::FullTabNames => Some(t!("settings-full-tab-names-desc")),
             Setting::CloseTabOnDoubleClick => Some(t!("settings-close-tab-on-double-click-desc")),
             Setting::RenameOnTabClick => Some(t!("settings-rename-on-tab-click-desc")),

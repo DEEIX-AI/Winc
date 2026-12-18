@@ -913,6 +913,11 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     match app.pointer.hover {
         Hover::TerminalHeader(hit) => terminal_tips::header_tip(app, hit),
         Hover::PluginButton(bar, index) => app.plugin_button_tooltip(bar, index),
+        Hover::Status(item @ crate::app::StatusItem::Sidebar) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            let label = with_key(t!("cmd-toggle-sidebar"), Some(Action::ToggleSidebar));
+            Some((rect, label))
+        }
         Hover::Status(item @ crate::app::StatusItem::Notices) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             let tip = match app.notices.missed() {

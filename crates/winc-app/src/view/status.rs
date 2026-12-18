@@ -802,6 +802,19 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let mut x = bar.x + 14.0;
     let mut hits = Vec::new();
 
+    // 顶栏收起且侧栏隐藏时，顶部没有侧栏开关：在状态栏左端提供同一入口。
+    let sidebar_w = icons::SIDEBAR_WIDTH + 2.0 * CRUMB_PAD;
+    if app.layout.sidebar_button.w <= 0.0 && left.w >= sidebar_w {
+        let item = StatusItem::Sidebar;
+        let pill = Rect::new(x - CRUMB_PAD, bar.y + 4.0, sidebar_w, bar.h - 8.0);
+        let hovered = app.pointer.hover == Hover::Status(item);
+        draw_button(frame, p, pill, left, hovered, false);
+        let color = if hovered { p.text } else { p.text_muted };
+        icons::sidebar(frame, super::center(pill), false, color, left);
+        status_hits.push((pill, item));
+        x = pill.right() + CRUMB_GAP;
+    }
+
     // 消息和 Vim 模式的状态先占位，消息最多占左侧的一半；路径和键路径排在余下的宽度内。
     let size = app.fonts.ui_small;
     let half = left.w / 2.0;

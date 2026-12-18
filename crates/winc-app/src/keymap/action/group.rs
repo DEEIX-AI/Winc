@@ -246,6 +246,7 @@ impl Action {
             | ToggleMinimap
             | ToggleLineNumbers
             | ToggleStatusBar
+            | ToggleTabBar
             | ToggleWhitespace
             | TogglePreview
             | ShowPreviewSource

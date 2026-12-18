@@ -588,6 +588,7 @@ impl App {
             ToggleWordWrap => self.toggle_word_wrap(),
             ToggleLineNumbers => self.settings_toggle(crate::layout::Setting::LineNumbers),
             ToggleStatusBar => self.settings_toggle(crate::layout::Setting::StatusBar),
+            ToggleTabBar => self.settings_toggle(crate::layout::Setting::TabBar),
             // 其他选项都按「全部显示」切换；再次切换时不显示。
             ToggleWhitespace => {
                 use winc_config::RenderWhitespace::{All, None};

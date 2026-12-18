@@ -55,6 +55,7 @@ impl App {
             Setting::DiffCollapse => self.config.diff_collapse_unchanged != Some(false),
             Setting::DiffIndentHeuristic => self.config.diff_indent_heuristic != Some(false),
             Setting::StatusBar => self.config.status_bar != Some(false),
+            Setting::TabBar => self.tab_bar_shown(),
             Setting::FullTabNames => self.config.full_tab_names != Some(false),
             Setting::CloseTabOnDoubleClick => self.close_tab_on_double_click(),
             Setting::RenameOnTabClick => self.config.rename_on_tab_click != Some(false),
@@ -225,6 +226,7 @@ impl App {
             Setting::DiffCollapse => self.config.diff_collapse_unchanged = Some(on),
             Setting::DiffIndentHeuristic => self.config.diff_indent_heuristic = Some(on),
             Setting::StatusBar => self.config.status_bar = Some(on),
+            Setting::TabBar => self.config.tab_bar = Some(on),
             Setting::FullTabNames => self.config.full_tab_names = Some(on),
             Setting::CloseTabOnDoubleClick => self.config.close_tab_on_double_click = Some(on),
             Setting::RenameOnTabClick => self.config.rename_on_tab_click = Some(on),
@@ -387,6 +389,11 @@ impl App {
         // 关闭预览标签时，现有的预览标签成为普通标签。
         if setting == Setting::PreviewOnClick && !on {
             self.retain_preview_tabs(|_| false);
+        }
+        // 隐藏标签栏时结束正在进行的标签重命名。
+        if setting == Setting::TabBar && !on {
+            self.finish_tab_rename(false);
+            self.tabs.rename_pending = None;
         }
         // 关掉以后不再沿用：之后再打开时从下一次关闭窗口开始记录。
         if setting == Setting::RestoreWindow && !on {

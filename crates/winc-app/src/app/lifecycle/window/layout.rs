@@ -62,6 +62,12 @@ impl App {
             false => (0.0, 0.0),
         };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
+        let left_end = self.left_end();
+        let top_bar_height = if self.editor_top_bar_shown(left_end, shown) {
+            TOP_BAR
+        } else {
+            0.0
+        };
         self.layout = Layout::compute(
             w,
             h,
@@ -70,7 +76,9 @@ impl App {
             rows,
             self.gutter_width(),
             status_height,
-            self.left_end(),
+            top_bar_height,
+            self.tab_bar_shown(),
+            left_end,
         );
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
@@ -107,10 +115,11 @@ impl App {
         // 快速打开面板至少显示一行，最多显示 `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
         if self.overlays.picker.open {
             let bar = self.layout.plugin_toolbar;
-            let top = if bar.y == TOP_BAR_END {
+            let base = self.layout.top_bar.bottom();
+            let top = if bar.h > 0.0 && bar.y == base {
                 bar.bottom()
             } else {
-                TOP_BAR_END
+                base
             };
             let room = (h - status_height - top - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
             let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
@@ -140,6 +149,21 @@ impl App {
         self.prepare_combined();
         // 插件按钮已按当前标签排好，插件设置页「按钮与命令」一组随之更新。
         self.refresh_plugin_shown();
+    }
+
+    /// 编辑区卡片顶部是否保留顶栏高度：显示标签栏时需要；隐藏标签栏时，只有窗口按钮或 macOS
+    /// 红绿灯落进编辑区一栏才保留，避免正文画到窗口按钮下面。
+    fn editor_top_bar_shown(&self, left_end: f32, shown: f32) -> bool {
+        if self.tab_bar_shown() {
+            return true;
+        }
+        let has_right_controls = self.window.controls
+            && !self.window.fullscreen
+            && !self.window.buttons.right.is_empty();
+        if has_right_controls {
+            return true;
+        }
+        left_end > 0.0 && shown < 1.0
     }
 
     /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。

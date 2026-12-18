@@ -266,6 +266,7 @@ cmd-toggle-word-wrap = 切换自动换行
 cmd-toggle-minimap = 切换缩略图
 cmd-toggle-line-numbers = 显示或隐藏行号
 cmd-toggle-status-bar = 显示或隐藏状态栏
+cmd-toggle-tab-bar = 显示或隐藏标签栏
 cmd-toggle-whitespace = 切换显示空白符
 cmd-lsp-start = 启动语言服务器
 cmd-lsp-stop = 停止语言服务器

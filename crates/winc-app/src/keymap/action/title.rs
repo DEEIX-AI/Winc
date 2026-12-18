@@ -276,6 +276,7 @@ impl Action {
             ToggleMinimap => t!("cmd-toggle-minimap"),
             ToggleLineNumbers => t!("cmd-toggle-line-numbers"),
             ToggleStatusBar => t!("cmd-toggle-status-bar"),
+            ToggleTabBar => t!("cmd-toggle-tab-bar"),
             ToggleWhitespace => t!("cmd-toggle-whitespace"),
             LspStart => t!("cmd-lsp-start"),
             LspStop => t!("cmd-lsp-stop"),
