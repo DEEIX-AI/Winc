@@ -67,6 +67,7 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
     let helper = contents.join("MacOS/winc-pty");
     std::fs::copy(built.join("winc"), contents.join("MacOS/winc")).map_err(io)?;
     std::fs::copy(built.join("winc-pty"), &helper).map_err(io)?;
+    let dock_plugin = build_dock_tile_plugin(&contents, arch, version)?;
     // 主程序不链接 Sparkle，运行时从 `Contents/Frameworks` 加载；没有更新配置时也带着。
     sparkle::embed(&contents)?;
     let updates = sparkle::UpdateConfig::load();
@@ -103,11 +104,14 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
         std::fs::copy(root().join(name), contents.join("Resources").join(name)).map_err(io)?;
     }
 
-    // 可执行文件先单独签，应用的签名才包含它们（否则校验报未签名的子组件）。框架保留发布包
+    // 可执行文件和插件先单独签，应用的签名才包含它们（否则校验报未签名的子组件）。框架保留发布包
     // 自带的签名。
     run(Command::new("codesign")
         .args(["--force", "--sign", "-"])
         .arg(&helper))?;
+    run(Command::new("codesign")
+        .args(["--force", "--sign", "-"])
+        .arg(&dock_plugin))?;
     run(Command::new("codesign")
         .args(["--force", "--sign", "-"])
         .arg(&app))?;
@@ -123,6 +127,67 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
         );
     }
     Ok((app, version.to_owned()))
+}
+
+/// 程序坞图块插件的包名（`Contents/PlugIns/` 下）与可执行文件名。
+const DOCK_TILE_PLUGIN: &str = "WincDockTile.docktileplugin";
+const DOCK_TILE_EXECUTABLE: &str = "WincDockTile";
+
+/// 编译并组装 `Contents/PlugIns/WincDockTile.docktileplugin`，返回插件包路径。
+fn build_dock_tile_plugin(contents: &Path, arch: &str, version: &str) -> Result<PathBuf, String> {
+    let io = |e: std::io::Error| e.to_string();
+    let plugin = contents.join("PlugIns").join(DOCK_TILE_PLUGIN);
+    let macos = plugin.join("Contents/MacOS");
+    std::fs::create_dir_all(&macos).map_err(io)?;
+    let source = root().join("xtask/src/dmg/dock_tile.m");
+    let binary = macos.join(DOCK_TILE_EXECUTABLE);
+    run(Command::new("clang")
+        .args([
+            "-bundle",
+            "-fobjc-arc",
+            "-O2",
+            "-mmacosx-version-min=11.0",
+            "-arch",
+            arch,
+            "-framework",
+            "AppKit",
+            "-framework",
+            "Foundation",
+        ])
+        .arg(&source)
+        .arg("-o")
+        .arg(&binary))?;
+    let plist = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>{DOCK_TILE_EXECUTABLE}</string>
+	<key>CFBundleIdentifier</key>
+	<string>{BUNDLE_ID}.docktile</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>{DOCK_TILE_EXECUTABLE}</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>{version}</string>
+	<key>CFBundleVersion</key>
+	<string>{version}</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>NSPrincipalClass</key>
+	<string>WincDockTilePlugin</string>
+</dict>
+</plist>
+"#
+    );
+    std::fs::write(plugin.join("Contents/Info.plist"), plist).map_err(io)?;
+    Ok(plugin)
 }
 
 /// 返回 Rust 的架构名 `arch`（`std::env::consts::ARCH`）在 macOS 上的叫法：`arm64` 或 `x86_64`。
@@ -1282,6 +1347,8 @@ fn info_plist(
 	<string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>11.0</string>
+	<key>NSDockTilePlugIn</key>
+	<string>{DOCK_TILE_PLUGIN}</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>

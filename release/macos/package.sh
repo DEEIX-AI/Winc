@@ -76,7 +76,7 @@ case "$phase" in
       done < <(find "$app/Contents" -type f -print0)
       while IFS= read -r -d '' nested; do
         codesign --force --options runtime --sign "$APPLE_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$nested"
-      done < <(find "$app/Contents" -depth -type d \( -name '*.xpc' -o -name '*.app' -o -name '*.framework' \) -print0)
+      done < <(find "$app/Contents" -depth -type d \( -name '*.xpc' -o -name '*.app' -o -name '*.framework' -o -name '*.docktileplugin' \) -print0)
       codesign --force --options runtime --sign "$APPLE_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$app"
       ditto -c -k --keepParent "$app" "$workdir/app.zip"
       xcrun notarytool submit "$workdir/app.zip" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
