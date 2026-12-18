@@ -353,6 +353,13 @@ settings-git-combined-diff = 合并差异视图
 settings-git-scan-depth = 查找仓库的层数
 settings-terminal-prompt = Winc 提示符
 settings-terminal-git-editor = 用 Winc 编辑提交信息
+settings-terminal-detect-venv = Python 虚拟环境
+settings-terminal-detect-venv-always = 始终加载
+settings-terminal-detect-venv-off = 不加载
+settings-group-terminal-python-envs = 已记住的 Python 环境
+settings-terminal-python-env-loaded = 加载
+settings-terminal-python-env-declined = 不加载
+settings-terminal-python-env-clear = 清除全部已记住的 Python 环境
 settings-terminal-shell-integration = Shell 集成
 settings-terminal-mark-errors = 标记命令报错
 settings-terminal-application-priority = 终端应用优先
@@ -603,6 +610,7 @@ settings-terminal-start-folder-desc = 未打开目录时新终端的启动位置
 settings-terminal-prompt-desc = 替换默认提示符，显示目录、Git 分支和退出状态
 settings-terminal-mark-errors-desc = 命令失败时，在输出指向的代码行上标出错误和警告
 settings-terminal-git-editor-desc = git 需要填写提交信息等内容时在编辑区的标签页中打开，关闭标签页后继续；对新终端生效
+settings-terminal-detect-venv-desc = 新建终端时是否自动加载启动目录中的 .venv 或 venv；环境中的程序会先于系统同名命令运行
 settings-terminal-shell-integration-desc = { $platform ->
     [windows] 按命令分块显示 WSL 输出，自动加载 Python 环境
    *[other] 按命令分块显示输出，自动加载 Python 环境

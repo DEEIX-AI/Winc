@@ -719,6 +719,29 @@ const TERMINAL: &[Field] = &[
     string_field!("shell", terminal_shell),
     string_field!("startFolder", terminal_start_folder),
     bool_field!("shellIntegration", terminal_shell_integration),
+    Field {
+        key: "detectVenv",
+        hint: Hint::String,
+        read: |config, value, name, problems| {
+            config.terminal_detect_venv = match value.as_str() {
+                Some("ask") => Some(TerminalPythonEnv::Ask),
+                Some("always") => Some(TerminalPythonEnv::Always),
+                Some("off") => Some(TerminalPythonEnv::Off),
+                _ => {
+                    problems.push(t!("config-detect-venv-invalid", name = name));
+                    None
+                }
+            }
+        },
+        write: |config| {
+            let value = match config.terminal_detect_venv? {
+                TerminalPythonEnv::Ask => "ask",
+                TerminalPythonEnv::Always => "always",
+                TerminalPythonEnv::Off => "off",
+            };
+            Some(Json::String(value.to_owned()))
+        },
+    },
     bool_field!("markErrors", terminal_mark_errors),
     bool_field!("confirmClose", terminal_confirm_close),
     bool_field!("restoreSession", terminal_restore_session),

@@ -37,6 +37,7 @@ config-render-whitespace-invalid = { $name } 的值只能是 none、boundary、s
 config-bracket-guides-invalid = { $name } 的值只能是 false、true 或 "active"，已忽略
 config-cursor-style-invalid = { $name } 的值只能是 line、block 或 underline，已忽略
 config-right-click-invalid = { $name } 的值只能是 menu 或 copyOrPaste，已忽略
+config-detect-venv-invalid = { $name } 的值只能是 ask、always 或 off，已忽略
 config-smooth-caret-invalid = { $name } 的值只能是 off、snappy 或 gliding，已忽略
 config-open-worktree-invalid = { $name } 的值只能是 ask、newWindow 或 currentWindow，已忽略
 config-pull-invalid = { $name } 的值只能是 config、merge 或 rebase，已忽略

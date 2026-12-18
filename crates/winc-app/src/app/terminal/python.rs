@@ -94,10 +94,10 @@ impl App {
     /// 返回各个待建标签怎样加载 Python 环境；有环境尚未询问过时弹出提示并返回 `None`，回答之后
     /// 再建。
     ///
-    /// 用户为项目选择过解释器时，打开的目录中的终端加载它所在的环境，不再询问。否则看启动目录中
-    /// 的 `.venv`、`venv`：环境里的程序排在 `PATH` 最前，会先于系统中的同名命令运行，因此每个环境
-    /// 只在用户同意后加载；回答按环境的目录记录（见 [`App::answered_python_environment`]）。没有
-    /// 窗口（测试）时无法询问，按同意处理。
+    /// 用户为项目选择过解释器时，打开的目录中的终端加载它所在的环境，不再询问。否则按
+    /// `terminal.detectVenv` 处理启动目录中的 `.venv`、`venv`：环境里的程序排在 `PATH` 最前，
+    /// 会先于系统中的同名命令运行，默认首次询问并按环境的目录记住加载或不加载（见
+    /// [`App::answered_python_environment`]）。没有窗口（测试）时无法询问，按同意处理。
     pub(in crate::app) fn python_choices(&mut self) -> Option<Vec<TermPython>> {
         let count = self.terminal.want.len();
         if self.config.terminal_shell_integration == Some(false) {
@@ -106,18 +106,34 @@ impl App {
         if self.terminal.python_asking.is_some() {
             return None;
         }
+        let mode = self.config.terminal_detect_venv.unwrap_or_default();
         let root = self.terminal_cwd();
         let mut choices = Vec::with_capacity(count);
         for want in &self.terminal.want {
             let dir = bytes_path(if want.is_empty() { &root } else { want });
             // 没有打开目录时终端从用户的家目录启动，那里的环境是用户自己的，不询问。
             if dir.as_os_str().is_empty() {
-                choices.push(TermPython::Found);
+                choices.push(match mode {
+                    winc_config::TerminalPythonEnv::Off => TermPython::Off,
+                    winc_config::TerminalPythonEnv::Ask
+                    | winc_config::TerminalPythonEnv::Always => TermPython::Found,
+                });
                 continue;
             }
             if let Some(chosen) = self.chosen_term_python(&dir) {
                 choices.push(chosen);
                 continue;
+            }
+            match mode {
+                winc_config::TerminalPythonEnv::Off => {
+                    choices.push(TermPython::Off);
+                    continue;
+                }
+                winc_config::TerminalPythonEnv::Always => {
+                    choices.push(TermPython::Found);
+                    continue;
+                }
+                winc_config::TerminalPythonEnv::Ask => {}
             }
             let candidates = [".venv", "venv"].map(|name| dir.join(name));
             // 远端的目录不能在界面线程上查询：按文件树上看得到的目录判断，看不到时不加载，
@@ -139,14 +155,14 @@ impl App {
                 choices.push(TermPython::Found);
                 continue;
             };
-            // 只有同意被长期记录（记为 1）；拒绝只在本次运行中有效，不会永久关闭这个环境的加载。
-            if self.terminal.python_declined.contains(&venv) {
-                choices.push(TermPython::Off);
-            } else if self.state.trusted_repo(&venv) == Some(1) || self.window.handle.is_none() {
-                choices.push(TermPython::Found);
-            } else {
-                self.ask_python_environment(venv);
-                return None;
+            match self.state.python_env(&venv) {
+                Some(true) => choices.push(TermPython::Found),
+                Some(false) => choices.push(TermPython::Off),
+                None if self.window.handle.is_none() => choices.push(TermPython::Found),
+                None => {
+                    self.ask_python_environment(venv);
+                    return None;
+                }
             }
         }
         Some(choices)
@@ -174,18 +190,51 @@ impl App {
 
     /// 提示框中回答了是否加载 Python 环境 `venv`，然后建等着的标签。
     ///
-    /// 同意长期记录，同一个环境不再询问；拒绝只记到本次运行结束。
+    /// 加载与不加载均持久记录，同一个环境不再重复询问，可在设置中撤销。
     pub(crate) fn answered_python_environment(&mut self, venv: PathBuf, load: bool) {
-        if load {
-            self.terminal
-                .python_declined
-                .retain(|declined| *declined != venv);
-            self.update_state(move |state| state.trust_repo(&venv, 1));
-        } else if !self.terminal.python_declined.contains(&venv) {
-            self.terminal.python_declined.push(venv);
-        }
+        self.update_state(move |state| state.remember_python_env(&venv, load));
+        self.sync_settings_listed();
         self.terminal.python_asking = None;
         self.relayout();
+        self.request_redraw();
+    }
+
+    /// 撤销设置页中第 `index` 条已记住的 Python 环境，并同步通知所有窗口立即失效。
+    pub(in crate::app) fn forget_python_env(&mut self, index: usize) {
+        if let Some((root, _)) = self.state.python_envs().get(index).cloned() {
+            self.revoke_python_env(Some(root));
+        }
+    }
+
+    /// 清除全部已记住的 Python 环境，并同步通知所有窗口立即失效。
+    pub(in crate::app) fn clear_python_envs(&mut self) {
+        if !self.state.python_envs().is_empty() {
+            self.revoke_python_env(None);
+        }
+    }
+
+    /// 持久化撤销 `root`（`None` 表示全部）的 Python 环境记录，并同步通知所有编辑窗口。
+    fn revoke_python_env(&mut self, root: Option<PathBuf>) {
+        let target = root.clone();
+        self.update_state(move |state| match target.as_deref() {
+            Some(path) => state.forget_python_env(path),
+            None => state.clear_python_envs(),
+        });
+        self.apply_python_env_forget(root.as_deref());
+        if self.is_settings_window() {
+            self.link
+                .shared
+                .request(crate::winc::Request::PythonEnvForget(root));
+        }
+    }
+
+    /// 在本窗口中撤销 `root`（`None` 表示全部）的 Python 环境记录并刷新设置页列表。
+    pub(crate) fn apply_python_env_forget(&mut self, root: Option<&Path>) {
+        match root {
+            Some(path) => self.state.forget_python_env(path),
+            None => self.state.clear_python_envs(),
+        }
+        self.sync_settings_listed();
         self.request_redraw();
     }
 }

@@ -575,6 +575,15 @@ impl App {
                     self.request_redraw();
                 }
             }
+            MenuTarget::DetectVenv => {
+                if let MenuCommand::DetectVenv(i) = command
+                    && let Some(&choice) = winc_config::TerminalPythonEnv::ALL.get(i)
+                {
+                    self.config.terminal_detect_venv = Some(choice);
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
             MenuTarget::TerminalTheme => {
                 if let MenuCommand::TerminalTheme(i) = command
                     && let Some(&choice) = winc_config::ThemeChoice::ALL.get(i)

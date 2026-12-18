@@ -351,6 +351,10 @@ impl App {
                 winc_config::TerminalRightClick::ALL.get(i)
                     == Some(&self.config.terminal_right_click.unwrap_or_default())
             }
+            MenuCommand::DetectVenv(i) => {
+                winc_config::TerminalPythonEnv::ALL.get(i)
+                    == Some(&self.config.terminal_detect_venv.unwrap_or_default())
+            }
             MenuCommand::TerminalTheme(i) => {
                 winc_config::ThemeChoice::ALL.get(i)
                     == Some(

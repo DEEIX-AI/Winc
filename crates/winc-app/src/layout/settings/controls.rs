@@ -284,6 +284,7 @@ impl Setting {
             | Setting::TerminalTheme
             | Setting::SmoothCaret
             | Setting::TerminalRightClick
+            | Setting::TerminalDetectVenv
             | Setting::GitOpenWorktree
             | Setting::GitLogPlacement
             | Setting::GitPullMode
@@ -349,7 +350,9 @@ impl Setting {
             | Setting::ExportSettings
             | Setting::ImportSettings
             | Setting::GitTrustedRepo(_)
-            | Setting::GitClearTrustedRepos => SettingControl::Button,
+            | Setting::GitClearTrustedRepos
+            | Setting::TerminalPythonEnv(_)
+            | Setting::TerminalClearPythonEnvs => SettingControl::Button,
         }
     }
 }

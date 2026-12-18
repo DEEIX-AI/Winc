@@ -171,6 +171,9 @@ impl App {
         } else if setting == Setting::TerminalRightClick {
             let choice = self.config.terminal_right_click.unwrap_or_default();
             (crate::layout::right_click_label(choice).to_owned(), false)
+        } else if setting == Setting::TerminalDetectVenv {
+            let choice = self.config.terminal_detect_venv.unwrap_or_default();
+            (crate::layout::detect_venv_label(choice).to_owned(), false)
         } else if setting == Setting::TerminalOptionAsMeta {
             let choice = (self.config.option_as_meta).unwrap_or(winc_config::OptionAsMeta::Left);
             (

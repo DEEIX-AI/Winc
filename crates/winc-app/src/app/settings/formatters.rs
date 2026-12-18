@@ -723,6 +723,7 @@ impl App {
             | Setting::TerminalTabPosition
             | Setting::TerminalOptionAsMeta
             | Setting::TerminalRightClick
+            | Setting::TerminalDetectVenv
             | Setting::UiFont
             | Setting::EditorFont
             | Setting::TerminalFont
@@ -763,6 +764,7 @@ impl App {
                     Setting::TerminalTabPosition => MenuTarget::TerminalTabPosition,
                     Setting::TerminalOptionAsMeta => MenuTarget::OptionAsMeta,
                     Setting::TerminalRightClick => MenuTarget::RightClick,
+                    Setting::TerminalDetectVenv => MenuTarget::DetectVenv,
                     Setting::TerminalTheme => MenuTarget::TerminalTheme,
                     _ => MenuTarget::Font(setting),
                 };
@@ -800,6 +802,14 @@ impl App {
             }
             Setting::GitClearTrustedRepos => {
                 self.clear_trusted_git_repos();
+                return;
+            }
+            Setting::TerminalPythonEnv(index) => {
+                self.forget_python_env(index);
+                return;
+            }
+            Setting::TerminalClearPythonEnvs => {
+                self.clear_python_envs();
                 return;
             }
             Setting::ImportSettings => return self.pick(Pick::ImportSettings),

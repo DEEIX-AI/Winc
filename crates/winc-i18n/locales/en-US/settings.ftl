@@ -353,6 +353,13 @@ settings-git-combined-diff = Combined Diff View
 settings-git-scan-depth = Repository Search Depth
 settings-terminal-prompt = Winc Prompt
 settings-terminal-git-editor = Edit Commit Messages in Winc
+settings-terminal-detect-venv = Python Virtual Environment
+settings-terminal-detect-venv-always = Always Load
+settings-terminal-detect-venv-off = Off
+settings-group-terminal-python-envs = Remembered Python Environments
+settings-terminal-python-env-loaded = Load
+settings-terminal-python-env-declined = Don’t Load
+settings-terminal-python-env-clear = Clear All Remembered Python Environments
 settings-terminal-shell-integration = Shell Integration
 settings-terminal-mark-errors = Mark Command Errors
 settings-terminal-application-priority = Terminal Application Priority
@@ -603,6 +610,7 @@ settings-terminal-start-folder-desc = Where new terminals start when no folder i
 settings-terminal-prompt-desc = Replace the default prompt with the folder, Git branch and exit status
 settings-terminal-mark-errors-desc = Mark the code lines that the output of a failed command points to
 settings-terminal-git-editor-desc = Open commit messages and similar files in an editor tab when git asks for them, and continue once the tab closes; for new terminals
+settings-terminal-detect-venv-desc = Whether new terminals automatically load .venv or venv in the starting folder; environments can run programs ahead of system commands
 settings-terminal-shell-integration-desc = { $platform ->
     [windows] Group WSL output by command and load Python environments automatically
    *[other] Group output by command and load Python environments automatically

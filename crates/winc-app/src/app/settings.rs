@@ -342,7 +342,8 @@ impl App {
         self.open_from_settings(path);
     }
 
-    /// 同步设置页依赖运行态的动态列表（如已信任 Git 仓库），并使设置布局缓存失效。
+    /// 同步设置页依赖运行态的动态列表（如已信任 Git 仓库、已记住 Python 环境），并使设置布局
+    /// 缓存失效。
     pub(in crate::app) fn sync_settings_listed(&mut self) {
         self.settings.listed.git_trusted_repos = self
             .state
@@ -353,6 +354,24 @@ impl App {
                     winc_editor::display_name(path).into_owned(),
                     path.display().to_string(),
                 )
+            })
+            .collect();
+        self.settings.listed.python_envs = self
+            .state
+            .python_envs()
+            .iter()
+            .map(|(path, load)| {
+                let env_name = winc_editor::display_name(path);
+                let label = match path.parent().filter(|p| p.file_name().is_some()) {
+                    Some(parent) => format!("{}/{env_name}", winc_editor::display_name(parent)),
+                    None => env_name.into_owned(),
+                };
+                let status = if *load {
+                    t!("settings-terminal-python-env-loaded")
+                } else {
+                    t!("settings-terminal-python-env-declined")
+                };
+                (label, format!("{status} · {}", path.display()))
             })
             .collect();
         self.settings.cache = None;
@@ -395,6 +414,7 @@ impl App {
         {
             winc_config::state_writer::flush();
             self.state = winc_config::State::load_from(path);
+            self.sync_settings_listed();
         }
         self.open_settings_now();
         match target {

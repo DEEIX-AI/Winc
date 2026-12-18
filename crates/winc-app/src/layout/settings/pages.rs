@@ -373,7 +373,7 @@ impl SettingsPage {
                 if cfg!(target_os = "macos") {
                     behavior.push(S::TerminalOptionAsMeta);
                 }
-                vec![
+                let mut groups = vec![
                     group(
                         t!("settings-group-shell"),
                         vec![S::TerminalShell, S::TerminalStartFolder],
@@ -385,6 +385,7 @@ impl SettingsPage {
                             S::TerminalShellIntegration,
                             S::TerminalMarkErrors,
                             S::TerminalGitEditor,
+                            S::TerminalDetectVenv,
                         ],
                     ),
                     group(
@@ -409,7 +410,17 @@ impl SettingsPage {
                         vec![S::TerminalPosition, S::TerminalTabPosition],
                     ),
                     group(t!("settings-group-behavior"), behavior),
-                ]
+                ];
+                if !listed.python_envs.is_empty() {
+                    let mut rows: Vec<Setting> = (0..listed.python_envs.len())
+                        .map(S::TerminalPythonEnv)
+                        .collect();
+                    if listed.python_envs.len() >= 2 {
+                        rows.push(S::TerminalClearPythonEnvs);
+                    }
+                    groups.push(group(t!("settings-group-terminal-python-envs"), rows));
+                }
+                groups
             }
             SettingsPage::Git => {
                 let mut groups = vec![
@@ -745,7 +756,10 @@ impl Setting {
             | S::TerminalPrompt
             | S::TerminalShellIntegration
             | S::TerminalMarkErrors
-            | S::TerminalGitEditor => SettingsPage::Terminal,
+            | S::TerminalGitEditor
+            | S::TerminalDetectVenv
+            | S::TerminalPythonEnv(_)
+            | S::TerminalClearPythonEnvs => SettingsPage::Terminal,
             S::TerminalRestoreSession
             | S::TerminalRestoreOutput
             | S::TerminalApplicationPriority

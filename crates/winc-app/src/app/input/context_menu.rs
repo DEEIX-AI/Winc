@@ -497,6 +497,9 @@ pub enum MenuCommand {
     /// 设置中终端「右键单击」菜单的一项，参数为
     /// [`TerminalRightClick::ALL`](winc_config::TerminalRightClick::ALL) 中的序号（从 0 起）。
     RightClick(usize),
+    /// 设置中终端「Python 虚拟环境」菜单的一项，参数为
+    /// [`TerminalPythonEnv::ALL`](winc_config::TerminalPythonEnv::ALL) 中的序号（从 0 起）。
+    DetectVenv(usize),
     /// 设置中终端「终端外观」菜单的一项，参数为
     /// [`ThemeChoice::ALL`](winc_config::ThemeChoice::ALL) 中的序号（从 0 起）。
     TerminalTheme(usize),

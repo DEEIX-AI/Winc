@@ -199,6 +199,7 @@ impl Setting {
             Setting::TerminalRestoreOutput => Some(t!("settings-terminal-restore-output-desc")),
             Setting::TerminalPrompt => Some(t!("settings-terminal-prompt-desc")),
             Setting::TerminalGitEditor => Some(t!("settings-terminal-git-editor-desc")),
+            Setting::TerminalDetectVenv => Some(t!("settings-terminal-detect-venv-desc")),
             Setting::TerminalShellIntegration => {
                 Some(t!("settings-terminal-shell-integration-desc"))
             }

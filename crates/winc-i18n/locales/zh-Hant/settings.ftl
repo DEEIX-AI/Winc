@@ -353,6 +353,13 @@ settings-git-combined-diff = 合併差異檢視
 settings-git-scan-depth = 查詢倉庫的層數
 settings-terminal-prompt = Winc 提示符
 settings-terminal-git-editor = 用 Winc 編輯提交資訊
+settings-terminal-detect-venv = Python 虛擬環境
+settings-terminal-detect-venv-always = 始終載入
+settings-terminal-detect-venv-off = 不載入
+settings-group-terminal-python-envs = 已記住的 Python 環境
+settings-terminal-python-env-loaded = 載入
+settings-terminal-python-env-declined = 不載入
+settings-terminal-python-env-clear = 清除全部已記住的 Python 環境
 settings-terminal-shell-integration = Shell 整合
 settings-terminal-mark-errors = 標記命令報錯
 settings-terminal-application-priority = 終端機應用優先
@@ -603,6 +610,7 @@ settings-terminal-start-folder-desc = 未開啟目錄時新終端機的啟動位
 settings-terminal-prompt-desc = 替換預設提示符，顯示目錄、Git 分支和結束狀態
 settings-terminal-mark-errors-desc = 命令失敗時，在輸出指向的程式碼行上標出錯誤和警告
 settings-terminal-git-editor-desc = git 需要填寫提交資訊等內容時在編輯區的分頁中開啟，關閉分頁後繼續；對新終端機生效
+settings-terminal-detect-venv-desc = 新建終端機時是否自動載入啟動目錄中的 .venv 或 venv；環境中的程式會先於系統同名命令執行
 settings-terminal-shell-integration-desc = { $platform ->
     [windows] 按命令分塊顯示 WSL 輸出，自動載入 Python 環境
    *[other] 按命令分塊顯示輸出，自動載入 Python 環境

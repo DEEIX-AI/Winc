@@ -304,6 +304,9 @@ impl App {
             MenuTarget::RightClick => (0..winc_config::TerminalRightClick::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::RightClick(i), true))
                 .collect(),
+            MenuTarget::DetectVenv => (0..winc_config::TerminalPythonEnv::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::DetectVenv(i), true))
+                .collect(),
             MenuTarget::TerminalTheme => (0..winc_config::ThemeChoice::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::TerminalTheme(i), true))
                 .collect(),
@@ -1240,6 +1243,7 @@ impl App {
                 | MenuTarget::TerminalTabPosition
                 | MenuTarget::OptionAsMeta
                 | MenuTarget::RightClick
+                | MenuTarget::DetectVenv
                 | MenuTarget::TerminalTheme
                 | MenuTarget::Font(_)
                 | MenuTarget::LspServer(..)
@@ -1276,6 +1280,7 @@ impl App {
             MenuTarget::TerminalTabPosition => Some(Setting::TerminalTabPosition),
             MenuTarget::OptionAsMeta => Some(Setting::TerminalOptionAsMeta),
             MenuTarget::RightClick => Some(Setting::TerminalRightClick),
+            MenuTarget::DetectVenv => Some(Setting::TerminalDetectVenv),
             MenuTarget::TerminalTheme => Some(Setting::TerminalTheme),
             MenuTarget::Font(setting) => Some(setting),
             _ => None,

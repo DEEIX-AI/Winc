@@ -404,6 +404,8 @@ pub struct Config {
     pub terminal_start_folder: Option<String>,
     /// 终端是否自动注入 shell 集成（命令块与项目内 Python 环境），默认为是。
     pub terminal_shell_integration: Option<bool>,
+    /// 新建终端时是否自动加载启动目录中的 `.venv`、`venv`，默认首次询问并记住选择。
+    pub terminal_detect_venv: Option<TerminalPythonEnv>,
     /// 命令失败时是否在输出指向的代码行上标出报错，默认为否。
     pub terminal_mark_errors: Option<bool>,
     /// 关闭还有程序在运行的终端标签前是否先确认，默认为是。
@@ -633,6 +635,23 @@ impl OptionAsMeta {
             OptionAsMeta::None => "none",
         }
     }
+}
+
+/// 新建终端时是否自动加载启动目录中的 Python 虚拟环境（`terminal.detectVenv`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TerminalPythonEnv {
+    /// 首次遇到某个环境时询问并记住选择。
+    #[default]
+    Ask,
+    /// 直接加载，不再询问。
+    Always,
+    /// 不自动加载，也不询问。
+    Off,
+}
+
+impl TerminalPythonEnv {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [Self::Ask, Self::Always, Self::Off];
 }
 
 /// 在终端里右键单击的作用。

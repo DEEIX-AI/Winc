@@ -82,6 +82,16 @@ pub fn cursor_style_label(choice: winc_config::CursorStyle) -> &'static str {
     }
 }
 
+/// 返回终端「Python 虚拟环境」设置中选项 `choice` 的名字。
+pub fn detect_venv_label(choice: winc_config::TerminalPythonEnv) -> &'static str {
+    use winc_config::TerminalPythonEnv::{Always, Ask, Off};
+    match choice {
+        Ask => t!("settings-git-open-worktree-ask"),
+        Always => t!("settings-terminal-detect-venv-always"),
+        Off => t!("settings-terminal-detect-venv-off"),
+    }
+}
+
 /// 返回终端「右键单击」设置中选项 `choice` 的名字。
 pub fn right_click_label(choice: winc_config::TerminalRightClick) -> &'static str {
     use winc_config::TerminalRightClick::{CopyOrPaste, Menu};

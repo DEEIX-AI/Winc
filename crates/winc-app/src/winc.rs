@@ -116,6 +116,8 @@ pub enum Request {
     OpenSettings(SettingsTarget),
     /// 设置窗口撤销了某个（或全部）Git 仓库的信任，同步通知所有打开的编辑窗口立即生效。
     GitUntrust(Option<PathBuf>),
+    /// 设置窗口撤销了某个（或全部）Python 环境的加载记录，同步通知所有打开的编辑窗口立即生效。
+    PythonEnvForget(Option<PathBuf>),
     /// 从独立设置窗口把语言服务器操作交给编辑窗口。
     LspFromSettings(WindowKey, Option<WindowKey>, LspSettingsAction),
     /// 从独立设置窗口把操作交给最近活跃的主编辑窗口（没有主编辑窗口时新建一个）。
@@ -929,6 +931,13 @@ impl Winc {
                         for slot in &mut self.windows {
                             if !slot.app.is_settings_window() {
                                 slot.app.apply_git_untrust(target.as_deref());
+                            }
+                        }
+                    }
+                    Request::PythonEnvForget(target) => {
+                        for slot in &mut self.windows {
+                            if !slot.app.is_settings_window() {
+                                slot.app.apply_python_env_forget(target.as_deref());
                             }
                         }
                     }

@@ -448,6 +448,12 @@ fn draw_row(
             .git_trusted_repos
             .get(i)
             .map_or("", |(name, _)| name.as_str()),
+        Setting::TerminalPythonEnv(i) => app
+            .settings
+            .listed
+            .python_envs
+            .get(i)
+            .map_or("", |(name, _)| name.as_str()),
         _ => plugin_value.map_or_else(|| row.setting.label(), |value| value.title.as_str()),
     };
     let indent = if searching && plugin_value.is_some() {
@@ -549,8 +555,10 @@ fn draw_row(
         }
         _ => {
             let end = ui_text(frame, app, x, row.row, &label, p.text, clip);
-            if let Setting::GitTrustedRepo(_) = row.setting
-                && let Some(path) = app.settings.listed.description(row.setting)
+            if matches!(
+                row.setting,
+                Setting::GitTrustedRepo(_) | Setting::TerminalPythonEnv(_)
+            ) && let Some(path) = app.settings.listed.description(row.setting)
             {
                 let path_x = end + 10.0;
                 let path_room = (row.control.x - 12.0 - path_x).max(0.0);
@@ -636,14 +644,20 @@ fn draw_row(
                     | Setting::ImportSettings
                     | Setting::GitTrustedRepo(_)
                     | Setting::GitClearTrustedRepos
+                    | Setting::TerminalPythonEnv(_)
+                    | Setting::TerminalClearPythonEnvs
             ) =>
         {
             let label = match row.setting {
                 Setting::OpenConfig => t!("settings-open-config-button"),
                 Setting::ExportSettings => t!("settings-export-button"),
                 Setting::ImportSettings => t!("settings-import-button"),
-                Setting::GitTrustedRepo(_) => t!("settings-git-trust-revoke"),
-                Setting::GitClearTrustedRepos => t!("settings-git-trust-clear-button"),
+                Setting::GitTrustedRepo(_) | Setting::TerminalPythonEnv(_) => {
+                    t!("settings-git-trust-revoke")
+                }
+                Setting::GitClearTrustedRepos | Setting::TerminalClearPythonEnvs => {
+                    t!("settings-git-trust-clear-button")
+                }
                 _ => "",
             };
             draw_action_button(

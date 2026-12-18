@@ -155,6 +155,9 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::RightClick(i) => winc_config::TerminalRightClick::ALL
             .get(i)
             .map_or("", |&choice| crate::layout::right_click_label(choice)),
+        MenuCommand::DetectVenv(i) => winc_config::TerminalPythonEnv::ALL
+            .get(i)
+            .map_or("", |&choice| crate::layout::detect_venv_label(choice)),
         MenuCommand::TerminalTheme(i) => winc_config::ThemeChoice::ALL
             .get(i)
             .map_or("", |&choice| crate::layout::terminal_theme_label(choice)),

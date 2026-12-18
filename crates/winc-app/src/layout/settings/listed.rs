@@ -67,6 +67,8 @@ pub struct Listed {
     pub host_env: Vec<&'static str>,
     /// 已信任的 Git 仓库列表：（目录名，完整路径），用于 Git 设置页撤销单个或清除全部。
     pub git_trusted_repos: Vec<(String, String)>,
+    /// 已记住的 Python 环境列表：（显示名，状态与完整路径），用于终端设置页撤销单个或清除全部。
+    pub python_envs: Vec<(String, String)>,
 }
 
 /// 设置项和组标题只保存 `&'static str`，[`kept`] 交出的文字记在这里，同一文字只保留一份。
@@ -94,6 +96,10 @@ impl Listed {
                 .git_trusted_repos
                 .get(i)
                 .map(|(_, path)| Cow::Borrowed(path.as_str())),
+            (Setting::TerminalPythonEnv(i), _) => self
+                .python_envs
+                .get(i)
+                .map(|(_, detail)| Cow::Borrowed(detail.as_str())),
             _ => setting.description(),
         }
     }

@@ -372,6 +372,12 @@ pub enum Setting {
     TerminalPrompt,
     /// 内置终端中的 `git` 在本应用中编辑提交信息（`terminal.gitEditor`）。
     TerminalGitEditor,
+    /// 新建终端时是否自动加载启动目录中的 Python 虚拟环境（`terminal.detectVenv`）。
+    TerminalDetectVenv,
+    /// 已记住的单个 Python 虚拟环境（`Listed::python_envs` 下标），右侧带「撤销」按钮。
+    TerminalPythonEnv(usize),
+    /// 清除全部已记住的 Python 虚拟环境。
+    TerminalClearPythonEnvs,
     /// 注入 shell 集成，按命令分块。
     TerminalShellIntegration,
     /// 命令失败时标出输出指向的代码行（`terminal.markErrors`）。

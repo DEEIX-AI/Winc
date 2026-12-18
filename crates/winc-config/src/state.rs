@@ -233,6 +233,9 @@ pub struct State {
     ///
     /// 仓库的配置变了（指纹不同）要重新确认。
     trusted_repos: Vec<(PathBuf, u64)>,
+    /// 用户对终端自动加载 Python 虚拟环境的决定：（环境目录，是否加载），最近的在前，最多
+    /// [`MAX_TOOL_CHOICES`] 项。
+    python_envs: Vec<(PathBuf, bool)>,
     /// 用户为远端主机指定的密钥文件：（连接目标的文字，密钥文件的路径），按目标排序。
     ///
     /// 只记路径，不读取也不保存密钥的内容；路径原样交给 `ssh`。
@@ -511,6 +514,20 @@ impl State {
             .take(MAX_TOOL_CHOICES)
             .collect();
 
+        let python_envs = root
+            .get("pythonEnvs")
+            .and_then(Json::as_array)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|item| {
+                let item = item.as_object()?;
+                let folder = item.get("folder")?.as_str().filter(|f| !f.is_empty())?;
+                let load = item.get("load")?.as_bool()?;
+                Some((PathBuf::from(folder), load))
+            })
+            .take(MAX_TOOL_CHOICES)
+            .collect();
+
         let remote_keys = root
             .get("remoteKeys")
             .and_then(Json::as_object)
@@ -542,6 +559,7 @@ impl State {
                 .unwrap_or(false),
             plugin_inputs,
             trusted_repos,
+            python_envs,
             remote_keys,
             vim_marks,
             vim_commands,
@@ -752,8 +770,8 @@ impl State {
     /// 序列化为 `state.json` 的内容，末尾带一个换行符。
     ///
     /// `last` 没有值，`previewMode` 为空，`recentFiles`、`otherWindows`、`signOffRepos`、
-    /// `toolChoices`、`approvedCommands`、`trustedRepos`、`vimMarks`、`vimCommands`、`vimSearches`
-    /// 为空，`commitTree`、`commitAllRepositories`、`pdfThumbnailsHidden`、
+    /// `toolChoices`、`approvedCommands`、`trustedRepos`、`pythonEnvs`、`vimMarks`、`vimCommands`、
+    /// `vimSearches` 为空，`commitTree`、`commitAllRepositories`、`pdfThumbnailsHidden`、
     /// `stayOutsideApplications` 为假时省略对应的键。
     pub fn to_json(&self) -> String {
         let path = |p: &PathBuf| Json::String(p.to_string_lossy().into_owned());
@@ -967,6 +985,12 @@ impl State {
             });
             fields.push(("trustedRepos", Json::Array(repos.collect())));
         }
+        if !self.python_envs.is_empty() {
+            let envs = self.python_envs.iter().map(|(folder, load)| {
+                Json::object(vec![("folder", path(folder)), ("load", Json::Bool(*load))])
+            });
+            fields.push(("pythonEnvs", Json::Array(envs.collect())));
+        }
         self.vim_fields(&mut fields);
 
         let mut out = Json::object(fields).write(0);
@@ -1156,6 +1180,36 @@ impl State {
         self.trusted_repos
             .insert(0, (root.to_path_buf(), fingerprint));
         self.trusted_repos.truncate(MAX_TOOL_CHOICES);
+    }
+
+    /// 返回用户对终端自动加载 Python 环境 `root` 的决定；未记录时返回 `None`。
+    pub fn python_env(&self, root: &Path) -> Option<bool> {
+        self.python_envs
+            .iter()
+            .find(|(p, _)| p == root)
+            .map(|&(_, load)| load)
+    }
+
+    /// 返回所有已记住的 Python 环境及其加载决定，最近的在前。
+    pub fn python_envs(&self) -> &[(PathBuf, bool)] {
+        &self.python_envs
+    }
+
+    /// 记下用户对 Python 环境 `root` 的加载决定，移到最前面。
+    pub fn remember_python_env(&mut self, root: &Path, load: bool) {
+        self.python_envs.retain(|(p, _)| p != root);
+        self.python_envs.insert(0, (root.to_path_buf(), load));
+        self.python_envs.truncate(MAX_TOOL_CHOICES);
+    }
+
+    /// 忘记对 Python 环境 `root` 的加载决定，下次遇到时重新询问。
+    pub fn forget_python_env(&mut self, root: &Path) {
+        self.python_envs.retain(|(p, _)| p != root);
+    }
+
+    /// 清除全部已记住的 Python 环境加载决定。
+    pub fn clear_python_envs(&mut self) {
+        self.python_envs.clear();
     }
 
     /// 返回目录 `folder` 的徽章颜色（值在 `0..BADGE_COLORS` 之内）；不在最近列表的前
