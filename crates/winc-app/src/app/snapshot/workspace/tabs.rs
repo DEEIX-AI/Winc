@@ -169,3 +169,128 @@ fn related_file_results_require_the_original_pane_and_document() {
     assert!(superseded.send(Some(path)).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// `editor.breadcrumbs` 可以在底部状态栏、编辑区顶部和隐藏之间切换：
+/// - `top` 模式在每个窗格的标签栏下方显示可点击路径段，状态栏不再重复显示，菜单从路径栏下方弹出；
+/// - 隐藏状态栏时顶部路径栏照常工作；拆分窗格各自拥有顶部路径栏，点击后台窗格路径段会切到该窗格
+///   并弹出其目录菜单；回到欢迎页时顶部路径栏收起；
+/// - `off` 模式顶部与状态栏都不显示路径段。
+#[test]
+fn breadcrumbs_can_move_to_editor_top_or_hide() {
+    use crate::theme::{BREADCRUMB_HEIGHT, TOP_BAR, TOP_BAR_END};
+    use winc_config::Breadcrumbs;
+    use winc_editor::panes::Axis;
+
+    let dir = sample_folder("breadcrumbs-position");
+    let mut app = app_with(&dir, false);
+    let short = dir.join("short.rs");
+    let dockerfile = dir.join("Dockerfile");
+    app.open_path(&short);
+    paint(&mut app);
+
+    // 默认 `bottom`：路径段在状态栏中，顶部路径栏不占高度。
+    assert_eq!(app.breadcrumbs(), Breadcrumbs::Bottom);
+    assert_eq!(app.layout.breadcrumbs.h, 0.0);
+    assert!(!app.hits.crumbs.is_empty());
+    assert!(
+        app.hits
+            .crumbs
+            .iter()
+            .all(|(r, _)| r.y >= app.layout.status.y)
+    );
+
+    // `off`：顶部与底部都没有路径段。
+    app.config.breadcrumbs = Some(Breadcrumbs::Off);
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.layout.breadcrumbs.h, 0.0);
+    assert_eq!(app.layout.editor.y, TOP_BAR_END);
+    assert!(app.hits.crumbs.is_empty());
+
+    // `top`：路径栏紧接在标签栏下方，状态栏不再重复绘制路径段，菜单从路径栏下方弹出。
+    app.config.breadcrumbs = Some(Breadcrumbs::Top);
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.layout.breadcrumbs.y, TOP_BAR_END);
+    assert_eq!(app.layout.breadcrumbs.h, BREADCRUMB_HEIGHT);
+    assert_eq!(app.layout.editor.y, TOP_BAR_END + BREADCRUMB_HEIGHT);
+    assert!(!app.hits.crumbs.is_empty());
+    assert!(app.hits.crumbs.iter().all(|(r, _)| {
+        r.y >= app.layout.breadcrumbs.y && r.bottom() <= app.layout.breadcrumbs.bottom()
+    }));
+    let root_crumb = app.hits.crumbs[0].0;
+    let (cx, cy) = (
+        root_crumb.x + root_crumb.w / 2.0,
+        root_crumb.y + root_crumb.h / 2.0,
+    );
+    app.on_mouse_move(cx, cy);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    let popup = app
+        .popup()
+        .expect("clicking top folder crumb should open folder menu");
+    assert_eq!(
+        popup.line,
+        Some((app.layout.breadcrumbs.y, app.layout.breadcrumbs.bottom()))
+    );
+    app.dismiss_popup();
+
+    // 隐藏状态栏后，顶部路径栏及点击交互照常可用。
+    app.config.status_bar = Some(false);
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.layout.breadcrumbs.y, TOP_BAR_END);
+    assert_eq!(app.layout.breadcrumbs.h, BREADCRUMB_HEIGHT);
+    assert!(!app.hits.crumbs.is_empty());
+
+    // 拆分窗格（左右与上下）：每个窗格都有顶部路径栏，点击后台窗格路径段会聚焦并打开菜单。
+    app.split_editor(Axis::Row);
+    app.open_path(&dockerfile);
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.panes.rects.len(), 2);
+    for pane in &app.panes.rects {
+        assert_eq!(pane.breadcrumbs.h, BREADCRUMB_HEIGHT);
+        assert_eq!(pane.editor.y, pane.breadcrumbs.bottom());
+    }
+    let right_pane = app.editor.panes.focused;
+    let left_pane = app
+        .panes
+        .rects
+        .iter()
+        .find(|p| p.id != right_pane)
+        .copied()
+        .expect("should have a background left pane");
+    let click_x = left_pane.breadcrumbs.x + 24.0;
+    let click_y = left_pane.breadcrumbs.y + left_pane.breadcrumbs.h / 2.0;
+    app.on_mouse_move(click_x, click_y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.editor.panes.focused, left_pane.id);
+    assert!(app.popup().is_some());
+    app.dismiss_popup();
+
+    app.split_editor(Axis::Column);
+    app.relayout();
+    paint(&mut app);
+    let lower_pane = app
+        .panes
+        .rects
+        .iter()
+        .find(|pane| pane.whole.y > app.layout.top_bar.y)
+        .expect("vertical split should create a lower pane");
+    assert_eq!(lower_pane.tabs.h, TOP_BAR);
+    assert_eq!(lower_pane.breadcrumbs.y, lower_pane.whole.y + TOP_BAR);
+    assert_eq!(lower_pane.breadcrumbs.h, BREADCRUMB_HEIGHT);
+    assert_eq!(lower_pane.editor.y, lower_pane.breadcrumbs.bottom());
+
+    // 关闭所有文件回到欢迎页：顶部路径栏收起。
+    while let Some(active) = app.editor.active {
+        app.close_tab(active);
+    }
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.layout.breadcrumbs.h, 0.0);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

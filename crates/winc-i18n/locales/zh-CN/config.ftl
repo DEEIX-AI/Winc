@@ -64,6 +64,7 @@ config-background-fit-invalid = { $name } 的值只能是 fill、fit、stretch �
 config-text-width-invalid = { $name } 的值只能是 standard、wide 或 full，已忽略
 config-split-preview-position-invalid = { $name } 的值只能是 right、left、bottom 或 top，已忽略
 config-outline-position-invalid = { $name } 的值只能是 sidebar、bottom 或 right，已忽略
+config-breadcrumbs-invalid = { $name } 的值只能是 bottom、top 或 off，已忽略
 config-language-invalid = { $name } 的值只能是 auto、zh-CN、zh-Hant 或 en-US，已忽略
 config-not-integer = { $name } 应为整数（当前为 { $value }），已忽略
 config-not-string = { $name } 应为字符串，已忽略

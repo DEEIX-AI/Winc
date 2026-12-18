@@ -47,7 +47,8 @@ impl App {
         let images = old.markdown_remote_images != new.markdown_remote_images;
         let minimap = old.minimap != new.minimap
             || old.line_numbers != new.line_numbers
-            || old.status_bar != new.status_bar;
+            || old.status_bar != new.status_bar
+            || old.breadcrumbs != new.breadcrumbs;
         let compact = old.compact_folders != new.compact_folders;
         let tree_sort_order = old.tree_sort_order != new.tree_sort_order;
         let tree_details = old.tree_show_details != new.tree_show_details;

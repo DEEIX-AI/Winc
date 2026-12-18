@@ -173,3 +173,39 @@ impl BackgroundFit {
         BackgroundFit::Tile,
     ];
 }
+
+/// 路径导航（面包屑）的显示位置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Breadcrumbs {
+    /// 显示在窗口底部的状态栏左端。
+    #[default]
+    Bottom,
+    /// 显示在编辑区窗格的顶部。
+    Top,
+    /// 不显示。
+    Off,
+}
+
+impl Breadcrumbs {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Breadcrumbs; 3] = [Breadcrumbs::Bottom, Breadcrumbs::Top, Breadcrumbs::Off];
+
+    /// 返回配置文件中的写法。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Breadcrumbs::Bottom => "bottom",
+            Breadcrumbs::Top => "top",
+            Breadcrumbs::Off => "off",
+        }
+    }
+
+    /// 读配置文件中的写法；不认识时返回 `None`。
+    pub fn from_value(value: &str) -> Option<Self> {
+        match value {
+            "bottom" => Some(Breadcrumbs::Bottom),
+            "top" => Some(Breadcrumbs::Top),
+            "off" => Some(Breadcrumbs::Off),
+            _ => None,
+        }
+    }
+}

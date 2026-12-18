@@ -331,6 +331,7 @@ impl App {
             MenuCommand::OutlinePosition(position) => {
                 self.config.outline_position.unwrap_or_default() == position
             }
+            MenuCommand::Breadcrumbs(choice) => self.breadcrumbs() == choice,
             MenuCommand::TerminalPosition(right) => self.terminal_right() == right,
             MenuCommand::TerminalTabPosition(right) => {
                 (self.config.terminal_vertical_tabs == Some(true)) == right

@@ -11,6 +11,7 @@ use crate::app::{StatusEntry, StatusItem, StatusKey, StatusMotion, indent_label}
 use crate::icons::Direction;
 
 mod crumbs;
+pub(super) use crumbs::draw_top_breadcrumbs;
 
 /// 路径中相邻两段文字之间的距离（逻辑像素），箭头绘制在正中。
 const CRUMB_GAP: f32 = 22.0;
@@ -816,74 +817,13 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         reserved += frame.measure(Font::ui(size), message).min(half);
     }
 
-    if doc.is_some() {
-        let crumbs = app.crumbs();
+    let show_crumbs = doc.is_some() && app.breadcrumbs() == winc_config::Breadcrumbs::Bottom;
+    if show_crumbs {
         let budget = (left.right() - x - 24.0 - reserved).max(0.0);
-        // 工作区以外的文件只有一段完整路径，最多占左侧的一半。
-        let max = if crumbs.len() == 1 {
-            budget.min(half)
-        } else {
-            budget
-        };
-        let names: Vec<&str> = crumbs.iter().map(|crumb| crumb.name.as_str()).collect();
-        let path = crumbs.first().is_some_and(|crumb| crumb.path.is_some());
-        let shown = crumbs::fit(frame, &names, path, size, max);
-        let used = crumbs::width(frame, &shown, size);
-
-        for (at, part) in shown.iter().enumerate() {
-            let (i, name) = (part.index, &part.name);
-            let crumb = i.map(|i| &crumbs[i]);
-            if at > 0 {
-                let arrow = (
-                    x + CRUMB_GAP / 2.0,
-                    icon_center_y(app, bar, app.fonts.ui_small),
-                );
-                icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, left);
-                x += CRUMB_GAP;
-            }
-
-            // 有路径的段可点击：悬停时铺按钮底色，其目录菜单打开时显示为按下状态。
-            if let Some(i) = i.filter(|_| crumb.is_some_and(|crumb| crumb.path.is_some())) {
-                let w = frame.measure(Font::ui(app.fonts.ui_small), name);
-                let pill = Rect::new(x - CRUMB_PAD, bar.y + 4.0, w + 2.0 * CRUMB_PAD, bar.h - 8.0);
-                let hovered = app.pointer.hover == Hover::Crumb(i);
-                draw_button(
-                    frame,
-                    p,
-                    pill,
-                    left,
-                    hovered,
-                    app.overlays.menu_button == Some(MenuButton::Crumb(i)),
-                );
-                if pill.x < left.right() {
-                    let visible = pill.w.min(left.right() - pill.x);
-                    hits.push((Rect::new(pill.x, pill.y, visible, pill.h), i));
-                }
-            }
-
-            let color = if i.is_some_and(|i| i + 1 == crumbs.len()) {
-                p.text
-            } else {
-                p.text_muted
-            };
-            x = ui_text_small(frame, app, x, bar, name, color, left);
-        }
-
-        // 配置文件中光标所在的键路径：接在文件名之后，颜色较淡，放不下时从中间截短，余下的
-        // 宽度不超过 `MIN_TEXT` 时不显示。
-        let room = budget - used - CRUMB_GAP;
-        if let Some(path) = app.key_path().filter(|_| room > MIN_TEXT) {
-            let arrow = (
-                x + CRUMB_GAP / 2.0,
-                icon_center_y(app, bar, app.fonts.ui_small),
-            );
-            icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, left);
-            x += CRUMB_GAP;
-            let path = ellipsize(frame, &path, app.fonts.ui_small, room);
-            x = ui_text_small(frame, app, x, bar, &path, p.text_muted, left);
-        }
-
-        x += 24.0;
+        let (end_x, crumb_hits) =
+            crumbs::draw_trail(app, frame, bar, left, x, budget, Some(half), false);
+        hits = crumb_hits;
+        x = end_x + 24.0;
     }
 
     // Vim 模式的状态（模式、未完成的按键）排在消息之前。
@@ -905,7 +845,9 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     app.status.motion = motion;
-    app.hits.crumbs = hits;
+    if app.breadcrumbs() != winc_config::Breadcrumbs::Top {
+        app.hits.crumbs = hits;
+    }
     app.hits.status = status_hits;
     // 状态栏的插件按钮在绘制时才排好，排布变化时插件设置页「按钮与命令」一组随之更新。
     if app.hits.plugin_status != plugin_hits {
@@ -934,8 +876,10 @@ fn draw_command_line(app: &mut App, frame: &mut Frame<'_>) {
     if caret.is_some() {
         app.ime.cursor = caret;
     }
-    // 状态栏的各项没有绘制，不可点击。
-    app.hits.crumbs = Vec::new();
+    // 状态栏的各项没有绘制，不可点击。路径导航在顶部时保留其命中区域。
+    if app.breadcrumbs() != winc_config::Breadcrumbs::Top {
+        app.hits.crumbs = Vec::new();
+    }
     app.hits.status = Vec::new();
 }
 

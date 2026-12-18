@@ -321,6 +321,21 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("diffIndentHeuristic", diff_indent_heuristic),
     bool_field!("lineNumbers", line_numbers),
     bool_field!("statusBar", status_bar),
+    Field {
+        key: "breadcrumbs",
+        hint: Hint::String,
+        read: |config, value, name, problems| {
+            config.breadcrumbs = value.as_str().and_then(Breadcrumbs::from_value);
+            if config.breadcrumbs.is_none() {
+                problems.push(t!("config-breadcrumbs-invalid", name = name));
+            }
+        },
+        write: |config| {
+            config
+                .breadcrumbs
+                .map(|choice| Json::String(choice.as_str().into()))
+        },
+    },
     bool_field!("fullTabNames", full_tab_names),
     bool_field!("closeTabOnDoubleClick", close_tab_on_double_click),
     bool_field!("renameOnTabClick", rename_on_tab_click),

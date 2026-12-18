@@ -295,6 +295,9 @@ impl App {
             MenuTarget::OutlinePosition => (winc_config::OutlinePosition::ALL.into_iter())
                 .map(|position| MenuEntry::Item(MenuCommand::OutlinePosition(position), true))
                 .collect(),
+            MenuTarget::Breadcrumbs => (winc_config::Breadcrumbs::ALL.into_iter())
+                .map(|choice| MenuEntry::Item(MenuCommand::Breadcrumbs(choice), true))
+                .collect(),
             MenuTarget::DefaultLanguage => {
                 document_language_menu(self.editor.languages(), false, &[])
             }
@@ -1233,6 +1236,7 @@ impl App {
                 | MenuTarget::TextWidth
                 | MenuTarget::SplitPreviewPosition
                 | MenuTarget::OutlinePosition
+                | MenuTarget::Breadcrumbs
                 | MenuTarget::DefaultLanguage
                 | MenuTarget::TerminalPosition
                 | MenuTarget::TerminalTabPosition
@@ -1269,6 +1273,7 @@ impl App {
             MenuTarget::TextWidth => Some(Setting::TextWidth),
             MenuTarget::SplitPreviewPosition => Some(Setting::SplitPreviewPosition),
             MenuTarget::OutlinePosition => Some(Setting::OutlinePosition),
+            MenuTarget::Breadcrumbs => Some(Setting::Breadcrumbs),
             MenuTarget::DefaultLanguage => Some(Setting::DefaultLanguage),
             MenuTarget::TerminalPosition => Some(Setting::TerminalPosition),
             MenuTarget::TerminalTabPosition => Some(Setting::TerminalTabPosition),

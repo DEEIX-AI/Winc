@@ -29,8 +29,8 @@ use winc_i18n::{LocaleChoice, t};
 
 pub use auto_pairs::{AutoPair, AutoPairs};
 pub use display::{
-    BackgroundFit, BracketGuides, CursorStyle, RenderWhitespace, SmoothCaret, SplitPosition,
-    TextWidth,
+    BackgroundFit, BracketGuides, Breadcrumbs, CursorStyle, RenderWhitespace, SmoothCaret,
+    SplitPosition, TextWidth,
 };
 pub use fields::set_settings_sections;
 pub use plugins::plugins_dir;
@@ -229,6 +229,8 @@ pub struct Config {
     pub line_numbers: Option<bool>,
     /// 显示窗口底部的状态栏，默认为是。
     pub status_bar: Option<bool>,
+    /// 路径导航的位置：`bottom`（默认，状态栏）、`top`（编辑区顶部）或 `off`（隐藏）。
+    pub breadcrumbs: Option<Breadcrumbs>,
     /// 编辑器的标签按文件名加宽、显示完整的文件名，默认为是，关闭后标签有最大宽度，过长的文件名
     /// 截短。
     pub full_tab_names: Option<bool>,

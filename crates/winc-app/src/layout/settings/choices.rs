@@ -62,6 +62,16 @@ pub fn outline_position_label(position: winc_config::OutlinePosition) -> &'stati
     }
 }
 
+/// 返回「路径导航」设置中选项 `choice` 的名字。
+pub fn breadcrumbs_label(choice: winc_config::Breadcrumbs) -> &'static str {
+    use winc_config::Breadcrumbs::{Bottom, Off, Top};
+    match choice {
+        Bottom => t!("settings-breadcrumbs-bottom"),
+        Top => t!("settings-breadcrumbs-top"),
+        Off => t!("settings-breadcrumbs-off"),
+    }
+}
+
 /// 返回把大纲移到 `position` 的菜单项的名字。
 pub fn outline_move_label(position: winc_config::OutlinePosition) -> &'static str {
     use winc_config::OutlinePosition::{Bottom, Right, Sidebar};

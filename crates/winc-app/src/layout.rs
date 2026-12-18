@@ -58,6 +58,8 @@ pub struct Layout {
     pub controls: Rect,
     /// 顶栏中放置标签和新建按钮的区域。
     pub tabs: Rect,
+    /// 编辑区顶部的路径导航栏；不显示在顶部时高度为 0。
+    pub breadcrumbs: Rect,
     /// 前台窗格标签栏下方的插件工具栏，没有可见按钮时高度为 0。
     pub plugin_toolbar: Rect,
     /// 标签栏右端切换「源代码 / 分栏 / 预览」的三个按钮（仅 SVG 等可预览的文件有，见
@@ -228,6 +230,7 @@ impl Layout {
             controls: Rect::default(),
             controls_left: Rect::default(),
             tabs,
+            breadcrumbs: Rect::default(),
             plugin_toolbar: Rect::default(),
             preview: Rect::default(),
             browser: Rect::default(),
@@ -251,6 +254,23 @@ impl Layout {
             column: Rect::default(),
             git_panel: Rect::default(),
             git_divider: Rect::default(),
+        }
+    }
+
+    /// 在编辑区上沿留出顶部路径导航栏，保持编辑区下沿不变。
+    pub(crate) fn reserve_breadcrumbs(&mut self) {
+        let editor = self.editor;
+        let h = BREADCRUMB_HEIGHT.min(editor.h);
+        if h <= 0.0 || editor.w <= 0.0 {
+            return;
+        }
+        self.breadcrumbs = Rect::new(editor.x, editor.y, editor.w, h);
+        for content in [&mut self.editor, &mut self.gutter, &mut self.text] {
+            content.y += h;
+            content.h -= h;
+        }
+        if self.search.h > 0.0 {
+            self.search.y += h;
         }
     }
 

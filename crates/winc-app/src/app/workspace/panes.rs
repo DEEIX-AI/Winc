@@ -47,6 +47,8 @@ pub(crate) struct PaneRects {
     pub whole: Rect,
     /// 标签栏：贴着编辑区卡片上沿的窗格用顶栏的一段，其余的在窗格顶部另占一行。
     pub tabs: Rect,
+    /// 顶部路径导航栏；不显示在顶部时高度为 0。
+    pub breadcrumbs: Rect,
     /// 编辑区。
     pub editor: Rect,
 }
@@ -129,6 +131,8 @@ struct ParkedPane {
     id: PaneId,
     bar: TabBar,
     hits: Vec<TabHit>,
+    /// 该窗格顶部路径导航的命中区域。
+    crumbs: Vec<(Rect, usize)>,
     /// 只用其中 [`PANE_AREAS`] 的部分。
     scrollbars: Scrollbars,
     preview: PanePreview,
@@ -146,6 +150,7 @@ impl ParkedPane {
             id,
             bar: TabBar::default(),
             hits: Vec::new(),
+            crumbs: Vec::new(),
             scrollbars: Scrollbars::default(),
             preview: PanePreview::default(),
             log: Default::default(),
@@ -252,19 +257,33 @@ impl App {
         }
     }
 
-    /// 窗格 `id` 占 `area` 时的标签栏和编辑区。
+    /// 窗格 `id` 占 `area` 时的标签栏、顶部路径导航栏和编辑区。
     fn pane_rects(&self, id: PaneId, area: Rect) -> PaneRects {
         let l = &self.layout;
+        let show_crumbs = self.top_breadcrumbs_shown();
         if area.y <= l.top_bar.y {
             // 贴着卡片上沿：标签栏用顶栏的一段，避开左边的侧栏按钮和右边的窗口按钮。
             let x = (area.x + TAB_INSET).max(l.tabs.x);
             let right = (area.right() - 8.0).min(l.tabs.right());
             let tabs = Rect::new(x, l.tabs.y, (right - x).max(0.0), l.tabs.h);
-            let editor = Rect::new(area.x, l.editor.y, area.w, area.bottom() - l.editor.y);
+            let top = l.top_bar.bottom();
+            let avail = (area.bottom() - top).max(0.0);
+            let crumb_h = if show_crumbs {
+                BREADCRUMB_HEIGHT.min(avail)
+            } else {
+                0.0
+            };
+            let breadcrumbs = if crumb_h > 0.0 {
+                Rect::new(area.x, top, area.w, crumb_h)
+            } else {
+                Rect::default()
+            };
+            let editor = Rect::new(area.x, top + crumb_h, area.w, (avail - crumb_h).max(0.0));
             return PaneRects {
                 id,
                 whole: area,
                 tabs,
+                breadcrumbs,
                 editor,
             };
         }
@@ -274,16 +293,29 @@ impl App {
             (area.w - TAB_INSET - 8.0).max(0.0),
             TOP_BAR,
         );
+        let after_tabs = area.y + TOP_BAR;
+        let avail = (area.bottom() - after_tabs).max(0.0);
+        let crumb_h = if show_crumbs {
+            BREADCRUMB_HEIGHT.min(avail)
+        } else {
+            0.0
+        };
+        let breadcrumbs = if crumb_h > 0.0 {
+            Rect::new(area.x, after_tabs, area.w, crumb_h)
+        } else {
+            Rect::default()
+        };
         let editor = Rect::new(
             area.x,
-            area.y + TOP_BAR,
+            after_tabs + crumb_h,
             area.w,
-            (area.h - TOP_BAR).max(0.0),
+            (avail - crumb_h).max(0.0),
         );
         PaneRects {
             id,
             whole: area,
             tabs,
+            breadcrumbs,
             editor,
         }
     }
@@ -293,6 +325,7 @@ impl App {
         let gutter = self.gutter_width();
         let l = &mut self.layout;
         l.tabs = rects.tabs;
+        l.breadcrumbs = rects.breadcrumbs;
         l.plugin_toolbar = Rect::default();
         l.editor = rects.editor;
         l.gutter = Rect::new(rects.editor.x, rects.editor.y, gutter, rects.editor.h);
@@ -340,6 +373,11 @@ impl App {
     fn exchange_pane_ui(&mut self, parked: &mut ParkedPane) {
         std::mem::swap(&mut self.tabs, &mut parked.bar);
         std::mem::swap(&mut self.hits.tabs, &mut parked.hits);
+        if self.breadcrumbs() == winc_config::Breadcrumbs::Top {
+            std::mem::swap(&mut self.hits.crumbs, &mut parked.crumbs);
+        } else {
+            parked.crumbs.clear();
+        }
         (self.scroll.bars).exchange(&mut parked.scrollbars, &PANE_AREAS);
         self.preview.exchange(&mut parked.preview);
         self.git.log.exchange_frame(&mut parked.log);
@@ -590,7 +628,12 @@ impl App {
         }
         let focused = self.editor.panes.focused;
         (self.panes.rects.iter())
-            .find(|r| r.id != focused && (r.tabs.contains(x, y) || r.editor.contains(x, y)))
+            .find(|r| {
+                r.id != focused
+                    && (r.tabs.contains(x, y)
+                        || r.breadcrumbs.contains(x, y)
+                        || r.editor.contains(x, y))
+            })
             .map(|r| r.id)
     }
 
@@ -616,7 +659,9 @@ impl App {
     /// `(x, y)` 所在的窗格（含它的标签栏）；没有拆分时为 `None`。
     pub(in crate::app) fn pane_at(&self, x: f32, y: f32) -> Option<PaneRects> {
         (self.panes.rects.iter())
-            .find(|r| r.tabs.contains(x, y) || r.editor.contains(x, y))
+            .find(|r| {
+                r.tabs.contains(x, y) || r.breadcrumbs.contains(x, y) || r.editor.contains(x, y)
+            })
             .copied()
     }
 
@@ -675,7 +720,7 @@ impl App {
     ) -> Option<(TabDrop, Rect)> {
         let focused = self.editor.panes.focused;
         let (pane, edge) = self.pane_drop_at((x, y))?;
-        if y < pane.editor.y {
+        if pane.tabs.h > 0.0 && y < pane.tabs.bottom() {
             // 标签栏那一行：放进另一个窗格，插在鼠标所在的位置，标出一道竖线。
             if pane.id == focused {
                 return None;
