@@ -321,6 +321,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("diffIndentHeuristic", diff_indent_heuristic),
     bool_field!("lineNumbers", line_numbers),
     bool_field!("statusBar", status_bar),
+    bool_field!("tabBar", tab_bar),
     bool_field!("fullTabNames", full_tab_names),
     bool_field!("closeTabOnDoubleClick", close_tab_on_double_click),
     bool_field!("renameOnTabClick", rename_on_tab_click),

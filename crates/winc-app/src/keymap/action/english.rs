@@ -268,6 +268,7 @@ impl Action {
             ToggleMinimap => "Toggle Minimap",
             ToggleLineNumbers => "Toggle Line Numbers",
             ToggleStatusBar => "Toggle Status Bar",
+            ToggleTabBar => "Toggle Tab Bar",
             ToggleWhitespace => "Toggle Render Whitespace",
             LspStart => "Start Language Server",
             LspStop => "Stop Language Server",

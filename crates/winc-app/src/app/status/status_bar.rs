@@ -16,6 +16,8 @@ use crate::app::workspace::watch::DiskBack;
 /// 状态栏右侧可点击的项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusItem {
+    /// 侧栏开关（编辑区顶栏收起且侧栏隐藏时显示在状态栏左端）。
+    Sidebar,
     /// 光标位置（十六进制视图中是偏移）：点击打开转到行（偏移）的输入条。
     Position,
     /// 缩进：空格还是制表符，以及缩进宽度。
@@ -67,6 +69,9 @@ impl App {
     /// 分支名弹出的是提交视图里同一个分支选择器（往上展开），不另做一套菜单：切换、新建、同步都
     /// 在一处。
     pub(in crate::app) fn open_status_menu(&mut self, item: StatusItem) {
+        if item == StatusItem::Sidebar {
+            return self.toggle_sidebar();
+        }
         if item == StatusItem::Terminal {
             return self.click_terminal_button();
         }
@@ -126,7 +131,8 @@ impl App {
             (StatusItem::Lsp, Some(id)) => MenuTarget::Lsp(id),
             (StatusItem::ReadOnly, Some(id)) => MenuTarget::ReadOnly(id),
             (
-                StatusItem::Position
+                StatusItem::Sidebar
+                | StatusItem::Position
                 | StatusItem::Branch
                 | StatusItem::Terminal
                 | StatusItem::OtherTerminal

@@ -230,9 +230,10 @@ fn tab_width_limit(app: &App) -> f32 {
 /// 同时更新 `app.tabs` 中的几何信息和各标签的命中区域。
 fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let area = app.layout.tabs;
-    // 终端面板铺满编辑区一栏时标签栏没有宽度：不留下新建按钮和「⌄」的位置，否则它们落在面板的
-    // 标签栏上，接走面板的点击。
-    if area.w <= 0.0 {
+    // 标签栏隐藏，或终端面板铺满编辑区一栏时标签栏没有宽度：不留下标签、新建按钮和「⌄」的
+    // 命中区域，否则它们落在编辑区或面板标签栏上，接走点击。
+    if !app.tab_bar_shown() || area.w <= 0.0 || area.h <= 0.0 {
+        app.hits.tabs.clear();
         let tabs = &mut app.tabs;
         (tabs.view, tabs.new_tab, tabs.list) = (Rect::default(), Rect::default(), None);
         return;

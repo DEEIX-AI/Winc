@@ -278,6 +278,11 @@ impl App {
         self.config.status_bar != Some(false)
     }
 
+    /// 是否显示标签栏（`editor.tabBar`）。
+    pub(crate) fn tab_bar_shown(&self) -> bool {
+        self.config.tab_bar != Some(false)
+    }
+
     /// 返回从本窗口打开的新窗口的位置（外框左上角，物理像素）和本窗口的缩放比例：比本窗口往
     /// 右下错开，形成层叠。
     ///

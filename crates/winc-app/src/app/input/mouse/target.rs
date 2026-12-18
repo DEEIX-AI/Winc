@@ -136,8 +136,26 @@ impl App {
         if self.panels.sidebar.visible {
             client.push(l.splitter);
         }
+        if l.top_bar.h <= 0.0 {
+            client.push(l.editor);
+            client.push(l.split);
+            client.push(l.plugin_toolbar);
+            client.extend(self.panes.rects.iter().map(|pane| pane.editor));
+        }
         client.retain(|r| r.w > 0.0 && r.h > 0.0 && r.y < TOP_BAR_END && r.bottom() > 0.0);
         client
+    }
+
+    /// 点 (`x`, `y`) 是否落在编辑区（含分栏预览、插件工具栏及拆分后的其他窗格编辑区）内。
+    fn in_editor_content(&self, x: f32, y: f32) -> bool {
+        let l = &self.layout;
+        if l.editor.contains(x, y) || l.split.contains(x, y) || l.plugin_toolbar.contains(x, y) {
+            return true;
+        }
+        self.panes
+            .rects
+            .iter()
+            .any(|pane| pane.editor.contains(x, y))
     }
 
     /// 前台窗格标签栏中的控件，包括终端和日志的「移至面板」按钮。
@@ -727,7 +745,7 @@ impl App {
         if let Some(group) = self.terminal_list_edge_at(x, y) {
             return Target::TerminalListEdge(group);
         }
-        if y < TOP_BAR_END {
+        if y < TOP_BAR_END && !self.in_editor_content(x, y) {
             // 前台以外窗格的标签栏控件：按下时先切换到该窗格（见 `on_mouse_down`）。
             if self.background_tab_controls().any(|r| r.contains(x, y)) {
                 return Target::Blocked;

@@ -1477,11 +1477,24 @@ pub(in crate::view) fn fold_chain(
 
 /// 绘制侧栏开关按钮；侧栏展开时图标显示为展开状态。
 pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
-    let p = &*app.palette;
-    let button = app.layout.sidebar_button;
-    let open = app.sidebar_open();
-
-    let hovered = app.pointer.hover == Hover::SidebarButton;
-    draw_button(frame, p, button, app.layout.window, hovered, false);
-    icons::sidebar(frame, center(button), open, p.text_muted, button);
+    let (p, l) = (&*app.palette, &app.layout);
+    let button = l.sidebar_button;
+    if button.w <= 0.0 {
+        return;
+    }
+    let clip = if l.top_bar.h <= 0.0 {
+        l.sidebar
+    } else {
+        l.window
+    };
+    let hover = app.pointer.hover == Hover::SidebarButton;
+    let icon_clip = button.intersect(clip);
+    draw_button(frame, p, button, clip, hover, false);
+    icons::sidebar(
+        frame,
+        center(button),
+        app.sidebar_open(),
+        p.text_muted,
+        icon_clip,
+    );
 }

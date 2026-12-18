@@ -266,6 +266,7 @@ cmd-toggle-word-wrap = Toggle Word Wrap
 cmd-toggle-minimap = Toggle Minimap
 cmd-toggle-line-numbers = Show or Hide Line Numbers
 cmd-toggle-status-bar = Show or Hide Status Bar
+cmd-toggle-tab-bar = Show or Hide Tab Bar
 cmd-toggle-whitespace = Toggle Render Whitespace
 cmd-lsp-start = Start Language Server
 cmd-lsp-stop = Stop Language Server

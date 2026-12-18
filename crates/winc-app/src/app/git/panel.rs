@@ -578,6 +578,7 @@ impl App {
         };
         let full = self.git.panel.full;
         let height = self.git.panel.height.unwrap_or(DEFAULT_HEIGHT);
+        let left_end = self.left_end();
         let l = &mut self.layout;
         l.git_panel = Rect::default();
         l.git_divider = Rect::default();
@@ -588,7 +589,15 @@ impl App {
         let (left, right) = (ISLAND_MARGIN, l.window.right() - ISLAND_MARGIN);
         let bottom = l.editor.bottom();
         if full {
-            let top = l.top_bar.bottom();
+            let has_top_chrome = l.top_bar.h > 0.0
+                || l.sidebar_button.w > 0.0
+                || l.controls.w > 0.0
+                || left_end > 0.0;
+            let top = if has_top_chrome {
+                crate::theme::TOP_BAR_END
+            } else {
+                l.top_bar.bottom()
+            };
             l.git_panel = Rect::new(left, top, right - left, bottom - top);
             return;
         }

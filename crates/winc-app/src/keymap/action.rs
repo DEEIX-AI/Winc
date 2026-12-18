@@ -358,6 +358,8 @@ pub enum Action {
     ToggleLineNumbers,
     /// 显示或隐藏状态栏。
     ToggleStatusBar,
+    /// 显示或隐藏标签栏。
+    ToggleTabBar,
     /// 全部显示或不显示空白符。
     ToggleWhitespace,
     TogglePreview,
