@@ -519,6 +519,11 @@ impl App {
                     self.set_outline_position(position);
                 }
             }
+            MenuTarget::Breadcrumbs => {
+                if let MenuCommand::Breadcrumbs(choice) = command {
+                    self.set_breadcrumbs(choice);
+                }
+            }
             MenuTarget::TextWidth => {
                 if let MenuCommand::TextWidth(i) = command
                     && let Some(&width) = winc_config::TextWidth::ALL.get(i)

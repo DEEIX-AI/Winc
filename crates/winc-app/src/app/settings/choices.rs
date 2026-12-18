@@ -267,4 +267,12 @@ impl App {
         self.save_config();
         self.request_redraw();
     }
+
+    /// 设置路径导航的显示位置，并重新排版写回配置。
+    pub(in crate::app) fn set_breadcrumbs(&mut self, choice: winc_config::Breadcrumbs) {
+        self.config.breadcrumbs = Some(choice);
+        self.relayout();
+        self.save_config();
+        self.request_redraw();
+    }
 }

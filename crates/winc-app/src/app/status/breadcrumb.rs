@@ -255,6 +255,25 @@ pub(in crate::app) fn macos_folder_items(
 }
 
 impl App {
+    /// 当前生效的路径导航显示位置（`editor.breadcrumbs`），默认为底部状态栏。
+    pub(crate) fn breadcrumbs(&self) -> winc_config::Breadcrumbs {
+        self.config.breadcrumbs.unwrap_or_default()
+    }
+
+    /// 是否在编辑区顶部显示路径导航：处于顶部模式且存在活动文档时显示（欢迎页不显示）。
+    pub(crate) fn top_breadcrumbs_shown(&self) -> bool {
+        self.breadcrumbs() == winc_config::Breadcrumbs::Top && self.editor.active().is_some()
+    }
+
+    /// 当前路径导航所在栏位的矩形，弹出菜单据此附着在栏位上方或下方。
+    fn crumb_bar(&self) -> Rect {
+        if self.breadcrumbs() == winc_config::Breadcrumbs::Top && self.layout.breadcrumbs.h > 0.0 {
+            self.layout.breadcrumbs
+        } else {
+            self.layout.status
+        }
+    }
+
     /// 返回状态栏路径所对应的文件。差异标签优先使用右侧文件，其次使用左侧文件。
     fn crumb_path(&self) -> Option<&Path> {
         let doc = self.editor.active()?;
@@ -391,15 +410,20 @@ impl App {
             return;
         };
         let current = self.crumb_path().map(Path::to_path_buf);
+        let bar = self.crumb_bar();
+        let anchor_y = if self.breadcrumbs() == winc_config::Breadcrumbs::Top {
+            crate::app::input::context_menu::menu_below(rect).1
+        } else {
+            rect.y
+        };
         // 点击当前文件项（含未命名文件）时展示当前文件的大纲菜单；点击上级目录项时列出目录内容。
         if crumb.path.is_none() || crumb.path == current {
             self.ensure_outline_ready();
             self.open_button_menu(
                 MenuButton::Crumb(index),
                 crate::app::input::context_menu::MenuTarget::FileOutline,
-                (rect.x - MENU_TITLE_INSET, rect.y),
+                (rect.x - MENU_TITLE_INSET, anchor_y),
             );
-            let bar = self.layout.status;
             self.align_popup(rect.x, Some((bar.y, bar.bottom())));
             return;
         }
@@ -411,7 +435,7 @@ impl App {
         // 远端的目录在后台读取，系统菜单打开期间无法换上内容：在窗口中画出菜单。
         let own = winc_backend::is_remote(dir) || self.window.handle.is_none();
         if !cfg!(target_os = "macos") || own {
-            let mut popup = PopupMenu::new(Vec::new(), (rect.x, rect.y), false);
+            let mut popup = PopupMenu::new(Vec::new(), (rect.x, anchor_y), false);
             popup.levels[0] = folder_level(dir);
             popup.current = Some(current);
             self.overlays.context_menu = Some(ContextMenu {
@@ -423,8 +447,7 @@ impl App {
                 popup: Some(popup),
             });
             self.overlays.menu_button = Some(MenuButton::Crumb(index));
-            // 菜单附在状态栏上方，不遮挡状态栏；文字与被点击的段左对齐。
-            let bar = self.layout.status;
+            // 菜单附在路径栏上方或下方，不遮挡路径栏；文字与被点击的段左对齐。
             self.align_popup(rect.x, Some((bar.y, bar.bottom())));
             self.load_folder_levels();
             self.set_hover(Hover::None);
@@ -438,7 +461,7 @@ impl App {
         #[cfg(target_os = "macos")]
         {
             self.overlays.menu_button = Some(MenuButton::Crumb(index));
-            let at = (f64::from(rect.x - MENU_TITLE_INSET), f64::from(rect.y));
+            let at = (f64::from(rect.x - MENU_TITLE_INSET), f64::from(anchor_y));
             let (dir, listed) = (dir.to_path_buf(), Arc::clone(&self.status.folders));
             self.status.crumb = Some(PendingMenu {
                 index,

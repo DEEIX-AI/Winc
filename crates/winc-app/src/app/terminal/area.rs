@@ -28,6 +28,7 @@ impl App {
                     id: self.editor.panes.focused,
                     whole: self.editor_card(),
                     tabs: self.layout.tabs,
+                    breadcrumbs: self.layout.breadcrumbs,
                     editor: self.layout.editor,
                 },
             );
@@ -467,7 +468,7 @@ impl App {
         }
         let (x, y) = self.pointer.mouse;
         let (pane, edge) = self.pane_drop_at((x, y))?;
-        if y < pane.editor.y {
+        if pane.tabs.h > 0.0 && y < pane.tabs.bottom() {
             let (at, marker) = self.tab_slot_at(pane, x);
             return Some((
                 TabDrop::Into {

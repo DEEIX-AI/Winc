@@ -54,7 +54,7 @@ pub(crate) use editor::{MinimapCache, RulerCache};
 use fields::*;
 use find_bar::draw_search;
 use overlays::{draw_conflict, draw_goto, draw_notice_stack, draw_picker};
-use status::draw_status;
+use status::{draw_status, draw_top_breadcrumbs};
 use workspace::sidebar::{
     draw_sidebar, draw_sidebar_button, draw_tree_overflow, draw_tree_overflow_closing,
     tree_overflow,
@@ -72,8 +72,20 @@ pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     let (l, p) = (&app.layout, &*app.palette);
     let content = app.panes.card.unwrap_or_else(|| {
         let editor = l.editor;
-        let h = l.plugin_toolbar.h;
-        Rect::new(editor.x, editor.y - h, editor.w, editor.h + h)
+        if editor.w <= 0.0 {
+            return editor;
+        }
+        let mut top = editor.y;
+        if l.split.h > 0.0 {
+            top = top.min(l.split.y);
+        }
+        if l.plugin_toolbar.h > 0.0 {
+            top = top.min(l.plugin_toolbar.y);
+        }
+        if l.breadcrumbs.h > 0.0 && l.breadcrumbs.y >= l.top_bar.bottom() {
+            top = top.min(l.breadcrumbs.y);
+        }
+        Rect::new(editor.x, top, editor.w, (editor.bottom() - top).max(0.0))
     });
     [
         (l.sidebar, p.sidebar_bg),
@@ -102,6 +114,7 @@ fn draw_editor(app: &mut App, frame: &mut Frame<'_>) {
 /// 时是前台以外的窗格：合并的冲突只由前台窗格折叠、展开。
 fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
     draw_top_bar(app, frame);
+    draw_top_breadcrumbs(app, frame, front);
     if front {
         plugin_buttons::draw_toolbar(app, frame);
         app.sync_merge_panes();

@@ -81,6 +81,9 @@ impl App {
         self.place_docked_outline();
         self.place_window_controls();
         self.place_panes();
+        if !self.editor.panes.is_split() {
+            self.place_top_breadcrumbs();
+        }
         // 编辑区宽度已定：合并提交的审阅按它决定显示三栏还是两栏差异，之后的排布按结果进行。
         self.fit_merge_review();
         // 查找条放在差异标题栏下面，「未提交的更改」（含换进某一段期间）放在工具栏和段头下面，
@@ -106,12 +109,13 @@ impl App {
         }
         // 快速打开面板至少显示一行，最多显示 `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
         if self.overlays.picker.open {
-            let bar = self.layout.plugin_toolbar;
-            let top = if bar.y == TOP_BAR_END {
-                bar.bottom()
-            } else {
-                TOP_BAR_END
-            };
+            let mut top = TOP_BAR_END;
+            if self.layout.breadcrumbs.h > 0.0 && self.layout.breadcrumbs.y == top {
+                top = self.layout.breadcrumbs.bottom();
+            }
+            if self.layout.plugin_toolbar.h > 0.0 && self.layout.plugin_toolbar.y == top {
+                top = self.layout.plugin_toolbar.bottom();
+            }
             let room = (h - status_height - top - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
             let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
             self.layout
@@ -140,6 +144,14 @@ impl App {
         self.prepare_combined();
         // 插件按钮已按当前标签排好，插件设置页「按钮与命令」一组随之更新。
         self.refresh_plugin_shown();
+    }
+
+    /// 单窗格下按 `editor.breadcrumbs` 在编辑区上沿放置顶部路径导航栏。
+    fn place_top_breadcrumbs(&mut self) {
+        self.layout.breadcrumbs = Rect::default();
+        if self.top_breadcrumbs_shown() && self.layout.editor.w > 0.0 {
+            self.layout.reserve_breadcrumbs();
+        }
     }
 
     /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
@@ -435,6 +447,7 @@ impl App {
         for rect in [
             &mut l.top_bar,
             &mut l.tabs,
+            &mut l.breadcrumbs,
             &mut l.editor,
             &mut l.gutter,
             &mut l.text,

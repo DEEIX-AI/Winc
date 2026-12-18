@@ -744,3 +744,26 @@ fn remote_default_server_dir_and_env_round_trip() {
     assert_eq!(reparsed.remote_server_dir, config.remote_server_dir);
     assert_eq!(reparsed.remote_env, config.remote_env);
 }
+
+/// `editor.breadcrumbs` 支持 `bottom`、`top`、`off` 读写，非法取值被忽略并报告。
+#[test]
+fn breadcrumbs_round_trip_and_invalid_value() {
+    for (raw, expected) in [
+        ("bottom", Breadcrumbs::Bottom),
+        ("top", Breadcrumbs::Top),
+        ("off", Breadcrumbs::Off),
+    ] {
+        let text = format!(r#"{{"editor":{{"breadcrumbs":"{raw}"}}}}"#);
+        let (config, problems) = Config::parse(&text);
+        assert!(problems.is_empty(), "{raw}: {problems:?}");
+        assert_eq!(config.breadcrumbs, Some(expected));
+
+        let (reparsed, reparsed_problems) = Config::parse(&config.to_json());
+        assert!(reparsed_problems.is_empty());
+        assert_eq!(reparsed.breadcrumbs, Some(expected));
+    }
+
+    let (config, problems) = Config::parse(r#"{"editor":{"breadcrumbs":"floating"}}"#);
+    assert_eq!(config.breadcrumbs, None);
+    assert_eq!(problems.len(), 1);
+}
