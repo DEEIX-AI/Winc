@@ -20,6 +20,7 @@ mod line_counts;
 pub(crate) mod location_picker;
 pub(crate) mod log;
 pub(crate) mod merge;
+mod new_file;
 pub(crate) mod panel;
 pub(crate) mod question;
 pub(crate) mod rebase;
@@ -419,6 +420,7 @@ pub(crate) struct GitState {
     pub(super) old_git_warned: bool,
     /// 定时获取的状态（见 [`fetch`]）。
     pub(super) auto_fetch: fetch::AutoFetch,
+    new_file_checked: (Sender<new_file::NewPaths>, Receiver<new_file::NewPaths>),
     /// 当前仓库最近提交的作者（`名字 <邮箱>`），提交按钮的菜单里用来添加共同作者。
     pub(crate) authors: Vec<String>,
     /// 当前仓库里自己最近写的提交信息，最近的在前：在别处（终端、其他工具）提交的也在其中，
@@ -521,6 +523,7 @@ impl Default for GitState {
             my_email: String::new(),
             authors_for: None,
             auto_fetch: fetch::AutoFetch::default(),
+            new_file_checked: channel(),
             branch_folders: HashSet::new(),
             prepared: channel(),
         }

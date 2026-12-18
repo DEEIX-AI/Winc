@@ -705,6 +705,7 @@ impl App {
             | UserEvent::GitCommit
             | UserEvent::GitBase
             | UserEvent::GitOperated
+            | UserEvent::GitNewFileChecked
             | UserEvent::TerminalEnvironment
             | UserEvent::RemoteConnected
             | UserEvent::RemoteListed
@@ -753,6 +754,7 @@ impl App {
             UserEvent::GitOutput => self.refresh_git_output(),
             UserEvent::GitProgress => self.clone_progressed(),
             UserEvent::GitCommitStageAll(ok, never) => self.stage_all_confirmed(ok, never),
+            UserEvent::GitStageNewFile(root, path) => self.git_stage_new_paths(root, vec![path]),
             UserEvent::GitCommitAndPush(stages) => {
                 self.agree_stage_all(stages);
                 self.git_commit_and_push();
@@ -875,18 +877,18 @@ impl App {
             }
             UserEvent::AttachFolder(path) => self.add_folder(&path),
             UserEvent::OpenFolderWithUntitled(path) => self.open_first_folder(&path),
-            UserEvent::Pasted(done, failure, copying) => {
+            UserEvent::Pasted(done, failure, files, copying) => {
                 self.copy_finished(&copying);
-                self.pasted_into_tree(done, failure);
+                self.pasted_into_tree(done, failure, files);
             }
             UserEvent::Downloaded(outcome, copying) => {
                 let canceled = self.copy_finished(&copying);
                 self.downloaded(outcome, canceled);
             }
             UserEvent::PromptCopied(prompt) => self.prompt_copied(prompt),
-            UserEvent::Copied(copies, failures, copying) => {
+            UserEvent::Copied(copies, failures, files, copying) => {
                 self.copy_finished(&copying);
-                self.copied_into_tree(copies, failures);
+                self.copied_into_tree(copies, failures, files);
             }
             UserEvent::Reopen => self.reopen_window(),
             #[cfg(target_os = "macos")]
@@ -993,6 +995,9 @@ impl App {
         self.enforce_tab_limit();
         self.check_lsp_rename();
         self.discover_tick();
+        if self.config.git_prompt_add_new_file == Some(true) {
+            self.poll_git_new_file();
+        }
 
         if self.status.until.is_some_and(|t| now >= t) {
             self.status.message = None;

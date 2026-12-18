@@ -1090,13 +1090,15 @@ impl App {
 
                 if let Some(id) = entry.save {
                     // 新建的空文件由文档的内容写入：新建时已确认名字没有被占用。
-                    if self.save_document(id, Some(path.clone()))
-                        && let Some(index) = self.editor.index_of(id)
-                    {
-                        self.activate_tab(index);
+                    if self.save_document(id, Some(path.clone())) {
+                        if let Some(index) = self.editor.index_of(id) {
+                            self.activate_tab(index);
+                        }
+                        self.git_check_new_file(&path);
                     }
                 } else if entry.kind == EntryKind::File {
                     self.open_path(&path);
+                    self.git_check_new_file(&path);
                 }
 
                 // 一次可能创建多级目录（例如 `a/b/c.rs`），文件表从新建的最上一级开始更新。

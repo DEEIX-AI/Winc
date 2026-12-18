@@ -1148,3 +1148,6 @@ settings-plugin-remembered-none = None
 settings-plugin-dialog-project = This Project
 settings-plugin-dialog-apply = Apply
 settings-plugin-dialog-palette = { $name }: { $title }
+
+settings-git-prompt-add-new-file = Confirm Before Staging New Files
+settings-git-prompt-add-new-file-desc = Ask whether to stage files created or pasted in a local Git repository

@@ -60,6 +60,8 @@ pub(crate) enum PluginInputMode {
     Dialog(Box<super::dialogs::PluginDialogState>),
     /// 选择来源中要安装的插件，每个插件是一个勾选框。
     Choose(Box<super::sources::PluginChoice>),
+    /// 复用勾选列表，选择本次创建后要暂存的文件。
+    ChooseGitFiles(Box<super::choose::GitFileTree>),
 }
 
 /// 插件运行时输入模态对话框的状态。
@@ -95,11 +97,18 @@ pub(crate) struct PluginInputDialog {
 }
 
 impl PluginInputDialog {
-    /// 返回所有字段是否全部有效。选择插件时还要求至少勾选一个。
+    /// 是否使用带全选控制的勾选列表。
+    pub(crate) fn is_checklist(&self) -> bool {
+        matches!(
+            self.mode,
+            PluginInputMode::Choose(_) | PluginInputMode::ChooseGitFiles(..)
+        )
+    }
+
+    /// 返回所有字段是否全部有效。勾选列表要求至少勾选一个。
     pub(crate) fn all_valid(&self) -> bool {
         self.fields.iter().all(|field| field.valid || field.hidden)
-            && (!matches!(self.mode, PluginInputMode::Choose(_))
-                || self.fields.iter().any(|field| field.checked))
+            && (!self.is_checklist() || self.chosen_state().is_some())
     }
 
     /// 返回主按钮文字。
@@ -109,6 +118,7 @@ impl PluginInputDialog {
             PluginInputMode::Save => t!("settings-plugin-input-save").into(),
             PluginInputMode::Dialog(_) => t!("settings-plugin-dialog-apply").into(),
             PluginInputMode::Choose(_) => self.choose_label().into(),
+            PluginInputMode::ChooseGitFiles(..) => t!("git-add-new-file-yes").into(),
         }
     }
 
@@ -151,7 +161,7 @@ impl PluginInputDialog {
         }
         // 选择插件时各行只占焦点顺序中的一项：聚焦的行，没有时为最近聚焦的行或第一行。行之间
         // 用方向键移动。
-        if matches!(self.mode, PluginInputMode::Choose(_)) {
+        if self.is_checklist() {
             let row = |part: &PluginInputPart| matches!(part, PluginInputPart::Field(_));
             let candidates = [self.focus, PluginInputPart::Field(self.row)];
             let focused = candidates.into_iter().find(|p| row(p) && order.contains(p));
@@ -456,7 +466,7 @@ impl App {
         if let PluginInputMode::Dialog(state) = &dialog.mode {
             return self.compute_plugin_dialog_layout(dialog, state, measure);
         }
-        let choose = matches!(dialog.mode, PluginInputMode::Choose(_));
+        let choose = dialog.is_checklist();
         let specs: Vec<_> = (dialog.fields.iter()).map(|f| f.row_spec(choose)).collect();
         let extras = PluginInputExtras {
             check: dialog.can_remember,
@@ -464,7 +474,8 @@ impl App {
             preview: dialog.preview_lines(),
             confirm_w: (measure(&dialog.confirm_label()) + 2.0 * DIALOG_BUTTON_PAD).ceil(),
         };
-        PluginInputLayout::compute(self.layout.window, &specs, extras, dialog.scroll)
+        let layout = PluginInputLayout::compute(self.layout.window, &specs, extras, dialog.scroll);
+        super::choose::layout_git_tree_rows(dialog, layout)
     }
 
     /// 文本或数值字段修改后重新校验当前焦点字段。
@@ -594,6 +605,10 @@ impl App {
             }
             PluginInputMode::Dialog(_) => {}
             PluginInputMode::Choose(choice) => self.install_chosen_plugins(*choice, &dialog.fields),
+            PluginInputMode::ChooseGitFiles(tree) => {
+                let root = tree.root.clone();
+                self.git_stage_new_paths(root, tree.selected(dialog.fields));
+            }
         }
         self.update_cursor_icon();
         self.request_redraw();
@@ -622,6 +637,9 @@ impl App {
 
     /// 对话框是否仍然有效。运行命令的对话框要求命令仍然存在，且目标的项目目录与打开时相同。
     pub(super) fn plugin_input_still_valid(&self, dialog: &PluginInputDialog) -> bool {
+        if matches!(dialog.mode, PluginInputMode::ChooseGitFiles(..)) {
+            return self.git_enabled();
+        }
         if !self.plugins_enabled() {
             return false;
         }
@@ -642,7 +660,9 @@ impl App {
                             .eq(dialog.fields.iter().map(|field| &field.spec))
                     })
             }
-            PluginInputMode::Dialog(_) | PluginInputMode::Choose(_) => true,
+            PluginInputMode::Dialog(_)
+            | PluginInputMode::Choose(_)
+            | PluginInputMode::ChooseGitFiles(..) => true,
         }
     }
 
@@ -672,6 +692,9 @@ impl App {
 
     /// 打开指定路径字段的系统或远端选择器。
     pub(in crate::app) fn browse_plugin_input(&mut self, field_index: usize) {
+        if self.toggle_git_add_directory(field_index) {
+            return;
+        }
         let Some(dialog) = self.overlays.plugin_input.as_ref() else {
             return;
         };

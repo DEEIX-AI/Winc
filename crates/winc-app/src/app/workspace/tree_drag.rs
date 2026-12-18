@@ -424,7 +424,11 @@ impl App {
         };
         let remote =
             winc_backend::is_remote(&dir) || paths.iter().any(|path| winc_backend::is_remote(path));
+        let record_paths = self.git_prompts_for_new_files() && !remote;
         let copy = move |copying: &winc_editor::Copying| {
+            if record_paths {
+                copying.record_created_paths();
+            }
             let (mut copies, mut failures) = (Vec::new(), Vec::new());
             for from in &paths {
                 match winc_editor::copy_entry(&root, from, &dir, copying) {
@@ -438,16 +442,24 @@ impl App {
                     )),
                 }
             }
-            (copies, failures)
+            let files = copying.take_created_paths(&copies);
+            (copies, failures, files)
         };
-        let done = |(copies, failures), copying| UserEvent::Copied(copies, failures, copying);
-        if let Some((copies, failures)) = self.spawn_copy(remote, false, copy, done) {
-            self.copied_into_tree(copies, failures);
+        let done = |(copies, failures, files), copying| {
+            UserEvent::Copied(copies, failures, files, copying)
+        };
+        if let Some((copies, failures, files)) = self.spawn_copy(remote, false, copy, done) {
+            self.copied_into_tree(copies, failures, files);
         }
     }
 
     /// 拖进文件树的各项复制完成：刷新文件树并选中各个副本 `copies`，提示复制失败的各项。
-    pub(in crate::app) fn copied_into_tree(&mut self, copies: Vec<PathBuf>, failures: Vec<String>) {
+    pub(in crate::app) fn copied_into_tree(
+        &mut self,
+        copies: Vec<PathBuf>,
+        failures: Vec<String>,
+        files: Vec<PathBuf>,
+    ) {
         for failure in failures {
             self.notify(NoticeKind::Error, failure);
         }
@@ -471,6 +483,7 @@ impl App {
                 app.request_redraw();
             });
         }
+        self.git_check_created_paths(&files);
         self.picker_touched(copies);
         self.relayout();
         self.request_redraw();

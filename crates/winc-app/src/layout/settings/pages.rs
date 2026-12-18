@@ -429,6 +429,7 @@ impl SettingsPage {
                         vec![
                             S::GitStagingArea,
                             S::GitConfirmCommitAll,
+                            S::GitPromptAddNewFile,
                             S::GitTree,
                             S::GitLineCounts,
                             S::GitCommitHistory,
@@ -764,6 +765,7 @@ impl Setting {
             | S::GitPullMode
             | S::GitConfirmPush
             | S::GitAutoFetch
+            | S::GitPromptAddNewFile
             | S::GitLogAllBranches => SettingsPage::Git,
             S::GitCommitHistory | S::GitLineCounts => SettingsPage::Git,
             S::GitRememberCredentials

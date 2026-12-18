@@ -20,9 +20,42 @@ pub struct Copying {
     copied: AtomicU64,
     /// 正在复制的一项的名字；它是单个文件时还有文件的大小（字节）。
     item: Mutex<(String, Option<u64>)>,
+    record_paths: AtomicBool,
+    created_paths: Mutex<Vec<PathBuf>>,
 }
 
 impl Copying {
+    /// 记录本次逐个复制成功的文件和符号链接。只在需要按文件确认的操作中启用。
+    pub fn record_created_paths(&self) {
+        self.record_paths.store(true, Ordering::Relaxed);
+    }
+
+    /// 取出完整复制成功的顶层项中的叶子，不包括失败或取消的项。
+    pub fn take_created_paths(&self, completed: &[PathBuf]) -> Vec<PathBuf> {
+        if !self.record_paths.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        let roots: std::collections::HashSet<&Path> =
+            completed.iter().map(PathBuf::as_path).collect();
+        let mut paths = std::mem::take(
+            &mut *self
+                .created_paths
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        paths.retain(|path| path.ancestors().any(|ancestor| roots.contains(ancestor)));
+        paths
+    }
+
+    fn record_path(&self, path: &Path) {
+        if self.record_paths.load(Ordering::Relaxed) {
+            self.created_paths
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(path.to_path_buf());
+        }
+    }
+
     /// 取消：正在复制的一项停止并删除已复制出的部分，此前复制完的各项保留。
     ///
     /// 文件在同一台机器上复制时由那台机器一次复制完，复制完这个文件之后才停止。
@@ -178,11 +211,15 @@ fn copy_tree(
         return Err(io::ErrorKind::Interrupted.into());
     }
     if kind.is_symlink() {
-        return links(from, to);
+        links(from, to)?;
+        copying.record_path(to);
+        return Ok(());
     }
     if !kind.is_dir() {
         let watch = |bytes| copying.advance(bytes);
-        return winc_backend::fs::copy_watched(from, to, &watch).map(drop);
+        winc_backend::fs::copy_watched(from, to, &watch)?;
+        copying.record_path(to);
+        return Ok(());
     }
     winc_backend::fs::create_dir(to)?;
     for entry in winc_backend::fs::read_dir(from)? {

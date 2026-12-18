@@ -57,7 +57,8 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
     let hover = dialog.hover;
     let focus = dialog.focus;
     let remember = dialog.remember;
-    let chosen = matches!(dialog.mode, PluginInputMode::Choose(_)).then(|| dialog.chosen_state());
+    let chosen = dialog.is_checklist().then(|| dialog.chosen_state());
+    let git_tree = matches!(dialog.mode, PluginInputMode::ChooseGitFiles(..));
     let choose_description = dialog.choose_description();
     let preview = dialog.command_preview();
     let context = dialog.context_preview();
@@ -171,7 +172,11 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &PluginInputLayout) {
                 p.separator,
                 card,
             );
-            let col_right = t!("settings-plugin-choose-id-version");
+            let col_right = if git_tree {
+                ""
+            } else {
+                t!("settings-plugin-choose-id-version")
+            };
             let col_w = frame.measure(Font::ui(app.fonts.ui_small), col_right);
             let col_x = (header_row.right() - col_w).round();
             ui_text_small(frame, app, col_x, header_row, col_right, p.text_dim, card);
@@ -480,6 +485,14 @@ fn draw_field_row(
         _ => None,
     };
     let checked = field.checked;
+    let folder = match &dialog.mode {
+        PluginInputMode::ChooseGitFiles(tree) => tree
+            .rows
+            .get(index)
+            .filter(|row| row.directory)
+            .map(|row| (row.expanded, tree.check_state(&dialog.fields, index))),
+        _ => None,
+    };
     let label = field.spec.label_for(&field.choice);
     let (places, platform) = match &field.spec.discover {
         Some(_) => (app.discover_places(), app.discover_platform()),
@@ -543,7 +556,29 @@ fn draw_field_row(
                         let t = if checked { 1.0 } else { 0.0 };
                         super::controls::switch(frame, p, switch_rect(row.control), t, clip);
                     } else {
-                        draw_check_option(app, frame, row.control, "", checked);
+                        if let Some((expanded, state)) = folder {
+                            draw_partial_check(app, frame, row.control, "", state);
+                            if let Some(arrow) = row.browse {
+                                icons::chevron(
+                                    frame,
+                                    center(arrow),
+                                    7.0,
+                                    if expanded {
+                                        icons::Direction::Down
+                                    } else {
+                                        icons::Direction::Right
+                                    },
+                                    if hover == Some(PluginInputPart::Browse(index)) {
+                                        p.text
+                                    } else {
+                                        p.text_dim
+                                    },
+                                    clip,
+                                );
+                            }
+                        } else {
+                            draw_check_option(app, frame, row.control, "", checked);
+                        }
                     }
                 }
                 InputType::Flags => {

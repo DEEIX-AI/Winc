@@ -1131,3 +1131,6 @@ settings-plugin-remembered-none = 無
 settings-plugin-dialog-project = 此專案
 settings-plugin-dialog-apply = 套用
 settings-plugin-dialog-palette = { $name }：{ $title }
+
+settings-git-prompt-add-new-file = 新檔案暫存確認
+settings-git-prompt-add-new-file-desc = 在本機 Git 儲存庫新增或貼上檔案後，詢問是否暫存

@@ -400,6 +400,7 @@ pub enum Setting {
     GitLineCounts,
     /// 定时在后台获取（`git.autoFetch`）。
     GitAutoFetch,
+    GitPromptAddNewFile,
     GitLogAllBranches,
     /// 提交视图的更改列表按目录排成树；记在状态文件里，与「⋯」菜单中的是同一个开关。
     GitTree,

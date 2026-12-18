@@ -98,6 +98,7 @@ impl App {
             Setting::GitCommitHistory => self.config.git_commit_history == Some(true),
             Setting::GitLineCounts => self.config.git_line_counts != Some(false),
             Setting::GitAutoFetch => self.config.git_auto_fetch == Some(true),
+            Setting::GitPromptAddNewFile => self.config.git_prompt_add_new_file == Some(true),
             Setting::GitLogAllBranches => self.config.git_log_all_branches != Some(false),
             Setting::GitGenerateCommitMessage => {
                 self.config.git_generate_commit_message == Some(true)
@@ -281,6 +282,12 @@ impl App {
             Setting::GitCommitHistory => self.config.git_commit_history = Some(on),
             Setting::GitLineCounts => self.config.git_line_counts = Some(on),
             Setting::GitAutoFetch => self.config.git_auto_fetch = Some(on),
+            Setting::GitPromptAddNewFile => {
+                self.config.git_prompt_add_new_file = Some(on);
+                if !on {
+                    self.poll_git_new_file();
+                }
+            }
             Setting::GitLogAllBranches => self.config.git_log_all_branches = Some(on),
             Setting::GitGenerateCommitMessage => self.config.git_generate_commit_message = Some(on),
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),

@@ -21,6 +21,8 @@ impl App {
             }
             Key::Named(NamedKey::ArrowUp) if self.move_plugin_choice_focus(true) => return true,
             Key::Named(NamedKey::ArrowDown) if self.move_plugin_choice_focus(false) => return true,
+            Key::Named(NamedKey::ArrowLeft) if self.git_add_folder_key(false) => return true,
+            Key::Named(NamedKey::ArrowRight) if self.git_add_folder_key(true) => return true,
             Key::Named(NamedKey::ArrowUp) if self.move_plugin_flag_focus(true) => return true,
             Key::Named(NamedKey::ArrowDown) if self.move_plugin_flag_focus(false) => return true,
             Key::Named(NamedKey::Enter) => {
@@ -112,9 +114,10 @@ impl App {
         let Some(dialog) = self.overlays.plugin_input.as_mut() else {
             return false;
         };
-        let (PluginInputMode::Choose(_), PluginInputPart::Field(index)) =
-            (&dialog.mode, dialog.focus)
-        else {
+        if !dialog.is_checklist() {
+            return false;
+        }
+        let PluginInputPart::Field(index) = dialog.focus else {
             return false;
         };
         let fields = &dialog.fields;
@@ -174,10 +177,51 @@ impl App {
         self.request_redraw();
     }
 
-    pub(super) fn toggle_plugin_input_bool(&mut self, index: usize) {
+    pub(in crate::app) fn toggle_git_add_directory(&mut self, index: usize) -> bool {
+        let Some(dialog) = self.overlays.plugin_input.as_mut() else {
+            return false;
+        };
+        let PluginInputMode::ChooseGitFiles(tree) = &mut dialog.mode else {
+            return false;
+        };
+        if !tree.toggle_directory(&mut dialog.fields, index) {
+            return false;
+        }
+        dialog.set_focus(PluginInputPart::Field(index));
+        self.ensure_plugin_input_focus_visible();
+        self.request_redraw();
+        true
+    }
+
+    fn git_add_folder_key(&mut self, expand: bool) -> bool {
+        let Some(dialog) = self.overlays.plugin_input.as_ref() else {
+            return false;
+        };
+        let PluginInputMode::ChooseGitFiles(tree) = &dialog.mode else {
+            return false;
+        };
+        let (PluginInputPart::Field(index) | PluginInputPart::Browse(index)) = dialog.focus else {
+            return false;
+        };
+        let Some(row) = tree.rows.get(index).filter(|row| row.directory) else {
+            return false;
+        };
+        if row.expanded != expand {
+            self.toggle_git_add_directory(index);
+        }
+        true
+    }
+
+    pub(in crate::app) fn toggle_plugin_input_bool(&mut self, index: usize) {
         let Some(dialog) = self.overlays.plugin_input.as_mut() else {
             return;
         };
+        if let PluginInputMode::ChooseGitFiles(tree) = &dialog.mode {
+            if tree.toggle_check(&mut dialog.fields, index) {
+                self.request_redraw();
+            }
+            return;
+        }
         let base_dir = dialog.base_dir.clone();
         if let Some(field) = dialog.fields.get_mut(index) {
             field.checked = !field.checked;

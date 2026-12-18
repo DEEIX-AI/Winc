@@ -1134,6 +1134,13 @@ impl App {
             return false;
         };
         let target = to.as_deref().or(doc.path.as_deref());
+        let new_git_file = self.git_prompts_for_new_files()
+            && (to.is_some() || doc.is_new_file())
+            && target.is_some_and(|path| {
+                winc_editor::git::runs_here(path)
+                    && winc_backend::fs::symlink_metadata(path)
+                        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            });
         let user_config = target.is_some_and(|path| self.is_user_config(path));
         if user_config && !self.check_user_config_encoding(doc.encoding) {
             return false;
@@ -1261,6 +1268,14 @@ impl App {
                         .is_some_and(|ws| ws.listing().metadata())
                 {
                     self.rescan_tree_paths(std::slice::from_ref(&path));
+                }
+                if let Some(path) = self
+                    .editor
+                    .document(id)
+                    .and_then(|d| d.path.clone())
+                    .filter(|_| new_git_file)
+                {
+                    self.git_check_new_file(&path);
                 }
                 self.run_plugins_after_save(id);
                 true

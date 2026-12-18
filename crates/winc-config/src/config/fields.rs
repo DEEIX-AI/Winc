@@ -818,6 +818,7 @@ const GIT: &[Field] = &[
     bool_field!("commitHistory", git_commit_history),
     bool_field!("lineCounts", git_line_counts),
     bool_field!("autoFetch", git_auto_fetch),
+    bool_field!("promptAddNewFile", git_prompt_add_new_file),
     bool_field!("logAllBranches", git_log_all_branches),
     Field {
         key: "forges",

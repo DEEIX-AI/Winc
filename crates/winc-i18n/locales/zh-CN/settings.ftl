@@ -1131,3 +1131,6 @@ settings-plugin-remembered-none = 无
 settings-plugin-dialog-project = 此项目
 settings-plugin-dialog-apply = 应用
 settings-plugin-dialog-palette = { $name }：{ $title }
+
+settings-git-prompt-add-new-file = 新文件暂存确认
+settings-git-prompt-add-new-file-desc = 在本地 Git 仓库中新建或粘贴文件后，询问是否暂存

@@ -1066,3 +1066,14 @@ git-combined-next = Next Change
 git-combined-collapse-files = Collapse All Files
 git-combined-expand-files = Expand All Files
 git-generate-prompt-failed = Cannot access the commit message prompt: { $error }
+
+git-add-new-file-prompt = Add this file to Git?
+git-add-new-file-detail =
+    { $file }
+
+    Only this file is staged. Nothing is committed or pushed.
+git-add-new-file-yes = Add to Git
+git-add-new-file-no = Not Now
+git-add-new-file-operation = Add file to Git
+git-add-new-files-title = Add New Files to Git
+git-add-new-files-description = Only selected files are staged. Nothing is committed or pushed.

@@ -207,6 +207,7 @@ impl Setting {
             | Setting::GitCommitHistory
             | Setting::GitLineCounts
             | Setting::GitAutoFetch
+            | Setting::GitPromptAddNewFile
             | Setting::GitLogAllBranches
             | Setting::GitTree
             | Setting::GitStagingArea

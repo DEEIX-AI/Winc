@@ -480,6 +480,8 @@ pub struct Config {
     /// 是否定时在后台获取远程仓库的更新，默认为否：获取会连接远程，需要认证的远程可能每次都
     /// 要求操作。
     pub git_auto_fetch: Option<bool>,
+    /// 是否在本机新建文件后询问加入 Git，默认为否。
+    pub git_prompt_add_new_file: Option<bool>,
     /// 打开 Git 日志时是否默认显示全部分支并自动定位到当前分支 HEAD，默认为是。
     pub git_log_all_branches: Option<bool>,
     /// 自建平台的域名（小写）→ 平台（`github`、`gitlab`、`bitbucket`、`gitea`），决定提交、分支的

@@ -368,8 +368,9 @@ impl PluginInputLayout {
         let mut raw_groups = Vec::with_capacity(group_specs.len());
         let mut visible_cap_h = 0.0f32;
         if group_specs.is_empty() {
-            for (i, &spec) in specs.iter().enumerate() {
-                if i > 0 && !spec.hidden {
+            let mut shown = 0;
+            for &spec in specs {
+                if shown > 0 && !spec.hidden {
                     content_y += if spec.check_left {
                         CHECK_LEFT_GAP
                     } else {
@@ -383,8 +384,11 @@ impl PluginInputLayout {
                 } else {
                     PLUGIN_INPUT_MAX_VISIBLE
                 };
-                if i < max_visible {
-                    visible_cap_h = content_y;
+                if !spec.hidden {
+                    shown += 1;
+                    if shown <= max_visible {
+                        visible_cap_h = content_y;
+                    }
                 }
                 raw_rows.push(row);
             }

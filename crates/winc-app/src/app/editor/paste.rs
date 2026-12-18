@@ -395,19 +395,27 @@ impl App {
         if !files.is_empty() {
             let remote = winc_backend::is_remote(&dir)
                 || files.iter().any(|path| winc_backend::is_remote(path));
+            let record_paths = self.git_prompts_for_new_files() && !remote;
             let copy = move |copying: &winc_editor::Copying| {
+                if record_paths {
+                    copying.record_created_paths();
+                }
                 let copied = paste::copy_into(&files, &dir, copying);
-                copy_outcome(copied, copying, |path, error| {
+                let (pasted, failure) = copy_outcome(copied, copying, |path, error| {
                     t!(
                         "editor-paste-failed",
                         name = display_name(path),
                         error = error.to_string()
                     )
-                })
+                });
+                let files = copying.take_created_paths(&pasted);
+                (pasted, failure, files)
             };
-            let done = |(done, failure), copying| UserEvent::Pasted(done, failure, copying);
-            if let Some((done, failure)) = self.spawn_copy(remote, false, copy, done) {
-                self.pasted_into_tree(done, failure);
+            let done = |(pasted, failure, files), copying| {
+                UserEvent::Pasted(pasted, failure, files, copying)
+            };
+            if let Some((pasted, failure, files)) = self.spawn_copy(remote, false, copy, done) {
+                self.pasted_into_tree(pasted, failure, files);
             }
             return;
         }
@@ -429,6 +437,7 @@ impl App {
         &mut self,
         pasted: Vec<PathBuf>,
         failure: Option<String>,
+        files: Vec<PathBuf>,
     ) {
         if let Some(message) = failure {
             self.notify(NoticeKind::Error, message);
@@ -450,6 +459,7 @@ impl App {
             app.relayout();
             app.request_redraw();
         });
+        self.git_check_created_paths(&files);
         self.picker_touched(pasted);
         self.relayout();
         self.request_redraw();

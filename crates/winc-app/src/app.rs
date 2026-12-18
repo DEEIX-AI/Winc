@@ -366,14 +366,24 @@ pub enum UserEvent {
     GifReady,
     /// 粘贴到文件树中的文件已在后台复制完成：复制好的新路径、失败的原因（没有失败时为 `None`），
     /// 以及这次复制。
-    Pasted(Vec<PathBuf>, Option<String>, Arc<winc_editor::Copying>),
+    Pasted(
+        Vec<PathBuf>,
+        Option<String>,
+        Vec<PathBuf>,
+        Arc<winc_editor::Copying>,
+    ),
     /// 远端的各项已下载到本机：下载的结果，以及这次复制。
     Downloaded(
         winc_editor::paste::DownloadOutcome,
         Arc<winc_editor::Copying>,
     ),
     /// 拖进文件树的文件和目录已在后台复制完成：各个副本的路径、复制失败的说明，以及这次复制。
-    Copied(Vec<PathBuf>, Vec<String>, Arc<winc_editor::Copying>),
+    Copied(
+        Vec<PathBuf>,
+        Vec<String>,
+        Vec<PathBuf>,
+        Arc<winc_editor::Copying>,
+    ),
     /// 文件树中选中的文件已在后台整理成提示词，待写入剪贴板。
     PromptCopied(Result<winc_editor::Prompt, workspace::PromptCopyError>),
     /// 窗口已关闭时点击了程序坞中的图标（macOS）：重新显示窗口。
@@ -427,6 +437,10 @@ pub enum UserEvent {
     GitBase,
     /// 后台的分支操作（获取、拉取、推送、签出等）已完成。
     GitOperated,
+    /// 新建文件的 Git 状态已在后台检查。
+    GitNewFileChecked,
+    /// 在提示框中确认暂存新文件。
+    GitStageNewFile(PathBuf, PathBuf),
     /// 后台的 Git 操作发来了输入请求。
     GitQuestion,
     /// 后台到远端主机的连接已建立或已失败。
@@ -1186,6 +1200,7 @@ impl App {
             UserEvent::GitCommit => self.poll_commit(),
             UserEvent::GitBase => self.poll_bases(),
             UserEvent::GitOperated => self.poll_branch_ops(),
+            UserEvent::GitNewFileChecked => self.poll_git_new_file(),
             UserEvent::RemoteConnected => self.poll_remote(),
             UserEvent::TerminalEnvironment => self.relayout(),
             UserEvent::RemoteListed => self.poll_remote_listings(),

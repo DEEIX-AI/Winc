@@ -927,6 +927,71 @@ impl Git {
         })
     }
 
+    /// 列出指定路径中确切的未跟踪文件，跳过忽略项和目录，不改变暂存区。
+    ///
+    /// # Errors
+    ///
+    /// Git 不可用、仓库不可读或者命令失败时返回原因。
+    pub fn new_untracked_files(
+        &self,
+        root: &Path,
+        paths: &[PathBuf],
+    ) -> Result<Vec<PathBuf>, String> {
+        if !self.reaches(root)
+            || !discover::is_repository(root)
+            || paths.is_empty()
+            || paths.iter().any(|p| p == root || !p.starts_with(root))
+        {
+            return Ok(Vec::new());
+        }
+        self.inspect(root)?;
+        let cancel = Cancel::default();
+        let asked: std::collections::HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let mut files = Vec::new();
+        for args in path_batches(root, paths) {
+            let mut command = self.command(root);
+            command.args(["ls-files", "--others", "--exclude-standard", "-z", "--"]);
+            command.args(args);
+            let stdout = self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+            files.extend(
+                stdout
+                    .split(|byte| *byte == 0)
+                    .filter(|name| !name.is_empty())
+                    .map(|name| root.join(parse::bytes_to_path(name)))
+                    .filter(|path| asked.contains(path.as_path()))
+                    .filter(|path| {
+                        winc_backend::fs::symlink_metadata(path)
+                            .is_ok_and(|meta| meta.is_file() || meta.is_symlink())
+                    }),
+            );
+        }
+        files.sort_unstable();
+        files.dedup();
+        Ok(files)
+    }
+
+    /// 暂存用户确认的新文件。锁定 Git 目录与工作树，原仓库消失时不得转向父仓库。
+    ///
+    /// # Errors
+    ///
+    /// Git 无法在指定仓库中暂存文件时返回原因。
+    pub fn stage_new_files(&self, root: &Path, paths: &[PathBuf]) -> Result<String, String> {
+        if paths.is_empty() || !discover::is_repository(root) {
+            return Ok(String::new());
+        }
+        self.inspect(root)?;
+        let mut summary = String::new();
+        for batch in path_batches(root, paths) {
+            // Git 自行解析 .git 指针，且不对父目录做仓库发现。
+            let mut args: Vec<OsString> = ["--git-dir=.git", "--work-tree=.", "add", "--all", "--"]
+                .map(OsString::from)
+                .into();
+            args.extend(batch);
+            summary = self.operate(root, &args)?;
+        }
+        Ok(summary)
+    }
+
     /// 把 `paths` 的当前状态加入暂存区（`git add --all`），已删除的文件记为删除。
     ///
     /// 路径以 `/` 分隔并按字面匹配：`[`、`*`、`?` 不作为通配符。路径过多时分批暂存。

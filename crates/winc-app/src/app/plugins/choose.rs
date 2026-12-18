@@ -11,6 +11,10 @@ use super::sources::{Candidate, PluginChoice, PluginFound};
 use super::*;
 use crate::layout::PluginInputRowSpec;
 
+mod git_tree;
+pub(crate) use git_tree::GitFileTree;
+pub(super) use git_tree::layout_rows as layout_git_tree_rows;
+
 /// 返回选择对话框中第 `index` 个插件的一行，`checked` 为可以安装时是否预先勾选。
 fn choice_field(index: usize, item: &Candidate, checked: bool) -> PluginInputField {
     let (title, description, problem) = match &item.plugin {
@@ -62,7 +66,7 @@ impl PluginInputField {
         PluginInputRowSpec {
             browse: self.browse,
             lines: super::dialogs::field_lines(self),
-            hidden: false,
+            hidden: self.hidden,
             has_description: !self.spec.description.is_empty(),
             has_error: self.visible_error().is_some() || self.missing.is_some(),
             button_width: None,
@@ -74,8 +78,10 @@ impl PluginInputField {
 impl PluginInputDialog {
     /// 可以安装的插件中已勾选的个数与总数。
     fn chosen_count(&self) -> (usize, usize) {
-        let enabled = self.fields.iter().filter(|field| !field.disabled);
-        let checked = enabled.clone().filter(|field| field.checked).count();
+        let enabled = self.fields.iter().enumerate().filter(|(i, field)| {
+            !field.disabled && !matches!(&self.mode, PluginInputMode::ChooseGitFiles(tree) if tree.rows[*i].directory)
+        });
+        let checked = enabled.clone().filter(|(_, field)| field.checked).count();
         (checked, enabled.count())
     }
 
@@ -89,13 +95,16 @@ impl PluginInputDialog {
 
     /// 选择插件时副标题下方的说明，其他模式为 `None`。
     pub(crate) fn choose_description(&self) -> Option<String> {
-        let PluginInputMode::Choose(choice) = &self.mode else {
-            return None;
-        };
-        Some(t!(
-            "settings-plugin-choose-desc",
-            count = choice.items.len()
-        ))
+        match &self.mode {
+            PluginInputMode::Choose(choice) => Some(t!(
+                "settings-plugin-choose-desc",
+                count = choice.items.len()
+            )),
+            PluginInputMode::ChooseGitFiles(..) => {
+                Some(t!("git-add-new-files-description").to_owned())
+            }
+            _ => None,
+        }
     }
 
     /// 选择插件时左下角「全选」勾选框的状态：全部勾选为 `Some(true)`，只勾选了一部分为
@@ -110,7 +119,7 @@ impl PluginInputDialog {
     /// 切换左下角的勾选框：选择插件时全部勾选可以安装的插件，已全部勾选时全部取消，其他模式
     /// 切换记住选项。
     pub(super) fn toggle_remember(&mut self) {
-        if !matches!(self.mode, PluginInputMode::Choose(_)) {
+        if !self.is_checklist() {
             self.remember = !self.remember;
             return;
         }
@@ -122,6 +131,61 @@ impl PluginInputDialog {
 }
 
 impl App {
+    /// 显示本次新增的文件树，目录可展开、折叠或整组勾选。
+    pub(in crate::app) fn show_git_add_selection(
+        &mut self,
+        root: std::path::PathBuf,
+        files: Vec<std::path::PathBuf>,
+    ) {
+        let tree = GitFileTree::new(root, files);
+        let fields = tree
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let spec = Input {
+                    key: format!("file{i}"),
+                    title: row
+                        .path
+                        .file_name()
+                        .unwrap_or(row.path.as_os_str())
+                        .to_string_lossy()
+                        .into_owned(),
+                    description: String::new(),
+                    kind: InputType::Boolean,
+                    default: None,
+                    required: false,
+                    remember: false,
+                    placeholder: String::new(),
+                    constraints: Default::default(),
+                    options: Vec::new(),
+                    option_labels: Vec::new(),
+                    extensions: Vec::new(),
+                    flag: None,
+                    discover: None,
+                };
+                PluginInputField::new(
+                    PluginFieldKind::Input,
+                    spec,
+                    Some(&Json::Bool(true)),
+                    None,
+                    row.directory,
+                )
+            })
+            .collect();
+        self.show_plugin_input_dialog(
+            String::new(),
+            winc_editor::display_name(&tree.root).into_owned(),
+            t!("git-add-new-files-title").to_owned(),
+            PluginInputMode::ChooseGitFiles(Box::new(tree)),
+            None,
+            None,
+            fields,
+            true,
+            false,
+        );
+    }
+
     /// 处理准备「安装插件…」所选来源的结果。
     pub(in crate::app) fn plugin_found(&mut self, result: Result<PluginFound, String>) {
         match result {

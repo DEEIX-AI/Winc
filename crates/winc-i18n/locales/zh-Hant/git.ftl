@@ -861,3 +861,14 @@ git-combined-next = 下一處更改
 git-combined-collapse-files = 摺疊所有檔案
 git-combined-expand-files = 展開所有檔案
 git-generate-prompt-failed = 無法訪問提交資訊提示詞：{ $error }
+
+git-add-new-file-prompt = 要將這個檔案加入 Git 嗎？
+git-add-new-file-detail =
+    { $file }
+
+    只暫存這個檔案，不會提交或推送。
+git-add-new-file-yes = 加入 Git
+git-add-new-file-no = 暫不加入
+git-add-new-file-operation = 將檔案加入 Git
+git-add-new-files-title = 將新檔案加入 Git
+git-add-new-files-description = 只暫存勾選的檔案，不會提交或推送。
