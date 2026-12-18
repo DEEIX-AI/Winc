@@ -242,8 +242,6 @@ fn draw_badge(app: &App, frame: &mut Frame<'_>, rect: Rect, project: &str, heade
     let badge = app.palette.project_badge(project, color);
     let group = (app.editor.workspace.as_ref()).is_some_and(|ws| !ws.extra_folders().is_empty());
     let icon = (!group).then(|| app.project_icon()).flatten();
-
-    // 有项目图标时用图标本身占满徽章；没有时仍画生成的颜色和首字母。
     if icon.is_none() {
         frame.rect_clipped(rect, 6.0, badge.background, header);
     }
