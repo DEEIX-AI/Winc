@@ -27,6 +27,25 @@ fn terminal_app(name: &str) -> (App, PathBuf, DocumentId) {
 }
 
 #[test]
+fn terminal_rename_survives_split_pane_redraw() {
+    let (mut app, dir, _) = terminal_app("terminal-rename-split");
+    app.split_editor(Axis::Row);
+    app.move_terminal_to_editor();
+    paint(&mut app);
+    assert_eq!(app.background_panes().len(), 1);
+
+    app.open_terminal_rename(0);
+    app.terminal.rename.as_mut().unwrap().1.set_text("server");
+    paint(&mut app);
+    assert_eq!(app.focus, Focus::TerminalRename);
+    assert_eq!(app.terminal.tabs[0].label(), "session");
+
+    app.set_focus(Focus::Terminal);
+    assert_eq!(app.terminal.tabs[0].label(), "server");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn terminal_editor_alt_drag_moves_a_single_live_session_instead_of_duplicating_it() {
     let (mut app, dir, file) = terminal_app("terminal-editor-alt");
     app.move_terminal_to_editor();

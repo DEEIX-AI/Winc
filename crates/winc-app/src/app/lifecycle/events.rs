@@ -559,9 +559,16 @@ impl App {
 }
 
 impl App {
+    /// 绘制后台窗格时隐藏前台焦点。绘制不改变输入归属，不能触发失焦提交。
+    pub(in crate::app) fn with_background_focus(&mut self, draw: impl FnOnce(&mut Self)) {
+        let focus = std::mem::replace(&mut self.focus, Focus::Tree);
+        draw(self);
+        self.focus = focus;
+    }
+
     /// 把焦点移到 `focus`，并核对焦点与输入框的对应。
     ///
-    /// `App` 的焦点只在这里改写，不直接赋值给 `focus` 字段。
+    /// 实际的焦点切换统一经过这里；绘制后台窗格时的临时状态由 `with_background_focus` 管理。
     pub(in crate::app) fn set_focus(&mut self, focus: Focus) {
         self.focus = focus;
         self.settle_focus();

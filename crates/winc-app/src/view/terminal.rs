@@ -261,7 +261,9 @@ pub(in crate::view) fn draw_editor_terminal(app: &mut App, frame: &mut Frame<'_>
     app.with_terminal_group(at, |app| {
         with_terminal_palette(app, |app| {
             frame.surface(app.layout.editor, app.palette.editor_bg);
-            draw_editor_rename(app, frame);
+            if focused {
+                draw_editor_rename(app, frame);
+            }
             draw_panes(app, frame);
             draw_find(app, frame);
         });
