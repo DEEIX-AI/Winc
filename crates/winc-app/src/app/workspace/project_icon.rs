@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
+use winc_i18n::t;
 use winc_preview::image::{self, Picture, Pixels};
 use winc_preview::svg;
 
@@ -26,6 +27,10 @@ const ICON_FILES: &[&str] = &[
     "icon.bmp",
     "icon.ico",
 ];
+
+/// 系统文件对话框可以选择的项目图标扩展名，与 [`ICON_FILES`] 对应。
+pub(in crate::app) const ICON_EXTENSIONS: &[&str] =
+    &["svg", "png", "webp", "jpg", "jpeg", "gif", "bmp", "ico"];
 
 /// 项目图标文件的最大字节数（1 MiB）；超过时忽略，避免解析仓库中的超大文件。
 const ICON_MAX_BYTES: u64 = 1 << 20;
@@ -94,31 +99,64 @@ impl ProjectIcon {
     }
 }
 
+/// 读取并解码 `path` 处的一张图标图片。
+fn load_picture(path: &Path) -> Result<Picture, String> {
+    let metadata = winc_backend::fs::metadata(path).map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err(t!("preview-image-not-regular-file").to_owned());
+    }
+    if metadata.len == 0 || metadata.len > ICON_MAX_BYTES {
+        return Err(t!("preview-image-too-large").to_owned());
+    }
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    {
+        let text = winc_backend::fs::read_to_string(path).map_err(|error| error.to_string())?;
+        svg::load(&text, path.parent(), Some(system_glyphs()))
+    } else {
+        image::load(path)
+    }
+}
+
 /// 读取并解码目录 `root` 下的项目图标：按 [`ICON_FILES`] 的顺序返回第一个可以解码的文件。
 ///
 /// 读取、解码失败或文件为空时跳过该候选；没有图标时返回 `None`。
 fn load_icon(root: &Path) -> Option<Picture> {
     let dir = root.join(".winc");
-    for name in ICON_FILES {
-        let path = dir.join(name);
-        let Ok(metadata) = winc_backend::fs::metadata(&path) else {
-            continue;
-        };
-        if !metadata.is_file() || metadata.len == 0 || metadata.len > ICON_MAX_BYTES {
+    ICON_FILES
+        .iter()
+        .find_map(|name| load_picture(&dir.join(name)).ok())
+}
+
+/// 把 `source` 作为项目 `root` 的图标保存到 `.winc/icon.<扩展名>`，并移除其他格式的旧图标。
+fn write_project_icon(root: &Path, source: &Path) -> Result<(), String> {
+    let ext = source
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|ext| ICON_EXTENSIONS.contains(&ext.as_str()))
+        .ok_or_else(|| t!("preview-image-format-unsupported").to_owned())?;
+    load_picture(source)
+        .map(|_| ())
+        .map_err(|error| t!("preview-image-decode-failed", error = error))?;
+    let bytes = winc_backend::fs::read(source).map_err(|error| error.to_string())?;
+    let dir = root.join(".winc");
+    winc_backend::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let target = format!("icon.{ext}");
+    for candidate in ICON_FILES {
+        if *candidate == target {
             continue;
         }
-        let loaded = if name.ends_with(".svg") {
-            winc_backend::fs::read_to_string(&path)
-                .ok()
-                .and_then(|text| svg::load(&text, path.parent(), Some(system_glyphs())).ok())
-        } else {
-            image::load(&path).ok()
-        };
-        if loaded.is_some() {
-            return loaded;
+        let path = dir.join(candidate);
+        if let Err(error) = winc_backend::fs::remove_file(&path)
+            && !winc_backend::fs::is_absent(&error)
+        {
+            return Err(error.to_string());
         }
     }
-    None
+    winc_backend::fs::write(dir.join(&target), bytes).map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 /// 把 `picture` 渲染为方形 `size`×`size` 的像素，按比例居中放入并裁出圆角。
@@ -247,6 +285,38 @@ impl App {
             self.request_redraw();
         }
     }
+    /// 把用户在系统文件对话框中选中的 `source` 作为当前项目的图标：在后台复制为
+    /// `.winc/icon.<扩展名>`，成功后重新读取图标。
+    pub(in crate::app) fn set_project_icon(&mut self, source: &Path) {
+        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+            return;
+        };
+        let source = source.to_path_buf();
+        let Some(proxy) = self.link.proxy.clone() else {
+            let result =
+                winc_backend::remote::allow_blocking(|| write_project_icon(&root, &source));
+            self.project_icon_saved(result);
+            return;
+        };
+        winc_editor::background::spawn_blocking(move || {
+            let result = write_project_icon(&root, &source);
+            let _ = proxy.send_event(UserEvent::ProjectIconSaved(result));
+        });
+    }
+
+    /// 后台保存项目图标的结果：成功时重新读取图标，失败时说明原因。
+    pub(in crate::app) fn project_icon_saved(&mut self, result: Result<(), String>) {
+        match result {
+            Ok(()) => self.reload_project_icon(),
+            Err(error) => {
+                self.notify(
+                    NoticeKind::Error,
+                    t!("workspace-project-icon-change-failed", error = error),
+                );
+                self.request_redraw();
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -275,6 +345,18 @@ mod tests {
 
         assert!(is_icon_path(dir.path(), &winc.join("icon.svg")));
         assert!(!is_icon_path(dir.path(), &winc.join("other.png")));
+
+        // 从文件对话框选择的图片保存为 `.winc/icon.<扩展名>`，并移除其他格式的旧图标。
+        let picked = dir.path().join("picked.svg");
+        std::fs::write(&picked, svg).unwrap();
+        write_project_icon(dir.path(), &picked).unwrap();
+        assert!(winc.join("icon.svg").exists());
+        assert!(!winc.join("icon.png").exists());
+
+        let unsupported = dir.path().join("picked.txt");
+        std::fs::write(&unsupported, "not an image").unwrap();
+        assert!(write_project_icon(dir.path(), &unsupported).is_err());
+        assert!(!winc.join("icon.txt").exists());
     }
 
     #[test]

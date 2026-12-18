@@ -394,6 +394,7 @@ impl App {
             group.push(MenuEntry::Item(save, true));
         }
         if workspace.is_some() {
+            group.push(MenuEntry::Item(MenuCommand::ChangeProjectIcon, true));
             group.push(MenuEntry::Item(MenuCommand::RenameGroup, true));
             group.push(MenuEntry::Separator);
         }

@@ -513,6 +513,8 @@ pub enum UserEvent {
     ProjectConfigRead,
     /// 后台读好了当前目录的项目图标。
     ProjectIconRead,
+    /// 后台保存了用户选择的项目图标；失败时为原因。
+    ProjectIconSaved(Result<(), String>),
     /// 后台检查完刚打开的配置文档。
     ConfigChecked(DocumentId, Box<settings::diagnostics::Checked>),
     /// 后台读好了恢复标签要用的备份和文件信息。
