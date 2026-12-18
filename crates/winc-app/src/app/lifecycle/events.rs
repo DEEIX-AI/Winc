@@ -722,6 +722,7 @@ impl App {
             | UserEvent::TreeScanned
             | UserEvent::RunConfigsLoaded
             | UserEvent::ProjectConfigRead
+            | UserEvent::ProjectIconRead
             | UserEvent::TabsPrepared
             | UserEvent::Saved
             | UserEvent::Loaded
