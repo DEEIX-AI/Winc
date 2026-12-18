@@ -134,3 +134,23 @@ fn palette_shortcuts_outline_toggle_and_open_global_config() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 每页列出的设置项都要归属这一页：否则点击或切换这一项时，设置会跳到 `page()` 给出的那一页。
+#[test]
+fn every_listed_setting_belongs_to_its_page() {
+    let modules = crate::layout::Modules {
+        git: true,
+        terminal: true,
+        remote: true,
+        lsp: true,
+        plugins: true,
+    };
+    let listed = crate::layout::Listed::default();
+    for page in SettingsPage::listed(modules) {
+        for section in page.sections(&listed) {
+            for setting in section.items {
+                assert_eq!(setting.page(), page, "{setting:?} 列在 {page:?} 页");
+            }
+        }
+    }
+}
