@@ -27,7 +27,7 @@ pub(in crate::view) fn draw_git_panel(app: &mut App, frame: &mut Frame<'_>) {
     }
     let card = app.layout.git_panel;
     let p = &*app.palette;
-    frame.surface(card, p.editor_bg);
+    panel_surface(app, frame, card, p.editor_bg);
     let header = Rect::new(card.x, card.y, card.w, PANEL_HEADER);
     let mut hits = Vec::new();
     let buttons = draw_buttons(app, frame, header, &mut hits);

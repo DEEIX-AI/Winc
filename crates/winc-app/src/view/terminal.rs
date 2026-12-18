@@ -144,7 +144,7 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
                 term_palette.editor_bg
             };
             if let Some(bg) = app.terminal_dock_bg(dock, Some(target_bg)) {
-                frame.surface(card, bg);
+                panel_surface(app, frame, card, bg);
             }
         } else {
             app.terminal_dock_bg(dock, None);

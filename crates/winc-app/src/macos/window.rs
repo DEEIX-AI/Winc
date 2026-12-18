@@ -12,6 +12,33 @@ use objc2::runtime::Bool;
 /// `NSWindowButton` 的前三个值：关闭、最小化、缩放。
 pub(super) const BUTTONS: [usize; 3] = [0, 1, 2];
 
+/// 在主窗口的内容视图后面铺系统材质。返回是否安装成功。
+pub fn install_window_material(window: &Window) -> bool {
+    let Some(content) = ns_view(window) else {
+        return false;
+    };
+    // SAFETY: 建窗时在主线程调用，content 是 winit 持有的 NSView。父视图持有新增的
+    // NSVisualEffectView，位置在 content 之后，不接管鼠标或第一响应者。
+    unsafe {
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let reduce: bool = msg_send![workspace, accessibilityDisplayShouldReduceTransparency];
+        let parent: *mut AnyObject = msg_send![content, superview];
+        if reduce || parent.is_null() {
+            return false;
+        }
+        let frame: CGRect = msg_send![content, frame];
+        let view: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSVisualEffectView), alloc];
+        let effect: Option<Retained<AnyObject>> = msg_send![view, initWithFrame: frame];
+        let Some(effect) = effect else { return false };
+        let () = msg_send![&*effect, setMaterial: 21isize]; // UnderWindowBackground
+        let () = msg_send![&*effect, setBlendingMode: 0isize]; // BehindWindow
+        let () = msg_send![&*effect, setAutoresizingMask: 2usize | 16]; // 宽、高随窗口
+        let () = msg_send![parent, addSubview: &*effect, positioned: -1isize, relativeTo: content];
+        window.set_transparent(true);
+        true
+    }
+}
+
 /// 返回鼠标此刻在窗口内容区中的位置（`AppKit` 的点，原点在左上角）；取不到时返回 `None`。
 ///
 /// 从系统文件管理器拖文件进来时，系统不发鼠标移动事件，松手后的 `DroppedFile` 也不带位置；

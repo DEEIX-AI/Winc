@@ -155,6 +155,8 @@ impl ApplicationHandler<UserEvent> for App {
 
         #[cfg(target_os = "macos")]
         {
+            self.window.material =
+                !self.is_settings_window() && crate::macos::install_window_material(&window);
             crate::macos::keep_title_bar_drags(&window);
             self.ime.context = crate::macos::hook_text_input(&window, self.link.proxy.clone());
             crate::macos::expose_selection(&window);

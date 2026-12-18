@@ -506,6 +506,11 @@ impl App {
         }
     }
 
+    /// 自定义背景图就绪时由渲染器铺底，否则在卡片间留出系统材质。
+    pub(crate) fn shows_material(&self) -> bool {
+        self.window.material && !self.has_wallpaper()
+    }
+
     /// 向渲染器声明下一帧的底色矩形（`view::base`），使其随窗口背景色一趟绘制。
     ///
     /// 同时让渲染器的背景图与配置一致（见 `App::sync_wallpaper`）。
@@ -515,6 +520,17 @@ impl App {
             .get_mut()
             .sync_fonts(renderer.font_system().revision());
         self.sync_wallpaper(renderer);
+        let material = self.shows_material();
+        if renderer.is_transparent() != material {
+            renderer.set_transparent(material);
+            self.settings.cache = None;
+            self.settings.scroll_base = None;
+            self.panes.motion = None;
+        }
+        if material {
+            // 透明画布每帧清空，各卡片单独铺实色底，间隙和状态栏透出系统材质。
+            return;
+        }
         let (window, scale) = (self.layout.window, renderer.scale());
         if self.settings_reuses_base(window, scale) {
             // 滚动设置页时由保存的快照覆盖整个窗口，无需先填充背景。
@@ -837,6 +853,8 @@ pub(in crate::app) enum UnseenReclaim {
 /// 系统窗口及其状态：窗口句柄、是否有焦点、是否隐藏、是否由应用绘制窗口按钮、保存的位置。
 pub struct WindowState {
     pub(in crate::app) handle: Option<Arc<Window>>,
+    /// macOS 主窗口已在内容视图背后安装系统材质。
+    pub(in crate::app) material: bool,
     /// 是否由应用绘制标题栏和窗口按钮（见 `lifecycle::title_bar`）。
     pub(crate) controls: bool,
     /// 顶栏两端窗口按钮的排布：各按钮在哪一端、按什么顺序（见 `WindowControls`）。
@@ -898,6 +916,7 @@ impl Default for WindowState {
     fn default() -> Self {
         Self {
             handle: None,
+            material: false,
             controls: false,
             buttons: WindowControls::default(),
             focused: true,

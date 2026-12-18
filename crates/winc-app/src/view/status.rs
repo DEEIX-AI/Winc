@@ -408,7 +408,9 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let bar = app.layout.status;
-    frame.surface(bar, p.frame_bg);
+    if !app.shows_material() {
+        frame.surface(bar, p.frame_bg);
+    }
     // 隐藏时只剩窗口底边的边距；Vim 命令行临时占用这一行。
     let prompt = app.vim_prompt_open();
     if !prompt && !app.status_bar_shown() {

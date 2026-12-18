@@ -718,3 +718,36 @@ fn a_commit_finishing_after_a_folder_switch_does_not_push_the_new_repo() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn material_only_shows_between_cards_and_behind_status() {
+    let dir = sample_folder("window-material");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    terminal::show_terminal(&mut app, "hello");
+    for material in [true, true, false] {
+        app.window.material = material;
+        paint(&mut app);
+        let l = &app.layout;
+        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+        let alpha = |x: f32, y: f32| {
+            let i = (y * SCALE) as usize * image.width as usize + (x * SCALE) as usize;
+            image.pixels[i] >> 24
+        };
+        let outside = if material { 51 } else { 255 }; // 20% × 255
+        assert_eq!(alpha(1.0, 1.0), outside);
+        let x = l.terminal.x + l.terminal.w / 2.0;
+        assert_eq!(alpha(x, l.status.y + 8.0), outside);
+        if material {
+            // 圆角外仍能看到材质，卡片下沿的阴影向外逐渐消散。
+            assert!(alpha(l.top_bar.x, l.top_bar.y) < 100);
+            let near = alpha(x, l.terminal.bottom() + 0.5);
+            let far = alpha(x, l.terminal.bottom() + 3.0);
+            assert!(near > far && far > outside);
+        }
+        for card in [l.sidebar, l.top_bar, l.editor, l.terminal] {
+            assert_eq!(alpha(card.x + card.w / 2.0, card.y + card.h / 2.0), 255);
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

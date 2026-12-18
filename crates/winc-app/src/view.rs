@@ -184,7 +184,30 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 上一帧没有绘制或内容已改变的语言提示卡片回到顶部，其中的选区清除。
     app.lsp_tips_settle();
     app.hits.clear();
-    frame.base(&base(app));
+    if app.shows_material() {
+        // 主题底色不透明度 20%，透出 80% 的系统材质。跳过编辑器实色卡片覆盖的区域。
+        let card = app.editor_card();
+        let covered = frame.covered(card, app.island_corners(card));
+        frame.rect_except(
+            app.layout.window,
+            0.0,
+            app.palette.frame_bg.alpha(0.20),
+            covered,
+        );
+        // 先画所有卡片的投影，避免阴影压到相邻卡片的内容。扩散和下移量合计不超过卡片间距。
+        let l = &app.layout;
+        let shadow = app.palette.shadow.alpha(app.palette.shadow.a * 0.25);
+        for rect in [l.sidebar, card, l.terminal, l.other_terminal, l.git_panel] {
+            if rect.w <= 0.0 || rect.h <= 0.0 || rect.right() <= 0.0 {
+                continue;
+            }
+            let corners = app.island_corners(rect);
+            let covered = frame.covered(rect, corners);
+            frame.shadow(rect, corners, ISLAND_GAP - 1.0, 1.0, shadow, Some(covered));
+        }
+    } else {
+        frame.base(&base(app));
+    }
     let layout = app.layout;
     app.panels.tree.overflow = tree_overflow(app, frame);
     app.panels.global.overflow = workspace::panel::result_overflow(app, frame);
@@ -204,7 +227,13 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.begin_scrollbars();
 
     if layout.sidebar.right() > 0.0 {
-        draw_sidebar(app, frame);
+        draw_island(
+            app,
+            frame,
+            layout.sidebar,
+            app.palette.sidebar_bg,
+            draw_sidebar,
+        );
     }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
     if app.hits.tree_tools.is_empty() && app.hits.tree_more.is_none() {
@@ -212,8 +241,16 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     // 拆分后最后画前台窗格：浮层和各区域记下的位置都是它的。
-    app.draw_panes(|app, front| draw_pane(app, frame, front));
-    draw_pane_dividers(app, frame);
+    draw_island(
+        app,
+        frame,
+        app.editor_card(),
+        app.palette.editor_bg,
+        |app, frame| {
+            app.draw_panes(|app, front| draw_pane(app, frame, front));
+            draw_pane_dividers(app, frame);
+        },
+    );
     // 窗格增减后，变化之前的画面在新布局上淡出。
     app.draw_pane_motion(frame);
     draw_tab_drop(app, frame);
@@ -375,6 +412,40 @@ fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
     alert::draw(app, frame);
 }
 
+/// 停靠面板在材质上直接画圆角底色，避免最后用不透明窗口颜色覆盖四角。
+fn panel_surface(app: &App, frame: &mut Frame<'_>, card: Rect, bg: Color) {
+    if app.shows_material() {
+        frame.rounded(card, app.island_corners(card), bg);
+    } else {
+        frame.surface(card, bg);
+    }
+}
+
+/// 系统材质下保留圆弧外的透明像素，卡片内部仍用原来的实色。普通窗口已由
+/// `Frame::base` 铺底，最后再修整四角。
+fn draw_island(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    card: Rect,
+    color: Color,
+    paint: impl FnOnce(&mut App, &mut Frame<'_>),
+) {
+    if app.shows_material() {
+        frame.within_rounded(
+            card,
+            app.island_corners(card),
+            (0, 0),
+            (0, 0, i32::MAX, i32::MAX),
+            |frame| {
+                frame.rect(card, color);
+                paint(app, frame);
+            },
+        );
+    } else {
+        paint(app, frame);
+    }
+}
+
 /// 把侧栏、编辑区（以及终端面板）的四角改为圆角。
 ///
 /// 卡片内容按直角矩形绘制，最后用窗口底色覆盖四角圆弧外侧的部分；之后绘制的浮层不受影响。
@@ -406,7 +477,9 @@ fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
 
 /// 修整卡片 `rect` 的四角，各角的半径见 [`App::island_corners`]。
 fn round_island(app: &App, frame: &mut Frame<'_>, rect: Rect) {
-    frame.round_surface_corners(rect, app.island_corners(rect), app.palette.frame_bg);
+    if !app.shows_material() {
+        frame.round_surface_corners(rect, app.island_corners(rect), app.palette.frame_bg);
+    }
 }
 
 /// 拖动文件经过窗口时，为松手后接收该文件的终端面板或编辑区（含标签栏）绘制放置目标底色。

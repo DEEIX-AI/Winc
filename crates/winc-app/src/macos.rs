@@ -53,9 +53,10 @@ pub use recent_documents::sync_recent_documents;
 pub use text_input::{InputContext, hook_text_input, with_inserted_text};
 pub use updates::{check as check_for_updates, start as start_updates};
 pub use window::{
-    TrafficLights, has_sheet, keep_title_bar_drags, make_invisible, mouse_location, os_version,
-    preferred_language, reduce_motion, show_without_focus, sync_apple_languages,
-    title_bar_double_click, topmost_at_cursor, under_cursor, window_corner_radii,
+    TrafficLights, has_sheet, install_window_material, keep_title_bar_drags, make_invisible,
+    mouse_location, os_version, preferred_language, reduce_motion, show_without_focus,
+    sync_apple_languages, title_bar_double_click, topmost_at_cursor, under_cursor,
+    window_corner_radii,
 };
 pub use window_menu::{add_window_menus, relocalize_window_menus};
 
