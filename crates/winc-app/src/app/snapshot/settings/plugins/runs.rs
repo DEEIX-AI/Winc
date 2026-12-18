@@ -60,8 +60,9 @@ fn pressing_a_running_button_stops_the_command_and_logs_it() {
 
     let run = app.plugin_command_runs.background.pop_front().unwrap();
     let tools = app.format.formatter.shell().clone();
-    let worker =
-        std::thread::spawn(move || run_background(&tools, run.entry, run.command, run.problems));
+    let worker = std::thread::spawn(move || {
+        run_background(&tools, run.entry, run.command, run.problems, None)
+    });
     let deadline = Instant::now() + Duration::from_secs(10);
     let child = loop {
         let text = winc_backend::fs::read_to_string(&pid).unwrap_or_default();

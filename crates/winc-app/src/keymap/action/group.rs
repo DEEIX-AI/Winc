@@ -318,6 +318,7 @@ impl Action {
             | RunConfiguration
             | RunCurrentFile
             | SelectPythonInterpreter
+            | SelectNodeVersion
             | StopConfiguration
             | EditRunConfigurations
             | SendHttpRequest
@@ -421,6 +422,7 @@ impl Action {
             | Action::RunConfiguration
             | Action::RunCurrentFile
             | Action::SelectPythonInterpreter
+            | Action::SelectNodeVersion
             | Action::StopConfiguration
             | Action::EditRunConfigurations
             | Action::ClearTerminal

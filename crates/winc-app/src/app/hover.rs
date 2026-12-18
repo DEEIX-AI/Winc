@@ -182,6 +182,7 @@ impl Hover {
                         | StatusItem::OtherTerminal
                         | StatusItem::GitPanel
                         | StatusItem::Remote
+                        | StatusItem::Node
                         | StatusItem::Notices
                         | StatusItem::Lsp
                         | StatusItem::Settings

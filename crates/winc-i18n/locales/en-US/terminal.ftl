@@ -131,6 +131,60 @@ terminal-python-none = No matching interpreters
 terminal-python-auto = Automatic
 terminal-python-auto-detail = The project’s virtual environment, uv or Poetry; otherwise the system interpreter
 terminal-python-chosen = Python interpreter: { $name }
+
+## Node.js 版本。
+
+terminal-node-placeholder = Select a Node.js version or enter its path…
+terminal-node-count = { $count ->
+    [one] 1 version
+   *[other] { $count } versions
+}
+terminal-node-none = No matching Node versions
+terminal-node-auto = Automatic
+terminal-node-auto-detail = The project’s .nvmrc, .node-version or .tool-versions, otherwise node on PATH
+terminal-node-auto-resolved = Using { $name }
+terminal-node-source-path = PATH
+terminal-node-source-nvm = nvm
+terminal-node-source-fnm = fnm
+terminal-node-source-volta = Volta
+terminal-node-source-jetbrains = JetBrains
+terminal-node-source-managed = Winc
+terminal-node-chosen = Node version: { $name }
+terminal-node-unsupported = Node versions can’t be selected for remote or WSL folders
+terminal-node-warn-pin-missing = Node { $pin } isn’t installed (pinned by the project)
+terminal-node-warn-chosen-missing = The selected Node ({ $path }) no longer exists; using automatic selection
+terminal-node-warn-engines = Node { $version } doesn’t satisfy the project’s engines.node ({ $range })
+terminal-node-fallback-path = Using node from PATH: { $path }
+terminal-node-fallback-none = No node found on PATH
+terminal-node-write-nvmrc = Write .nvmrc ({ $version })
+terminal-node-write-nvmrc-detail = { $path }
+terminal-node-nvmrc-written = Wrote .nvmrc ({ $version })
+terminal-node-nvmrc-write-failed = Couldn’t write .nvmrc: { $error }
+terminal-node-download = Download Node.js Version…
+terminal-node-download-placeholder = Select a Node.js version to download…
+terminal-node-download-count = { $count ->
+    [one] 1 version
+   *[other] { $count } versions
+}
+terminal-node-download-none = No matching versions
+terminal-node-download-loading = Loading Node.js versions…
+terminal-node-download-load-failed = Couldn’t load the version list: { $error }
+terminal-node-download-lts = LTS
+terminal-node-download-progress = Downloading Node.js { $version }… { $percent }%
+terminal-node-download-verifying = Verifying Node.js { $version }…
+terminal-node-download-extracting = Extracting Node.js { $version }…
+terminal-node-download-done = Node.js { $version } is ready
+terminal-node-download-failed = Couldn’t download Node.js { $version }: { $error }
+terminal-node-download-sha-failed = The download for Node.js { $version } didn’t match its checksum
+terminal-node-download-tar-missing = Couldn’t extract Node.js: the tar command wasn’t found
+terminal-node-download-tar-failed = Couldn’t extract Node.js: { $error }
+terminal-node-download-unsupported = This platform doesn’t have an official Node.js build
+terminal-node-download-busy = Another Node.js download is already in progress
+terminal-node-status = Node { $version }
+terminal-node-status-unknown = Node
+terminal-node-status-missing = Node: missing
+terminal-node-status-source = Source: { $source }
+terminal-node-status-path = Path: { $path }
 terminal-run-plugin-dropped = “{ $name }” didn’t start because its plugin changed.
 terminal-run-create-failed = Couldn’t create run configurations: { $error }
 terminal-run-add = Add Run Configuration

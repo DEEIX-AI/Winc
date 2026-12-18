@@ -234,6 +234,7 @@ impl App {
         self.overlays.picker.wsl_distros = false;
         self.overlays.picker.snippets = false;
         self.overlays.picker.python = None;
+        self.overlays.picker.node = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
         self.overlays.picker.remote = None;
@@ -278,6 +279,7 @@ impl App {
         self.overlays.picker.wsl_distros = false;
         self.overlays.picker.snippets = false;
         self.overlays.picker.python = None;
+        self.overlays.picker.node = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
         self.overlays.picker.remote = None;
@@ -480,6 +482,7 @@ impl App {
             && !picker.wsl_distros
             && !picker.snippets
             && picker.python.is_none()
+            && picker.node.is_none()
             && !picker.notices
             && picker.vim_list.is_none()
             && picker.remote.is_none()
@@ -532,6 +535,11 @@ impl App {
         if self.overlays.picker.python.is_some() {
             self.drop_symbols();
             self.python_picker_refresh();
+            return;
+        }
+        if self.overlays.picker.node.is_some() {
+            self.drop_symbols();
+            self.node_picker_refresh();
             return;
         }
         if self.overlays.picker.notices {
@@ -737,6 +745,7 @@ impl App {
             && !self.overlays.picker.wsl_distros
             && !self.overlays.picker.snippets
             && self.overlays.picker.python.is_none()
+            && self.overlays.picker.node.is_none()
             && !self.overlays.picker.notices
             && self.overlays.picker.remote.is_none()
             && self.overlays.picker.vim_list.is_none();
@@ -847,6 +856,10 @@ impl App {
         }
         if self.overlays.picker.python.is_some() {
             self.python_picker_accept();
+            return;
+        }
+        if self.overlays.picker.node.is_some() {
+            self.node_picker_accept();
             return;
         }
         if self.overlays.picker.notices {
@@ -1061,6 +1074,8 @@ pub struct Picker {
     pub(crate) snippets: bool,
     /// 列出 Python 解释器（「选择 Python 解释器」）；为 `None` 时不是这一列表。
     pub(crate) python: Option<crate::app::terminal::python::picker::PythonList>,
+    /// 列出 Node 版本（「选择 Node 版本」）；为 `None` 时不是这一列表。
+    pub(crate) node: Option<crate::app::terminal::node::picker::NodeList>,
     /// 面板是否列出最近的提示；为真时 `Picker::hits` 是 `Notices::history` 中的下标。
     pub(crate) notices: bool,
     /// 面板用于连接远端主机（选主机、浏览目录）时的内容；`Picker::hits` 是其各行的下标。
@@ -1117,6 +1132,7 @@ impl Default for Picker {
             wsl_distros: false,
             snippets: false,
             python: None,
+            node: None,
             notices: false,
             remote: None,
             vim_list: None,

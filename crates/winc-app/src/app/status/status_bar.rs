@@ -47,6 +47,8 @@ pub enum StatusItem {
     Update,
     /// 只读开关：菜单中可把当前文件或全部文件设为只读，或恢复为可以编辑。
     ReadOnly,
+    /// 当前目录解析到的 Node 版本（本地打开的目录才有）：点击打开「选择 Node 版本」。
+    Node,
     /// 有未经查看即收起的警告或出错时的提醒：点击列出最近的提示。
     Notices,
 }
@@ -88,6 +90,9 @@ impl App {
         }
         if item == StatusItem::Settings {
             return self.open_settings();
+        }
+        if item == StatusItem::Node {
+            return self.open_node_picker();
         }
         if item == StatusItem::Position {
             return self.open_goto();
@@ -132,6 +137,7 @@ impl App {
                 | StatusItem::OtherTerminal
                 | StatusItem::GitPanel
                 | StatusItem::Remote
+                | StatusItem::Node
                 | StatusItem::Notices
                 | StatusItem::Settings
                 | StatusItem::Update,

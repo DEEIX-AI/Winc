@@ -744,6 +744,8 @@ impl App {
             // 选择的 Python 解释器在选择时已写入（`App::choose_python`），同样沿用。
             let previous = state.session_for(&folder);
             let python = previous.and_then(|s| s.python.clone());
+            // 选择的 Node.js 可执行文件在选择时已写入（`App::choose_node`），同样沿用。
+            let node = previous.and_then(|s| s.node.clone());
             // 组名在起名时已写入（`State::set_recent_alias`），同样沿用；只剩一个目录或有项目
             // 文件时不再是组名。
             let grouped = project.is_none() && !folders.is_empty();
@@ -759,6 +761,7 @@ impl App {
                 run,
                 run_folder,
                 python,
+                node,
                 folders,
                 name,
                 project,

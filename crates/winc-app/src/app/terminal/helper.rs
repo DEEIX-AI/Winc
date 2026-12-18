@@ -555,6 +555,21 @@ impl App {
         let git_editor = self.config.terminal_git_editor == Some(true);
         let outputs_dir = self.terminal_outputs_dir();
         let open_host = self.open_folder_host();
+        let wants: Vec<Vec<u8>> = spawn
+            .as_ref()
+            .filter(|_| !self.terminal.want.is_empty())
+            .map(|(cwd, ..)| {
+                self.terminal
+                    .want
+                    .iter()
+                    .map(|want| terminal_want_dir(want, cwd))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let node_bins: Vec<Option<PathBuf>> = wants
+            .iter()
+            .map(|dir| self.node_bin_for(&bytes_path(dir)))
+            .collect();
         let t = &mut self.terminal;
         // 先拿出来：建标签时要改各栏，最后放回去。
         let Some(owned) = t.client.take() else {
@@ -577,16 +592,7 @@ impl App {
             for (i, want) in std::mem::take(&mut t.want).into_iter().enumerate() {
                 t.next_id = t.next_id.wrapping_add(1);
                 let id = t.next_id;
-                let dir = if want.is_empty() {
-                    cwd.clone()
-                } else {
-                    let path = bytes_path(&want);
-                    if winc_backend::locate(&path).is_none() && !winc_backend::fs::is_dir(path) {
-                        cwd.clone()
-                    } else {
-                        want
-                    }
-                };
+                let dir = terminal_want_dir(&want, &cwd);
                 let chosen = shells.get(i).cloned().flatten();
                 // 远端的目录只接受在那台主机上检测到的 shell：本机的命令（设置里的、恢复现场
                 // 时记下的）对远端不适用，不传过去，也不再记到标签上。
@@ -632,7 +638,8 @@ impl App {
                 let (output, replay, record) = output.map_or((None, Vec::new(), None), |o| {
                     (Some(o.name), o.replay, Some(o.record))
                 });
-                let mut env = environment(prompt, &python, git_editor);
+                let node_bin = node_bins.get(i).and_then(|bin| bin.as_deref());
+                let mut env = environment(prompt, &python, git_editor, node_bin);
                 apply_agent(&mut env);
                 client.send(&ToHelper::Spawn {
                     tab: id,
@@ -1368,13 +1375,28 @@ pub(super) fn terminal_ssh_args(at: &winc_backend::Location) -> Vec<String> {
 /// 应用里打开文件。
 pub(crate) const TERMINAL_ENV: &str = "WINC_TERMINAL";
 
+/// 待建终端标签的目录。远端路径无法在本机检查目录是否存在，直接采用。
+fn terminal_want_dir(want: &[u8], cwd: &[u8]) -> Vec<u8> {
+    if want.is_empty() {
+        return cwd.to_vec();
+    }
+    let path = bytes_path(want);
+    if winc_backend::locate(&path).is_none() && !winc_backend::fs::is_dir(path) {
+        cwd.to_vec()
+    } else {
+        want.to_vec()
+    }
+}
+
 /// 返回给终端的环境变量；`prompt` 为假时加上 `WINC_PROMPT=0`，`python` 不加载环境时加上
 /// `WINC_PYTHON=0`，加载用户选择的环境时用 `WINC_PYTHON_ENV` 写明环境的目录；集成脚本据此决定
-/// 是否替换默认提示符、加载哪个 Python 环境。`git_editor` 为真时 `GIT_EDITOR` 指向本应用。
+/// 是否替换默认提示符、加载哪个 Python 环境。`git_editor` 为真时 `GIT_EDITOR` 指向本应用；
+/// `node_bin` 给出时放到 `PATH` 最前面。
 pub(super) fn environment(
     prompt: bool,
     python: &TermPython,
     git_editor: bool,
+    node_bin: Option<&std::path::Path>,
 ) -> Vec<(Vec<u8>, Vec<u8>)> {
     let ours = [
         "WINC_PROMPT",
@@ -1417,6 +1439,9 @@ pub(super) fn environment(
         )
     {
         env.push((b"LANG".to_vec(), format!("{name}.UTF-8").into_bytes()));
+    }
+    if let Some(bin) = node_bin {
+        super::node::prepend_path(&mut env, bin, cfg!(windows));
     }
     env
 }

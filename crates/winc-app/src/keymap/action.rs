@@ -485,6 +485,8 @@ pub enum Action {
     RunCurrentFile,
     /// 选择运行按钮和新建的终端使用的 Python 解释器（见 `App::open_python_picker`）。
     SelectPythonInterpreter,
+    /// 选择新建的终端、运行配置和插件命令使用的 Node 版本（见 `App::open_node_picker`）。
+    SelectNodeVersion,
     /// 停止当前选中的配置。
     StopConfiguration,
     /// 打开运行配置文件。

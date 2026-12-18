@@ -7,6 +7,7 @@ use winc_core::Lines;
 use winc_i18n::t;
 
 use super::*;
+use crate::app::terminal::node::{NodeResolution, source_label, warning_text};
 use crate::app::{StatusEntry, StatusItem, StatusKey, StatusMotion, indent_label};
 use crate::icons::Direction;
 
@@ -65,6 +66,9 @@ const PICTURE: &[StatusKey] = &[
 /// PDF 预览组的项。
 const PDF: &[StatusKey] = &[StatusKey::PdfPage];
 
+/// Node 版本组的项。
+const NODE: &[StatusKey] = &[StatusKey::Node];
+
 /// 分支图标的宽度（逻辑像素），位于分支名左侧。
 const BRANCH_ICON: f32 = 14.0;
 
@@ -106,6 +110,7 @@ fn draw_group(
     bar: Rect,
     right: &mut f32,
     hits: &mut Vec<(Rect, StatusItem)>,
+    warn: bool,
 ) {
     let size = app.fonts.ui_small;
     // 占用宽度按最宽的数字计算每一位数字：光标移动时位数不变，宽度也不变。
@@ -202,11 +207,31 @@ fn draw_group(
         };
         if let Some((text, content, alpha)) = &row.previous {
             let x = start(*content);
-            draw_content(frame, app, x, bar, clip, text, row.key, alpha * opacity);
+            draw_content(
+                frame,
+                app,
+                x,
+                bar,
+                clip,
+                text,
+                row.key,
+                alpha * opacity,
+                warn,
+            );
         }
         let (text, content) = &row.text;
         let x = start(*content);
-        draw_content(frame, app, x, bar, clip, text, row.key, row.alpha * opacity);
+        draw_content(
+            frame,
+            app,
+            x,
+            bar,
+            clip,
+            text,
+            row.key,
+            row.alpha * opacity,
+            warn,
+        );
         *right -= STATUS_GAP * row.share;
     }
 }
@@ -225,6 +250,7 @@ fn draw_content(
     text: &str,
     key: StatusKey,
     alpha: f32,
+    warn: bool,
 ) {
     if alpha <= 0.0 {
         return;
@@ -232,9 +258,13 @@ fn draw_content(
     let p = &*app.palette;
     let fade = |c: Color| c.alpha(c.a * alpha);
     let hovered = app.pointer.hover == Hover::Status(StatusItem::Update);
-    let ink = match update_button(app).filter(|_| key == StatusKey::Update) {
-        Some(button) => button.colors(p, hovered).1,
-        None => p.text_muted,
+    let ink = if warn {
+        p.warning
+    } else {
+        match update_button(app).filter(|_| key == StatusKey::Update) {
+            Some(button) => button.colors(p, hovered).1,
+            None => p.text_muted,
+        }
     };
     let picker = matches!(key, StatusKey::Branch | StatusKey::Worktree);
     let icon = match key {
@@ -402,6 +432,46 @@ pub(in crate::view) fn update_tooltip(app: &App) -> Option<String> {
     Some(tip)
 }
 
+/// 当前打开的目录是否在本机（不是远程主机，也不是 WSL 发行版）：只有本机目录使用本机的 Node。
+fn local_root(app: &App) -> bool {
+    app.editor.root().is_some_and(|root| {
+        !winc_backend::is_remote(root) && winc_editor::wsl::locate_here(root).is_none()
+    })
+}
+
+/// Node 状态项的标签和是否有警告（有警告时用警告色绘制）。
+fn node_label(resolution: &NodeResolution) -> (String, bool) {
+    let label = match (resolution.exe.is_some(), resolution.version) {
+        (_, Some(version)) => t!("terminal-node-status", version = version.to_string()),
+        (true, None) => t!("terminal-node-status-unknown").to_owned(),
+        (false, None) => t!("terminal-node-status-missing").to_owned(),
+    };
+    (label, !resolution.warnings.is_empty())
+}
+
+/// 返回 Node 状态项的悬停提示：解析到的版本、来源、路径和警告，每项一行；不在本地目录时为 `None`。
+pub(in crate::view) fn node_tooltip(app: &mut App) -> Option<String> {
+    if !local_root(app) {
+        return None;
+    }
+    let resolution = app.node_resolution();
+    let mut lines = vec![node_label(&resolution).0];
+    if let Some(source) = resolution.source {
+        lines.push(t!(
+            "terminal-node-status-source",
+            source = source_label(source)
+        ));
+    }
+    if let Some(exe) = &resolution.exe {
+        lines.push(t!(
+            "terminal-node-status-path",
+            path = exe.display().to_string()
+        ));
+    }
+    lines.extend(resolution.warnings.iter().map(warning_text));
+    Some(lines.join("\n"))
+}
+
 /// 绘制状态栏，并更新路径段和右侧可点击项的命中区域（`StatusState::crumb_hits`、
 /// `StatusState::hits`）。
 pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
@@ -430,6 +500,9 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     // 绘制各组时同时读取 `app`，因此过渡状态先移出，绘制结束后恢复。
     let animate = app.animate_status();
     let mut motion = std::mem::take(&mut app.status.motion);
+
+    // Node 版本依赖本机的发现结果，要在借用当前文档之前算好。
+    let node = local_root(app).then(|| node_label(&app.node_resolution()));
 
     let doc = app.editor.active();
     // 无法显示文本的文件没有光标、编码等信息；仍在读取中的文件这些信息也尚不可用。
@@ -568,6 +641,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         bar,
         &mut right,
         &mut status_hits,
+        false,
     );
 
     // Git 模块开着、目录在仓库里时是工作树（有多个位置时）和分支名，分支名有上游时跟着领先落后的
@@ -623,8 +697,27 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             bar,
             &mut right,
             &mut status_hits,
+            false,
         );
         right = start - (start - right) * share;
+    }
+
+    // 本地打开的目录显示解析到的 Node 版本，点击打开「选择 Node 版本」；有警告时用警告色。
+    if let Some((label, warn)) = node {
+        let items = vec![(StatusKey::Node, label, Some(StatusItem::Node))];
+        draw_group(
+            frame,
+            app,
+            &mut motion,
+            animate,
+            NODE,
+            items,
+            1.0,
+            bar,
+            &mut right,
+            &mut status_hits,
+            warn,
+        );
     }
 
     // 图片、SVG 预览：依次显示图片大小（像素）、文件大小、格式，以及 SVG 中未能绘制的特性。
@@ -653,6 +746,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         bar,
         &mut right,
         &mut status_hits,
+        false,
     );
 
     // PDF 预览：视口中线所在的页和总页数。
@@ -672,6 +766,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         bar,
         &mut right,
         &mut status_hits,
+        false,
     );
 
     let mut items = Vec::new();
@@ -772,6 +867,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         bar,
         &mut right,
         &mut status_hits,
+        false,
     );
 
     if let Some(doc) = shown {

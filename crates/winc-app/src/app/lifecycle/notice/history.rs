@@ -25,6 +25,7 @@ impl App {
         picker.wsl_distros = false;
         picker.snippets = false;
         picker.python = None;
+        picker.node = None;
         picker.notices = true;
         picker.recent_files = false;
         picker.open = true;

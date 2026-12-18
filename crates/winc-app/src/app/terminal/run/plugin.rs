@@ -413,8 +413,9 @@ impl App {
             return true;
         };
         let tools = self.format.formatter.shell().clone();
+        let node_bin = self.node_bin_for(&run_working_directory(&entry.config, &entry.folder));
         winc_editor::background::spawn_blocking(move || {
-            let done = run_background(&tools, entry, command, problems);
+            let done = run_background(&tools, entry, command, problems, node_bin.as_deref());
             let _ = proxy.send_event(UserEvent::PluginCommandFinished(Box::new(done)));
         });
         true
@@ -429,8 +430,17 @@ pub(in crate::app) enum Halt {
     Failed(String),
 }
 
+/// `env` 是否显式设置了 `PATH`（Windows 上键名不区分大小写）。
+fn sets_path(env: &[(String, String)]) -> bool {
+    env.iter().any(|(key, _)| match cfg!(windows) {
+        true => key.eq_ignore_ascii_case("PATH"),
+        false => key.as_str() == "PATH",
+    })
+}
+
 /// 返回在后台运行已展开的插件命令 `entry` 的进程和交给它的标准输入，输入的内容为 `input`。
-/// `program` 是直接启动的程序，没有时经后台命令所用的 shell 启动。
+/// `program` 是直接启动的程序，没有时经后台命令所用的 shell 启动。`node_bin` 给出时放到命令的
+/// `PATH` 最前面，`entry.config.env` 显式设置了 `PATH` 时以它为准。
 ///
 /// 命令在 WSL 发行版或 POSIX 远程主机上运行时，命令行经 [`watched_line`] 包装，标准输入按它的
 /// 约定写出并保持打开。
@@ -439,21 +449,39 @@ pub(in crate::app) fn background_process(
     entry: &RunEntry,
     program: Option<String>,
     input: Vec<u8>,
+    node_bin: Option<&Path>,
 ) -> (std::process::Command, Feed) {
     if let Some(program) = program {
         let mut process = tools.command(Path::new(&program));
         process.args(&entry.config.args);
         process.envs(entry.config.env.iter().map(|(key, value)| (key, value)));
+        if let Some(bin) = node_bin
+            && !sets_path(&entry.config.env)
+        {
+            let base = tools.path_now().or_else(|| std::env::var_os("PATH"));
+            process.env(
+                "PATH",
+                crate::app::terminal::node::prepend_path_os(base.as_deref(), bin, cfg!(windows)),
+            );
+        }
         process.current_dir(run_working_directory(&entry.config, &entry.folder));
         return (process, Feed::Once(input));
     }
     let secrets = (entry.plugin.as_deref()).map_or_else(Vec::new, secrets::secret_env);
+    let mut env = Vec::new();
+    if let Some(bin) = node_bin
+        && !sets_path(&entry.config.env)
+    {
+        let base = tools.path_now().or_else(|| std::env::var_os("PATH"));
+        let path = crate::app::terminal::node::prepend_path_os(base.as_deref(), bin, cfg!(windows));
+        env.push((b"PATH".to_vec(), os_bytes(&path)));
+    }
     let (launch, env) = run_launch_mode(
         &entry.config,
         &entry.folder,
         BACKGROUND_SHELL,
         cfg!(windows),
-        Vec::new(),
+        env,
         false,
         Some(&secrets),
     );
@@ -495,10 +523,12 @@ pub(in crate::app) fn run_background(
     entry: RunEntry,
     mut command: BackgroundCommand,
     problems: Option<PluginProblemRun>,
+    node_bin: Option<&Path>,
 ) -> PluginCommandFinished {
     let input = std::mem::take(&mut command.input);
     let cancel = command.started.cancel.clone();
-    let (mut process, feed) = background_process(tools, &entry, command.program.take(), input);
+    let (mut process, feed) =
+        background_process(tools, &entry, command.program.take(), input, node_bin);
     let problems = problems.map(Arc::new);
     let (log, scan) = (command.started.on_output(), problems.clone());
     let live = move |pipe, data: &[u8]| {

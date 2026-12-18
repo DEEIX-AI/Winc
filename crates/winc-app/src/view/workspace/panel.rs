@@ -906,7 +906,7 @@ pub(in crate::view) fn over(bg: Color, fg: Color) -> Color {
 }
 
 /// 返回面板内按钮的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
-pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
+pub(in crate::view) fn tooltip(app: &mut App) -> Option<(Rect, String)> {
     use crate::app::{CommitTarget, DiffTarget};
     use crate::keymap::Action;
     use crate::layout::with_key;
@@ -989,6 +989,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::Status(item @ crate::app::StatusItem::Update) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             Some((rect, crate::view::status::update_tooltip(app)?))
+        }
+        Hover::Status(item @ crate::app::StatusItem::Node) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, crate::view::status::node_tooltip(app)?))
         }
         Hover::Status(item @ crate::app::StatusItem::Settings) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;

@@ -790,6 +790,7 @@ impl App {
         self.overlays.picker.wsl_distros = false;
         self.overlays.picker.snippets = false;
         self.overlays.picker.python = None;
+        self.overlays.picker.node = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.remote = None;
         self.overlays.picker.vim_list = Some(VimList {

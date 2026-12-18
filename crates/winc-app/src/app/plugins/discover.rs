@@ -19,7 +19,7 @@ use super::contributions::{CommandFrom, plugin_bins, setting_values};
 use super::requires::{Need, RequiresFound, missing_text};
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, MenuTarget};
-use crate::app::terminal::run::background_process;
+use crate::app::terminal::run::{background_process, run_working_directory};
 use crate::app::workspace::files::{Pick, PickField};
 use crate::keymap::Context;
 
@@ -412,9 +412,11 @@ impl App {
         let prepared = self.prepare_plugin_run(&entry, PluginTarget::Active, &no_inputs, false);
         let (run, background) = prepared.ok()?;
         let program = background.and_then(|background| background.program);
+        let node_bin = self.node_bin_for(&run_working_directory(&run.config, &run.folder));
         let (tools, cancel) = (self.format.formatter.shell().clone(), cancel.clone());
         Some(Box::new(move || {
-            let (mut process, feed) = background_process(&tools, &run, program, Vec::new());
+            let (mut process, feed) =
+                background_process(&tools, &run, program, Vec::new(), node_bin.as_deref());
             let output =
                 winc_editor::shell::capture_listing(&mut process, feed, COMMAND_TIMEOUT, &cancel);
             DiscoverFound {

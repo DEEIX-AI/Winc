@@ -486,6 +486,10 @@ pub enum UserEvent {
     TerminalUploaded(u16, Result<Vec<String>, String>),
     /// 要粘贴到本机终端标签的图片已在后台存为文件：标签，文件的路径或失败的原因。
     TerminalImageSaved(u16, Result<PathBuf, String>),
+    /// 后台已取回可下载的 Node.js 版本列表，或获取失败的原因。
+    NodeIndex(Result<Vec<terminal::node::download::Release>, String>),
+    /// 下载 Node.js 版本的过程中有了新进展、已完成或失败。
+    NodeDownload(terminal::node::download::DownloadEvent),
     /// 确认框中确认日志中对一个提交的操作（签出该提交、硬重置）。
     GitLogConfirmed(git::log::LogConfirmed),
     /// 确认框中确认移除参数所指的工作树；第二个参数是一并删除的分支（勾选「同时删除分支」时）。

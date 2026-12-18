@@ -342,6 +342,7 @@ impl Action {
             RunConfiguration => t!("cmd-run-configuration"),
             RunCurrentFile => t!("cmd-run-current-file"),
             SelectPythonInterpreter => t!("cmd-select-python-interpreter"),
+            SelectNodeVersion => t!("cmd-select-node-version"),
             SendHttpRequest => t!("cmd-send-http-request"),
             StopConfiguration => t!("cmd-stop-configuration"),
             EditRunConfigurations => t!("cmd-edit-run-configurations"),

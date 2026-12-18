@@ -622,6 +622,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (EditRunConfigurations, &["editRunConfigurations"], &[]),
     (RunCurrentFile, &[], &["python.execInTerminal"]),
     (SelectPythonInterpreter, &[], &["python.setInterpreter"]),
+    (SelectNodeVersion, &[], &[]),
     (
         NewTerminal,
         &["Terminal.NewTab"],

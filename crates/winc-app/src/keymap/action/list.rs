@@ -324,6 +324,7 @@ pub const ACTIONS: &[Action] = {
         RunConfiguration,
         RunCurrentFile,
         SelectPythonInterpreter,
+        SelectNodeVersion,
         StopConfiguration,
         EditRunConfigurations,
         SendHttpRequest,

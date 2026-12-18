@@ -698,6 +698,8 @@ impl App {
                 self.request_redraw();
             }
             UserEvent::ReleaseNotes(notes) => self.show_release_notes(notes),
+            UserEvent::NodeIndex(result) => self.node_index_loaded(result),
+            UserEvent::NodeDownload(event) => self.node_download_event(event),
             done @ (UserEvent::GitStatus
             | UserEvent::GitContent
             | UserEvent::GitCombined

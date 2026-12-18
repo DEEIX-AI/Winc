@@ -384,3 +384,31 @@ fn registry_rename_preserves_origin_but_transfer_does_not() {
     a.registry.as_mut().unwrap().identity = Some((10, 21));
     assert!(!a.same_origin(&old));
 }
+
+/// 选择的 Node.js 可执行文件随现场写入状态文件；旧状态没有 `node` 键时读为自动解析。
+#[test]
+fn node_choice_round_trips_and_old_state_reads_automatic() {
+    let folder = Path::new("/p");
+    let node = PathBuf::from("/opt/node/bin/node");
+    let mut state = State::default();
+    state.set_session(Session {
+        folder: folder.to_path_buf(),
+        node: Some(node.clone()),
+        ..Session::default()
+    });
+    let parsed = State::parse(&state.to_json());
+    assert_eq!(
+        parsed.session_for(folder).unwrap().node.as_deref(),
+        Some(node.as_path())
+    );
+
+    for old in [
+        r#"{"sessions":[{"folder":"/p","files":[],"python":"/usr/bin/python3"}]}"#,
+        r#"{"session":{"folder":"/p","files":[],"python":"/usr/bin/python3"}}"#,
+    ] {
+        let old_state = State::parse(old);
+        let session = old_state.session_for(folder).unwrap();
+        assert_eq!(session.node, None);
+        assert_eq!(session.python, Some(PathBuf::from("/usr/bin/python3")));
+    }
+}

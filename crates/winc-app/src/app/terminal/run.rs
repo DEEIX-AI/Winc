@@ -467,7 +467,7 @@ fn share_with_wsl(env: &mut Env, names: &[&str]) {
     env.push((b"WSLENV".to_vec(), list));
 }
 
-fn run_working_directory(config: &RunConfig, root: &Path) -> PathBuf {
+pub(in crate::app) fn run_working_directory(config: &RunConfig, root: &Path) -> PathBuf {
     config
         .cwd
         .as_ref()
@@ -754,7 +754,14 @@ impl App {
         }
         // 运行配置不经过交互式 shell 的集成脚本，不涉及 Python 环境的加载。
         let prompt = self.config.terminal_prompt != Some(false);
-        let env = environment(prompt, &super::python::TermPython::Found, false);
+        let dir = run_working_directory(&entry.config, &entry.folder);
+        let node_bin = self.node_bin_for(&dir);
+        let env = environment(
+            prompt,
+            &super::python::TermPython::Found,
+            false,
+            node_bin.as_deref(),
+        );
         // 安装时使用默认 shell，避免本机命令被转到配置的 WSL 发行版。
         let shell = self
             .config

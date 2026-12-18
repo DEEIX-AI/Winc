@@ -332,6 +332,7 @@ cmd-enable-terminal = 终端：启用内置终端
 cmd-run-configuration = 运行当前配置
 cmd-run-current-file = 运行当前文件
 cmd-select-python-interpreter = 选择 Python 解释器
+cmd-select-node-version = 选择 Node 版本
 cmd-stop-configuration = 停止当前配置
 cmd-edit-run-configurations = 编辑运行配置
 cmd-send-http-request = 发送请求

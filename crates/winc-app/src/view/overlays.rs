@@ -196,6 +196,15 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         } else if let Some(list) = &app_mut.overlays.picker.python {
             let count = list.found.len();
             t!("terminal-python-count", count = count)
+        } else if let Some(list) = &app_mut.overlays.picker.node {
+            if list.download {
+                match list.loading {
+                    true => String::new(),
+                    false => t!("terminal-node-download-count", count = list.releases.len()),
+                }
+            } else {
+                t!("terminal-node-count", count = list.found.len())
+            }
         } else if app_mut.overlays.picker.notices {
             let count = app_mut.notices.history().len();
             t!("workspace-picker-notices", count = count)
@@ -234,6 +243,19 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     let text_w = (hint_x - 12.0 - text_x).min(bar.w - PICKER_TEXT_X - 100.0);
     let text_area = Rect::new(text_x, bar.y, text_w.max(0.0), bar.h);
 
+    let node_placeholder = app
+        .overlays
+        .picker
+        .node
+        .as_ref()
+        .filter(|list| list.download)
+        .map(|list| {
+            if list.loading {
+                t!("terminal-node-download-loading").to_owned()
+            } else {
+                crate::app::terminal::node::download::placeholder(&app.terminal.node.download)
+            }
+        });
     let placeholder = if app.overlays.picker.folders {
         t!("workspace-picker-folders-placeholder")
     } else if app.overlays.picker.recent_files {
@@ -246,6 +268,10 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         t!("workspace-picker-wsl-placeholder")
     } else if app.overlays.picker.python.is_some() {
         t!("terminal-python-placeholder")
+    } else if let Some(text) = &node_placeholder {
+        text.as_str()
+    } else if app.overlays.picker.node.is_some() {
+        t!("terminal-node-placeholder")
     } else if app.overlays.picker.notices {
         t!("workspace-picker-notices-placeholder")
     } else if app.overlays.picker.remote.is_some() {
@@ -312,6 +338,10 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.overlays.picker.python.is_some() {
         draw_python_rows(app, frame, &parts);
+        return;
+    }
+    if app.overlays.picker.node.is_some() {
+        draw_node_rows(app, frame, &parts);
         return;
     }
     if app.overlays.picker.notices {
@@ -874,6 +904,82 @@ fn draw_python_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         right -= 16.0;
         let title = python.title(item);
         let marked = app.python_matched(i);
+        let at = (row.x + PICKER_TEXT_X, row);
+        let clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h);
+        marked_label(frame, app, app.fonts.ui, at, &title, &marked, p.text, clip);
+    }
+}
+
+/// 绘制 Node 版本：每行开头是 JavaScript 的图标（「自动选择」没有），名字中命中查询的字标出，
+/// 右侧淡色写出路径或「自动选择」的规则，「自动选择」有警告时用警告色，当前的选择后面打勾。
+/// 路径过长时从中间截短，最多占行宽的一半。
+fn draw_node_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    use crate::app::terminal::node::picker::NodeRow;
+    let p = &*app.palette;
+    let list = parts.list;
+    let Some(node) = app.overlays.picker.node.as_ref() else {
+        return;
+    };
+    if app.overlays.picker.hits.is_empty() {
+        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
+        let message = if !node.download {
+            t!("terminal-node-none")
+        } else if node.loading {
+            t!("terminal-node-download-loading")
+        } else {
+            t!("terminal-node-download-none")
+        };
+        ui_text(
+            frame,
+            app,
+            list.x + PICKER_TEXT_X,
+            row,
+            message,
+            p.text_dim,
+            list,
+        );
+        return;
+    }
+    let chosen = app.chosen_node();
+    let language = winc_syntax::languages()
+        .iter()
+        .find(|l| l.id == "javascript");
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+        let Some(item) = node.row(app.overlays.picker.hits[i]) else {
+            continue;
+        };
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+        let cy = icon_center_y(app, row, app.fonts.ui);
+        let current = match item {
+            NodeRow::Auto => chosen.is_none(),
+            NodeRow::Interpreter(install) => chosen.as_ref() == Some(&install.exe),
+            NodeRow::WriteNvmrc | NodeRow::Download | NodeRow::Release(_) => false,
+        };
+        if let (NodeRow::Interpreter(_) | NodeRow::Release(_), Some(language)) = (item, language) {
+            let (glyph, color) = p.language_icon(language);
+            icons::file(frame, (row.x + PICKER_ICON_X, cy - 7.5), glyph, color, clip);
+        }
+        let mut right = row.right() - 14.0;
+        if current {
+            right -= 9.0;
+            icons::check(frame, (right + 4.5, cy), 9.0, p.accent, clip);
+            right -= 12.0;
+        }
+        let detail = node.detail(item);
+        let size = app.fonts.ui_small;
+        let detail = crate::view::ellipsize(frame, &detail, size, row.w / 2.0);
+        let color = match item {
+            NodeRow::Auto if node.auto_warns() => p.warning,
+            _ => p.text_dim,
+        };
+        right -= frame.measure(Font::ui(size), &detail);
+        ui_text_small(frame, app, right, row, &detail, color, clip);
+        right -= 16.0;
+        let title = node.title(item);
+        let marked = app.node_matched(i);
         let at = (row.x + PICKER_TEXT_X, row);
         let clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h);
         marked_label(frame, app, app.fonts.ui, at, &title, &marked, p.text, clip);

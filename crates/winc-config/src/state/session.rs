@@ -105,6 +105,9 @@ pub(super) fn session_json(session: &Session) -> Json {
     if let Some(python) = &session.python {
         items.push(("python", path(python)));
     }
+    if let Some(node) = &session.node {
+        items.push(("node", path(node)));
+    }
     if !session.folders.is_empty() {
         let folders = session.folders.iter().map(&path);
         items.push(("folders", Json::Array(folders.collect())));
@@ -335,6 +338,7 @@ pub(super) fn read_session(
         run: s.get("run").and_then(Json::as_str).map(str::to_owned),
         run_folder: s.get("runFolder").and_then(Json::as_str).map(PathBuf::from),
         python: s.get("python").and_then(Json::as_str).map(PathBuf::from),
+        node: s.get("node").and_then(Json::as_str).map(PathBuf::from),
         folders,
         readonly,
         pinned,

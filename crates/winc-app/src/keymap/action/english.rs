@@ -334,6 +334,7 @@ impl Action {
             RunConfiguration => "Run Configuration",
             RunCurrentFile => "Run Current File",
             SelectPythonInterpreter => "Select Python Interpreter",
+            SelectNodeVersion => "Select Node Version",
             StopConfiguration => "Stop Configuration",
             EditRunConfigurations => "Edit Run Configurations",
             SendHttpRequest => "Rest Client: Send Request",

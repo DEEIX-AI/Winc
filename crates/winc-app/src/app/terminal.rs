@@ -21,6 +21,7 @@ pub(crate) mod link;
 mod list_edge;
 pub(crate) mod local_paste;
 mod locate;
+pub(crate) mod node;
 pub(crate) mod output;
 mod paste;
 mod pointer;
@@ -269,6 +270,8 @@ pub(crate) struct TerminalPanel {
     pub python_asking: Option<PathBuf>,
     /// 本次运行中回答了不加载的 Python 环境目录；不写入状态文件，下次启动时重新询问。
     pub python_declined: Vec<PathBuf>,
+    /// Node 版本探测缓存与警告提示记录。
+    pub node: node::NodeState,
     /// 按住 ⌘ 时鼠标下的链接。
     pub link: Option<TermLink>,
     /// 鼠标下的链接，不论是否按着 ⌘；悬停提示用。

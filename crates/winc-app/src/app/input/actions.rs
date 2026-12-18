@@ -745,6 +745,7 @@ impl App {
             RunConfiguration => self.run_current_config(),
             RunCurrentFile => self.run_active_file(),
             SelectPythonInterpreter => self.open_python_picker(),
+            SelectNodeVersion => self.open_node_picker(),
             StopConfiguration => self.stop_current_config(),
             EditRunConfigurations => self.edit_run_configs(),
             SendHttpRequest => return self.send_http_request(None),

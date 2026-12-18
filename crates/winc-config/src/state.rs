@@ -297,6 +297,8 @@ pub struct Session {
     pub run_folder: Option<PathBuf>,
     /// 用户为这组目录选择的 Python 解释器（可执行文件）；`None` 时按项目自动选择。
     pub python: Option<PathBuf>,
+    /// 用户为这组目录选择的 Node.js 可执行文件；`None` 时按项目自动解析。
+    pub node: Option<PathBuf>,
     /// 附加的目录，按添加的顺序。
     pub folders: Vec<PathBuf>,
     /// 用户给这组目录起的名字；没有起名时为 `None`。
