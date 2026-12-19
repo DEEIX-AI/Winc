@@ -140,6 +140,7 @@ impl Setting {
             | Setting::TreeIndentGuides
             | Setting::ExpandLongNames
             | Setting::AutoReveal
+            | Setting::ConfirmDragAndDrop
             | Setting::PreviewOnClick
             | Setting::StickyScroll
             | Setting::VimMode
@@ -275,6 +276,7 @@ impl Setting {
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition
             | Setting::TerminalOptionAsMeta
+            | Setting::OpenFolderInNewWindow
             | Setting::DropFolder
             | Setting::TreeSortOrder
             | Setting::FindInFiles

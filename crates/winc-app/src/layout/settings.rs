@@ -190,6 +190,8 @@ pub enum Setting {
     NewFileOnDoubleClick,
     /// 记住窗口大小和位置。
     RestoreWindow,
+    /// 窗口中已打开目录时再打开另一个目录的默认位置（`editor.openFolderInNewWindow`）。
+    OpenFolderInNewWindow,
     /// 从窗口外打开的不在任何窗口目录中的文件不加入当前窗口（`editor.openFilesInNewWindow`）。
     OpenFilesInNewWindow,
     /// 播放界面的过渡动画。
@@ -222,6 +224,8 @@ pub enum Setting {
     FilesExclude,
     /// 切换、打开文件时在文件树中定位该文件。
     AutoReveal,
+    /// 在文件树中拖动移动文件或目录前确认（`tree.confirmDragAndDrop`）。
+    ConfirmDragAndDrop,
     /// 预览标签：在文件树中单击文件时在预览标签中打开。
     PreviewOnClick,
     /// Markdown 预览联网加载网址的图片。
