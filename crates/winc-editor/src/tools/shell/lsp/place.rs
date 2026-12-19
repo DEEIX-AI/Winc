@@ -382,8 +382,10 @@ fn resolve_at(
 
 /// 按内置顺序选取 `language` 的服务器，行为同本机的 [`Shell::resolve_auto`]。
 ///
-/// 远端和发行版上，`typescript-language-server` 加载的 TypeScript 是否可用由那台主机上的 Node
-/// 解析确认；找不到可用服务器时改用 TypeScript 7 的原生 `tsc`，并运行 `tsc --version` 确认版本。
+/// 本机按文件判断 TypeScript 的版本（见 `typescript` 模块），远端的路径却无法解析符号链接，
+/// 版本管理工具（如 nvm）安装的程序指向的包无从得知。因此在发行版和远端上运行那台主机的程序
+/// 确认：用 Node 按 `typescript-language-server` 的模块解析查找 TypeScript 包是否带有
+/// `tsserver.js`，并运行 `tsc --version` 确认原生 `tsc` 属于 TypeScript 7 及以上。
 fn resolve_auto_at(
     place: &LspPlace,
     root: &Path,
@@ -394,67 +396,109 @@ fn resolve_auto_at(
     let native =
         (winc_lsp::servers_for(language)).find(|server| server.name == winc_lsp::TYPESCRIPT_NATIVE);
     let mut names: Vec<String> = auto.iter().map(|server| server.name.to_owned()).collect();
-    if let Some(native) = native
-        && !names.iter().any(|name| name == native.name)
+    names.extend(native.map(|server| server.name.to_owned()));
+    // 判断 typescript-language-server 能否使用时要运行 Node，与其他程序一起查找。
+    if auto
+        .iter()
+        .any(|server| server.name == winc_lsp::TYPESCRIPT_SERVER)
     {
-        names.push(native.name.to_owned());
+        names.push(NODE.to_owned());
     }
     let Some(found) = find_programs_at(place, &names) else {
         return Ok(None);
     };
-    let program_of = |server: &'static winc_lsp::Server| {
-        let index = names.iter().position(|name| name == server.name)?;
-        found.get(index).and_then(Option::clone)
+    let program_of = |name: &str| {
+        let index = names.iter().position(|n| n == name)?;
+        found.get(index).cloned().flatten()
     };
-    let resolved = |program: PathBuf, server: &'static winc_lsp::Server| Resolved {
+    let node = program_of(NODE);
+    let candidates = (auto.iter())
+        .filter_map(|&server| Some((server, program_of(server.name)?)))
+        .collect();
+    let native = native.and_then(|server| Some((server, program_of(server.name)?)));
+    let choice = choose_auto(
+        candidates,
+        native,
+        failed,
+        |server| typescript_usable_at(place, root, node.as_deref(), server),
+        |tsc| tsc_is_native_at(place, root, tsc),
+    );
+    match choice {
+        Choice::Found(resolved) => Ok(Some(resolved)),
+        Choice::NoTsserver => Err(Error::new(
+            ErrorKind::Unsupported,
+            t!("lsp-typescript-no-tsserver"),
+        )),
+        Choice::Missing => {
+            let servers = (winc_lsp::servers_for(language))
+                .filter(|server| server.auto || server.name == winc_lsp::TYPESCRIPT_NATIVE)
+                .map(|server| server.name)
+                .collect::<Vec<_>>()
+                .join(", ");
+            Err(place.missing(&servers))
+        }
+    }
+}
+
+/// 运行 [`TSSERVER_CHECK`] 的程序名。
+const NODE: &str = "node";
+
+/// [`choose_auto`] 的结果。
+enum Choice {
+    /// 选中的服务器。
+    Found(Resolved),
+    /// 找到了 typescript-language-server，但它加载的 TypeScript 没有 `tsserver.js`，也没有可用的
+    /// 原生 `tsc`。
+    NoTsserver,
+    /// 没有找到任何服务器。
+    Missing,
+}
+
+/// 从已找到的服务器中选取，顺序与本机的 [`Shell::resolve_auto`] 相同。
+///
+/// `candidates` 是按内置顺序找到的自动服务器及其程序，`native` 是找到的 `tsc`。`usable` 判断
+/// typescript-language-server 能否使用，`is_native` 判断 `tsc` 是否属于 TypeScript 7；两者都要
+/// 运行那台主机上的程序，只在需要时调用。此前启动失败的程序排在其他候选之后：没有别的候选时
+/// 仍选它，让失败的原因保持可见。
+fn choose_auto(
+    candidates: Vec<(&'static winc_lsp::Server, PathBuf)>,
+    native: Option<(&'static winc_lsp::Server, PathBuf)>,
+    failed: &[PathBuf],
+    mut usable: impl FnMut(&Path) -> bool,
+    mut is_native: impl FnMut(&Path) -> bool,
+) -> Choice {
+    let resolved = |server: &'static winc_lsp::Server, program| Resolved {
         program,
         args: server.args.iter().map(|&arg| arg.to_owned()).collect(),
         server: Some(server),
     };
     let mut skipped = false;
     let mut first_failed = None;
-    for &server in &auto {
-        let Some(program) = program_of(server) else {
-            continue;
-        };
-        if server.name == winc_lsp::TYPESCRIPT_SERVER
-            && !typescript_usable_at(place, root, &program)
-        {
+    for (server, program) in candidates {
+        if server.name == winc_lsp::TYPESCRIPT_SERVER && !usable(&program) {
             skipped = true;
             continue;
         }
-        let candidate = resolved(program, server);
-        if failed.contains(&candidate.program) {
-            first_failed.get_or_insert(candidate);
-            continue;
-        }
-        return Ok(Some(candidate));
-    }
-    if let Some(server) = native
-        && let Some(program) = program_of(server)
-        && tsc_is_native_at(place, root, &program)
-    {
-        let candidate = resolved(program, server);
+        let candidate = resolved(server, program);
         if !failed.contains(&candidate.program) {
-            return Ok(Some(candidate));
+            return Choice::Found(candidate);
         }
         first_failed.get_or_insert(candidate);
     }
-    if let Some(candidate) = first_failed {
-        return Ok(Some(candidate));
+    if let Some((server, program)) = native
+        && is_native(&program)
+    {
+        let candidate = resolved(server, program);
+        if !failed.contains(&candidate.program) {
+            return Choice::Found(candidate);
+        }
+        first_failed.get_or_insert(candidate);
     }
-    if skipped {
-        return Err(Error::new(
-            ErrorKind::Unsupported,
-            t!("lsp-typescript-no-tsserver"),
-        ));
+    match (first_failed, skipped) {
+        (Some(candidate), _) => Choice::Found(candidate),
+        (None, true) => Choice::NoTsserver,
+        (None, false) => Choice::Missing,
     }
-    let servers = (winc_lsp::servers_for(language))
-        .filter(|server| server.auto || server.name == winc_lsp::TYPESCRIPT_NATIVE)
-        .map(|server| server.name)
-        .collect::<Vec<_>>()
-        .join(", ");
-    Err(place.missing(&servers))
 }
 
 /// 在发行版或远端主机 `place` 上按登录 shell 的 `PATH` 查找程序 `names`。
@@ -471,23 +515,23 @@ fn find_programs_at(place: &LspPlace, names: &[String]) -> Option<Vec<Option<Pat
 
 /// 返回 `typescript-language-server` 在那台主机上能否找到带有 `tsserver.js` 的 TypeScript。
 ///
-/// 项目自带的 TypeScript 直接核对文件；其余情况用 Node 按服务器的模块解析查找 TypeScript 包。
-/// 查询失败、无法确定时按可用处理，保持原有候选。
-fn typescript_usable_at(place: &LspPlace, root: &Path, server: &Path) -> bool {
+/// 项目自带的 TypeScript 直接核对文件；其余情况用那台主机上的 Node（`node`）按服务器的模块
+/// 解析查找 TypeScript 包。没有 Node、查询失败或无法确定时按可用处理，保持原有候选。
+fn typescript_usable_at(place: &LspPlace, root: &Path, node: Option<&Path>, server: &Path) -> bool {
     if super::typescript::project_has_tsserver(root) {
         return true;
     }
+    let Some(node) = node else {
+        return true;
+    };
     let args = vec![
         b"-e".to_vec(),
         TSSERVER_CHECK.as_bytes().to_vec(),
         place.native(root),
         server.as_os_str().as_encoded_bytes().to_vec(),
     ];
-    match run_probe(place, root, Path::new("node"), &args) {
-        Some((Some(0), _)) => true,
-        Some((Some(1), _)) => false,
-        _ => true,
-    }
+    // 只有状态 1 表示确认没有 `tsserver.js`，见 [`TSSERVER_CHECK`]。
+    !matches!(run_probe(place, root, node, &args), Some((Some(1), _)))
 }
 
 /// 确认 `tsc` 是 TypeScript 7 及以上的原生程序，支持 `--lsp --stdio`。
@@ -528,8 +572,10 @@ fn run_probe(
 
 /// 判断 `typescript-language-server` 加载的 TypeScript 是否带有 `lib/tsserver.js`。
 ///
-/// 参数是项目根目录和服务器程序的路径；解析到 TypeScript 但没有 `tsserver.js` 时以状态 1 退出。
-const TSSERVER_CHECK: &str = r#"const fs=require('fs'),path=require('path');const paths=process.argv.slice(1).map(p=>{try{return fs.realpathSync(p)}catch{return p}});const pkg=require.resolve('typescript/package.json',{paths});process.exit(fs.existsSync(path.join(path.dirname(pkg),'lib','tsserver.js'))?0:1)"#;
+/// 参数是项目根目录和服务器程序的路径。找到 TypeScript 且有 `tsserver.js` 时以状态 0 退出，
+/// 没有时以状态 1 退出；找不到 TypeScript 或出现其他错误时以状态 2 退出，按无法确定处理（Node
+/// 遇到未捕获的异常时以状态 1 退出，因此要捕获）。
+const TSSERVER_CHECK: &str = r#"let c=2;try{const fs=require('fs'),path=require('path');const paths=process.argv.slice(1).map(p=>{try{return fs.realpathSync(p)}catch{return p}});const pkg=require.resolve('typescript/package.json',{paths});c=fs.existsSync(path.join(path.dirname(pkg),'lib','tsserver.js'))?0:1}catch{}process.exit(c)"#;
 
 /// 判断 `tsc --version` 的输出是否为 TypeScript 7 及以上。
 fn is_typescript_7(output: &str) -> bool {
@@ -545,8 +591,9 @@ fn is_typescript_7(output: &str) -> bool {
 /// [`Shell::check_lsp`]。
 ///
 /// 程序在那台主机上查找。配置的命令写明绝对路径时，另外检查那里的程序存在并可以运行。那台主机
-/// 无法查询时说明安装状态未知，不报告找不到。不在那台主机上运行版本参数。要等待远端应答，应在
-/// 后台线程调用。
+/// 无法查询时说明安装状态未知，不报告找不到。不在那台主机上运行版本参数；没有配置命令时，选取
+/// TypeScript 的服务器会在那里运行 Node 和 `tsc --version`（见 [`resolve_auto_at`]）。要等待
+/// 远端应答，应在后台线程调用。
 pub(super) fn check_at(
     place: &LspPlace,
     root: &Path,
@@ -589,20 +636,6 @@ pub(super) fn check_at(
         program: Ok(resolved.program),
         server: resolved.server,
         version: VersionCheck::Skipped,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn native_typescript_requires_version_seven() {
-        assert!(is_typescript_7("Version 7.1.2\n"));
-        assert!(is_typescript_7("Version 10.0.0-dev.1\n"));
-        assert!(!is_typescript_7("Version 6.0.0\n"));
-        assert!(!is_typescript_7("Version 5.9.3\n"));
-        assert!(!is_typescript_7("not a version\n"));
     }
 }
 
@@ -765,5 +798,55 @@ impl Control for RemoteControl {
     fn kill(&mut self) {
         self.stopper.stop();
         self.exited.set(None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typescript_servers() -> (&'static winc_lsp::Server, &'static winc_lsp::Server) {
+        let find = |name| {
+            (winc_lsp::servers_for("typescript"))
+                .find(|server| server.name == name)
+                .unwrap()
+        };
+        (
+            find(winc_lsp::TYPESCRIPT_SERVER),
+            find(winc_lsp::TYPESCRIPT_NATIVE),
+        )
+    }
+
+    #[test]
+    fn typescript_7_falls_back_to_native_tsc_only_when_confirmed() {
+        let (server, native) = typescript_servers();
+        let tsls = PathBuf::from("/n/bin/typescript-language-server");
+        let tsc = PathBuf::from("/n/bin/tsc");
+        let choose = |tsc_is_7: bool| {
+            choose_auto(
+                vec![(server, tsls.clone())],
+                Some((native, tsc.clone())),
+                &[],
+                |_| false,
+                |_| tsc_is_7,
+            )
+        };
+        match choose(true) {
+            Choice::Found(resolved) => {
+                assert_eq!(resolved.program, tsc);
+                assert_eq!(resolved.args, ["--lsp", "--stdio"]);
+            }
+            _ => panic!("expected tsc to be chosen"),
+        }
+        // 旧版本的 `tsc` 不支持 `--lsp`，不能代替。
+        assert!(matches!(choose(false), Choice::NoTsserver));
+    }
+
+    #[test]
+    fn native_typescript_requires_version_seven() {
+        assert!(is_typescript_7("Version 7.1.2\n"));
+        assert!(is_typescript_7("Version 10.0.0-dev.1\n"));
+        assert!(!is_typescript_7("Version 6.0.0\n"));
+        assert!(!is_typescript_7("not a version\n"));
     }
 }

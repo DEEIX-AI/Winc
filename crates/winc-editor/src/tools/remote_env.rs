@@ -18,13 +18,19 @@ use super::shell::environment;
 /// 登录脚本正常在一秒内结束，超时按查不到处理。
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// 让用户的交互式登录 shell 输出它的环境（见 [`environment::print_script`]）。
-///
-/// 由 `sh` 运行；内层的命令交给用户的 shell 解释，写法只用各种 shell 共有的部分。版本管理工具
-/// （如 nvm）的初始化通常写在只有交互式 shell 才读取的文件中，因此先试 `-i -l`，再退回非交互式
-/// 的 `-l` 和不带 `-l` 的写法。
-const ASK: &str = r#"s=${SHELL:-sh}
-"$s" -i -l -c "$1" </dev/null 2>/dev/null || "$s" -l -c "$1" </dev/null 2>/dev/null || "$s" -c "$1" </dev/null"#;
+/// 输出中标出 `PATH` 的一行的前缀：登录脚本可能先输出别的内容。
+const MARK: &str = "winc-path:";
+
+/// 让用户的交互式登录 shell 输出它的环境（见 [`environment::print_script`]），脚本作为 `$1`
+/// 传入。版本管理工具（如 nvm）的初始化通常写在只有交互式 shell 才读取的文件中（`.zshrc`、
+/// `.bashrc`）。标准输入接到空设备，启动脚本中等待输入的提示读到文件结束，不会阻塞。
+const ASK_INTERACTIVE: &str = r#""${SHELL:-sh}" -i -l -c "$1" </dev/null 2>/dev/null"#;
+
+/// 让用户的登录 shell 输出它的 `PATH`，交互式 shell 问不出来时使用。由 `sh` 运行；内层的命令
+/// 交给用户的 shell 解释，写法只用各种 shell 共有的部分。不接受 `-l` 与 `-c` 同用的 shell 改为
+/// 不带 `-l` 再问一次。
+const ASK_LOGIN: &str = r#"s=${SHELL:-sh}; c='printf "\nwinc-path:%s\n" "$PATH"'
+"$s" -l -c "$c" 2>/dev/null || "$s" -c "$c""#;
 
 /// 各台主机交互式登录 shell 的 `PATH`；问不出来的记为 `None`，不反复再问。
 static PATHS: Mutex<Option<HashMap<Target, Option<String>>>> = Mutex::new(None);
@@ -67,20 +73,34 @@ pub fn login_path(dir: &Path) -> Option<String> {
         return path;
     }
     let root = winc_backend::virtual_path(&at.target, b"/");
-    let exec = Exec::new("sh")
-        .arg("-c")
-        .arg(ASK)
-        .arg("sh")
-        .arg(environment::print_script())
-        // 用户的启动脚本可据此跳过只应在打开终端时运行的内容（启动 tmux、代理进程等）。
-        .env("WINC_RESOLVING_ENVIRONMENT", "1");
-    let output = ask(&root, &exec);
-    let path = output.and_then(|output| environment::path_in(output.as_bytes()));
+    // 两次查询各有时限：交互式的启动脚本较慢、或用户的 shell 不支持这种写法时，仍能得到登录
+    // shell 的 `PATH`。
+    let path = interactive_path(&root).or_else(|| plain_login_path(&root));
     let mut paths = PATHS.lock().unwrap_or_else(PoisonError::into_inner);
     paths
         .get_or_insert_default()
         .insert(at.target, path.clone());
     path
+}
+
+/// 在 `root` 所在的主机上向用户的交互式登录 shell 询问 `PATH`，问不出来时返回 `None`。
+fn interactive_path(root: &Path) -> Option<String> {
+    let exec = Exec::new("sh")
+        .arg("-c")
+        .arg(ASK_INTERACTIVE)
+        .arg("sh")
+        .arg(environment::print_script())
+        // 用户的启动脚本可据此跳过只应在打开终端时运行的内容（启动 tmux、代理进程等）。
+        .env("WINC_RESOLVING_ENVIRONMENT", "1");
+    let output = ask(root, &exec)?;
+    environment::path_in(output.as_bytes())
+}
+
+/// 在 `root` 所在的主机上向用户的非交互式登录 shell 询问 `PATH`，问不出来时返回 `None`。
+fn plain_login_path(root: &Path) -> Option<String> {
+    let output = ask(root, &Exec::new("sh").arg("-c").arg(ASK_LOGIN))?;
+    let line = output.lines().rev().find_map(|l| l.strip_prefix(MARK))?;
+    (!line.is_empty()).then(|| line.to_owned())
 }
 
 /// 忘记记下的远端主机 `target` 的登录 shell `PATH`，下一次 [`login_path`] 重新询问。
