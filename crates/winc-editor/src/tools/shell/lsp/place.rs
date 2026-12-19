@@ -572,10 +572,10 @@ fn run_probe(
 
 /// 判断 `typescript-language-server` 加载的 TypeScript 是否带有 `lib/tsserver.js`。
 ///
-/// 参数是项目根目录和服务器程序的路径。找到 TypeScript 且有 `tsserver.js` 时以状态 0 退出，
-/// 没有时以状态 1 退出；找不到 TypeScript 或出现其他错误时以状态 2 退出，按无法确定处理（Node
-/// 遇到未捕获的异常时以状态 1 退出，因此要捕获）。
-const TSSERVER_CHECK: &str = r#"let c=2;try{const fs=require('fs'),path=require('path');const paths=process.argv.slice(1).map(p=>{try{return fs.realpathSync(p)}catch{return p}});const pkg=require.resolve('typescript/package.json',{paths});c=fs.existsSync(path.join(path.dirname(pkg),'lib','tsserver.js'))?0:1}catch{}process.exit(c)"#;
+/// 参数是项目根目录和服务器程序的路径，分别从两处查找：项目的 TypeScript 没有 `tsserver.js` 时，
+/// 服务器改用自己安装的。任一处有该文件时以状态 0 退出，找到的都没有时以状态 1 退出；都找不到
+/// TypeScript 时以状态 2 退出，按无法确定处理（Node 遇到未捕获的异常时以状态 1 退出，因此要捕获）。
+const TSSERVER_CHECK: &str = r#"let c=2;const fs=require('fs'),path=require('path');for(const p of process.argv.slice(1)){try{const pkg=require.resolve('typescript/package.json',{paths:[fs.realpathSync(p)]});c=fs.existsSync(path.join(path.dirname(pkg),'lib','tsserver.js'))?0:1}catch{}if(c===0)break}process.exit(c)"#;
 
 /// 判断 `tsc --version` 的输出是否为 TypeScript 7 及以上。
 fn is_typescript_7(output: &str) -> bool {
