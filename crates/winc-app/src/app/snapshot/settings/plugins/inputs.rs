@@ -8,6 +8,7 @@ use winc_i18n::t;
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
 use crate::app::plugins::PluginCatalog;
+use crate::keymap::{Action, Context};
 use crate::layout::{PluginInputPart, Setting, SettingsPage};
 
 fn cpp_manifest() -> &'static str {
@@ -262,5 +263,37 @@ fn plugin_inputs_settings_palette_menu_folder_and_disable() {
     app.refresh_plugins();
     assert!(app.overlays.plugin_input.is_none());
 
+    delete_for_test(&dir).unwrap();
+}
+
+fn target_field_index(app: &App) -> usize {
+    app.overlays
+        .plugin_input
+        .as_ref()
+        .unwrap()
+        .fields
+        .iter()
+        .position(|field| field.spec.key == "target")
+        .unwrap()
+}
+
+#[test]
+fn plugin_input_field_shortcut_pastes_into_text_field() {
+    let dir = search_folder("plugin-input-field-paste");
+    let mut app = setup_cpp_app(&dir, false);
+    app.open_plugin_input_save("acme.cpp");
+    let index = target_field_index(&app);
+    {
+        let dialog = app.overlays.plugin_input.as_mut().unwrap();
+        dialog.focus = PluginInputPart::Field(index);
+        dialog.fields[index].text.set_text("old value");
+    }
+    app.set_focus(Focus::PluginInput);
+    app.clipboard.copied = Some("pasted".into());
+    let stroke = crate::keymap::single_stroke(Action::Paste, Context::Editor).unwrap();
+    assert!(app.run_field_stroke(stroke));
+    let dialog = app.overlays.plugin_input.as_ref().unwrap();
+    assert_eq!(dialog.fields[index].text.text(), "pasted");
+    assert!(dialog.fields[index].valid);
     delete_for_test(&dir).unwrap();
 }

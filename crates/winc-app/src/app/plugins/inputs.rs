@@ -832,6 +832,9 @@ impl App {
             _ => false,
         };
         if in_text {
+            if self.run_field_shortcut(event, base) {
+                return;
+            }
             self.on_key_field(event, base, cmd);
         }
     }

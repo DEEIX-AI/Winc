@@ -1109,6 +1109,28 @@ impl App {
         self.on_key_field(event, base, cmd);
     }
 
+    /// 输入框快捷键：按键位表解析，但只执行输入框自己支持的编辑命令。
+    ///
+    /// 输入框使用编辑区的编辑命令绑定（撤销、剪切、复制等命令在键位表中属于 Editor 范围）。
+    pub(in crate::app) fn run_field_shortcut(&mut self, event: &KeyEvent, base: &str) -> bool {
+        let Some(stroke) =
+            self.stroke_of(&event.logical_key, base, event.physical_key, event.location)
+        else {
+            return false;
+        };
+        self.run_field_stroke(stroke)
+    }
+
+    /// 按输入框使用的编辑区键位执行快捷键 `stroke`，只处理输入框支持的编辑命令。
+    pub(in crate::app) fn run_field_stroke(&mut self, stroke: Stroke) -> bool {
+        let Lookup::Run(actions) =
+            keymap::lookup(&keymap::current(), stroke, None, Context::Editor)
+        else {
+            return false;
+        };
+        actions.iter().any(|&action| self.run_field_action(action))
+    }
+
     /// 处理输入框通用的按键：移动光标、选择、删除、剪贴板、撤销和键入。
     ///
     /// macOS：`⌥` 按词，`⌘←` / `⌘→` 到开头末尾，`⌘⌫` 删到开头；其他平台 `Ctrl` 按词。
