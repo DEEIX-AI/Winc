@@ -33,6 +33,8 @@ pub struct CatchUp {
     pub budget: Option<std::time::Duration>,
     /// 本帧绘制后是否仍有沿用旧结果的块；为真时逐帧重绘，直到全部排完。
     pub pending: bool,
+    /// 显式全文操作（全选、查找）要求下一帧不受预算限制地补齐排版；排版读完这一帧后清零。
+    pub complete_once: bool,
 }
 
 impl CatchUp {

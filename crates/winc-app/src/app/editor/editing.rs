@@ -628,6 +628,13 @@ impl App {
         }
     }
 
+    fn copy_markdown_selection_now(&mut self) {
+        if let Some(text) = self.markdown_selected_text() {
+            self.set_clipboard(text, false);
+            self.flash(t!("editor-selection-copied"));
+        }
+    }
+
     /// 复制选区（`cut` 为 `true` 时剪切）；没有选区时操作光标所在的整行。
     pub(in crate::app) fn copy(&mut self, cut: bool) {
         // 十六进制视图：复制选中的字节，写成十六进制；只读，不能剪切。
@@ -659,9 +666,23 @@ impl App {
         }
         // 预览中只复制选中的文字（预览只读，剪切也只复制）。
         if self.markdown_focused() {
-            if let Some(text) = self.markdown_selected_text() {
-                self.set_clipboard(text, false);
-                self.flash(t!("editor-selection-copied"));
+            if self.preview.markdown.selection.is_some()
+                && self
+                    .preview
+                    .markdown
+                    .layout
+                    .as_ref()
+                    .is_some_and(crate::app::preview::markdown::laid::Laid::pending)
+            {
+                let doc = self.preview.markdown.doc;
+                self.preview.markdown.catch_up.complete_once = true;
+                self.paint_then(move |app| {
+                    if app.preview.markdown.doc == doc {
+                        app.copy_markdown_selection_now();
+                    }
+                });
+            } else {
+                self.copy_markdown_selection_now();
             }
             return;
         }

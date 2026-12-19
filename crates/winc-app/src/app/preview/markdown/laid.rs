@@ -100,12 +100,142 @@ pub(crate) struct Laid {
 /// 分帧排版的依据：排版条件变化而文字未变时，视口内的块立即重排，其余的块在超过时限后沿用
 /// 旧结果，由之后的各帧继续重排。
 pub(crate) struct Later<'a> {
-    /// 旧的各顶层块，与本次排版的各块一一对应。
+    /// 旧的各顶层块，与本次排版的各块一一对应；首次布局分帧时为空。
     pub(crate) old: &'a [BlockEntry],
     /// 必须按当前条件重排的块，即视口内的块。
     pub(crate) window: std::ops::Range<usize>,
+    /// 另外必须立即真实排版的块（光标、跳转目标等）。
+    pub(crate) extra: Vec<std::ops::Range<usize>>,
     /// 截止时刻：此后 `window` 之外的块沿用旧结果。
     pub(crate) deadline: std::time::Instant,
+    /// 是否为首次布局分帧：`old` 为空，超出预算的块先以估算高度的占位块保留。
+    pub(crate) initial: bool,
+}
+
+impl Later<'_> {
+    /// 第 `i` 块是否属于本帧必须真实排版的窗口。
+    pub(crate) fn holds(&self, i: usize) -> bool {
+        self.window.contains(&i) || self.extra.iter().any(|range| range.contains(&i))
+    }
+}
+
+/// 返回按估算高度计算的首帧各块位置和高度，用于在首次分帧排版时确定视口和跳转目标附近的块。
+///
+/// 这里只按语法块和文字长度粗估，不测量字体；真实高度由排版给出，估算值在排版完成前维持滚动
+/// 和命中区域的基本几何关系。
+pub(crate) fn estimated_layout(
+    parsed: &winc_preview::markdown::Markdown,
+    key: Key,
+) -> (Vec<f32>, Vec<f32>) {
+    let len = parsed.blocks.len();
+    let mut tops = Vec::with_capacity(len);
+    let mut heights = Vec::with_capacity(len);
+    let (mut y, mut below) = (0.0f32, None);
+    for block in &parsed.blocks {
+        let margin_top = margins(block, key.base, false).0;
+        let top = y + below.map_or(0.0, |below: f32| below.max(margin_top));
+        let height = estimate_height(block, key.base, key.width);
+        let margin_bottom = margins(block, key.base, false).1;
+        tops.push(top);
+        heights.push(height);
+        y = top + height;
+        below = Some(margin_bottom);
+    }
+    (tops, heights)
+}
+
+fn estimated_inline_height(
+    inline: &winc_preview::markdown::Inline,
+    size: f32,
+    line: f32,
+    width: f32,
+) -> f32 {
+    let mut used = 0.0f32;
+    for c in inline.text.chars() {
+        used += if c == '\u{fffc}' {
+            size * 4.0
+        } else if c.is_ascii() {
+            size * 0.55
+        } else {
+            size
+        };
+    }
+    let lines = (used / width.max(1.0)).ceil().max(1.0);
+    (lines * (size * line).round()).max(size)
+}
+
+fn estimated_blocks_height(
+    blocks: &[winc_preview::markdown::Block],
+    base: f32,
+    width: f32,
+    x: f32,
+    y: f32,
+) -> f32 {
+    let mut top = y;
+    let mut below: Option<f32> = None;
+    for block in blocks {
+        let (margin_top, margin_bottom) = margins(block, base, x > 0.0);
+        if let Some(below) = below {
+            top += below.max(margin_top);
+        }
+        top += estimate_height(block, base, width);
+        below = Some(margin_bottom);
+    }
+    top - y
+}
+
+fn estimate_height(block: &winc_preview::markdown::Block, base: f32, width: f32) -> f32 {
+    use winc_preview::markdown::Block;
+    let width = width.max(1.0);
+    match block {
+        Block::Paragraph(inline) => estimated_inline_height(inline, base, 1.5, width),
+        Block::Heading(level, inline) => {
+            let scale = [2.0, 1.5, 1.25, 1.0, 0.875, 0.85][(usize::from(*level)).clamp(1, 6) - 1];
+            let size = base * scale;
+            let mut h = estimated_inline_height(inline, size, 1.25, width);
+            if *level <= 2 {
+                h += size * 0.3 + 1.0;
+            }
+            h
+        }
+        Block::Code { text, .. } => {
+            let lines = text.lines().count().max(1) as f32;
+            lines * (base * 1.4).round() + base * 0.6
+        }
+        Block::Quote(_, blocks) | Block::Footnote(_, blocks) => {
+            estimated_blocks_height(blocks, base, width, base, 0.0) + base * 0.5
+        }
+        Block::List(_, items) => {
+            let mut h = 0.0;
+            for item in items {
+                h += estimated_blocks_height(
+                    &item.blocks,
+                    base,
+                    width - base * 1.5,
+                    base * 1.5,
+                    0.0,
+                ) + base * 0.25;
+            }
+            h.max(base)
+        }
+        Block::Table(_, rows, _) => {
+            let lines = rows.len().max(1) as f32;
+            lines * (base * 0.875 * 1.5).round() + base * 0.5
+        }
+        Block::Math(text, _) => text.lines().count().max(1) as f32 * (base * 1.5).round() + base,
+        Block::Rule(_) => (base * 0.25).round().max(1.0),
+        Block::Details {
+            summary,
+            blocks,
+            open,
+        } => {
+            let mut h = estimated_inline_height(summary, base, 1.5, width);
+            if *open {
+                h += estimated_blocks_height(blocks, base, width - base, base, 0.0);
+            }
+            h
+        }
+    }
 }
 
 /// 顶层块超过该数量（块）的文档只保留 [`Near`] 范围内的块的排版结果，其余的块释放要画的项
@@ -490,6 +620,7 @@ pub(crate) fn lay_out(
         let (mut y, mut below, mut chars) = (0.0, None, 0);
         let mut stale = Vec::new();
         let mut fresh = 0usize;
+        let mut outside_laid = false;
         // 内容相同、有开合状态的块从第二个起使用不同的键，并带上序号，各自记录开合状态；其余
         // 的块内容相同时共用排版结果。
         let mut repeats: HashMap<u64, u32> = HashMap::new();
@@ -534,15 +665,41 @@ pub(crate) fn lay_out(
                 Some(raw) => winc_typeset::memo_key(|h| std::hash::Hash::hash(&(hash, raw), h)),
                 None => hash,
             };
-            let kept = later.as_ref().and_then(|later| {
-                let entry = later.old.get(i)?;
-                let keep = entry.hash == hash
-                    && !later.window.contains(&i)
-                    && !reuse.contains_key(&hash)
-                    && std::time::Instant::now() >= later.deadline;
-                keep.then(|| Arc::clone(&entry.block))
-            });
+            let now = std::time::Instant::now();
+            let mut kept = None;
+            let mut placeholder = None;
+            if let Some(later) = later.as_ref() {
+                let in_window = later.holds(i);
+                if let Some(entry) = later.old.get(i) {
+                    let keep = entry.hash == hash
+                        && entry.content == parsed.hashes[i]
+                        && !in_window
+                        && !reuse.contains_key(&hash)
+                        && now >= later.deadline;
+                    if keep {
+                        if outside_laid {
+                            kept = Some(Arc::clone(&entry.block));
+                        } else {
+                            outside_laid = true;
+                        }
+                    }
+                } else if later.initial && !in_window && raw.is_none() && !reuse.contains_key(&hash)
+                {
+                    if now < later.deadline || !outside_laid {
+                        outside_laid = true;
+                    } else {
+                        let mut empty = LaidBlock::default();
+                        empty.height =
+                            estimate_height(contents.unwrap_or(block), key.base, key.width);
+                        placeholder = Some(Arc::new(empty));
+                    }
+                }
+            }
             if kept.is_some() {
+                stale.resize(parsed.blocks.len(), false);
+                stale[i] = true;
+            }
+            if placeholder.is_some() {
                 stale.resize(parsed.blocks.len(), false);
                 stale[i] = true;
             }
@@ -557,7 +714,7 @@ pub(crate) fn lay_out(
             };
             let reused = reuse.get(&hash).filter(|laid| wanted(laid)).cloned();
             let kept = kept.filter(|laid| wanted(laid));
-            let laid = reused.or(kept).unwrap_or_else(|| {
+            let laid = placeholder.or(reused).or(kept).unwrap_or_else(|| {
                 // 很长的文档每排完 [`SHED_BLOCKS`] 块清空一次排版缓存，排版期间缓存不随文档增长。
                 fresh += 1;
                 if near.is_some() && fresh.is_multiple_of(SHED_BLOCKS) {

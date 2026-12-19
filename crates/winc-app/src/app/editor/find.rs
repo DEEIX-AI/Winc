@@ -516,10 +516,22 @@ impl App {
             return;
         }
         if self.markdown_focused() {
-            if self.markdown_find_doc().is_some()
-                && let Some(doc) = &self.preview.markdown.find_doc
-            {
-                self.bars.search.update(doc);
+            let request = self.preview.markdown.find_request.wrapping_add(1);
+            self.preview.markdown.find_request = request;
+            if self.markdown_find_doc().is_some() {
+                self.preview.markdown.find_resume = None;
+                if let Some(doc) = &self.preview.markdown.find_doc {
+                    self.bars.search.update(doc);
+                }
+            } else {
+                self.preview.markdown.find_resume =
+                    Some(crate::app::preview::markdown::FindResume {
+                        doc: self.preview.markdown.doc,
+                        request,
+                        action: crate::app::preview::markdown::FindResumeAction::SearchChanged,
+                    });
+                self.request_redraw();
+                return;
             }
             let from = self.preview.markdown.selection.map_or(0, |(a, b)| a.min(b));
             self.jump_to_match(from, false);
@@ -667,10 +679,22 @@ impl App {
         };
 
         if self.markdown_focused() {
-            if self.markdown_find_doc().is_some()
-                && let Some(doc) = &self.preview.markdown.find_doc
-            {
-                self.bars.search.update(doc);
+            let request = self.preview.markdown.find_request.wrapping_add(1);
+            self.preview.markdown.find_request = request;
+            if self.markdown_find_doc().is_some() {
+                self.preview.markdown.find_resume = None;
+                if let Some(doc) = &self.preview.markdown.find_doc {
+                    self.bars.search.update(doc);
+                }
+            } else {
+                self.preview.markdown.find_resume =
+                    Some(crate::app::preview::markdown::FindResume {
+                        doc: self.preview.markdown.doc,
+                        request,
+                        action: crate::app::preview::markdown::FindResumeAction::Next { backwards },
+                    });
+                self.request_redraw();
+                return;
             }
             let selection = self
                 .preview

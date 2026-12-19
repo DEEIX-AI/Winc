@@ -160,6 +160,21 @@ pub(crate) struct TableBar {
     pub content: f32,
 }
 
+/// 全文排版完成后再继续的查找动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FindResumeAction {
+    SearchChanged,
+    Next { backwards: bool },
+}
+
+/// 等待全文排版的查找请求：所属文档、动作序号和排版完成后要继续的动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FindResume {
+    pub(crate) doc: Option<DocumentId>,
+    pub(crate) request: u64,
+    pub(crate) action: FindResumeAction,
+}
+
 pub(crate) struct MarkdownPreview {
     /// 上一帧的预览绘制区域。不显示时为空矩形。
     pub area: cpui_render::Rect,
@@ -220,6 +235,10 @@ pub(crate) struct MarkdownPreview {
     /// 最近一次横向滚动的表格：（顶层块序号，块中表格的序号），见 `view::markdown` 的
     /// `Laid::hscroll`。
     pub last_table: Option<(usize, usize)>,
+    /// 因全文排版未完成而等待的查找动作。
+    pub(crate) find_resume: Option<FindResume>,
+    /// 查找动作的序号：新的查找动作递增，旧帧后回调据此判断是否已被取代。
+    pub(crate) find_request: u64,
     /// 标题列表展开时淡入的时钟；不在淡入中时为 `None`。
     pub toc_fade: Option<crate::app::animation::Clock>,
     /// 鼠标进入标题指示条的时刻，满 `TOC_HOVER_DELAY` 后列表展开；
@@ -315,10 +334,10 @@ pub(crate) struct MarkdownPreview {
     editing: Option<DocumentId>,
     /// 刚切换为只看预览的文档：排版完成后预览滚动到文字原来的滚动位置，见
     /// [`App::align_markdown_once`]。
-    align: Option<DocumentId>,
+    pub(crate) align: Option<DocumentId>,
     /// 只看预览时跳转到的文档和位置（字符偏移）：排版完成后预览滚动到该处，见
     /// [`App::scroll_to_pending_target`]。
-    target: Option<(DocumentId, usize)>,
+    pub(crate) target: Option<(DocumentId, usize)>,
     /// 重排后的过渡动画：各块从原位置滑动到新位置，新显示的标记淡入，见 [`BlockMotion`]。
     pub motion: Option<BlockMotion>,
     /// 测试中固定的 [`BlockMotion`] 和拖动动画的已用时间，用于截取动画中间帧；拖动中的让位
@@ -435,6 +454,8 @@ impl Default for MarkdownPreview {
             scrolls: HashMap::new(),
             layout: None,
             last_table: None,
+            find_resume: None,
+            find_request: 0,
             memo: Default::default(),
             images: HashMap::new(),
             urls: HashMap::new(),
@@ -1412,6 +1433,27 @@ impl App {
     /// 选中预览中的文字（⌘A）：选区完全位于同一个代码块内且尚未全选该代码块时，先全选该代码块；
     /// 再次按 ⌘A 或在代码块外时，全选整篇预览文档。
     pub(crate) fn markdown_select_all(&mut self) {
+        if self
+            .preview
+            .markdown
+            .layout
+            .as_ref()
+            .is_some_and(crate::app::preview::markdown::laid::Laid::pending)
+        {
+            let doc = self.preview.markdown.doc;
+            self.preview.markdown.catch_up.complete_once = true;
+            self.paint_then(move |app| {
+                if app.preview.markdown.doc == doc {
+                    app.markdown_select_all_ready();
+                }
+                app.request_redraw();
+            });
+        } else {
+            self.markdown_select_all_ready();
+        }
+    }
+
+    fn markdown_select_all_ready(&mut self) {
         let Some(layout) = &self.preview.markdown.layout else {
             self.preview.markdown.selection = Some((0, 0));
             self.request_redraw();
@@ -1431,10 +1473,64 @@ impl App {
         self.request_redraw();
     }
 
+    /// 全文排版补齐后，在真实布局完成后的公共入口消费一次等待中的查找动作；文档、焦点或
+    /// 请求已被改变时不读取旧结果，也不再重入仍处于分帧中的路径。
+    pub(crate) fn consume_markdown_find_resume(&mut self) {
+        if self
+            .preview
+            .markdown
+            .layout
+            .as_ref()
+            .is_none_or(crate::app::preview::markdown::laid::Laid::pending)
+        {
+            return;
+        }
+        let Some(resume) = self.preview.markdown.find_resume.take() else {
+            return;
+        };
+        if !self.markdown_focused() {
+            return;
+        }
+        let Some(doc) = resume.doc else {
+            return;
+        };
+        if self.preview.markdown.doc != Some(doc)
+            || self.editor.active().map(|d| d.id) != Some(doc)
+            || resume.request != self.preview.markdown.find_request
+        {
+            return;
+        }
+        match resume.action {
+            FindResumeAction::SearchChanged => self.search_changed(),
+            FindResumeAction::Next { backwards } => self.find_next(backwards),
+        }
+    }
+
     /// 返回查找用的预览文字（见 [`MarkdownPreview::find_doc`]），尚未装入时立即装入。
     ///
-    /// 尚未排版时返回 `None`。
+    /// 尚未排版或分帧排版尚未完成时先补齐全文，再装入；无法同步补齐时返回 `None`，不缓存
+    /// 半篇文字。
     pub(crate) fn markdown_find_doc(&mut self) -> Option<&winc_editor::Document> {
+        if self
+            .preview
+            .markdown
+            .layout
+            .as_ref()
+            .is_some_and(crate::app::preview::markdown::laid::Laid::pending)
+        {
+            self.preview.markdown.find_doc = None;
+            self.preview.markdown.catch_up.complete_once = true;
+            self.request_redraw();
+            if self
+                .preview
+                .markdown
+                .layout
+                .as_ref()
+                .is_some_and(crate::app::preview::markdown::laid::Laid::pending)
+            {
+                return None;
+            }
+        }
         if self.preview.markdown.find_doc.is_none() {
             let text = crate::app::preview::markdown::laid::full_text(self)?;
             let md = &mut self.preview.markdown;
