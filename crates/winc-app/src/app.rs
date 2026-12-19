@@ -746,6 +746,10 @@ enum Drag {
         start: f32,
         size: f32,
     },
+    PluginBottomDivider {
+        start: f32,
+        size: f32,
+    },
     /// 拖动 Git 面板的上沿：按下时的纵坐标、面板当时的高度（逻辑像素）。
     GitPanelDivider {
         start: f32,

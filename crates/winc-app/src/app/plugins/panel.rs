@@ -15,6 +15,9 @@ use crate::theme::{ISLAND_GAP, TOP_BAR};
 pub(crate) const DEFAULT_WIDTH: f32 = 420.0;
 /// 面板的最小宽度（逻辑像素）。
 pub(crate) const MIN_WIDTH: f32 = 280.0;
+/// Default and minimum heights for bottom plugin panels.
+pub(crate) const DEFAULT_BOTTOM_HEIGHT: f32 = 300.0;
+pub(crate) const MIN_BOTTOM_HEIGHT: f32 = 120.0;
 
 /// 面板的展开状态、宽度和显示的页面。
 #[derive(Debug, Default)]
@@ -101,6 +104,209 @@ impl App {
         self.update_state(move |state| state.plugin_panel_width = Some(width));
     }
 
+    fn plugin_bottom(&self) -> Option<&PanelState> {
+        Some(&self.plugins.as_ref()?.pages.bottom)
+    }
+
+    pub(crate) fn plugin_bottom_open(&self) -> bool {
+        self.plugin_bottom().is_some_and(|panel| panel.open)
+    }
+
+    pub(in crate::app) fn plugin_bottom_shown(&self) -> f32 {
+        let Some(panel) = self.plugin_bottom() else {
+            return 0.0;
+        };
+        let target = if panel.open { 1.0 } else { 0.0 };
+        match panel.motion {
+            Some(motion) => motion.clock.between(motion.from, target),
+            None => target,
+        }
+    }
+
+    pub(in crate::app) fn settle_plugin_bottom(&mut self) {
+        if let Some(plugins) = self.plugins.as_mut() {
+            let panel = &mut plugins.pages.bottom;
+            if panel.motion.as_ref().is_some_and(|m| m.clock.done()) {
+                panel.motion = None;
+            }
+        }
+    }
+
+    pub(in crate::app) fn plugin_bottom_moving(&self) -> bool {
+        self.plugin_bottom()
+            .is_some_and(|panel| panel.motion.is_some())
+    }
+
+    fn plugin_bottom_height(&self) -> f32 {
+        self.plugin_bottom()
+            .map(|panel| panel.width)
+            .filter(|height| *height > 0.0)
+            .unwrap_or(DEFAULT_BOTTOM_HEIGHT)
+    }
+
+    pub(in crate::app) fn drag_plugin_bottom_panel(&mut self, wanted: f32) {
+        if let Some(plugins) = self.plugins.as_mut() {
+            plugins.pages.bottom.width = wanted.round();
+        }
+        self.relayout();
+        let drawn = self.layout.plugin_bottom.h;
+        if drawn > 0.0
+            && let Some(plugins) = self.plugins.as_mut()
+        {
+            plugins.pages.bottom.width = drawn;
+        }
+        self.request_redraw();
+    }
+
+    pub(in crate::app) fn remember_plugin_bottom_panel_height(&mut self) {
+        // The page state retains the value for the lifetime of this window. A
+        // persisted setting can be added without changing the plugin API.
+    }
+
+    /// Place a plugin page in the bottom host. The built-in terminal and Git
+    /// panel keep ownership of the bottom area when they are visible.
+    pub(in crate::app) fn place_plugin_bottom_panel(&mut self) {
+        let shown = self.plugin_bottom_shown();
+        let blocked = shown <= 0.0
+            || self.git_panel_shown()
+            || self.terminal.primary.open
+            || self.terminal.other.open;
+        if blocked {
+            self.layout.plugin_bottom = Rect::default();
+            self.layout.plugin_bottom_divider = Rect::default();
+            return;
+        }
+        let room = self.layout.editor.h - crate::app::terminal::EDITOR_MIN - ISLAND_GAP;
+        if room < MIN_BOTTOM_HEIGHT {
+            self.layout.plugin_bottom = Rect::default();
+            self.layout.plugin_bottom_divider = Rect::default();
+            return;
+        }
+        let height = self.plugin_bottom_height().clamp(MIN_BOTTOM_HEIGHT, room);
+        let l = &mut self.layout;
+        l.plugin_bottom = Rect::default();
+        l.plugin_bottom_divider = Rect::default();
+        let shrink = ((height + ISLAND_GAP) * shown).round();
+        for rect in [&mut l.editor, &mut l.gutter, &mut l.text] {
+            rect.h = (rect.h - shrink).max(0.0);
+        }
+        let gap = if shown < 1.0 { 0.0 } else { ISLAND_GAP };
+        l.plugin_bottom = Rect::new(
+            l.editor.x,
+            l.editor.bottom() + ISLAND_GAP,
+            l.editor.w,
+            height,
+        );
+        l.plugin_bottom_divider = Rect::new(l.editor.x, l.editor.bottom(), l.editor.w, gap);
+    }
+
+    pub(crate) fn bottom_page_area(&self) -> Rect {
+        let card = self.layout.plugin_bottom;
+        Rect::new(
+            card.x,
+            card.y + TOP_BAR,
+            card.w,
+            (card.h - TOP_BAR).max(0.0),
+        )
+    }
+
+    pub(crate) fn shown_bottom_page(&self) -> Option<DocumentId> {
+        if self.layout.plugin_bottom.h <= 0.0 {
+            return None;
+        }
+        let pages = &self.plugins.as_ref()?.pages;
+        let (plugin, page) = pages.bottom.page.as_ref()?;
+        pages.docked(plugin, page)
+    }
+
+    pub(in crate::app) fn bottom_page_at(&self, x: f32, y: f32) -> Option<DocumentId> {
+        let doc = self.shown_bottom_page()?;
+        self.bottom_page_area().contains(x, y).then_some(doc)
+    }
+
+    pub(in crate::app) fn code_page_in_bottom(&self, plugin: &str, page: &str) -> bool {
+        self.contributions()
+            .and_then(|all| all.code.get(plugin))
+            .is_some_and(|code| code.pages.iter().any(|each| each.bottom && each.id == page))
+    }
+
+    pub(in crate::app) fn toggle_plugin_bottom_page(&mut self, plugin: &str, page: &str) {
+        let shown = self.plugin_bottom().is_some_and(|panel| {
+            panel.open
+                && panel
+                    .page
+                    .as_ref()
+                    .is_some_and(|(p, n)| p == plugin && n == page)
+        });
+        if shown {
+            self.set_plugin_bottom_open(false);
+        } else {
+            self.show_plugin_bottom_page(plugin, page);
+        }
+    }
+
+    pub(in crate::app) fn show_plugin_bottom_page(&mut self, plugin: &str, page: &str) {
+        if !self.code_page_in_bottom(plugin, page) {
+            return;
+        }
+        let existing = self
+            .plugins
+            .as_ref()
+            .and_then(|p| p.pages.docked(plugin, page));
+        let opened = existing.is_none();
+        let doc = match existing {
+            Some(doc) => doc,
+            None => {
+                let doc = self.editor.allocate_id();
+                let Some(plugins) = self.plugins.as_mut() else {
+                    return;
+                };
+                if plugins.pages.full() {
+                    self.notify(
+                        NoticeKind::Error,
+                        t!("plugin-page-limit", count = code::MAX_PAGES),
+                    );
+                    return;
+                }
+                plugins
+                    .pages
+                    .push_docked(PluginPage::bottom_new(doc, plugin, page));
+                doc
+            }
+        };
+        let switched = self.shown_bottom_page().is_some_and(|shown| shown != doc);
+        if switched {
+            self.blur_panel_page();
+        }
+        if let Some(plugins) = self.plugins.as_mut() {
+            plugins.pages.bottom.page = Some((plugin.to_owned(), page.to_owned()));
+        }
+        self.set_plugin_bottom_open(true);
+        self.set_focus(Focus::PanelPage);
+        self.activate_page(plugin, doc, opened);
+        self.code_interacted(plugin);
+        self.request_redraw();
+    }
+
+    pub(in crate::app) fn set_plugin_bottom_open(&mut self, open: bool) {
+        if open == self.plugin_bottom_open() || self.plugins.is_none() {
+            return;
+        }
+        let from = self.plugin_bottom_shown();
+        let motion = self
+            .clock(SIDEBAR_ANIMATION)
+            .map(|clock| SidebarMotion { from, clock });
+        if let Some(plugins) = self.plugins.as_mut() {
+            plugins.pages.bottom.open = open;
+            plugins.pages.bottom.motion = motion;
+        }
+        if !open {
+            self.blur_panel_page();
+        }
+        self.relayout();
+        self.request_redraw();
+    }
+
     /// 依次放置 Git 面板和插件面板，在排好侧栏和编辑区之后、放置终端面板之前调用。
     pub(in crate::app) fn place_git_and_plugin_panels(&mut self) {
         self.place_git_panel();
@@ -168,6 +374,7 @@ impl App {
     pub(in crate::app) fn docked_page_at(&self, x: f32, y: f32) -> Option<DocumentId> {
         self.sidebar_page_at(x, y)
             .or_else(|| self.panel_page_at(x, y))
+            .or_else(|| self.bottom_page_at(x, y))
     }
 
     /// 插件 `plugin` 的页面 `page` 是否声明放在面板中。
@@ -300,7 +507,9 @@ impl App {
     fn blur_panel_page(&mut self) {
         if self.focus == Focus::PageField
             && let Some(doc) = self.plugins.as_ref().and_then(|p| p.pages.typing)
-            && self.plugin_page(doc).is_some_and(|page| page.panel)
+            && self
+                .plugin_page(doc)
+                .is_some_and(|page| page.panel || page.bottom)
         {
             self.leave_page_field(doc);
             self.set_focus(Focus::Editor);

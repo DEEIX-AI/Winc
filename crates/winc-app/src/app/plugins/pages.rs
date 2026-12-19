@@ -188,6 +188,8 @@ pub(crate) struct PluginPage {
     pub sidebar: bool,
     /// 是否为面板页面。
     pub panel: bool,
+    /// Whether this page is hosted in the bottom panel.
+    pub bottom: bool,
     /// 插件标识。
     pub plugin: String,
     /// 插件内的页面标识。
@@ -305,6 +307,7 @@ impl PluginPage {
             doc,
             sidebar: !panel,
             panel,
+            bottom: false,
             preview: None,
             plugin: plugin.to_owned(),
             page: page.to_owned(),
@@ -328,7 +331,15 @@ impl PluginPage {
 
     /// 页面是否停靠在侧栏或面板中，而不在编辑区的标签里。
     pub(crate) fn docked(&self) -> bool {
-        self.sidebar || self.panel
+        self.sidebar || self.panel || self.bottom
+    }
+
+    /// Create a page hosted by the bottom panel.
+    pub(super) fn bottom_new(doc: DocumentId, plugin: &str, page: &str) -> Self {
+        let mut state = Self::docked_new(doc, plugin, page, false);
+        state.sidebar = false;
+        state.bottom = true;
+        state
     }
 
     /// 新内容须保留正在组字的输入框、输入类型和可见性。
@@ -696,6 +707,8 @@ pub(crate) struct PluginPages {
     pub(super) sidebar_views: Vec<crate::layout::SidebarView>,
     /// 编辑区右边的面板。
     pub(super) panel: super::panel::PanelState,
+    /// Plugin pages hosted below the editor.
+    pub(super) bottom: super::panel::PanelState,
     /// 按视图序号查找插件标识和页面声明。
     pub(super) views: std::collections::HashMap<u32, (String, code::CodePage)>,
     /// 下一个新侧栏页面的视图序号。
@@ -743,6 +756,7 @@ impl PluginPages {
                 doc,
                 sidebar: false,
                 panel: false,
+                bottom: false,
                 preview: None,
                 plugin: plugin.to_owned(),
                 page: page.to_owned(),

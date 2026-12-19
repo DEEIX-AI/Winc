@@ -79,6 +79,19 @@ pub(in crate::view) fn draw_plugin_panel(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
+/// Draw the plugin page hosted by the bottom panel.
+pub(in crate::view) fn draw_plugin_bottom(app: &mut App, frame: &mut Frame<'_>) {
+    let card = app.layout.plugin_bottom;
+    if card.w <= 0.0 || card.h <= 0.0 {
+        return;
+    }
+    frame.surface(card, app.palette.editor_bg);
+    if let Some(doc) = app.shown_bottom_page() {
+        let area = app.bottom_page_area();
+        draw_panel(app, frame, doc, area);
+    }
+}
+
 /// 预览、侧栏和面板共用页面布局和进程状态。
 pub(in crate::view) fn draw_panel(
     app: &mut App,

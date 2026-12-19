@@ -116,6 +116,10 @@ pub struct Layout {
     pub plugin_panel: Rect,
     /// 编辑区和插件面板之间的间距，拖动时调整面板宽度。
     pub plugin_panel_divider: Rect,
+    /// Bottom plugin panel card.
+    pub plugin_bottom: Rect,
+    /// Divider above the bottom plugin panel.
+    pub plugin_bottom_divider: Rect,
     /// 编辑区一栏（顶栏那一行连同下面的编辑区），终端面板最大化时铺满这一栏；面板关闭时尺寸
     /// 为 0。
     pub column: Rect,
@@ -262,6 +266,8 @@ impl Layout {
             other_terminal_divider: Rect::default(),
             plugin_panel: Rect::default(),
             plugin_panel_divider: Rect::default(),
+            plugin_bottom: Rect::default(),
+            plugin_bottom_divider: Rect::default(),
             column: Rect::default(),
             git_panel: Rect::default(),
             git_divider: Rect::default(),

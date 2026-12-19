@@ -527,6 +527,7 @@ impl App {
 
         self.place_git_and_plugin_panels();
         self.place_terminal();
+        self.place_plugin_bottom_panel();
         self.place_docked_outline();
         self.place_window_controls();
         self.place_panes();

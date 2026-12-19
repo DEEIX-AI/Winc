@@ -148,6 +148,26 @@ fn manifest_validation() {
 }
 
 #[test]
+fn bottom_page_manifest_is_parsed() {
+    let manifest = r#"{
+        "id":"acme.bottom","name":"Bottom","version":"1.0.0","winc":">=0.2.0",
+        "permissions":["process"],
+        "main":{"command":"${plugin:dir}/.winc-bin/tool"},
+        "contributes":{"pages":[
+            {"id":"output","title":"Output","where":"bottom"},
+            {"id":"side","title":"Side","where":"sidebar"}
+        ]}
+    }"#;
+    let plugin = Plugin::parse(manifest, "0.2.500").unwrap();
+    assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
+    assert_eq!(plugin.pages.len(), 2);
+    assert!(plugin.pages[0].bottom);
+    assert!(!plugin.pages[0].sidebar);
+    assert!(plugin.pages[1].sidebar);
+    assert!(!plugin.pages[1].bottom);
+}
+
+#[test]
 fn command_options_validate_fields_and_combinations() {
     let manifest = |mode: &str, options: &str| {
         Plugin::parse(

@@ -86,6 +86,8 @@ pub struct Page {
     pub sidebar: bool,
     /// 是否显示在编辑区右边的面板。
     pub panel: bool,
+    /// Whether the page is shown in the editor bottom panel.
+    pub bottom: bool,
     /// 侧栏视图切换中的图标。
     pub icon: Option<ButtonIcon>,
 }
@@ -290,6 +292,7 @@ impl Page {
         let place = optional_choice(item, "where", PAGE_PLACES)?;
         let sidebar = place == Some("sidebar");
         let panel = place == Some("panel");
+        let bottom = place == Some("bottom");
         let preview = match (place, item.get("preview")) {
             (Some("preview"), Some(value)) => {
                 Some(read_preview(value, notes).map_err(|i| i.at("preview"))?)
@@ -298,7 +301,7 @@ impl Page {
             (_, Some(_)) => return Err(Issue::from(Reason::Exclusive("where")).at("preview")),
             _ => None,
         };
-        if (sidebar || panel || preview.is_some()) && !opens.is_empty() {
+        if (sidebar || panel || bottom || preview.is_some()) && !opens.is_empty() {
             return Err(Issue::from(Reason::Exclusive("where")).at("opens"));
         }
         let icon = (item.get("icon").map(button_icon).transpose()).map_err(|i| i.at("icon"))?;
@@ -309,6 +312,7 @@ impl Page {
             preview,
             sidebar,
             panel,
+            bottom,
             icon,
         })
     }

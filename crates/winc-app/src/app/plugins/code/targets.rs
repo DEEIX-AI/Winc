@@ -261,6 +261,9 @@ impl App {
         if self.code_page_in_panel(plugin, page) {
             return self.toggle_plugin_panel_page(plugin, page);
         }
+        if self.code_page_in_bottom(plugin, page) {
+            return self.toggle_plugin_bottom_page(plugin, page);
+        }
         if self.show_code_page(plugin, page, None).is_some() {
             self.code_interacted(plugin);
         }

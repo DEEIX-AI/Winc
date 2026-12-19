@@ -264,6 +264,8 @@ impl App {
             self.sidebar_page_area()
         } else if page.is_some_and(|page| page.panel) {
             self.panel_page_area()
+        } else if page.is_some_and(|page| page.bottom) {
+            self.bottom_page_area()
         } else if self.preview_page() == Some(doc) {
             self.preview_page_area()
         } else {
@@ -276,7 +278,7 @@ impl App {
     pub(crate) fn page_home_focus(&self, doc: DocumentId) -> Focus {
         match self.plugin_page(doc) {
             Some(page) if page.sidebar => Focus::SidebarPage,
-            Some(page) if page.panel => Focus::PanelPage,
+            Some(page) if page.panel || page.bottom => Focus::PanelPage,
             _ => Focus::Editor,
         }
     }
@@ -299,7 +301,7 @@ impl App {
             return self.shown_sidebar_page();
         }
         if self.focus == Focus::PanelPage {
-            return self.shown_panel_page();
+            return self.shown_panel_page().or_else(|| self.shown_bottom_page());
         }
         if self.preview_has_focus() {
             return self.preview_page();
@@ -313,7 +315,9 @@ impl App {
     pub(in crate::app) fn blur_sidebar_page(&mut self) {
         if self.focus == Focus::PageField
             && let Some(doc) = self.plugins.as_ref().and_then(|p| p.pages.typing)
-            && self.plugin_page(doc).is_some_and(|page| page.sidebar)
+            && self
+                .plugin_page(doc)
+                .is_some_and(|page| page.sidebar || page.bottom)
         {
             self.leave_page_field(doc);
             self.set_focus(Focus::Editor);
@@ -326,6 +330,7 @@ impl App {
             || self.preview_page() == Some(doc)
             || self.shown_sidebar_page() == Some(doc)
             || self.shown_panel_page() == Some(doc)
+            || self.shown_bottom_page() == Some(doc)
     }
 
     /// 处理键盘焦点在侧栏页面上时的按键 `event`，见 [`App::on_key_docked_page`]。

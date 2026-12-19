@@ -230,6 +230,7 @@ impl App {
                 | Target::Splitter
                 | Target::TerminalDivider(_)
                 | Target::PluginPanelDivider
+                | Target::PluginBottomDivider
                 | Target::GitPanel(crate::app::git::panel::PanelHit::Divider)
                 | Target::OutlineDivider
                 | Target::CommitDrawerDivider(_)
@@ -381,6 +382,7 @@ impl App {
             Target::Gutter => Hover::Gutter,
             Target::TerminalDivider(dock) => Hover::TerminalDivider(dock),
             Target::PluginPanelDivider => Hover::PluginPanelDivider,
+            Target::PluginBottomDivider => Hover::PluginBottomDivider,
             Target::GitPanel(hit) => Hover::GitPanel(hit),
             Target::OutlineDivider => Hover::OutlineDivider,
             Target::CommitDrawerDivider(drawer) => Hover::CommitDrawerDivider(drawer),
@@ -714,6 +716,9 @@ impl App {
         }
         if l.plugin_panel_divider.contains(x, y) {
             return Target::PluginPanelDivider;
+        }
+        if l.plugin_bottom_divider.contains(x, y) {
+            return Target::PluginBottomDivider;
         }
         if l.split_divider.contains(x, y) {
             return Target::SplitDivider;
@@ -1345,6 +1350,7 @@ pub(super) enum Target {
     TerminalDivider(crate::app::terminal::Dock),
     /// 编辑区与插件面板之间的间距。
     PluginPanelDivider,
+    PluginBottomDivider,
     /// Git 面板中可点击的位置。
     GitPanel(crate::app::git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿。

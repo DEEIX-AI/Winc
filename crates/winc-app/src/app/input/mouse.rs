@@ -151,12 +151,14 @@ impl App {
                 | Drag::TerminalListEdge { .. }
                 | Drag::OutlineDivider { .. }
                 | Drag::CommitDrawerDivider { .. }
+                | Drag::PluginBottomDivider { .. }
         );
         let persist_layout = matches!(
             self.pointer.drag,
             Drag::TerminalDivider { .. }
                 | Drag::TerminalListEdge { .. }
                 | Drag::OutlineDivider { .. }
+                | Drag::PluginBottomDivider { .. }
         );
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
             self.terminal_dragging(false);
@@ -166,6 +168,9 @@ impl App {
         }
         if matches!(self.pointer.drag, Drag::PluginPanelDivider { .. }) {
             self.remember_plugin_panel_width();
+        }
+        if matches!(self.pointer.drag, Drag::PluginBottomDivider { .. }) {
+            self.remember_plugin_bottom_panel_height();
         }
         if persist_layout {
             self.remember_session();
