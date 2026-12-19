@@ -270,6 +270,8 @@ pub struct BranchList<'a> {
     pub branches: &'a [Branch],
     /// 最近切换到过的分支名，最近的在前。
     pub recent: &'a [String],
+    /// 是否列出「最近」分组；对应设置 `git.recentBranches`。
+    pub show_recent: bool,
     /// 当前仓库收藏的分支 `(是否远程, 分支名)`，在对应分组内置顶显示。
     pub favorites: &'a [(bool, String)],
     /// [`needle`] 处理过的查询。
@@ -884,6 +886,7 @@ impl App {
         let list = BranchList {
             branches: &self.git.branches,
             recent: if form { &[] } else { &self.git.recent_branches },
+            show_recent: self.config.git_recent_branches != Some(false),
             favorites: self.favorite_branches_for_current(),
             query: &query,
             text: self.overlays.picker.input.text(),
@@ -1237,6 +1240,7 @@ mod tests {
         let list = BranchList {
             branches: &branches,
             recent: &[],
+            show_recent: true,
             favorites: &[],
             query: &[],
             text: "",
@@ -1312,6 +1316,7 @@ mod tests {
         let list = BranchList {
             branches: &branches,
             recent: &[],
+            show_recent: true,
             favorites: &favorites,
             query: &[],
             text: "",
@@ -1388,5 +1393,34 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn recent_group_follows_the_show_recent_switch() {
+        let mut branches = vec![local_branch("main", false, 1000)];
+        branches.extend(
+            (0..GIT_PICKER_ROWS).map(|i| local_branch(&format!("feat-{i}"), i == 0, i as i64)),
+        );
+        let recent = vec!["feat-3".to_owned()];
+        let toggled = HashSet::new();
+        let rows = |show_recent| {
+            let list = BranchList {
+                branches: &branches,
+                recent: &recent,
+                show_recent,
+                favorites: &[],
+                query: &[],
+                text: "",
+                toggled: &toggled,
+                tags: &[],
+            };
+            branch_rows(&list)
+        };
+        let has_recent = |rows: &[BranchRow]| {
+            rows.iter()
+                .any(|row| matches!(row, BranchRow::Locals { recent: true, .. }))
+        };
+        assert!(has_recent(&rows(true)));
+        assert!(!has_recent(&rows(false)));
     }
 }

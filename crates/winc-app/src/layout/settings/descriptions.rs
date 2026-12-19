@@ -165,6 +165,7 @@ impl Setting {
             Setting::GitLineCounts => Some(t!("settings-git-line-counts-desc")),
             Setting::GitAutoFetch => Some(t!("settings-git-auto-fetch-desc")),
             Setting::GitLogAllBranches => Some(t!("settings-git-log-all-branches-desc")),
+            Setting::GitRecentBranches => Some(t!("settings-git-recent-branches-desc")),
             Setting::GitTree => Some(t!("settings-git-tree-desc")),
             Setting::GitStagingArea => Some(t!("settings-git-staging-area-desc")),
             Setting::GitConfirmCommitAll => Some(t!("settings-git-confirm-commit-all-desc")),

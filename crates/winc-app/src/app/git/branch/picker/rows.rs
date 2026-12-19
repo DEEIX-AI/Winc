@@ -17,7 +17,7 @@ pub(super) fn branch_rows_for_base(list: &BranchList<'_>, base: Option<usize>) -
     let mut rows = Vec::new();
     // 本地分支一屏放得下时都看得见，单列最近使用只是重复。
     let many = branches.iter().filter(|b| !b.remote).count() > GIT_PICKER_ROWS;
-    let latest = if many && !searching {
+    let latest = if list.show_recent && many && !searching {
         quick_branches(branches, list.recent)
     } else {
         Vec::new()

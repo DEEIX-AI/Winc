@@ -208,6 +208,7 @@ impl Setting {
             | Setting::GitLineCounts
             | Setting::GitAutoFetch
             | Setting::GitLogAllBranches
+            | Setting::GitRecentBranches
             | Setting::GitTree
             | Setting::GitStagingArea
             | Setting::GitConfirmCommitAll

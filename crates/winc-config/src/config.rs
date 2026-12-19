@@ -482,6 +482,8 @@ pub struct Config {
     pub git_auto_fetch: Option<bool>,
     /// 打开 Git 日志时是否默认显示全部分支并自动定位到当前分支 HEAD，默认为是。
     pub git_log_all_branches: Option<bool>,
+    /// 分支选择器是否列出「最近」分组，默认为是。
+    pub git_recent_branches: Option<bool>,
     /// 自建平台的域名（小写）→ 平台（`github`、`gitlab`、`bitbucket`、`gitea`），决定提交、分支的
     /// 网页链接怎么写；没写的域名按名字判断。
     pub git_forges: BTreeMap<String, String>,
