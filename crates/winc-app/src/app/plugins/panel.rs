@@ -532,7 +532,11 @@ impl App {
             .filter(|page| page.panel && !self.code_page_in_panel(&page.plugin, &page.page))
             .map(|page| page.doc)
             .collect();
-        if gone.is_empty() {
+        let gone_bottom: Vec<DocumentId> = (plugins.pages.iter())
+            .filter(|page| page.bottom && !self.code_page_in_bottom(&page.plugin, &page.page))
+            .map(|page| page.doc)
+            .collect();
+        if gone.is_empty() && gone_bottom.is_empty() {
             return;
         }
         let shown = self.plugin_panel().and_then(|panel| panel.page.clone());
@@ -545,7 +549,20 @@ impl App {
                 plugins.pages.panel.page = None;
             }
         }
+        let shown_bottom = self.plugin_bottom().and_then(|panel| panel.page.clone());
+        let shown_bottom_gone = shown_bottom
+            .as_ref()
+            .is_some_and(|(plugin, page)| !self.code_page_in_bottom(plugin, page));
+        if shown_bottom_gone {
+            self.set_plugin_bottom_open(false);
+            if let Some(plugins) = self.plugins.as_mut() {
+                plugins.pages.bottom.page = None;
+            }
+        }
         for doc in gone {
+            self.forget_plugin_page(doc);
+        }
+        for doc in gone_bottom {
             self.forget_plugin_page(doc);
         }
     }
