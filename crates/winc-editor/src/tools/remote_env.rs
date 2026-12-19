@@ -1,7 +1,7 @@
-//! 远端主机上的程序：用户登录 shell 的 `PATH`、用户的主目录，以及按名字查找程序。
+//! 远端主机上的程序：用户交互式登录 shell 的 `PATH`、用户的主目录，以及按名字查找程序。
 //!
 //! 服务进程由 `ssh` 直接启动，它的环境不经过用户的登录脚本，`PATH` 里通常没有用户自己安装的
-//! 工具（`~/.cargo/bin`、版本管理器的目录）。在远端运行用户的工具之前，先向登录 shell 问出
+//! 工具（`~/.cargo/bin`、版本管理器的目录）。在远端运行用户的工具之前，先向交互式登录 shell 问出
 //! 它的 `PATH`；每台主机只问一次。
 
 use std::collections::HashMap;
@@ -12,19 +12,21 @@ use std::time::{Duration, Instant};
 use winc_backend::Target;
 use winc_backend::remote::{self, Exec};
 
+use super::shell::environment;
+
 /// 向远端查询环境或查找程序时最长等待的时间（5 秒，与本机查询工具链时的时限相同）：
 /// 登录脚本正常在一秒内结束，超时按查不到处理。
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// 输出中标出 `PATH` 的一行的前缀：登录脚本可能先输出别的内容。
-const MARK: &str = "winc-path:";
+/// 让用户的交互式登录 shell 输出它的环境（见 [`environment::print_script`]）。
+///
+/// 由 `sh` 运行；内层的命令交给用户的 shell 解释，写法只用各种 shell 共有的部分。版本管理工具
+/// （如 nvm）的初始化通常写在只有交互式 shell 才读取的文件中，因此先试 `-i -l`，再退回非交互式
+/// 的 `-l` 和不带 `-l` 的写法。
+const ASK: &str = r#"s=${SHELL:-sh}
+"$s" -i -l -c "$1" </dev/null 2>/dev/null || "$s" -l -c "$1" </dev/null 2>/dev/null || "$s" -c "$1" </dev/null"#;
 
-/// 让用户的登录 shell 输出它的 `PATH`。由 `sh` 运行；内层的命令交给用户的 shell 解释，写法
-/// 只用各种 shell 共有的部分。不接受 `-l` 与 `-c` 同用的 shell 改为不带 `-l` 再问一次。
-const ASK: &str = r#"s=${SHELL:-sh}; c='printf "\nwinc-path:%s\n" "$PATH"'
-"$s" -l -c "$c" 2>/dev/null || "$s" -c "$c""#;
-
-/// 各台主机登录 shell 的 `PATH`；问不出来的记为 `None`，不反复再问。
+/// 各台主机交互式登录 shell 的 `PATH`；问不出来的记为 `None`，不反复再问。
 static PATHS: Mutex<Option<HashMap<Target, Option<String>>>> = Mutex::new(None);
 
 /// 各台主机上用户的主目录（远端路径）；问不出来的记为 `None`，不反复再问。
@@ -50,8 +52,8 @@ fn ask(dir: &Path, exec: &Exec) -> Option<String> {
     (code == Some(0)).then_some(stdout)
 }
 
-/// 返回 `dir` 所在的远端主机上用户登录 shell 的 `PATH`；`dir` 不在远端或问不出来时返回
-/// `None`，这时命令沿用服务进程的环境。第一次调用要等远端应答，在后台线程上调用。
+/// 返回 `dir` 所在的远端主机上用户交互式登录 shell 的 `PATH`；`dir` 不在远端或问不出来时
+/// 返回 `None`，这时命令沿用服务进程的环境。第一次调用要等远端应答，在后台线程上调用。
 pub fn login_path(dir: &Path) -> Option<String> {
     let at = winc_backend::locate(dir)?;
     // Windows 主机上服务进程经 `ssh` 在用户的登录会话中启动，环境中已是用户的 `PATH`。
@@ -65,11 +67,15 @@ pub fn login_path(dir: &Path) -> Option<String> {
         return path;
     }
     let root = winc_backend::virtual_path(&at.target, b"/");
-    let output = ask(&root, &Exec::new("sh").arg("-c").arg(ASK));
-    let path = output.and_then(|output| {
-        let line = output.lines().rev().find_map(|l| l.strip_prefix(MARK))?;
-        (!line.is_empty()).then(|| line.to_owned())
-    });
+    let exec = Exec::new("sh")
+        .arg("-c")
+        .arg(ASK)
+        .arg("sh")
+        .arg(environment::print_script())
+        // 用户的启动脚本可据此跳过只应在打开终端时运行的内容（启动 tmux、代理进程等）。
+        .env("WINC_RESOLVING_ENVIRONMENT", "1");
+    let output = ask(&root, &exec);
+    let path = output.and_then(|output| environment::path_in(output.as_bytes()));
     let mut paths = PATHS.lock().unwrap_or_else(PoisonError::into_inner);
     paths
         .get_or_insert_default()
@@ -87,7 +93,7 @@ pub fn forget_login_path(target: &Target) {
 
 /// 返回在 `dir` 所在的远端主机上启动用户的工具时要设置的环境变量，不在远端时为空。
 ///
-/// `login` 为真时先放登录 shell 的 `PATH`（见 [`login_path`]），再放用户为那台主机设置的变量
+/// `login` 为真时先放交互式登录 shell 的 `PATH`（见 [`login_path`]），再放用户为那台主机设置的变量
 /// （见 `winc_backend::remote::env`），同名时后者生效。`PATH` 的值中的 `$PATH` 换成那台主机上
 /// 原有的 `PATH`，查不到时不设置这一项。查询要等远端应答，在后台线程上调用。
 pub fn tool_env(dir: &Path, login: bool) -> Vec<(String, String)> {
@@ -197,8 +203,17 @@ pub fn windows_env(dir: &Path) -> Option<HashMap<String, String>> {
     )
 }
 
-/// 在远端主机 `target` 上按登录 shell 的 `PATH` 依次查找程序 `names`，返回各自在那台主机上
-/// 的路径，找不到的为 `None`；无法查询时返回 `None`。要等远端应答，在后台线程上调用。
+/// 在 `dir` 所在的主机上以用户的工具环境运行 `exec`，返回退出码和标准输出；失败或超时时返回
+/// `None`。要等远端应答，在后台线程上调用。
+pub fn run_tool(dir: &Path, mut exec: Exec) -> Option<(Option<i32>, String)> {
+    for (name, value) in tool_env(dir, true) {
+        exec = exec.env(name, value);
+    }
+    run(dir, &exec)
+}
+
+/// 在远端主机 `target` 上按交互式登录 shell 的 `PATH` 依次查找程序 `names`，返回各自在那台
+/// 主机上的路径，找不到的为 `None`；无法查询时返回 `None`。要等远端应答，在后台线程上调用。
 pub fn find_programs(target: &Target, names: &[String]) -> Option<Vec<Option<PathBuf>>> {
     find_programs_mode(target, names, false)
 }

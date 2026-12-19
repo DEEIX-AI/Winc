@@ -363,6 +363,25 @@ pub(crate) fn find_programs(
         .flatten()
 }
 
+/// 在发行版 `distro` 内以 `path` 运行 `program` 及 `args`，返回退出码和标准输出；无法运行时
+/// 返回 `None`。`path` 为 `None` 时由登录 shell 提供 `PATH`。
+pub(crate) fn run_program(
+    distro: &str,
+    path: Option<&str>,
+    program: &Path,
+    args: &[String],
+) -> Option<(Option<i32>, String)> {
+    let mut command = Command::new("wsl.exe");
+    enter(&mut command, distro);
+    enter_shell(&mut command, path);
+    command.arg(r#"exec "$0" "$@""#).arg(program).args(args);
+    let output = process::run(&mut command, Vec::new(), QUERY_TIMEOUT, &Cancel::default()).ok()?;
+    Some((
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+    ))
+}
+
 /// 返回发行版内的监视程序 `winc-watch` 的路径（在主程序旁边）；不存在时返回 `None`。
 ///
 /// 环境变量 `WINC_WATCH` 可以指定其他路径，用于开发时运行。
