@@ -191,6 +191,8 @@ pub enum MenuTarget {
     Repository(PathBuf),
     /// 推送对话框的远程。
     FormRemote,
+    /// 拉取对话框的远程分支。
+    FormBranch,
     /// 交互式变基列表第几行的处理方式。
     RebaseAction(usize),
     /// 提交视图里第几条储藏的菜单：应用、应用并删除、删除。

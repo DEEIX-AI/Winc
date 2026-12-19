@@ -1068,6 +1068,15 @@ impl App {
                 .filter(|(_, remote)| !remote.starts_with('-'))
                 .map(|(i, _)| MenuEntry::Item(MenuCommand::FormRemote(i), true))
                 .collect(),
+            MenuTarget::FormBranch => {
+                let remote = self.overlays.form_dialog.as_ref()
+                    .and_then(|dialog| dialog.base.as_deref()).unwrap_or_default();
+                let prefix = format!("{remote}/");
+                self.git.branches.iter().enumerate()
+                    .filter(|(_, branch)| branch.remote && branch.name.starts_with(&prefix))
+                    .map(|(i, _)| MenuEntry::Item(MenuCommand::FormBranch(i), true))
+                    .collect()
+            }
             MenuTarget::LogFile(_, path) => {
                 let in_worktree = self
                     .log_view()
@@ -1281,7 +1290,13 @@ impl App {
         };
         let min_width = control
             .and_then(|setting| self.settings_layout().row(setting).map(|row| row.control.w))
-            .unwrap_or(0.0);
+            .unwrap_or_else(|| {
+                if target == MenuTarget::FormBranch {
+                    self.dialog_layout().branch.w
+                } else {
+                    0.0
+                }
+            });
 
         // 菜单项是否打勾、显示什么取决于目标，因此先记录目标，再准备菜单项。
         let (branches, stashes) = match target {

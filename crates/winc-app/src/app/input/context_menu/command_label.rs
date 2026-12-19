@@ -313,7 +313,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::LogSince(0) => t!("menu-log-all-dates"),
         MenuCommand::LogColumn(column) => column.label(),
         MenuCommand::LogFirstParent => t!("git-log-first-parent"),
-        MenuCommand::LogSince(_) | MenuCommand::FormRemote(_) => "",
+        MenuCommand::LogSince(_) | MenuCommand::FormRemote(_) | MenuCommand::FormBranch(_) => "",
         MenuCommand::GitAbort => t!("git-operation-abort"),
         MenuCommand::GitBranch(op, _) => op.label(),
         MenuCommand::Language(i) | MenuCommand::SkipOnSave(i) => {

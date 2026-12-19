@@ -615,6 +615,8 @@ pub enum MenuCommand {
     StatusPlace(usize),
     /// 推送对话框的远程：远程列表里第几个。
     FormRemote(usize),
+    /// 拉取对话框的远程分支。
+    FormBranch(usize),
     /// 日志列表显示、隐藏一列。
     LogColumn(crate::app::git::log::LogColumn),
     /// 日志视图选项：切换是否仅显示第一父提交（`--first-parent`）。

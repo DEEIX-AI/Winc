@@ -1077,6 +1077,15 @@ impl App {
             return;
         }
         match self.dialog_part_at(x, y) {
+            Some(DialogPart::Branch)
+                if matches!(self.overlays.form_dialog.as_ref().map(|d| &d.kind), Some(FormKind::Transfer(form)) if form.direction == Direction::Pull) =>
+            {
+                self.set_focus(Focus::Dialog);
+                self.run_branch_command(crate::app::input::context_menu::MenuCommand::GitFetch);
+                let branch = self.dialog_layout().branch;
+                self.open_context_menu(crate::app::input::context_menu::MenuTarget::FormBranch,
+                    crate::app::input::context_menu::menu_below(branch));
+            }
             Some(part @ (DialogPart::Branch | DialogPart::Second | DialogPart::Third)) => {
                 self.set_focus(Focus::Dialog);
                 if let Some(dialog) = &mut self.overlays.form_dialog {
@@ -1101,6 +1110,14 @@ impl App {
         match part {
             DialogPart::Close | DialogPart::Cancel => self.close_form_dialog(),
             DialogPart::Confirm => self.submit_form_dialog(),
+            DialogPart::Branch
+                if matches!(shown, Some(FormKind::Transfer(form)) if form.direction == Direction::Pull) =>
+            {
+                self.run_branch_command(crate::app::input::context_menu::MenuCommand::GitFetch);
+                let branch = self.dialog_layout().branch;
+                self.open_context_menu(crate::app::input::context_menu::MenuTarget::FormBranch,
+                    crate::app::input::context_menu::menu_below(branch));
+            }
             DialogPart::Branch | DialogPart::Second | DialogPart::Third => {
                 self.submit_form_dialog();
             }
@@ -1181,6 +1198,21 @@ impl App {
             dialog.base = base;
             dialog.error = None;
         }
+        self.refresh_transfer_list();
+        self.request_redraw();
+    }
+
+    /// 设置拉取对话框的远程分支，并重新读取提交预览。
+    pub(in crate::app) fn set_form_transfer_branch(&mut self, branch: String) {
+        let Some(dialog) = &mut self.overlays.form_dialog else {
+            return;
+        };
+        if !matches!(dialog.kind, FormKind::Transfer(ref form) if form.direction == Direction::Pull) {
+            return;
+        }
+        dialog.name.set_text(&branch);
+        dialog.name.set_caret(branch.len(), false);
+        dialog.error = None;
         self.refresh_transfer_list();
         self.request_redraw();
     }

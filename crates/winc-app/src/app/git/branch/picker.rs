@@ -429,7 +429,7 @@ impl App {
             let h = height(wanted.min(room.max(chrome + PICKER_ROW))).min((bottom - top).max(0.0));
             let y = if opens_up { above - h } else { below };
             let y = y.clamp(top, (bottom - h).max(top));
-            let w = field.w.min(GIT_PICKER_WIDTH.1).min(most);
+            let w = field.w.min(most);
             let x = field.x.clamp(
                 window.x + 8.0,
                 (window.right() - 8.0 - w).max(window.x + 8.0),
@@ -632,6 +632,18 @@ impl App {
     /// 是否从表单的起点字段展开。
     pub(crate) fn picker_chooses_form_base(&self) -> bool {
         self.branch_picker_from(GitAnchor::FormBase)
+    }
+
+    /// 是否从拉取对话框的远程分支字段展开。
+    pub(crate) fn picker_chooses_transfer_branch(&self) -> bool {
+        self.picker_chooses_form_base()
+            && self.overlays.form_dialog.as_ref().is_some_and(|dialog| {
+                matches!(
+                    &dialog.kind,
+                    crate::app::git::form::FormKind::Transfer(form)
+                        if form.direction == crate::app::git::form::Direction::Pull
+                )
+            })
     }
 
     /// 是否提供行尾分支和标签菜单。
@@ -894,6 +906,31 @@ impl App {
             },
             tags: if form { &[] } else { &self.git.tags },
         };
+        if self.picker_chooses_transfer_branch() {
+            let remote = self
+                .overlays
+                .form_dialog
+                .as_ref()
+                .and_then(|dialog| dialog.base.as_deref())
+                .unwrap_or_default();
+            let prefix = format!("{remote}/");
+            let mut rows = Vec::new();
+            for (index, branch) in self.git.branches.iter().enumerate() {
+                if !branch.remote || !branch.name.starts_with(&prefix) {
+                    continue;
+                }
+                let label = branch.name.strip_prefix(&prefix).unwrap_or(&branch.name);
+                if !query.is_empty() && rate(&query, label).is_none() {
+                    continue;
+                }
+                rows.push(BranchRow::Branch {
+                    index,
+                    depth: 0,
+                    label: label.to_owned(),
+                });
+            }
+            return rows;
+        }
         if form {
             let mut rows = branch_rows_for_base(&list, self.form_base_index());
             rows.retain(|r| !matches!(r, BranchRow::Create(_)));
@@ -961,7 +998,31 @@ impl App {
         let row = (self.overlays.picker.branch_rows.as_ref())
             .and_then(|rows| rows.get(self.overlays.picker.selected))
             .cloned();
-        if self.picker_chooses_form_base() {
+        if self.picker_chooses_transfer_branch() {
+            let chosen = match &row {
+                Some(BranchRow::Branch { index, .. }) => self
+                    .git
+                    .branches
+                    .get(*index)
+                    .and_then(|branch| {
+                        let remote = self
+                            .overlays
+                            .form_dialog
+                            .as_ref()
+                            .and_then(|dialog| dialog.base.as_deref())?;
+                        branch
+                            .name
+                            .strip_prefix(&format!("{remote}/"))
+                            .map(str::to_owned)
+                    }),
+                _ => None,
+            };
+            if let Some(branch) = chosen {
+                self.close_picker();
+                self.set_form_transfer_branch(branch);
+                return;
+            }
+        } else if self.picker_chooses_form_base() {
             let chosen = match &row {
                 Some(BranchRow::CurrentHead(_)) => Some(None),
                 Some(BranchRow::Branch { index, .. }) => self

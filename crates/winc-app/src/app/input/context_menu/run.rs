@@ -103,6 +103,18 @@ impl App {
                     }
                 }
             }
+            MenuTarget::FormBranch => {
+                if let MenuCommand::FormBranch(i) = command
+                    && let Some(branch) = self.git.branches.get(i).cloned()
+                {
+                    let remote = self.overlays.form_dialog.as_ref()
+                        .and_then(|dialog| dialog.base.as_deref()).unwrap_or_default();
+                    let prefix = format!("{remote}/");
+                    if let Some(name) = branch.name.strip_prefix(&prefix) {
+                        self.set_form_transfer_branch(name.to_owned());
+                    }
+                }
+            }
             MenuTarget::StatusPlaces(places) => match command {
                 MenuCommand::StatusPlace(i) => {
                     if let Some(place) = places.get(i) {

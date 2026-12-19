@@ -292,6 +292,13 @@ impl App {
             MenuCommand::FormRemote(i) => {
                 MenuLabel::plain(self.git.remotes.get(i).map_or("", String::as_str))
             }
+            MenuCommand::FormBranch(i) => {
+                let remote = self.overlays.form_dialog.as_ref()
+                    .and_then(|dialog| dialog.base.as_deref()).unwrap_or_default();
+                let prefix = format!("{remote}/");
+                MenuLabel::plain(self.git.branches.get(i)
+                    .and_then(|branch| branch.name.strip_prefix(&prefix)).unwrap_or(""))
+            }
             MenuCommand::LogSince(days @ 1..) => {
                 MenuLabel::plain(&crate::app::git::log::since_label(days))
             }
