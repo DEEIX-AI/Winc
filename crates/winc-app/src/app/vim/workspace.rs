@@ -280,7 +280,7 @@ impl App {
         true
     }
 
-    /// 把焦点移到侧栏、编辑区或终端。
+    /// 把焦点移到侧栏、编辑区或终端。默认面板停靠在编辑区右边且可见时，`l` 从编辑区进入面板。
     pub(super) fn vim_focus(&mut self, focusing: Focusing) {
         use crate::app::terminal::Dock;
 
@@ -295,6 +295,13 @@ impl App {
         match focusing {
             Focusing::Left => {
                 self.run_action(Action::FocusSidebar);
+            }
+            Focusing::Right
+                if in_editor
+                    && self.terminal.dock_visible(Dock::Primary)
+                    && self.dock_right(Dock::Primary) =>
+            {
+                self.focus_terminal_dock(Dock::Primary);
             }
             Focusing::Right | Focusing::Up => to_editor(self),
             Focusing::Down if !in_terminal => {

@@ -106,3 +106,30 @@ fn writing_a_copy_to_user_config_uses_private_permissions_and_requires_utf8() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn ctrl_w_l_enters_the_panel_docked_to_the_right_of_the_editor() {
+    let (mut app, dir) = vim_app("vim-dock-right", "one\n");
+    app.config.terminal_enabled = Some(true);
+    app.config.terminal_right = Some(true);
+    app.terminal.primary.open = true;
+    app.relayout();
+    paint(&mut app);
+
+    keys(&mut app, "<C-w>l");
+    assert_eq!(app.focus, Focus::Terminal);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ctrl_w_l_keeps_the_editor_when_the_panel_is_docked_below() {
+    let (mut app, dir) = vim_app("vim-dock-below", "one\n");
+    app.config.terminal_enabled = Some(true);
+    app.terminal.primary.open = true;
+    app.relayout();
+    paint(&mut app);
+
+    keys(&mut app, "<C-w>l");
+    assert_eq!(app.focus, Focus::Editor);
+    let _ = std::fs::remove_dir_all(&dir);
+}
