@@ -401,6 +401,8 @@ pub enum Setting {
     /// 定时在后台获取（`git.autoFetch`）。
     GitAutoFetch,
     GitLogAllBranches,
+    /// 分支选择器的「最近」分组（`git.recentBranches`）。
+    GitRecentBranches,
     /// 提交视图的更改列表按目录排成树；记在状态文件里，与「⋯」菜单中的是同一个开关。
     GitTree,
     /// 提交视图显示暂存区（`git.stagingArea`）；关闭时用勾选决定提交的内容。

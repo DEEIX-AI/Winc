@@ -420,6 +420,7 @@ impl SettingsPage {
                             S::GitOpenWorktree,
                             S::GitLogPlacement,
                             S::GitLogAllBranches,
+                            S::GitRecentBranches,
                             S::GitScanDepth,
                             S::GitTrustAllRepositories,
                         ],
@@ -764,7 +765,8 @@ impl Setting {
             | S::GitPullMode
             | S::GitConfirmPush
             | S::GitAutoFetch
-            | S::GitLogAllBranches => SettingsPage::Git,
+            | S::GitLogAllBranches
+            | S::GitRecentBranches => SettingsPage::Git,
             S::GitCommitHistory | S::GitLineCounts => SettingsPage::Git,
             S::GitRememberCredentials
             | S::GitTrustAllRepositories

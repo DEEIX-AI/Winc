@@ -819,6 +819,7 @@ const GIT: &[Field] = &[
     bool_field!("lineCounts", git_line_counts),
     bool_field!("autoFetch", git_auto_fetch),
     bool_field!("logAllBranches", git_log_all_branches),
+    bool_field!("recentBranches", git_recent_branches),
     Field {
         key: "forges",
         hint: Hint::Object,

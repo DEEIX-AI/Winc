@@ -122,6 +122,7 @@ impl App {
         let list = BranchList {
             branches: &git.branches,
             recent: &git.recent_branches,
+            show_recent: self.config.git_recent_branches != Some(false),
             favorites: self.favorite_branches_for_current(),
             query: &query,
             text,
