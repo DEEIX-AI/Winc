@@ -884,6 +884,9 @@ pub struct WindowState {
     /// 最近一次写入 PRIMARY 选区的选区（见 `App::share_primary_selection`）；尚未写入时为 `None`。
     #[cfg(target_os = "linux")]
     pub(in crate::app) primary: Option<crate::app::selected::Picked>,
+    /// 当前是否已有 XDG 桌面门户文件对话框打开，避免连按快捷键重复弹出多个对话框。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(in crate::app) file_dialog_open: bool,
     /// 窗口是否仍处于启动时的遮蔽状态（见 `crate::windows::show_cloaked`）；第一帧提交后解除。
     #[cfg(windows)]
     pub(in crate::app) cloaked: bool,
@@ -926,6 +929,8 @@ impl Default for WindowState {
             published: None,
             #[cfg(target_os = "linux")]
             primary: None,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            file_dialog_open: false,
             #[cfg(windows)]
             cloaked: false,
             fullscreen: false,

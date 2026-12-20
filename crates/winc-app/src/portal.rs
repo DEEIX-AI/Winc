@@ -13,8 +13,48 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use winit::window::Window;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+
+/// XDG 桌面门户的父窗口标识。
+///
+/// X11 上为 `x11:<十六进制窗口 ID>`；Wayland 上通过 `xdg-foreign-v2` 导出为
+/// `wayland:<handle>`，并在本对象存活期间保持导出句柄有效（对话框关闭后释放）。
+pub struct ParentWindow {
+    identifier: String,
+    _wayland_export: Option<crate::wayland::ExportedToplevel>,
+}
+
+impl ParentWindow {
+    /// 从 `window` 构造门户父窗口标识；无法取得或合成器不支持时返回 `None`。
+    pub fn of(window: &Window) -> Option<Self> {
+        let raw = window.window_handle().ok()?.as_raw();
+        match raw {
+            RawWindowHandle::Xlib(handle) => Some(Self {
+                identifier: format!("x11:{:x}", handle.window),
+                _wayland_export: None,
+            }),
+            RawWindowHandle::Xcb(handle) => Some(Self {
+                identifier: format!("x11:{:x}", handle.window.get()),
+                _wayland_export: None,
+            }),
+            RawWindowHandle::Wayland(_) => {
+                let exported = crate::wayland::export_toplevel(window)?;
+                Some(Self {
+                    identifier: exported.portal_handle(),
+                    _wayland_export: Some(exported),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        &self.identifier
+    }
+}
 
 /// 面板的类型：打开或另存为。
 pub enum Choose<'a> {
@@ -42,7 +82,7 @@ fn folder_bytes(dir: &Path) -> Vec<u8> {
     bytes
 }
 
-/// 在后台显示门户的面板，用户选完后以结果调用 `done`。
+/// 在后台显示门户的面板，用户选完后以结果调用 `done`，返回后台线程是否启动成功。
 ///
 /// 结果为：选中时 `Ok(Some(路径))`；取消时 `Ok(None)`；门户不可用（没有会话总线、没有安装
 /// xdg-desktop-portal 或其文件选择后端，或者要选目录而门户不支持）时 `Err(None)`；其他错误为
@@ -50,10 +90,18 @@ fn folder_bytes(dir: &Path) -> Vec<u8> {
 pub fn choose(
     choose: Choose<'_>,
     title: &str,
+    parent: Option<ParentWindow>,
     done: impl FnOnce(Result<Option<PathBuf>, Option<String>>) + Send + 'static,
-) {
-    let request = Request::from(choose, title);
-    std::thread::spawn(move || done(request.run()));
+) -> bool {
+    let request = Request::from(choose, title, parent);
+    std::thread::Builder::new()
+        .name("winc-portal-dialog".into())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| request.run()))
+                .unwrap_or(Ok(None));
+            done(result);
+        })
+        .is_ok()
 }
 
 /// 能选目录的文件选择接口的最低版本（见模块说明）。
@@ -109,6 +157,7 @@ fn no_chooser(error: &zbus::Error) -> bool {
 struct Request {
     method: &'static str,
     title: String,
+    parent: Option<ParentWindow>,
     directory: bool,
     name: Option<String>,
     dir: Option<Vec<u8>>,
@@ -117,7 +166,7 @@ struct Request {
 }
 
 impl Request {
-    fn from(choose: Choose<'_>, title: &str) -> Request {
+    fn from(choose: Choose<'_>, title: &str, parent: Option<ParentWindow>) -> Request {
         match choose {
             Choose::Open {
                 directory,
@@ -126,6 +175,7 @@ impl Request {
             } => Request {
                 method: "OpenFile",
                 title: title.to_owned(),
+                parent,
                 directory,
                 name: None,
                 dir: dir.map(folder_bytes),
@@ -137,6 +187,7 @@ impl Request {
             Choose::Save { name, dir, types } => Request {
                 method: "SaveFile",
                 title: title.to_owned(),
+                parent,
                 directory: false,
                 name: Some(name.to_owned()),
                 dir: dir.map(folder_bytes),
@@ -211,8 +262,10 @@ impl Request {
         if let Some(filter) = &self.filter {
             options.insert("filters", Value::new(vec![filter.clone()]));
         }
-        // 第一个参数是父窗口的标识；不提供时面板不依附于窗口，仍然可以显示。
-        let _: OwnedObjectPath = chooser.call(self.method, &("", self.title.as_str(), options))?;
+        // 第一个参数是父窗口标识（`x11:<hex>` 或 `wayland:<handle>`），使门户将对话框作为主窗口的模态子窗口显示。
+        let parent = self.parent.as_ref().map_or("", ParentWindow::as_str);
+        let _: OwnedObjectPath =
+            chooser.call(self.method, &(parent, self.title.as_str(), options))?;
 
         let Some(message) = responses.next() else {
             return Ok(Answer::Chosen(None));

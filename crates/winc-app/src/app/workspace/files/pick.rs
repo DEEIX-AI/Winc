@@ -237,6 +237,9 @@ impl App {
 
         #[cfg(all(unix, not(target_os = "macos")))]
         {
+            if !self.try_begin_portal_dialog(&kind) {
+                return;
+            }
             use crate::portal::Choose;
             let ext_owned: Vec<String> = match &kind {
                 Pick::PluginInputFile { extensions, .. }
@@ -393,13 +396,22 @@ impl App {
             };
             // 面板的标题不带省略号。
             let title = title.trim_end_matches('…');
-            crate::portal::choose(choose, title, move |result| {
+            let parent = self
+                .window
+                .handle
+                .as_deref()
+                .and_then(crate::portal::ParentWindow::of);
+            let unshown = kind.clone();
+            let dispatched = crate::portal::choose(choose, title, parent, move |result| {
                 let event = match result {
                     Ok(path) => UserEvent::Picked(kind, path),
                     Err(error) => UserEvent::PickFailed(kind, error),
                 };
                 let _ = proxy.send_event(event);
             });
+            if !dispatched {
+                self.on_picked(unshown, None);
+            }
         }
 
         #[cfg(windows)]
@@ -524,10 +536,25 @@ impl App {
         }
     }
 
+    /// 登记一次 XDG 桌面门户文件对话框；已有对话框打开时提示先关闭并返回 `false`。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn try_begin_portal_dialog(&mut self, kind: &Pick) -> bool {
+        if self.window.file_dialog_open {
+            self.dialog_shown(false);
+            if matches!(kind, Pick::SaveAs(_)) {
+                self.closing.continuation = None;
+            }
+            return false;
+        }
+        self.window.file_dialog_open = true;
+        true
+    }
+
     /// 系统面板无法打开时，使用应用内的目录面板。其他选择按取消处理，并说明原因。
     /// 没有桌面门户时给出替代方法。
     #[cfg(all(unix, not(target_os = "macos")))]
     pub(in crate::app) fn pick_failed(&mut self, kind: Pick, error: Option<&str>) {
+        self.window.file_dialog_open = false;
         // 选目录时系统的面板不可用：在应用内的面板中选（见 `App::browse_local_folders`）。
         if error.is_none() && kind.chooses_folder() {
             self.browse_local_folders(kind);
@@ -545,6 +572,10 @@ impl App {
 
     /// 处理系统面板的选择结果：`path` 为选中的路径，用户取消时为 `None`。
     pub(in crate::app) fn on_picked(&mut self, kind: Pick, path: Option<PathBuf>) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            self.window.file_dialog_open = false;
+        }
         // Windows 上在界面线程兜底恢复窗口可用态和前台焦点（含取消关闭弹窗的情形）。
         #[cfg(windows)]
         if let Some(window) = self.window.handle.as_deref() {
@@ -613,5 +644,32 @@ impl App {
         }
 
         self.request_redraw();
+    }
+}
+
+#[cfg(all(test, unix, not(target_os = "macos")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portal_dialog_blocks_reentry_and_resets_after_completion() {
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        assert!(app.try_begin_portal_dialog(&Pick::Open));
+        assert!(app.window.file_dialog_open);
+
+        // 已有对话框打开时，再次触发应被拦截且不清除正在显示对话框的占用标记。
+        assert!(!app.try_begin_portal_dialog(&Pick::Open));
+        assert!(app.window.file_dialog_open);
+
+        // 完成或取消后复位，允许再次打开。
+        app.on_picked(Pick::Open, None);
+        assert!(!app.window.file_dialog_open);
+
+        assert!(app.try_begin_portal_dialog(&Pick::Open));
+        app.pick_failed(Pick::Open, Some("portal error"));
+        assert!(!app.window.file_dialog_open);
     }
 }

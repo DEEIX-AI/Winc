@@ -18,6 +18,8 @@ use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::{self, XdgActivationV1};
+use wayland_protocols::xdg::foreign::zv2::client::zxdg_exported_v2::{self, ZxdgExportedV2};
+use wayland_protocols::xdg::foreign::zv2::client::zxdg_exporter_v2::{self, ZxdgExporterV2};
 use winit::raw_window_handle::{
     HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
@@ -27,6 +29,11 @@ use winit::window::{ActivationToken, Window};
 ///
 /// 存放在静态变量中，永不丢弃：丢弃时会释放事件队列，而进程退出时 `wl_display` 可能已关闭。
 static ACTIVATION: OnceLock<Option<Activation>> = OnceLock::new();
+
+/// 首次导出顶层窗口句柄时建立的对象；合成器不提供 `zxdg_exporter_v2` 时为 `None`。
+///
+/// 存放在静态变量中，永不丢弃（原因同 `ACTIVATION`）。
+static EXPORTER: OnceLock<Option<Exporter>> = OnceLock::new();
 
 /// 接入 `winit` 连接后绑定的 `xdg_activation_v1`。
 struct Activation {
@@ -121,5 +128,136 @@ impl Activation {
             let _ = queue.dispatch_pending(&mut State);
         }
         self.connection.flush().is_ok()
+    }
+}
+
+/// 接入 `winit` 连接后绑定的 `zxdg_exporter_v2`，用于向 XDG 桌面门户提供父窗口标识。
+struct Exporter {
+    connection: Connection,
+    exporter: ZxdgExporterV2,
+    queue: Mutex<EventQueue<ExportState>>,
+}
+
+/// 导出顶层窗口时的临时分发状态。
+struct ExportState {
+    handle: Option<String>,
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for ExportState {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZxdgExporterV2, ()> for ExportState {
+    fn event(
+        _: &mut Self,
+        _: &ZxdgExporterV2,
+        _: zxdg_exporter_v2::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZxdgExportedV2, ()> for ExportState {
+    fn event(
+        state: &mut Self,
+        _: &ZxdgExportedV2,
+        event: zxdg_exported_v2::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zxdg_exported_v2::Event::Handle { handle } = event {
+            state.handle = Some(handle);
+        }
+    }
+}
+
+/// 已导出的 Wayland 顶层窗口句柄；在门户对话框关闭前保持存活，释放时销毁导出对象。
+pub struct ExportedToplevel {
+    connection: Connection,
+    exported: ZxdgExportedV2,
+    handle: String,
+}
+
+impl ExportedToplevel {
+    /// 返回 XDG 桌面门户 `parent_window` 所需的 `wayland:<handle>` 标识。
+    pub fn portal_handle(&self) -> String {
+        format!("wayland:{}", self.handle)
+    }
+}
+
+impl Drop for ExportedToplevel {
+    fn drop(&mut self) {
+        self.exported.destroy();
+        let _ = self.connection.flush();
+    }
+}
+
+/// 通过 `zxdg_exporter_v2` 导出 `window` 的顶层句柄，供 XDG 桌面门户将对话框依附到主窗口。
+///
+/// `window` 不是 Wayland 窗口、合成器不支持 `xdg-foreign-v2` 或导出失败时返回 `None`。
+pub fn export_toplevel(window: &Window) -> Option<ExportedToplevel> {
+    let (Ok(display), Ok(handle)) = (window.display_handle(), window.window_handle()) else {
+        return None;
+    };
+    let (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(handle)) =
+        (display.as_raw(), handle.as_raw())
+    else {
+        return None;
+    };
+    let exporter = EXPORTER.get_or_init(|| Exporter::bind(display.display));
+    exporter.as_ref()?.export(handle.surface)
+}
+
+impl Exporter {
+    fn bind(display: NonNull<c_void>) -> Option<Self> {
+        // SAFETY: `display` 取自存活的窗口，在事件循环存续期间有效；该连接不拥有
+        // `wl_display`，只在有存活窗口时使用，且永不丢弃。
+        let backend = unsafe { Backend::from_foreign_display(display.as_ptr().cast()) };
+        let connection = Connection::from_backend(backend);
+        let (globals, queue) = registry_queue_init::<ExportState>(&connection).ok()?;
+        let exporter = globals.bind(&queue.handle(), 1..=1, ()).ok()?;
+        Some(Self {
+            connection,
+            exporter,
+            queue: Mutex::new(queue),
+        })
+    }
+
+    fn export(&self, surface: NonNull<c_void>) -> Option<ExportedToplevel> {
+        // SAFETY: `surface` 是存活窗口的 `wl_surface`，属于同一个 `wl_display`，在本函数内有效；
+        // 接口不符时返回错误。
+        let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.as_ptr().cast()) };
+        let surface = id
+            .ok()
+            .and_then(|id| WlSurface::from_id(&self.connection, id).ok())?;
+        let mut queue = self.queue.lock().ok()?;
+        let exported = self.exporter.export_toplevel(&surface, &queue.handle(), ());
+        let mut state = ExportState { handle: None };
+        if queue.roundtrip(&mut state).is_err() {
+            exported.destroy();
+            let _ = self.connection.flush();
+            return None;
+        }
+        let Some(handle) = state.handle else {
+            exported.destroy();
+            let _ = self.connection.flush();
+            return None;
+        };
+        Some(ExportedToplevel {
+            connection: self.connection.clone(),
+            exported,
+            handle,
+        })
     }
 }
