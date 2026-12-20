@@ -270,53 +270,26 @@ impl App {
                 self.request_redraw();
             }
             Drag::GitPanelDivider { start, size } => self.drag_git_panel(size - (y - start)),
-            Drag::TerminalDivider { dock, start, size } => {
-                // 向上（面板在右侧时向左）拖动使面板变大；按排版允许的范围限制后再记录，
-                // 使记录的尺寸等于绘制的尺寸。拖过编辑区最小尺寸的一半时吸附为最大化，往回拖
-                // 又松开吸附，从最大的平常尺寸继续拖。
-                let right = self.dock_right(dock);
-                let wanted = if right {
-                    size - (x - start)
+            Drag::TerminalDivider {
+                dock,
+                start,
+                size,
+                from_maximized,
+                saved_size,
+                unmaximized,
+            } => {
+                if from_maximized {
+                    self.drag_maximized_terminal_handle(
+                        dock,
+                        start,
+                        size,
+                        saved_size,
+                        unmaximized,
+                        (x, y),
+                    );
                 } else {
-                    size - (y - start)
-                };
-                let keep = if right {
-                    crate::app::terminal::EDITOR_MIN_WIDTH
-                } else {
-                    crate::app::terminal::EDITOR_MIN
-                };
-                // 按平常的大小量一次，量的时候不算正在进行的吸附过渡。
-                let state = self.terminal.dock_mut(dock);
-                let was = state.maximized;
-                let grow = state.grow.take();
-                state.maximized = false;
-                if right {
-                    self.terminal.width = wanted;
-                } else {
-                    self.terminal.height = wanted.max(crate::app::terminal::MIN_HEIGHT);
+                    self.drag_terminal_divider(dock, start, size, (x, y));
                 }
-                self.relayout();
-                let drawn = if right {
-                    self.terminal_dock_card(dock).w
-                } else {
-                    self.terminal_dock_card(dock).h
-                };
-                if right {
-                    self.terminal.width = drawn;
-                } else {
-                    self.terminal.height = drawn;
-                }
-                // 吸附、松开吸附时和 ⌘⇧↩ 一样过渡；状态不变时继续原来的过渡。
-                let snap = drawn > 0.0 && wanted - drawn > keep / 2.0;
-                let state = self.terminal.dock_mut(dock);
-                state.maximized = was;
-                state.grow = grow;
-                if snap && !was {
-                    self.focus_maximized_dock(dock);
-                }
-                self.set_terminal_maximized(dock, snap);
-                self.relayout();
-                self.request_redraw();
             }
             Drag::PaneDivider { index } => self.drag_pane_divider(index, (x, y)),
             Drag::TerminalSplit { index } => self.drag_terminal_split(index, (x, y)),
@@ -876,6 +849,202 @@ impl App {
                 || (y > t.bottom() && doc.scroll_line < self.max_scroll_line())
                 || (sideways && x < t.x && doc.scroll_x > 0.0)
                 || (sideways && x > track.right() && doc.scroll_x < self.text_content_w - track.w))
+    }
+
+    /// 拖动常规状态下编辑区与终端面板之间的分隔间距。
+    fn drag_terminal_divider(
+        &mut self,
+        dock: crate::app::terminal::Dock,
+        start: f32,
+        size: f32,
+        (x, y): (f32, f32),
+    ) {
+        // 向上（面板在右侧时向左）拖动使面板变大；按排版允许的范围限制后再记录，
+        // 使记录的尺寸等于绘制的尺寸。拖过编辑区最小尺寸的一半时吸附为最大化，往回拖
+        // 又松开吸附，从最大的平常尺寸继续拖。
+        let right = self.dock_right(dock);
+        let wanted = if right {
+            size - (x - start)
+        } else {
+            size - (y - start)
+        };
+        let keep = if right {
+            crate::app::terminal::EDITOR_MIN_WIDTH
+        } else {
+            crate::app::terminal::EDITOR_MIN
+        };
+        // 按平常的大小量一次，量的时候不算正在进行的吸附过渡。
+        let state = self.terminal.dock_mut(dock);
+        let was = state.maximized;
+        let grow = state.grow.take();
+        state.maximized = false;
+        if right {
+            self.terminal.width = wanted;
+        } else {
+            self.terminal.height = wanted.max(crate::app::terminal::MIN_HEIGHT);
+        }
+        self.relayout();
+        let drawn = if right {
+            self.terminal_dock_card(dock).w
+        } else {
+            self.terminal_dock_card(dock).h
+        };
+        if right {
+            self.terminal.width = drawn;
+        } else {
+            self.terminal.height = drawn;
+        }
+        // 吸附、松开吸附时和 ⌘⇧↩ 一样过渡；状态不变时继续原来的过渡。
+        let snap = drawn > 0.0 && wanted - drawn > keep / 2.0;
+        let state = self.terminal.dock_mut(dock);
+        state.maximized = was;
+        state.grow = grow;
+        if snap && !was {
+            self.focus_maximized_dock(dock);
+        }
+        self.set_terminal_maximized(dock, snap);
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 拖动最大化终端面板边缘的还原把手：朝还原方向拖出一段距离后解除最大化并随鼠标调整常规
+    /// 尺寸；同一次拖动中推回边缘附近时重新吸附为最大化并恢复拖动前保存的常规尺寸。
+    fn drag_maximized_terminal_handle(
+        &mut self,
+        dock: crate::app::terminal::Dock,
+        start: f32,
+        size: f32,
+        saved_size: f32,
+        unmaximized: bool,
+        (x, y): (f32, f32),
+    ) {
+        const UNMAXIMIZE_DRAG: f32 = 12.0;
+        const RESNAP_DRAG: f32 = 4.0;
+
+        let right = self.dock_right(dock);
+        let pos = if right { x } else { y };
+        let pull = pos - start;
+        if !unmaximized {
+            if pull < UNMAXIMIZE_DRAG {
+                let next = (pull / UNMAXIMIZE_DRAG).clamp(0.0, 1.0);
+                let state = self.terminal.dock_mut(dock);
+                if (state.handle_pull - next).abs() > f32::EPSILON {
+                    state.handle_pull = next;
+                    self.request_redraw();
+                }
+                return;
+            }
+            self.terminal.dock_mut(dock).handle_pull = 0.0;
+            let wanted = if right {
+                self.layout.column.right() - x
+            } else {
+                self.layout.column.bottom() - y
+            };
+            let state = self.terminal.dock_mut(dock);
+            let was = state.maximized;
+            let grow = state.grow.take();
+            state.maximized = false;
+            if right {
+                self.terminal.width = wanted;
+            } else {
+                self.terminal.height = wanted.max(crate::app::terminal::MIN_HEIGHT);
+            }
+            self.relayout();
+            let drawn = if right {
+                self.terminal_dock_card(dock).w
+            } else {
+                self.terminal_dock_card(dock).h
+            };
+            if drawn <= 0.0 {
+                if right {
+                    self.terminal.width = saved_size;
+                } else {
+                    self.terminal.height = saved_size;
+                }
+                let state = self.terminal.dock_mut(dock);
+                state.maximized = was;
+                state.grow = grow;
+                self.relayout();
+                return;
+            }
+            if right {
+                self.terminal.width = drawn;
+            } else {
+                self.terminal.height = drawn;
+            }
+            let state = self.terminal.dock_mut(dock);
+            state.maximized = was;
+            state.grow = grow;
+            self.set_terminal_maximized(dock, false);
+            self.pointer.drag = Drag::TerminalDivider {
+                dock,
+                start,
+                size,
+                from_maximized: true,
+                saved_size,
+                unmaximized: true,
+            };
+            self.relayout();
+            self.request_redraw();
+            return;
+        }
+
+        let edge = if right {
+            self.layout.column.x
+        } else {
+            self.layout.column.y
+        };
+        if pull <= RESNAP_DRAG || pos <= edge + RESNAP_DRAG {
+            if right {
+                self.terminal.width = saved_size;
+            } else {
+                self.terminal.height = saved_size;
+            }
+            self.terminal.dock_mut(dock).handle_pull = 0.0;
+            if !self.terminal.dock(dock).maximized {
+                self.focus_maximized_dock(dock);
+            }
+            self.set_terminal_maximized(dock, true);
+            self.pointer.drag = Drag::TerminalDivider {
+                dock,
+                start,
+                size,
+                from_maximized: true,
+                saved_size,
+                unmaximized: false,
+            };
+            self.relayout();
+            self.request_redraw();
+            return;
+        }
+
+        let wanted = if right {
+            self.layout.column.right() - x
+        } else {
+            self.layout.column.bottom() - y
+        };
+        let grow = self.terminal.dock_mut(dock).grow.take();
+        if right {
+            self.terminal.width = wanted;
+        } else {
+            self.terminal.height = wanted.max(crate::app::terminal::MIN_HEIGHT);
+        }
+        self.relayout();
+        let drawn = if right {
+            self.terminal_dock_card(dock).w
+        } else {
+            self.terminal_dock_card(dock).h
+        };
+        if drawn > 0.0 {
+            if right {
+                self.terminal.width = drawn;
+            } else {
+                self.terminal.height = drawn;
+            }
+        }
+        self.terminal.dock_mut(dock).grow = grow;
+        self.relayout();
+        self.request_redraw();
     }
 
     /// 拖选整行：三击或点击行号栏之后，按光标所在行与按下的那一行重选整段行。

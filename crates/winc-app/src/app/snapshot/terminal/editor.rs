@@ -185,3 +185,91 @@ fn the_enter_after_pasted_python_code_is_sent_once_it_is_due() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn dragging_maximized_bottom_terminal_handle_restores_and_preserves_size_on_resnap() {
+    let dir = sample_folder("terminal-maximized-bottom-handle");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    show_terminal(&mut app, "$ ");
+    app.terminal.height = 260.0;
+    app.toggle_terminal_maximized();
+    app.terminal.primary.grow = None;
+    app.relayout();
+    paint(&mut app);
+
+    let handle = app.layout.terminal_divider;
+    assert!(handle.w > 0.0 && handle.h > 0.0);
+    assert!(app.caption_controls().contains(&handle));
+    assert_eq!(app.layout.editor.w, 0.0);
+
+    let hx = handle.x + handle.w / 2.0;
+    let hy = handle.y + handle.h / 2.0;
+    assert!(app.title_bar_double_click_zooms(hx));
+    let bottom = app.layout.column.bottom();
+
+    // 轻微移动未超过拖动阈值：保持最大化，且不覆写原先保存的常规高度。
+    app.on_mouse_move(hx, hy);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(hx, hy + 4.0);
+    assert!(app.terminal.primary.maximized);
+    assert_eq!(app.terminal.height, 260.0);
+
+    // 向下拖出超过阈值：退出最大化并按鼠标位置调整高度。
+    let mid_y = (bottom - 300.0).max(hy + 20.0);
+    app.on_mouse_move(hx, mid_y);
+    assert!(!app.terminal.primary.maximized);
+    assert!((app.terminal.height - (bottom - mid_y)).abs() <= 1.0);
+
+    // 未松手推回顶边：重新吸附为最大化，并恢复拖动前保存的高度。
+    app.on_mouse_move(hx, hy);
+    assert!(app.terminal.primary.maximized);
+    assert_eq!(app.terminal.height, 260.0);
+
+    // 再次拖到目标高度后松开：停在非最大化状态，编辑区恢复显示。
+    let target_y = (bottom - 220.0).max(hy + 20.0);
+    app.on_mouse_move(hx, target_y);
+    app.on_mouse_up(MouseButton::Left);
+    app.terminal.primary.grow = None;
+    app.relayout();
+    assert!(!app.terminal.primary.maximized);
+    assert!((app.terminal.height - (bottom - target_y)).abs() <= 1.0);
+    assert!(app.layout.editor.w > 0.0 && app.layout.editor.h > 0.0);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn dragging_maximized_right_terminal_handle_restores_without_overlapping_sidebar_splitter() {
+    let dir = sample_folder("terminal-maximized-right-handle");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.terminal_right = Some(true);
+    show_terminal(&mut app, "$ ");
+    app.terminal.width = 420.0;
+    app.toggle_terminal_maximized();
+    app.terminal.primary.grow = None;
+    app.relayout();
+    paint(&mut app);
+
+    let handle = app.layout.terminal_divider;
+    assert!(handle.w > 0.0 && handle.h > 0.0);
+    assert!(handle.x >= app.layout.splitter.right());
+    assert_eq!(app.layout.editor.w, 0.0);
+
+    let hx = handle.x + handle.w / 2.0;
+    let hy = handle.y + handle.h / 2.0;
+    let right = app.layout.column.right();
+    let target_x = (right - 360.0).max(hx + 20.0);
+
+    app.on_mouse_move(hx, hy);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(target_x, hy);
+    app.on_mouse_up(MouseButton::Left);
+    app.terminal.primary.grow = None;
+    app.relayout();
+
+    assert!(!app.terminal.primary.maximized);
+    assert!((app.terminal.width - (right - target_x)).abs() <= 1.0);
+    assert!(app.layout.editor.w > 0.0);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

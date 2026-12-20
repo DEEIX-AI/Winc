@@ -934,17 +934,37 @@ impl App {
                 self.pointer.drag = Drag::GitPanelDivider { start: y, size };
             }
             Target::GitPanel(hit) => self.press_git_panel(hit),
+            Target::TerminalDivider(dock)
+                if self.terminal.dock(dock).maximized && self.click_count(x, y) == 2 =>
+            {
+                self.set_terminal_maximized(dock, false);
+                self.reset_blink();
+                self.relayout();
+                self.request_redraw();
+            }
             Target::TerminalDivider(dock) => {
                 // 最大化、还原途中按下时停在终点，从当前大小开始拖。
                 self.terminal.dock_mut(dock).grow = None;
+                let right = self.dock_right(dock);
                 let l = self.terminal_dock_card(dock);
-                let (start, size) = if self.dock_right(dock) {
-                    (x, l.w)
+                let from_maximized = self.terminal.dock(dock).maximized;
+                let (start, size, saved_size) = if right {
+                    (x, l.w, self.terminal.width)
                 } else {
-                    (y, l.h)
+                    (y, l.h, self.terminal.height)
                 };
-                self.pointer.drag = Drag::TerminalDivider { dock, start, size };
+                self.pointer.drag = Drag::TerminalDivider {
+                    dock,
+                    start,
+                    size,
+                    from_maximized,
+                    saved_size,
+                    unmaximized: false,
+                };
                 self.terminal_dragging(true);
+                if from_maximized {
+                    self.request_redraw();
+                }
             }
         }
     }

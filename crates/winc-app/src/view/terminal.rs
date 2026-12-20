@@ -235,6 +235,29 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
         };
         frame.rect(line, color);
     }
+    // 最大化面板的整条边缘还原分隔条：平时隐藏，悬停和拖动时沿边缘平滑浮现与 Git 面板一致的
+    // 极细强调色线条。
+    for dock in Dock::ALL {
+        let visible = app.maximized_terminal_handle(dock, 0.0, 0.0).is_some();
+        let (hover_t, drag_t, pull) = app.terminal_handle_motion(dock, visible);
+        let strength = hover_t.max(drag_t);
+        if strength <= 0.005 {
+            continue;
+        }
+        let Some((_, line)) = app.maximized_terminal_handle(dock, drag_t, pull) else {
+            continue;
+        };
+        let card = app.terminal_dock_card(dock);
+        let hp = if app.shown_aux_tab_in(dock).is_some() {
+            p
+        } else {
+            &*term_palette
+        };
+        let alpha = (0.85 * hover_t + 0.15 * drag_t).min(1.0);
+        frame.with_opacity(dock_fade(app, dock), |frame| {
+            frame.rect_clipped(line, 0.0, hp.accent.alpha(hp.accent.a * alpha), card);
+        });
+    }
 }
 
 /// 在当前编辑器窗格绘制其终端，共用网格、拆分和查找；终端面板的标签栏不绘制。

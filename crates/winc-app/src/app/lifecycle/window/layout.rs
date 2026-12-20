@@ -81,6 +81,7 @@ impl App {
         self.place_terminal();
         self.place_docked_outline();
         self.place_window_controls();
+        self.place_maximized_terminal_handles();
         self.place_panes();
         // 编辑区宽度已定：合并提交的审阅按它决定显示三栏还是两栏差异，之后的排布按结果进行。
         self.fit_merge_review();
@@ -412,6 +413,20 @@ impl App {
             (card, Rect::default())
         } else {
             (card, divider)
+        }
+    }
+
+    /// 在窗口按钮排好之后，为处于最大化状态的终端面板写入边缘还原把手的命中范围。
+    fn place_maximized_terminal_handles(&mut self) {
+        use terminal::Dock;
+        for dock in Dock::ALL {
+            let Some((hit, _)) = self.maximized_terminal_handle(dock, 0.0, 0.0) else {
+                continue;
+            };
+            match dock {
+                Dock::Primary => self.layout.terminal_divider = hit,
+                Dock::Other => self.layout.other_terminal_divider = hit,
+            }
         }
     }
 

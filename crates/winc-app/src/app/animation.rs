@@ -519,6 +519,8 @@ impl App {
             settle(&mut state.motion, |m| m.clock);
             settle(&mut state.grow, |c| *c);
             settle(&mut state.theme_fade, |(_, _, c)| *c);
+            settle(&mut state.handle_hover, |(_, _, c)| *c);
+            settle(&mut state.handle_drag, |(_, _, c)| *c);
         }
         settle(&mut self.preview.markdown.motion, |m| m.clock);
         settle(&mut self.http.finished, |f| f.clock);
@@ -646,9 +648,13 @@ impl App {
             || self.terminal.primary.motion.is_some()
             || self.terminal.primary.grow.is_some()
             || self.terminal.primary.theme_fade.is_some()
+            || self.terminal.primary.handle_hover.is_some()
+            || self.terminal.primary.handle_drag.is_some()
             || self.terminal.other.motion.is_some()
             || self.terminal.other.grow.is_some()
             || self.terminal.other.theme_fade.is_some()
+            || self.terminal.other.handle_hover.is_some()
+            || self.terminal.other.handle_drag.is_some()
             || self.motion.module_fx.moving()
             || self.motion.tool_fold.moving()
             || self.scrollbars_animating()

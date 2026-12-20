@@ -146,7 +146,8 @@ impl App {
                 | Drag::TerminalListEdge { .. }
                 | Drag::OutlineDivider { .. }
         );
-        if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
+        if let Drag::TerminalDivider { dock, .. } = self.pointer.drag {
+            self.terminal.dock_mut(dock).handle_pull = 0.0;
             self.terminal_dragging(false);
         }
         if matches!(self.pointer.drag, Drag::Splitter { .. }) {
@@ -176,7 +177,7 @@ impl App {
         if was_diff_split {
             self.request_redraw();
         }
-        if was_scrollbar || was_tab || was_block || was_diff_split {
+        if was_scrollbar || was_tab || was_block || was_diff_split || was_divider {
             self.refresh_pointer_hover();
         }
         self.update_cursor_icon();

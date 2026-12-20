@@ -740,7 +740,7 @@ enum Drag {
     TerminalSelect,
     /// 终端中的程序启用了鼠标上报：按住参数所示的按键拖动，松开时上报。
     TerminalMouse(winc_pty::input::Button),
-    /// 拖动编辑区与终端面板之间的间距：按下时的坐标与面板当时的尺寸。
+    /// 拖动编辑区与终端面板之间的间距，或最大化面板边缘的还原把手。
     ///
     /// 面板位于下方时为纵坐标和高度，位于右侧时为横坐标和宽度。
     TerminalDivider {
@@ -748,6 +748,12 @@ enum Drag {
         dock: terminal::Dock,
         start: f32,
         size: f32,
+        /// 此次拖动是否从最大化状态开始。
+        from_maximized: bool,
+        /// 从最大化状态开始拖动前保存的常规尺寸。
+        saved_size: f32,
+        /// 从最大化状态开始的拖动中是否已解除最大化。
+        unmaximized: bool,
     },
     /// 拖动 Git 面板的上沿：按下时的纵坐标、面板当时的高度（逻辑像素）。
     GitPanelDivider {
@@ -1344,6 +1350,9 @@ impl App {
         self.cancel_terminal_tab_drag();
         self.cancel_markdown_block_drag();
         self.end_lsp_tip_drag();
+        for dock in terminal::Dock::ALL {
+            self.terminal.dock_mut(dock).handle_pull = 0.0;
+        }
         self.pointer.drag = Drag::None;
         self.pointer.close_pressed = None;
         self.pointer.control_pressed = None;

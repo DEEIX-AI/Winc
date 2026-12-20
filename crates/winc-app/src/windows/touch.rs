@@ -46,6 +46,9 @@ pub struct WindowHitTest {
     pub control_gap: f32,
     /// 顶栏中按客户区接收输入的控件矩形（系统逻辑像素）。
     pub client: Vec<Rect>,
+    /// 顶栏最上沿横跨整栏的边缘分隔条（系统逻辑像素）：按客户区接收输入，但不算作顶栏按钮
+    /// 所在的列，避免阻挡下方顶栏空白处双击切换窗口最大化。
+    pub top_edge_client: Option<Rect>,
     /// 开启双击标签栏新建文件时，标签区空白处双击应新建未命名文件的区域（系统逻辑像素）。
     pub new_file_area: Option<Rect>,
 }
@@ -76,6 +79,7 @@ impl WindowHitTest {
         if y < self.caption_height
             && window.contains(x, y)
             && !self.client.iter().any(|r| r.contains(x, y))
+            && !self.top_edge_client.is_some_and(|r| r.contains(x, y))
         {
             HTCAPTION
         } else {
@@ -89,6 +93,7 @@ impl WindowHitTest {
     pub fn double_click_new_file(&self, x: f32, y: f32) -> bool {
         self.new_file_area.is_some_and(|area| area.contains(x, y))
             && !self.client.iter().any(|r| r.contains(x, y))
+            && !self.top_edge_client.is_some_and(|r| r.contains(x, y))
     }
 
     /// 是否由系统在双击标题栏空白处 `(x, y)`（客户区系统逻辑像素）时切换最大化。

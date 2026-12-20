@@ -38,6 +38,9 @@ impl App {
             .then_some(self.layout.tabs)
             .filter(|r| r.w > 0.0 && r.h > 0.0)
             .map(|r| cpui_render::Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom));
+        let top_edge = self.maximized_bottom_terminal_edge();
+        let top_edge_client = top_edge
+            .map(|r| cpui_render::Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom));
         crate::windows::WindowHitTest {
             caption_height: TOP_BAR_END * zoom,
             resize_border,
@@ -45,8 +48,10 @@ impl App {
             client: self
                 .caption_controls()
                 .into_iter()
+                .filter(|r| top_edge != Some(*r))
                 .map(|r| cpui_render::Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom))
                 .collect(),
+            top_edge_client,
             new_file_area,
         }
     }
@@ -61,7 +66,13 @@ impl App {
     /// 位于某个控件所在的列时不切换，见 [`in_control_column`](crate::layout::in_control_column)；
     /// 相邻控件的间距不超过 `TAB_GAP`，按该宽度把间隙并入两侧的列。
     pub(in crate::app) fn title_bar_double_click_zooms(&self, x: f32) -> bool {
-        !crate::layout::in_control_column(&self.caption_controls(), TAB_GAP, x)
+        let top_edge = self.maximized_bottom_terminal_edge();
+        let controls: Vec<_> = self
+            .caption_controls()
+            .into_iter()
+            .filter(|r| top_edge != Some(*r))
+            .collect();
+        !crate::layout::in_control_column(&controls, TAB_GAP, x)
     }
 
     /// 返回 Git 面板及其上沿的间距中 (`x`, `y`) 处的目标：上沿、标题行的按钮和标签、日志的滚动条

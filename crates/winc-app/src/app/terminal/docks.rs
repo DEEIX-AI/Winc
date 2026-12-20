@@ -40,6 +40,16 @@ pub(crate) struct DockState {
     pub last_bg: Option<cpui_render::Color>,
     /// 终端独立配色与窗口主题切换时的底色过渡：`（起始色, 目标色, 时钟）`。
     pub theme_fade: Option<(cpui_render::Color, cpui_render::Color, Clock)>,
+    /// 最大化还原把手的悬停程度过渡：`（起始值, 目标值, 时钟）`。
+    pub handle_hover: Option<(f32, f32, Clock)>,
+    /// 上一帧最大化还原把手的目标悬停值（0 静默，1 悬停或拖动）。
+    pub handle_last_hover: f32,
+    /// 最大化还原把手的按下拖动程度过渡：`（起始值, 目标值, 时钟）`。
+    pub handle_drag: Option<(f32, f32, Clock)>,
+    /// 上一帧最大化还原把手的目标拖动值（0 未拖动，1 拖动中）。
+    pub handle_last_drag: f32,
+    /// 从最大化把手按下后尚未退出最大化前的拉动进度（0 到 1），用于阻尼位移反馈。
+    pub handle_pull: f32,
 }
 
 impl DockState {
@@ -65,6 +75,31 @@ impl DockState {
             b: from.b + (to.b - from.b) * t,
             a: from.a + (to.a - from.a) * t,
         }
+    }
+
+    /// 返回当前帧最大化还原把手的悬停过渡进度（0 到 1）。
+    pub(crate) fn current_handle_hover(&self, target: f32) -> f32 {
+        match self.handle_hover {
+            Some((from, to, clock)) => from + (to - from) * clock.progress(),
+            None => target,
+        }
+    }
+
+    /// 返回当前帧最大化还原把手的拖动过渡进度（0 到 1）。
+    pub(crate) fn current_handle_drag(&self, target: f32) -> f32 {
+        match self.handle_drag {
+            Some((from, to, clock)) => from + (to - from) * clock.progress(),
+            None => target,
+        }
+    }
+
+    /// 清除最大化还原把手的悬停、拖动与拉动状态。
+    pub(crate) fn clear_handle_motion(&mut self) {
+        self.handle_hover = None;
+        self.handle_last_hover = 0.0;
+        self.handle_drag = None;
+        self.handle_last_drag = 0.0;
+        self.handle_pull = 0.0;
     }
 }
 
@@ -95,6 +130,49 @@ impl App {
         let state = self.terminal.dock_mut(dock);
         state.last_bg = Some(target);
         Some(state.current_bg(target))
+    }
+
+    /// 更新并返回最大化还原把手当前帧的（悬停进度，拖动进度，拉动阻尼进度）。
+    ///
+    /// 把手不可见时清除过渡状态；悬停或拖动目标变化时从当前插值值无缝衔接，不发生跳变。
+    pub(crate) fn terminal_handle_motion(&mut self, dock: Dock, visible: bool) -> (f32, f32, f32) {
+        if !visible {
+            self.terminal.dock_mut(dock).clear_handle_motion();
+            return (0.0, 0.0, 0.0);
+        }
+        let dragging = matches!(
+            self.pointer.drag,
+            crate::app::Drag::TerminalDivider { dock: active, .. } if active == dock
+        );
+        let hovered = dragging || self.pointer.hover == crate::app::Hover::TerminalDivider(dock);
+        let hover_target = f32::from(u8::from(hovered));
+        let drag_target = f32::from(u8::from(dragging));
+
+        if (self.terminal.dock(dock).handle_last_hover - hover_target).abs() > f32::EPSILON {
+            let prev = self.terminal.dock(dock).handle_last_hover;
+            let from = self.terminal.dock(dock).current_handle_hover(prev);
+            let clock = self.clock(crate::app::animation::TAB_SLIDE);
+            self.terminal.dock_mut(dock).handle_hover =
+                clock.map(|clock| (from, hover_target, clock));
+        }
+        if (self.terminal.dock(dock).handle_last_drag - drag_target).abs() > f32::EPSILON {
+            let prev = self.terminal.dock(dock).handle_last_drag;
+            let from = self.terminal.dock(dock).current_handle_drag(prev);
+            let clock = self.clock(crate::app::animation::DETAILS_FADE);
+            self.terminal.dock_mut(dock).handle_drag =
+                clock.map(|clock| (from, drag_target, clock));
+        }
+        let state = self.terminal.dock_mut(dock);
+        state.handle_last_hover = hover_target;
+        state.handle_last_drag = drag_target;
+        if !dragging {
+            state.handle_pull = 0.0;
+        }
+        (
+            state.current_handle_hover(hover_target),
+            state.current_handle_drag(drag_target),
+            state.handle_pull,
+        )
     }
 }
 
@@ -492,6 +570,97 @@ impl App {
         if let Some(dock) = self.terminal.fullscreen_dock() {
             self.set_terminal_maximized(dock, false);
         }
+    }
+
+    /// 最大化面板的整条边缘还原分隔条：返回（命中范围，细线绘制范围）。
+    ///
+    /// 仅在面板完全展开且处于最大化状态、且退出最大化后常规模式放得下面板时返回。下方停靠的
+    /// 面板覆盖卡片顶部的整条可用留白，右侧停靠的面板覆盖卡片左沿内容区的整条边缘；`drag_t`、
+    /// `pull` 分别控制拖动时的轻微加粗与破阈前的阻尼微移。
+    pub(crate) fn maximized_terminal_handle(
+        &self,
+        dock: Dock,
+        drag_t: f32,
+        pull: f32,
+    ) -> Option<(Rect, Rect)> {
+        const LINE_THICK_HOVER: f32 = 1.5;
+        const LINE_THICK_DRAG: f32 = 2.0;
+        const PULL_SHIFT_MAX: f32 = 2.0;
+        const HIT_DEPTH: f32 = 8.0;
+        const MIN_SPAN: f32 = 24.0;
+
+        let (shown, right) = self.dock_shown(dock);
+        if shown < 1.0 || self.terminal.dock(dock).fill() < 1.0 {
+            return None;
+        }
+        let card = self.terminal_dock_card(dock);
+        if card.w <= 0.0 || card.h <= 0.0 {
+            return None;
+        }
+        let column = self.layout.column;
+        let can_restore = if right {
+            column.w - EDITOR_MIN_WIDTH - crate::theme::ISLAND_GAP >= MIN_WIDTH
+        } else {
+            column.h - TOP_BAR - EDITOR_MIN - crate::theme::ISLAND_GAP >= MIN_HEIGHT
+        };
+        if !can_restore {
+            return None;
+        }
+
+        let drag_t = drag_t.clamp(0.0, 1.0);
+        let shift = pull.clamp(0.0, 1.0) * PULL_SHIFT_MAX;
+        let thick = LINE_THICK_HOVER + (LINE_THICK_DRAG - LINE_THICK_HOVER) * drag_t;
+
+        if right {
+            let top = card.y + header_height(card);
+            let bottom = card.bottom() - crate::theme::RADIUS_ISLAND;
+            let span = bottom - top;
+            if span < MIN_SPAN {
+                return None;
+            }
+            let hit = Rect::new(card.x, top, HIT_DEPTH.min(card.w), span);
+            let line = Rect::new(card.x + shift, top, thick, span);
+            Some((hit, line))
+        } else {
+            let mut left = card.x + crate::theme::RADIUS_ISLAND;
+            let mut right_edge = card.right() - crate::theme::RADIUS_ISLAND;
+            let gap = crate::app::terminal::strip::TAB_GAP;
+            for avoid in [self.layout.sidebar_button, self.layout.controls_left] {
+                if avoid.w > 0.0 && avoid.right() > card.x {
+                    left = left.max(avoid.right() + gap);
+                }
+            }
+            let controls = self.layout.controls;
+            if controls.w > 0.0 && controls.x < card.right() {
+                right_edge = right_edge.min(controls.x - gap);
+            }
+            let span = right_edge - left;
+            if span < MIN_SPAN {
+                return None;
+            }
+            let top_edge = if self.window_maximized() {
+                0.0
+            } else {
+                (card.y - 2.0).max(self.resize_border())
+            };
+            let hit_bottom = card.y + (TOP_BAR - crate::theme::BUTTON) / 2.0;
+            if hit_bottom <= top_edge {
+                return None;
+            }
+            let hit = Rect::new(left, top_edge, span, hit_bottom - top_edge);
+            let line = Rect::new(left, card.y + shift, span, thick);
+            Some((hit, line))
+        }
+    }
+
+    /// 返回当前位于顶栏顶边的最大化下方终端分隔条命中范围（用于区分顶栏按钮列与顶边条）。
+    pub(in crate::app) fn maximized_bottom_terminal_edge(&self) -> Option<Rect> {
+        Dock::ALL.into_iter().find_map(|dock| {
+            (!self.dock_right(dock))
+                .then(|| self.maximized_terminal_handle(dock, 0.0, 0.0))
+                .flatten()
+                .map(|(hit, _)| hit)
+        })
     }
 
     /// 切换默认面板的位置（编辑区右边或下面），写回配置文件并重新排版（见
