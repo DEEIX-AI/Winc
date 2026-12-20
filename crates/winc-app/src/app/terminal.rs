@@ -6,6 +6,7 @@
 //! [`find`]，命令块在 [`blocks`]，链接在 [`link`]，编辑器交互在 [`editor`]，进程在 [`helper`]，
 //! 光标的形状和闪烁在 [`cursor`]。
 
+pub(crate) mod agents;
 mod area;
 mod blocks;
 mod cursor;

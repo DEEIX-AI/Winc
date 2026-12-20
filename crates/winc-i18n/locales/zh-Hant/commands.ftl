@@ -336,6 +336,7 @@ cmd-enable-terminal = 終端機：啟用內建終端機
 cmd-run-configuration = 執行目前設定
 cmd-run-current-file = 執行目前檔案
 cmd-select-python-interpreter = 選擇 Python 直譯器
+cmd-open-agent-picker = 開啟助理
 cmd-stop-configuration = 停止目前設定
 cmd-edit-run-configurations = 編輯執行設定
 cmd-send-http-request = 傳送請求

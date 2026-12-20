@@ -336,6 +336,7 @@ impl Action {
             RunConfiguration => "Run Configuration",
             RunCurrentFile => "Run Current File",
             SelectPythonInterpreter => "Select Python Interpreter",
+            OpenAgentPicker => "Open Agent",
             StopConfiguration => "Stop Configuration",
             EditRunConfigurations => "Edit Run Configurations",
             SendHttpRequest => "Rest Client: Send Request",

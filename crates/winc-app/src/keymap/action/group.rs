@@ -320,6 +320,7 @@ impl Action {
             | RunConfiguration
             | RunCurrentFile
             | SelectPythonInterpreter
+            | OpenAgentPicker
             | StopConfiguration
             | EditRunConfigurations
             | SendHttpRequest
@@ -423,6 +424,7 @@ impl Action {
             | Action::RunConfiguration
             | Action::RunCurrentFile
             | Action::SelectPythonInterpreter
+            | Action::OpenAgentPicker
             | Action::StopConfiguration
             | Action::EditRunConfigurations
             | Action::ClearTerminal

@@ -117,6 +117,7 @@ impl App {
         picker.wsl_distros = false;
         picker.snippets = false;
         picker.python = None;
+        picker.agents = None;
         picker.notices = false;
         picker.open = true;
         picker.doc = self.editor.active().map(|d| d.id);

@@ -344,6 +344,7 @@ impl Action {
             RunConfiguration => t!("cmd-run-configuration"),
             RunCurrentFile => t!("cmd-run-current-file"),
             SelectPythonInterpreter => t!("cmd-select-python-interpreter"),
+            OpenAgentPicker => t!("cmd-open-agent-picker"),
             SendHttpRequest => t!("cmd-send-http-request"),
             StopConfiguration => t!("cmd-stop-configuration"),
             EditRunConfigurations => t!("cmd-edit-run-configurations"),

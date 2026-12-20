@@ -131,6 +131,14 @@ terminal-python-none = No matching interpreters
 terminal-python-auto = Automatic
 terminal-python-auto-detail = The project’s virtual environment, uv or Poetry; otherwise the system interpreter
 terminal-python-chosen = Python interpreter: { $name }
+terminal-python-remote = Selecting a Python interpreter isn’t supported for remote folders
+terminal-agent-placeholder = Open an installed agent…
+terminal-agent-count = { $count ->
+    [one] 1 agent
+   *[other] { $count } agents
+}
+terminal-agent-none = No agent CLIs found on PATH
+terminal-agent-opened = Opened { $name }
 terminal-run-plugin-dropped = “{ $name }” didn’t start because its plugin changed.
 terminal-run-create-failed = Couldn’t create run configurations: { $error }
 terminal-run-add = Add Run Configuration

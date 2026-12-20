@@ -188,6 +188,9 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         } else if let Some(list) = &app_mut.overlays.picker.python {
             let count = list.found.len();
             t!("terminal-python-count", count = count)
+        } else if let Some(list) = &app_mut.overlays.picker.agents {
+            let count = list.found.len();
+            t!("terminal-agent-count", count = count)
         } else if app_mut.overlays.picker.notices {
             let count = app_mut.notices.history().len();
             t!("workspace-picker-notices", count = count)
@@ -238,6 +241,8 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         t!("workspace-picker-wsl-placeholder")
     } else if app.overlays.picker.python.is_some() {
         t!("terminal-python-placeholder")
+    } else if app.overlays.picker.agents.is_some() {
+        t!("terminal-agent-placeholder")
     } else if app.overlays.picker.notices {
         t!("workspace-picker-notices-placeholder")
     } else if app.overlays.picker.remote.is_some() {
@@ -304,6 +309,10 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.overlays.picker.python.is_some() {
         draw_python_rows(app, frame, &parts);
+        return;
+    }
+    if app.overlays.picker.agents.is_some() {
+        draw_agent_rows(app, frame, &parts);
         return;
     }
     if app.overlays.picker.notices {
@@ -869,6 +878,66 @@ fn draw_python_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         let at = (row.x + PICKER_TEXT_X, row);
         let clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h);
         marked_label(frame, app, app.fonts.ui, at, &title, &marked, p.text, clip);
+    }
+}
+
+/// 绘制助理：每行开头是终端图标，名字中命中查询的字标出，右侧淡色写出可执行文件的路径。
+fn draw_agent_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let p = &*app.palette;
+    let list = parts.list;
+    let Some(agents) = app.overlays.picker.agents.as_ref() else {
+        return;
+    };
+    if app.overlays.picker.hits.is_empty() {
+        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
+        let message = t!("terminal-agent-none");
+        ui_text(
+            frame,
+            app,
+            list.x + PICKER_TEXT_X,
+            row,
+            message,
+            p.text_dim,
+            list,
+        );
+        return;
+    }
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+        let Some(agent) = app
+            .overlays
+            .picker
+            .hits
+            .get(i)
+            .and_then(|&hit| agents.found.get(hit))
+        else {
+            continue;
+        };
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+        let cy = icon_center_y(app, row, app.fonts.ui);
+        icons::terminal(frame, (row.x + PICKER_ICON_X, cy), p.text_muted, clip);
+        let mut right = row.right() - 14.0;
+        let detail = agents.detail(agent);
+        let size = app.fonts.ui_small;
+        let detail = crate::view::ellipsize(frame, &detail, size, row.w / 2.0);
+        right -= frame.measure(Font::ui(size), &detail);
+        ui_text_small(frame, app, right, row, &detail, p.text_dim, clip);
+        right -= 16.0;
+        let marked = app.agent_matched(i);
+        let at = (row.x + PICKER_TEXT_X, row);
+        let clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h);
+        marked_label(
+            frame,
+            app,
+            app.fonts.ui,
+            at,
+            agent.name,
+            &marked,
+            p.text,
+            clip,
+        );
     }
 }
 

@@ -489,6 +489,8 @@ pub enum Action {
     RunCurrentFile,
     /// 选择运行按钮和新建的终端使用的 Python 解释器（见 `App::open_python_picker`）。
     SelectPythonInterpreter,
+    /// 打开本机已安装的助理 CLI（见 `App::open_agent_picker`）。
+    OpenAgentPicker,
     /// 停止当前选中的配置。
     StopConfiguration,
     /// 打开运行配置文件。

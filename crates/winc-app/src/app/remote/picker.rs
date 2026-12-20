@@ -425,6 +425,7 @@ impl App {
         self.overlays.picker.wsl_distros = false;
         self.overlays.picker.snippets = false;
         self.overlays.picker.python = None;
+        self.overlays.picker.agents = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
         // 面板开着换阶段（从目录回到主机）：按换页过渡。
