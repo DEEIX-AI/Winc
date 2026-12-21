@@ -18,8 +18,11 @@ impl App {
     /// 返回只在打开的文件中搜索时（[`App::searches_open_only`]）的范围：有路径的文档（有未保存
     /// 修改时附带当前内容）和未命名的文档。终端、差异、日志、输出等不是文件内容的标签不在其中。
     ///
-    /// 内容共享持有，不复制；耗时与打开的标签数有关。
-    pub(super) fn open_search_documents(&self) -> (Vec<(PathBuf, Option<Rope>)>, Vec<Untitled>) {
+    /// 内容共享持有，不复制；耗时与打开的标签数有关。侧栏的「仅在已打开文件中搜索」和在文件中查找
+    /// 的「所有打开的文档」范围共用它（见 `SearchScope::OpenedDocs`）。
+    pub(in crate::app) fn open_search_documents(
+        &self,
+    ) -> (Vec<(PathBuf, Option<Rope>)>, Vec<Untitled>) {
         let mut files = Vec::new();
         let mut untitled = Vec::new();
         let docs = self.editor.documents.iter();

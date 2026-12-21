@@ -220,7 +220,7 @@ impl Action {
             Find | Replace | FindNext | FindPrevious | HighlightWord | ClearWordHighlights
             | ReplaceOne | ReplaceAll | SelectAllMatches | ToggleCase | ToggleWord
             | ToggleRegex | FilterLines | FindInFiles | OpenSearchDialog | ReplaceInFiles
-            | ReplaceAllInFiles | NextResult | PreviousResult => Group::Find,
+            | ReplaceAllInFiles | NextResult | PreviousResult | FocusSearchResults => Group::Find,
             RenameFile
             | DeleteFile
             | DeleteFilePermanently

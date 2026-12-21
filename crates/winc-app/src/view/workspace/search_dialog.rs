@@ -1,5 +1,7 @@
 //! 绘制在文件中查找的对话框（标题行、查询、各处匹配和选中处的上下文）和底部面板的「搜索」标签。
 
+use std::f32::consts::FRAC_PI_2;
+
 use winc_i18n::t;
 use winc_syntax::Token;
 
@@ -7,12 +9,13 @@ use super::*;
 use crate::app::editor::definition::{Place, Places};
 use crate::app::hits::SearchPreview;
 use crate::app::workspace::search_dialog::{
-    CLOSE_MARK, DialogPart, DialogParts, DockParts, PREVIEW_PAD, SIDE,
+    CLOSE_MARK, DialogPart, DialogParts, DockParts, DockRow, PREVIEW_PAD, SIDE, SearchScope,
 };
 use crate::app::{Focus, Hover, PICKER_ICON_X, PICKER_TEXT_X};
 use crate::view::editor::places::{
     PlacesView, draw_code_from, draw_rows, draw_title, places_count,
 };
+use winc_layout::PickerParts;
 
 /// 绘制对话框，与其他对话框一样淡入；关闭后淡出期间绘制最后一帧。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
@@ -21,6 +24,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         draw_card_ghost(app, frame, Card::Search);
         return;
     }
+    // 对话框这一帧要显示了：把流式期间因「没人看见」跳过的同步补上（HIGH-1(b)）。
+    app.catch_up_search_results();
     let card = app.search_dialog_rect();
     draw_moving_card(app, frame, Card::Search, card, draw_dialog);
 }
@@ -43,7 +48,14 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
     let x = card.x + SIDE;
     let end = ui_text(frame, app, x, header, t!("cmd-find-in-files"), p.text, card);
     let (count, count_color) = summary(app);
-    let room = (parts.track.x - 12.0 - end - 10.0).max(0.0);
+    // 记录开关打开时统计文字排在「停止」按钮之前，关着时一直排到范围控件（红线：关开关时与改动
+    // 前逐字节相同，见 `DialogParts::stop`）。
+    let stop_x = if app.search_records_on() {
+        parts.stop.x
+    } else {
+        parts.track.x
+    };
+    let room = (stop_x - 12.0 - end - 10.0).max(0.0);
     let count = ellipsize(frame, &count, app.fonts.ui_small, room);
     ui_text_small(frame, app, end + 10.0, header, &count, count_color, card);
     draw_scopes(app, frame, &parts);
@@ -73,6 +85,21 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
         false,
     );
     icons::close(frame, center(close), CLOSE_MARK, p.text_muted, close);
+
+    // 搜索进行中：范围左边的「停止」按钮（记录开关打开时才画，红线：关开关时路径零改动）。
+    // 位置占位一直留着，平时不画（见 `DialogParts::stop`）。
+    if app.search_records_on() && app.search_dialog.searching() {
+        let stop = parts.stop;
+        draw_button(
+            frame,
+            p,
+            stop,
+            card,
+            hovered(app, DialogPart::StopSearch),
+            false,
+        );
+        draw_stop_mark(frame, center(stop), p.text_muted, card);
+    }
 
     // 查询框：右端是三个开关和「过滤」；过滤打开时下面是文件掩码。
     // Vim 的普通模式中按键作用于结果列表：输入框显示为未聚焦。
@@ -207,23 +234,41 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
+/// 「停止」按钮里的方块（媒体停止的记号），与关闭按钮里的叉同样大小的一块实心。
+fn draw_stop_mark(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let half = 4.0;
+    frame.rect_clipped(
+        Rect::new(cx - half, cy - half, half * 2.0, half * 2.0),
+        1.5,
+        color,
+        clip,
+    );
+}
+
 /// 在标题行绘制范围的分段控件，样式与设置中的分段控件相同。
+///
+/// 记录开关打开时是四段（多了「所有打开的文档」），关着时只有前三段（见
+/// [`SearchScope::segments`]）。
 fn draw_scopes(app: &App, frame: &mut Frame<'_>, parts: &DialogParts) {
     let p = &*app.palette;
     let (card, d) = (parts.card, &app.search_dialog);
-    let selected = d.scope.index();
+    let segments = SearchScope::segments(app.search_records_on());
+    let selected = d.scope.index().min(segments - 1);
     let slot = Some(parts.scopes[selected]);
     controls::segment_track(frame, p, parts.track, p.editor_bg, slot, card);
     let labels = [
         t!("workspace-search-scope-project"),
         t!("workspace-search-scope-directory"),
         t!("workspace-search-scope-file"),
+        t!("workspace-search-scope-opened"),
     ];
-    for (i, (rect, label)) in parts.scopes.iter().zip(labels).enumerate() {
+    for (i, (rect, label)) in (parts.scopes.iter().zip(labels)).take(segments).enumerate() {
         let enabled = match i {
             0 => app.editor.workspace.is_some(),
             1 => d.dir.is_some(),
-            _ => d.file_doc.is_some(),
+            2 => d.file_doc.is_some(),
+            // 所有打开的文档：没有目录也能搜（见 `ProjectSearch::start_in_open`）。
+            _ => true,
         };
         let hover = enabled && app.pointer.hover == Hover::SearchDialog(DialogPart::Scope(i));
         if hover && i != selected {
@@ -293,6 +338,12 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 t!("workspace-search-tool-open-in-editor").to_owned(),
             ));
         }
+        Hover::SearchDock(DialogPart::StopSearch) => {
+            return Some((
+                app.docked_parts()?.stop,
+                t!("workspace-search-searching-stop").to_owned(),
+            ));
+        }
         Hover::SearchDialog(part) => part,
         _ => return None,
     };
@@ -313,6 +364,9 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             Some((parts.mask_toggle, label.to_owned()))
         }
         DialogPart::Dock => Some((parts.dock, dock_tip(app))),
+        DialogPart::StopSearch => {
+            Some((parts.stop, t!("workspace-search-searching-stop").to_owned()))
+        }
         DialogPart::CopyAll => Some((
             parts.copy_all,
             t!("workspace-search-tool-copy-all").to_owned(),
@@ -348,6 +402,10 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
     let Some(dock) = app.docked_parts() else {
         return;
     };
+    // 标签刚变可见的第一帧：把流式期间因「没人看见」跳过的同步补上（HIGH-1(b)）。
+    app.catch_up_search_results();
+    // 记录模式的开关或列出的条目变了时重建可见行。
+    app.refresh_dock_rows();
     let context = app.search_dialog_context();
     let card = app.results_card();
     let row = dock.summary;
@@ -357,15 +415,27 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
         }
         _ => draw_dock_query(app, frame, &dock),
     }
+    let records = app.search_records_list();
+    let line = Rect::new(card.x, row.bottom(), card.w, 1.0);
+    frame.rect_clipped(line, 0.0, app.palette.separator, card);
+    let top = dock.summary.bottom();
+
+    // 记录模式：三层记录列表（记录 → 文件 → 匹配），预览的 Place 可能来自冻结的记录。
+    if records {
+        if app.search_dialog.dock_rows.is_empty() {
+            let body = Rect::new(card.x, top, card.w, card.bottom() - top);
+            return draw_empty(app, frame, body, false);
+        }
+        let preview = draw_record_list(app, frame, &dock, card, context.as_ref());
+        return draw_dock_tail(app, frame, &dock, preview);
+    }
+
     let preview = {
         let app = &*app;
         let p = &*app.palette;
         let d = &app.search_dialog;
-        let line = Rect::new(card.x, row.bottom(), card.w, 1.0);
-        frame.rect_clipped(line, 0.0, p.separator, card);
 
         // 没有结果时在列表和预览的位置居中显示提示。
-        let top = dock.summary.bottom();
         let Some(places) = d.places.as_ref().filter(|_| !d.hits.is_empty()) else {
             let body = Rect::new(card.x, top, card.w, card.bottom() - top);
             return draw_empty(app, frame, body, false);
@@ -406,7 +476,16 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
             })
         })
     };
-    // 对话框打开时结果列在对话框中，滚动条也画在那里。
+    draw_dock_tail(app, frame, &dock, preview);
+}
+
+/// 「搜索」标签的收尾：对话框打开时结果列在对话框中，滚动条也画在那里；然后是预览的横向滑块。
+fn draw_dock_tail(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    dock: &DockParts,
+    preview: Option<SearchPreview>,
+) {
     if !app.search_dialog.open
         && let Some((list, scroll, content)) = app.search_results_extent()
     {
@@ -416,6 +495,398 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
     if let Some(preview) = preview {
         frame.within(dock.preview, |frame| draw_preview_bar(app, frame, preview));
     }
+}
+
+/// 预览要的（选中行号，首行行号，原文，着色范围），见 `App::search_dialog_context`。
+type PreviewContext = (usize, usize, Vec<String>, Vec<Vec<Token>>);
+
+/// 绘制记录模式的三层列表和右侧的预览，返回预览的横向滚动几何（滑块与横向滚动用）。
+fn draw_record_list(
+    app: &App,
+    frame: &mut Frame<'_>,
+    dock: &DockParts,
+    card: Rect,
+    context: Option<&PreviewContext>,
+) -> Option<SearchPreview> {
+    let p = &*app.palette;
+    frame.within(dock.list.list, |frame| {
+        draw_record_rows(app, frame, &dock.list)
+    });
+    // 分隔线与预览：选中的是活动记录时随列表一起淡显（stale 窗口里列的还是上一次的结果），
+    // 来自冻结记录时不淡——冻结的记录不参与淡显。
+    let fade = if app.search_dialog.stale && app.search_dialog.frozen_preview.is_none() {
+        STALE_ALPHA
+    } else {
+        1.0
+    };
+    frame.with_opacity(fade, |frame| {
+        let divider = Rect::new(dock.preview.x, dock.preview.y, 1.0, dock.preview.h);
+        frame.rect_clipped(divider, 0.0, p.separator, card);
+
+        // 预览：冻结记录的 Place 以 clone 传入（见 `frozen_preview`），活动记录走原来的平铺索引。
+        let d = &app.search_dialog;
+        let (place, len) = match &d.frozen_preview {
+            Some((place, len)) => (place, Some(*len)),
+            None => {
+                let place = d.places.as_ref()?.items.get(d.selected)?;
+                (place, d.lens.get(d.selected).copied())
+            }
+        };
+        let (at, first, lines, tokens) = context?;
+        // 第一行与列表的第一行在同一高度上居中。
+        let lead = crate::app::PICKER_PAD + (crate::app::PICKER_ROW - app.fonts.line_height) / 2.0;
+        let area = Rect::new(
+            dock.preview.x + 1.0,
+            dock.preview.y + lead - PREVIEW_PAD,
+            dock.preview.w - 1.0,
+            (dock.preview.h - lead).max(0.0),
+        );
+        Some(frame.within(dock.preview, |frame| {
+            let lines = (lines.as_slice(), tokens.as_slice());
+            draw_context(app, frame, area, (*at, *first), lines, (place, len))
+        }))
+    })
+}
+
+/// 绘制记录模式列表中可见的几行：记录行铺绿底，文件行缩进一层，匹配行缩进两层；行高、悬停与
+/// 选中的底色都与平铺列表相同。
+fn draw_record_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let list = parts.list;
+    let d = &app.search_dialog;
+    let scroll = drawn_scroll(d.scroll);
+    let fade = if d.stale { STALE_ALPHA } else { 1.0 };
+    let focused = app.focus == Focus::SearchDock;
+    for index in parts.visible(scroll, d.dock_rows.len()) {
+        let row = parts.row(index, scroll);
+        let clip = row.intersect(list);
+        if clip.h <= 0.0 {
+            continue;
+        }
+        let hovered = matches!(
+            app.pointer.hover,
+            Hover::SearchDock(DialogPart::Row(i)) if i == index
+        );
+        let selected = index == d.dock_cursor;
+        let dock_row = d.dock_rows[index];
+        // 冻结的记录不参与淡显：只有还没换上新结果的活动记录淡着。
+        let paint = |frame: &mut Frame<'_>| match dock_row {
+            DockRow::Record(rec) => {
+                draw_record_row(app, frame, row, clip, rec, (selected, hovered, focused))
+            }
+            DockRow::File(..) => draw_record_file_row(
+                app,
+                frame,
+                row,
+                clip,
+                dock_row,
+                (selected, hovered, focused),
+            ),
+            DockRow::Match(..) => draw_record_match_row(
+                app,
+                frame,
+                row,
+                clip,
+                index,
+                dock_row,
+                (selected, hovered, focused),
+            ),
+        };
+        if dock_row.record() == 0 && fade < 1.0 {
+            frame.with_opacity(fade, paint);
+        } else {
+            paint(frame);
+        }
+    }
+}
+
+/// 绘制记录标题行：整行铺主题绿，左端是折叠箭头，后面是查询、匹配统计、扫描文件数，以及按
+/// `[模式: 选项]` 拼出的模式标记（正则/普通 + 区分大小写/全字匹配）和嵌套记录的
+/// 「[仅限已找到的行]」。
+#[allow(clippy::too_many_arguments)]
+fn draw_record_row(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    clip: Rect,
+    rec: usize,
+    (selected, hovered, focused): (bool, bool, bool),
+) {
+    let p = &*app.palette;
+    let Some(head) = app.search_dialog.record_head(rec) else {
+        return;
+    };
+    let pill = row.inset(6.0, 1.0);
+    // 选中、悬停的底色先画，半透明的绿盖在上面，两者都看得见。
+    if let Some(color) = row_color(p, selected, focused, hovered) {
+        frame.rect_clipped(pill, RADIUS_ROW, color, clip);
+    }
+    frame.rect_clipped(pill, RADIUS_ROW, p.search_match, clip);
+
+    let collapsed = app.search_dialog.record_collapsed(rec);
+    let cy = icon_center_y(app, row, app.fonts.ui);
+    let angle = if collapsed { 0.0 } else { FRAC_PI_2 };
+    icons::chevron_turned(
+        frame,
+        (row.x + PICKER_ICON_X, cy),
+        6.0,
+        angle,
+        p.text_dim,
+        clip,
+    );
+
+    let mut text = t!(
+        "workspace-search-record-title",
+        query = head.query,
+        files = head.files,
+        total = head.matches,
+        more = if head.truncated { "+" } else { "" },
+        // 「总计查找 K 个文件」并进标题的括号里（见词条 `workspace-search-record-scanned`）。
+        scanned = head
+            .scanned
+            .map(|scanned| t!("workspace-search-record-scanned", scanned = scanned))
+            .unwrap_or_default()
+    );
+    // 模式标记对齐 N++ 的 `[模式: 选项]` 结构：正则 → [正则表达式]、普通 → [普通]；勾了
+    // 「区分大小写」「全字匹配」时在冒号后用「/」并列，都没勾只有模式（见词条
+    // `workspace-search-record-*`）。嵌套记录再跟一个「[仅限已找到的行]」。
+    let mode = if head.regex {
+        t!("workspace-search-record-regex")
+    } else {
+        t!("workspace-search-record-normal")
+    };
+    let options = [
+        (head.case_sensitive, t!("workspace-search-record-case")),
+        (head.whole_word, t!("workspace-search-record-word")),
+    ];
+    let mut marker = String::from(mode);
+    let listed: Vec<&str> = (options.iter())
+        .filter(|(on, _)| *on)
+        .map(|(_, label)| *label)
+        .collect();
+    if !listed.is_empty() {
+        marker.push_str(": ");
+        marker.push_str(&listed.join("/"));
+    }
+    text.push('[');
+    text.push_str(&marker);
+    text.push(']');
+    if head.line_filter {
+        text.push(' ');
+        text.push_str(t!("workspace-search-record-line-filter"));
+    }
+    let x = row.x + PICKER_TEXT_X;
+    let room = (row.right() - 12.0 - x).max(0.0);
+    let text = ellipsize(frame, &text, app.fonts.ui, room);
+    ui_text_bold(frame, app, x, row, &text, p.text, clip);
+}
+
+/// 绘制文件行：缩进一层，左端是折叠箭头，后面是完整路径和斜体的匹配次数。
+#[allow(clippy::too_many_arguments)]
+fn draw_record_file_row(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    clip: Rect,
+    dock_row: DockRow,
+    (selected, hovered, focused): (bool, bool, bool),
+) {
+    let p = &*app.palette;
+    let DockRow::File(rec, index) = dock_row else {
+        return;
+    };
+    let Some(file) = app.search_dialog.dock_file(rec, index) else {
+        return;
+    };
+    if let Some(color) = row_color(p, selected, focused, hovered) {
+        frame.rect_clipped(row.inset(6.0, 1.0), RADIUS_ROW, color, clip);
+    }
+    let collapsed = app.search_dialog.file_collapsed(dock_row);
+    let cy = icon_center_y(app, row, app.fonts.ui);
+    let angle = if collapsed { 0.0 } else { FRAC_PI_2 };
+    icons::chevron_turned(
+        frame,
+        (row.x + PICKER_ICON_X + TREE_INDENT, cy),
+        6.0,
+        angle,
+        p.text_dim,
+        clip,
+    );
+
+    let count = t!("workspace-search-file-matches", count = file.matches);
+    let count_w = frame.measure(Font::ui(app.fonts.ui).italic(), &count);
+    let x = row.x + PICKER_TEXT_X + TREE_INDENT;
+    let room = (row.right() - 12.0 - x - count_w - 8.0).max(0.0);
+    // 显示完整路径：不同目录下的同名文件才分得开，与搜索结果窗口的观感一致；路径为空时才退回
+    // 列表里记的相对路径。
+    let full = if file.path.as_os_str().is_empty() {
+        file.relative.clone()
+    } else {
+        file.path.to_string_lossy().into_owned()
+    };
+    let shown = ellipsize(frame, &full, app.fonts.ui, room);
+    let end = ui_text(frame, app, x, row, &shown, p.text, clip);
+    ui_text_italic(frame, app, end + 8.0, row, &count, p.text_muted, clip);
+}
+
+/// 绘制匹配行：缩进两层，「行 N:」加一行原文，匹配的文本加粗并铺主题绿底；「同一行只显示一条」
+/// 开着时同行其余命中的高亮一并画出（见 [`SearchDialog::dock_row_marks`]）。一行放不下时行首的
+/// 普通文本从左边截掉并换成「…」，让匹配完整露出。
+#[allow(clippy::too_many_arguments)]
+fn draw_record_match_row(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    clip: Rect,
+    index: usize,
+    dock_row: DockRow,
+    (selected, hovered, focused): (bool, bool, bool),
+) {
+    let p = &*app.palette;
+    // 行号、原文与高亮按行现取（冻结记录走快照的单处转换，见 `row_draw`）。
+    let Some((line, preview, marks)) = app.search_dialog.row_draw(dock_row) else {
+        return;
+    };
+    if let Some(color) = row_color(p, selected, focused, hovered) {
+        frame.rect_clipped(row.inset(6.0, 1.0), RADIUS_ROW, color, clip);
+    }
+    let prefix = t!("workspace-search-line-prefix", line = line + 1);
+    let x0 = row.x + PICKER_TEXT_X + 2.0 * TREE_INDENT;
+    let end = ui_text(frame, app, x0, row, &prefix, p.text_muted, clip);
+    let text_x = end + 8.0;
+
+    // 匹配在 `preview` 中是字符偏移；「同一行只显示一条」时同行其余命中的高亮并进了保留的这处
+    // （见 `dock_row_marks`），没有时就是这处自己的 marks。先把区间并成互不重叠的一串。
+    let chars: Vec<char> = preview.chars().collect();
+    let marks = (app.search_dialog.dock_row_marks.get(index))
+        .filter(|marks| !marks.is_empty())
+        .unwrap_or(&marks);
+    let mut ranges: Vec<(usize, usize)> = (marks.iter())
+        .map(|mark| {
+            let start = mark.start.min(chars.len());
+            (start, mark.end.min(chars.len()).max(start))
+        })
+        .filter(|(start, end)| start < end)
+        .collect();
+    ranges.sort();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in ranges {
+        match merged.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+
+    // 分段：匹配与它之间的普通文本交替；没有匹配时整行是一段普通文本。
+    let mut segments: Vec<((usize, usize), bool)> = Vec::new();
+    let mut at = 0;
+    for (start, end) in merged {
+        if start > at {
+            segments.push(((at, start), false));
+        }
+        segments.push(((start, end), true));
+        at = end;
+    }
+    if at < chars.len() {
+        segments.push(((at, chars.len()), false));
+    }
+
+    let right = row.right() - 12.0;
+    let size = app.fonts.code;
+    let (font, bold) = (Font::mono(size), Font::mono(size).bold());
+    let mut pieces: Vec<String> = (segments.iter())
+        .map(|((from, to), _)| chars[*from..*to].iter().collect())
+        .collect();
+    let mut widths: Vec<f32> = (segments.iter().zip(&pieces))
+        .map(|((_, highlight), text)| frame.measure(if *highlight { bold } else { font }, text))
+        .collect();
+    let room = (right - text_x).max(0.0);
+    let mut x = text_x;
+    let clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h).intersect(clip);
+    // 行首的普通文本放不下时从左边逐字符截掉换成「…」（以匹配开头时不去，让匹配完整露出）；截完
+    // 第一段还放不下就交给右边缘裁掉。
+    let overflow = widths.iter().sum::<f32>() + 2.0 - room;
+    let first_plain = (segments.first())
+        .filter(|(_, highlight)| !highlight)
+        .map(|((_, to), _)| *to);
+    if overflow > 0.0
+        && let Some(limit) = first_plain
+        && !pieces[0].is_empty()
+    {
+        x = ui_text(frame, app, x, row, "…", p.text_dim, clip) + 1.0;
+        let need = overflow + (x - text_x);
+        let mut dropped = 0.0;
+        let mut skip = 0;
+        for c in &chars[..limit] {
+            if dropped >= need {
+                break;
+            }
+            dropped += frame.measure(font, c.encode_utf8(&mut [0; 4]));
+            skip += 1;
+        }
+        segments[0].0 = (skip, limit);
+        pieces[0] = chars[skip..limit].iter().collect();
+        widths[0] = frame.measure(if segments[0].1 { bold } else { font }, &pieces[0]);
+    }
+
+    // 分段画：普通文本用小号灰字，匹配加粗并铺与查找结果相同的主题绿底。
+    for (i, segment) in segments.iter().enumerate() {
+        let text = &pieces[i];
+        if text.is_empty() {
+            continue;
+        }
+        if segment.1 {
+            let mark = Rect::new(x - 1.0, row.y + 5.0, widths[i] + 2.0, row.h - 10.0);
+            frame.rect_clipped(mark, 3.0, p.search_match, clip);
+            x = mono_bold(frame, app, x, row, text, p.text, clip);
+        } else {
+            x = mono_label(frame, app, size, (x, row), text, p.text_muted, clip);
+        }
+    }
+}
+
+/// 在 `row` 内按等宽字号、加粗绘制一段代码，返回文本末尾的 x 坐标。
+fn mono_bold(
+    frame: &mut Frame<'_>,
+    app: &App,
+    x: f32,
+    row: Rect,
+    text: &str,
+    color: Color,
+    clip: Rect,
+) -> f32 {
+    let size = app.fonts.code;
+    let (ascent, descent) = (app.metrics.mono.ascent, app.metrics.mono.descent);
+    let baseline = baseline_in(row, ascent, descent);
+    frame.text(Font::mono(size).bold(), (x, baseline), text, color, clip)
+}
+
+/// 记录模式下顶部右侧的统计文字：「搜索结果 - (匹配 X 次)」，X 是活动记录的匹配数；没有记录、
+/// 查询为空、搜索出错，或结果还没换上（stale、一次都没收到）时返回 `None`，沿用原来的统计与
+/// 错误提示（后者在搜索途中显示「正在搜索…」，不会按引擎现值报「匹配 0 次」）。
+fn records_summary(app: &App) -> Option<String> {
+    if !app.search_records_list() {
+        return None;
+    }
+    let d = &app.search_dialog;
+    if d.engine.error().is_some() || (d.frozen.is_empty() && d.hits.is_empty()) {
+        return None;
+    }
+    let searching = d.engine.is_running() || d.due.is_some();
+    if d.stale || (searching && d.engine.total() == 0) {
+        return None;
+    }
+    let more = if d.engine.is_truncated() || d.engine.gave_up() || d.engine.remote_failed() {
+        "+"
+    } else {
+        ""
+    };
+    // 计数按列出的行算，与记录标题同源（见 `record_head`）：对活动记录做 Delete 分层删除后两处
+    // 一起减，同一屏不会出现两套数字。
+    Some(t!(
+        "workspace-search-results-title",
+        count = d.hits.len(),
+        more = more
+    ))
 }
 
 /// 绘制底部面板「搜索」标签的顶部一行，与快速打开的输入行相同：放大镜、查询，右端是结果统计和
@@ -428,9 +899,13 @@ fn draw_dock_query(app: &mut App, frame: &mut Frame<'_>, dock: &DockParts) {
         row.y + row.h / 2.0,
     );
     icons::magnifier(frame, glass, app.palette.text_dim, card);
-    let (summary, color) = summary(app);
+    // 记录模式下右侧的统计换成「搜索结果 - (匹配 X 次)」，X 是活动记录的匹配数。
+    let (text, color) = match records_summary(app) {
+        Some(found) => (found, app.palette.text_muted),
+        None => summary(app),
+    };
     let summary_room = (dock.query.w - 48.0).max(0.0);
-    let summary = ellipsize(frame, &summary, app.fonts.ui_small, summary_room);
+    let summary = ellipsize(frame, &text, app.fonts.ui_small, summary_room);
     let summary_w = frame.measure(Font::ui(app.fonts.ui_small), &summary);
     let room = (dock.query.w - summary_w - 16.0).max(0.0);
     let area = Rect::new(dock.query.x, row.y, room, row.h);
@@ -453,6 +928,14 @@ fn draw_dock_query(app: &mut App, frame: &mut Frame<'_>, dock: &DockParts) {
     draw_search_options(app, frame, toggles, card);
     frame.rect_clipped(dock.actions_divider, 0.0, app.palette.separator, card);
     draw_dock_actions(app, frame, dock, card);
+    // 搜索进行中：查询右边的「停止」按钮（记录开关打开时才画，红线：关开关时路径零改动）。
+    // 位置占位一直留着，平时不画（见 `DockParts::stop`）。
+    if app.search_records_on() && app.search_dialog.searching() {
+        let hovered = app.pointer.hover == Hover::SearchDock(DialogPart::StopSearch);
+        let p = &*app.palette;
+        draw_button(frame, p, dock.stop, card, hovered, false);
+        draw_stop_mark(frame, center(dock.stop), p.text_muted, card);
+    }
 }
 
 /// 绘制底部面板结果标签右端的「复制全部匹配行」和「在编辑器中打开结果」按钮。
@@ -610,6 +1093,17 @@ fn summary(app: &App) -> (String, Color) {
     }
     let searching = engine.is_running() || pending;
     if searching && engine.total() == 0 {
+        // 总文件数估算不出来，给不了百分比和当前文件名；记录开关打开时报已经扫过的文件数（见
+        // `ProjectSearch::scanned`），关着时与改动前一样只说「正在搜索…」（红线：关开关时路径
+        // 零改动）。
+        if app.search_records_on()
+            && let Some(scanned) = engine.scanned()
+        {
+            return (
+                t!("workspace-search-searching-scanned", scanned = scanned),
+                p.text_dim,
+            );
+        }
         return (t!("workspace-search-searching").to_owned(), p.text_dim);
     }
     let more = if engine.is_truncated() || engine.gave_up() || engine.remote_failed() {

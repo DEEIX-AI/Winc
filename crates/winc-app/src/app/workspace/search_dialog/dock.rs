@@ -1,6 +1,7 @@
 //! 辅助栏的搜索结果标签、固定的书签和位置列表，以及结果的复制与导出。
 
 use super::*;
+use crate::app::workspace::global::ExportLines;
 
 impl App {
     /// 返回正在显示的结果列表的区域、滚动量和全部行的高度，供滚动条使用；对话框和辅助栏的
@@ -11,7 +12,42 @@ impl App {
         }
         let list = self.shown_list().list;
         let d = &self.search_dialog;
-        Some((list, d.scroll, d.hits.len() as f32 * PICKER_ROW))
+        // 记录模式下列的是三层行，行数按摊平后的 `dock_rows` 算。
+        let rows = if self.search_records_list() {
+            d.dock_rows.len()
+        } else {
+            d.hits.len()
+        };
+        Some((list, d.scroll, rows as f32 * PICKER_ROW))
+    }
+
+    /// 右键菜单 `index` 指向的那处匹配：记录模式下是 `dock_rows` 的下标（记录行、文件行取该层
+    /// 的第一处匹配），否则是平铺列表的下标。
+    pub(crate) fn dock_place_at(&self, index: usize) -> Option<&Place> {
+        if self.search_records_list() {
+            let row = *self.search_dialog.dock_rows.get(index)?;
+            self.search_dialog.row_first_place(row)
+        } else {
+            self.search_dialog.places.as_ref()?.items.get(index)
+        }
+    }
+
+    /// 当前选中的那处匹配：记录模式下是光标所在的匹配行（记录行、文件行取该层的第一处匹配，
+    /// 光标停在上面时「复制」照常有内容），否则是平铺列表里选中的那条。
+    pub(crate) fn current_dock_place(&self) -> Option<&Place> {
+        if self.search_records_list() {
+            let row = *self
+                .search_dialog
+                .dock_rows
+                .get(self.search_dialog.dock_cursor)?;
+            self.search_dialog.row_first_place(row)
+        } else {
+            self.search_dialog
+                .places
+                .as_ref()?
+                .items
+                .get(self.search_dialog.selected)
+        }
     }
 
     /// 正在显示的结果列表：对话框打开时是对话框中的，否则是辅助栏中的。
@@ -35,11 +71,31 @@ impl App {
         self.yield_aux_panel(dock);
         self.reveal_aux_panel(dock);
         self.search_dialog.in_panel = true;
+        // 标签刚变可见：流式期间被可见性守卫跳过的同步在这里补上（HIGH-1(b)），接下来的
+        // 滚动对齐、选中与预览都按全量结果走。
+        self.catch_up_search_results();
         self.set_focus(Focus::SearchDock);
         self.relayout();
         let selected = self.search_dialog.selected;
         self.search_dialog_select(selected);
         self.request_redraw();
+    }
+
+    /// 打开或聚焦辅助栏中的「搜索」标签（`FocusSearchResults`，N++ 的 `F7`）：对话框开着时先关掉，
+    /// 结果标签换成正在显示的「搜索」标签，焦点放进结果列表。还没有这个标签（一次查找都没停靠过）
+    /// 时什么都不做，与 N++ 首次 Find All 之前禁用 F7 一致。红线：这是本批新增的动作，记录开关
+    /// 关着时同样什么都不做。
+    pub(in crate::app) fn focus_search_results(&mut self) {
+        if self.config.search_records != Some(true) {
+            return;
+        }
+        if !self.search_dialog.docked && self.search_dialog.pinned.is_none() {
+            return;
+        }
+        if self.search_dialog.open {
+            self.close_search_dialog();
+        }
+        self.show_result_tab(None);
     }
 
     /// 把位置浮窗列出的书签、用法或定义放进面板，关闭浮窗（浮窗中 `⌘↩`，Windows、Linux 上为
@@ -237,8 +293,17 @@ impl App {
         let regex = square(actions_divider.x - 6.0);
         let word = square(regex.x - BUTTON_GAP);
         let case = square(word.x - BUTTON_GAP);
+        // 「停止」夹在查询（和它的统计文字）与搜索选项之间；只有记录开关打开时才占位（红线：关
+        // 开关时查询框仍一直排到搜索选项），占了位之后位置一直留着：搜索开始、结束时整行不跳动。
+        let records = self.search_records_on();
+        let stop = if records {
+            square(case.x - BUTTON_GAP)
+        } else {
+            Rect::default()
+        };
         let x = body.x + PICKER_TEXT_X;
-        let query = Rect::new(x, summary.y, (case.x - 12.0 - x).max(0.0), summary.h);
+        let query_right = if records { stop.x } else { case.x };
+        let query = Rect::new(x, summary.y, (query_right - 12.0 - x).max(0.0), summary.h);
         let split = (body.x + body.w * 0.55).round();
         // 列表放整数行，第一行与预览的第一行齐平。
         let top = summary.bottom();
@@ -260,6 +325,7 @@ impl App {
             summary,
             query,
             options: [case, word, regex],
+            stop,
             actions_divider,
             copy_all,
             open_in_editor,
@@ -282,6 +348,11 @@ impl App {
         if dock.copy_all.contains(x, y) {
             return Some(DialogPart::CopyAll);
         }
+        // 「停止」只在记录开关打开、且搜索进行中时才点得到（红线：关开关时这块留白仍是查询框的
+        // 一部分）。
+        if self.search_records_on() && self.search_dialog.searching() && dock.stop.contains(x, y) {
+            return Some(DialogPart::StopSearch);
+        }
         let searching = self.search_dialog.pinned.is_none();
         if let Some(i) = (dock.options.iter().position(|r| r.contains(x, y))).filter(|_| searching)
         {
@@ -294,16 +365,23 @@ impl App {
                 DialogPart::Body
             });
         }
+        // 记录模式下一行是 `dock_rows` 的一条，其余仍是平铺列表里的一条。
+        let rows = if self.search_records_list() {
+            self.search_dialog.dock_rows.len()
+        } else {
+            self.search_dialog.hits.len()
+        };
         let row = (dock.list.list.contains(x, y))
             .then(|| dock.list.row_at(y, self.search_dialog.scroll))
             .flatten()
-            .filter(|&i| i < self.search_dialog.hits.len());
+            .filter(|&i| i < rows);
         Some(row.map_or(DialogPart::Body, DialogPart::Row))
     }
 
     /// 处理在辅助栏的「搜索」标签中部位 `part` 上按下鼠标左键：查询框放进焦点，开关切换，单击
-    /// 一行选中，双击打开。
+    /// 一行选中，双击打开；记录模式下按行的种类分派（见 [`App::press_dock_record_row`]）。
     pub(in crate::app) fn press_docked_search(&mut self, part: DialogPart, x: f32, y: f32) {
+        self.refresh_dock_rows();
         match part {
             DialogPart::Query => {
                 // 对话框与查询框共用同一段文字，先关掉对话框，点击按这里的框定位。
@@ -323,6 +401,10 @@ impl App {
                 self.copy_all_docked_results();
                 return;
             }
+            DialogPart::StopSearch => {
+                self.stop_search_dialog();
+                return;
+            }
             DialogPart::OpenInEditor => {
                 self.open_docked_results_in_editor();
                 return;
@@ -330,6 +412,9 @@ impl App {
             DialogPart::Row(i) => {
                 self.set_focus(Focus::SearchDock);
                 let double = self.click_count(x, y) == 2;
+                if self.search_records_list() {
+                    return self.press_dock_record_row(i, double);
+                }
                 self.search_dialog_select(i);
                 if double {
                     self.search_dialog_accept();
@@ -343,44 +428,80 @@ impl App {
     /// 辅助栏结果标签中是否有可复制/可导出的结果。
     pub(crate) fn docked_has_results(&self) -> bool {
         let d = &self.search_dialog;
-        !d.stale && !d.hits.is_empty()
+        if d.stale {
+            return false;
+        }
+        // 记录模式下冻结的记录也算结果：活动记录搜空了也还能导出它们。全是 0 命中的空记录时没有
+        // 什么可复制、可导出的，按钮保持灰着。
+        if self.search_records_list() {
+            return !d.hits.is_empty() || (d.frozen.iter()).any(|record| record.matches > 0);
+        }
+        !d.hits.is_empty()
     }
 
     /// 复制辅助栏结果列表中当前选中项所在行的完整文字。
     pub(in crate::app) fn copy_docked_search_line(&mut self) {
-        let d = &self.search_dialog;
-        if d.stale {
+        // 冻结记录里的行（含它的记录行、文件行）不受活动记录淡显的影响。
+        let frozen = self.search_records_list()
+            && (self
+                .search_dialog
+                .dock_rows
+                .get(self.search_dialog.dock_cursor))
+            .is_some_and(|row| row.record() > 0);
+        if self.search_dialog.stale && !frozen {
             return;
         }
-        let Some(place) = d.places.as_ref().and_then(|p| p.items.get(d.selected)) else {
+        let Some(place) = self.current_dock_place().cloned() else {
             return;
         };
         let text = self
-            .place_line_text(place)
+            .place_line_text(&place)
             .unwrap_or_else(|| place.preview.clone());
         self.copy_search_text(text);
     }
 
     /// 复制辅助栏结果列表中的全部匹配行（同一行多处匹配仅输出一次）。
     pub(in crate::app) fn copy_all_docked_results(&mut self) {
+        // 导出不按行号取，先把节流窗口里攒着的批次换上（HIGH-1(a)）：下面按路径读的每一行都
+        // 是当前结果里的。这里不消费行下标，换完快照不会让这次点击落到别的行上。
+        self.flush_search_sync();
         if !self.docked_has_results() {
             return;
         }
         let text = if self.search_dialog.pinned.is_none() {
-            self.collect_engine_lines(&self.search_dialog.engine)
+            if self.search_records_list() {
+                self.collect_records_lines()
+            } else {
+                self.collect_engine_lines(&self.search_dialog.engine)
+            }
         } else {
-            self.collect_docked_places_lines()
+            match self.search_dialog.places.as_ref() {
+                Some(places) => {
+                    // 钉住的面板列表不属 HIGH-2 的记录分支（红线 3）：仍走逐处取行的原路径，
+                    // 导出文本与改动前逐字节相同。
+                    self.collect_place_lines(None, &places.items)
+                }
+                None => String::new(),
+            }
         };
         self.copy_search_text(text);
     }
 
     /// 将辅助栏结果列表整理后打开到新的可编辑未命名标签页，便于复制、筛选或保存。
     pub(in crate::app) fn open_docked_results_in_editor(&mut self) {
+        // 同 `copy_all_docked_results`：先换上最新快照再导出（HIGH-1(a)）。
+        self.flush_search_sync();
         if !self.docked_has_results() {
             return;
         }
         if self.search_dialog.pinned.is_none() {
             let query = self.search_dialog.query.text().to_owned();
+            if self.search_records_list() {
+                // 记录模式：每条记录一节，按显示顺序（活动在前、冻结在后）拼成一份文档。
+                let (text, targets) = self.format_records_results();
+                self.open_formatted_search_results(&query, &text, targets);
+                return;
+            }
             let (text, targets) = self.format_engine_results(&self.search_dialog.engine, &query);
             self.open_formatted_search_results(&query, &text, targets);
             return;
@@ -389,7 +510,8 @@ impl App {
             return;
         };
         let title = places.name.clone();
-        let (text, targets) = self.format_docked_places_results(places);
+        // 同 `copy_all_docked_results`：钉住的面板列表走逐处取行的原路径（红线 3）。
+        let (text, targets) = self.format_docked_places_results(None, &places.name, &places.items);
         self.open_formatted_search_results(&title, &text, targets);
     }
 
@@ -400,15 +522,23 @@ impl App {
         index: usize,
     ) {
         use crate::app::input::context_menu::MenuCommand;
-        let path = self
-            .search_dialog
-            .places
-            .as_ref()
-            .and_then(|p| p.items.get(index))
-            .map(|place| place.path.clone());
-        self.search_dialog_select(index);
+        let path = self.dock_place_at(index).map(|place| place.path.clone());
+        // 记录三项只在记录列表显示中才可执行（对话框开着时停靠的是平铺列表，右键菜单里也不列出
+        // 它们，见 `docked_search_menu`）。
+        let records = self.search_records_list();
+        if records {
+            self.set_dock_cursor(index);
+        } else {
+            self.search_dialog_select(index);
+        }
         match command {
-            MenuCommand::OpenFiles => self.search_dialog_accept(),
+            MenuCommand::OpenFiles => {
+                if records {
+                    self.accept_dock_row();
+                } else {
+                    self.search_dialog_accept();
+                }
+            }
             MenuCommand::Copy => self.copy_docked_search_line(),
             MenuCommand::CopyAllSearchResults => self.copy_all_docked_results(),
             MenuCommand::CopyPath | MenuCommand::CopyRelativePath => {
@@ -428,6 +558,11 @@ impl App {
                 }
             }
             MenuCommand::OpenSearchInEditor => self.open_docked_results_in_editor(),
+            // 记录模式专属：嵌套的「在这些结果中查找」、全部折叠/展开，以及只清冻结记录的
+            // 「清除全部记录」（活动结果不动）。
+            MenuCommand::FoldSearchRecords(fold) if records => self.fold_all_records(fold),
+            MenuCommand::ClearSearchRecords if records => self.clear_search_records(),
+            MenuCommand::FindInSearchResults if records => self.find_in_search_results(),
             _ => {}
         }
     }
@@ -443,46 +578,81 @@ impl App {
         self.line_text(&place.path, place.line)
     }
 
-    fn collect_docked_places_lines(&self) -> String {
-        use crate::app::workspace::global::{EXPORT_MAX_FILE_BYTES, EXPORT_MAX_TOTAL_BYTES};
+    /// 记录模式下全部记录的匹配行（同一行多处匹配在每条记录内仅输出一次）：活动记录在前（当前
+    /// 这一次搜索列出的 `places`，删除一处后导出跟着减），冻结记录按显示顺序跟在后面，记录之间
+    /// 不合并——它们本就是不同的查询。
+    ///
+    /// 活动记录走与平铺「复制全部匹配行」同一条 engine 预算路径（每文件一次读、8MB/32MB 预算、
+    /// 远端回退预览）；冻结记录按路径缓存，同一次操作里每个文件最多读一次盘（HIGH-2）。
+    fn collect_records_lines(&self) -> String {
+        let d = &self.search_dialog;
+        let mut out = self.collect_engine_lines(&d.engine);
+        let mut lines = ExportLines::default();
+        for record in &d.frozen {
+            let part = self.collect_place_lines(Some(&mut lines), record.places());
+            if part.is_empty() {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&part);
+        }
+        out
+    }
 
-        let Some(places) = self.search_dialog.places.as_ref() else {
-            return String::new();
-        };
+    /// 记录模式下把列表里的全部记录（活动记录在前，冻结记录按显示顺序在后）按文件与行号整理成
+    /// 一份文档，每条记录一节，标题是它的查询；返回文本与每行对应的位置。
+    ///
+    /// 各节共用一份按路径的行缓存（HIGH-2）：同一次导出里每个文件最多读一次盘，读之前过
+    /// 8MB/32MB 预算，远端与超预算的回退到 `place.preview`。
+    fn format_records_results(
+        &self,
+    ) -> (
+        String,
+        Vec<Option<crate::app::workspace::global::SearchEditorTarget>>,
+    ) {
+        let d = &self.search_dialog;
+        let active = (d.places.as_ref()).map_or(&[][..], |places| places.items.as_slice());
+        let sections = std::iter::once((d.query.text(), active))
+            .chain((d.frozen.iter()).map(|record| (record.query.as_str(), record.places())));
+        let mut lines = ExportLines::default();
+        let mut out = String::new();
+        let mut targets: Vec<Option<crate::app::workspace::global::SearchEditorTarget>> =
+            Vec::new();
+        for (name, items) in sections {
+            if items.is_empty() {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push('\n');
+                targets.push(None);
+            }
+            let (text, part) = self.format_docked_places_results(Some(&mut lines), name, items);
+            out.push_str(&text);
+            targets.extend(part);
+        }
+        (out, targets)
+    }
+
+    /// 收集 `places` 中全部匹配行的原文（同一行多处匹配仅输出一次），按换行拼接。
+    ///
+    /// `lines` 是这次操作的按路径行缓存（见 [`ExportLines`]）：记录分支传它，同一次复制/导出里
+    /// 每个文件最多读一次盘、过预算与远端保护（HIGH-2）；钉住的面板列表不属记录分支（红线 3），
+    /// 传 `None` 走 [`Self::place_line_text`] 的原路径，导出文本与改造前逐字节相同。
+    fn collect_place_lines(&self, mut lines: Option<&mut ExportLines>, places: &[Place]) -> String {
         let mut out = String::new();
         let mut last: Option<(&std::path::Path, usize)> = None;
-        let mut budget = EXPORT_MAX_TOTAL_BYTES;
-        let mut cached: Option<(&std::path::Path, Option<Vec<String>>)> = None;
-        for place in &places.items {
+        for place in places {
             if last == Some((place.path.as_path(), place.line)) {
                 continue;
             }
             last = Some((place.path.as_path(), place.line));
-            let text = if place.path.as_os_str().is_empty()
-                || self.result_document(&place.path).is_some()
-            {
-                self.place_line_text(place)
-            } else {
-                let path = place.path.as_path();
-                if cached.as_ref().is_none_or(|(p, _)| *p != path) {
-                    let lines = (!winc_backend::is_remote(path))
-                        .then(|| winc_backend::fs::metadata(path).ok())
-                        .flatten()
-                        .filter(|m| m.len <= EXPORT_MAX_FILE_BYTES && m.len <= budget)
-                        .and_then(|m| {
-                            let bytes = winc_backend::fs::read(path).ok()?;
-                            budget = budget.saturating_sub(m.len);
-                            let (decoded, _) = winc_editor::encoding::decode_unknown(&bytes);
-                            Some(decoded.lines().map(str::to_owned).collect())
-                        });
-                    cached = Some((path, lines));
-                }
-                cached
-                    .as_ref()
-                    .and_then(|(_, lines)| lines.as_ref())
-                    .and_then(|lines| lines.get(place.line).cloned())
-            }
-            .unwrap_or_else(|| place.preview.clone());
+            let full = match lines.as_mut() {
+                Some(lines) => self.cached_place_line(lines, place),
+                None => self.place_line_text(place),
+            };
+            let text = full.unwrap_or_else(|| place.preview.clone());
             if !out.is_empty() {
                 out.push('\n');
             }
@@ -491,9 +661,20 @@ impl App {
         out
     }
 
+    /// 取 `place` 那一行的原文：与 [`Self::place_line_text`] 同样的取行规则（打开着的文档优先、
+    /// 否则读盘），但同一次复制/导出里按路径缓存，且过预算、远端回退预览（HIGH-2）。
+    fn cached_place_line(&self, lines: &mut ExportLines, place: &Place) -> Option<String> {
+        if place.path.as_os_str().is_empty() {
+            return self.place_line_text(place);
+        }
+        self.cached_line_text(lines, &place.path, place.line)
+    }
+
     fn format_docked_places_results(
         &self,
-        places: &Places,
+        mut lines: Option<&mut ExportLines>,
+        name: &str,
+        items: &[Place],
     ) -> (
         String,
         Vec<Option<crate::app::workspace::global::SearchEditorTarget>>,
@@ -502,7 +683,7 @@ impl App {
         use std::fmt::Write;
         let mut out = String::new();
         let mut targets = Vec::new();
-        let _ = writeln!(out, "# {} ({})", places.name, places.items.len());
+        let _ = writeln!(out, "# {} ({})", name, items.len());
         targets.push(None);
         let mut last_path: Option<&std::path::Path> = None;
         let mut last_line: Option<(&std::path::Path, usize)> = None;
@@ -511,7 +692,7 @@ impl App {
             .pinned_bookmarks
             .and_then(|p| p.first)
             .map(winc_editor::untitled_key);
-        for place in &places.items {
+        for place in items {
             if last_line == Some((place.path.as_path(), place.line)) {
                 continue;
             }
@@ -537,7 +718,10 @@ impl App {
                 }));
                 last_path = Some(place.path.as_path());
             }
-            let full = self.place_line_text(place);
+            let full = match lines.as_mut() {
+                Some(lines) => self.cached_place_line(lines, place),
+                None => self.place_line_text(place),
+            };
             let text = full.as_deref().unwrap_or(&place.preview);
             let prefix = format!("  {:>4}: ", place.line + 1);
             let _ = writeln!(out, "{prefix}{text}");
@@ -548,5 +732,56 @@ impl App {
             }));
         }
         (out, targets)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 记录分支导出的回退（HIGH-2）：超过单文件上限的文件一个字节都不读，导出里落回
+    /// `place.preview`；正常文件仍取整行原文。钉住的面板列表走 `None` 的原路径，读不出来的文件
+    /// 同样回退预览（红线 3：它的取行规则与改造前逐字节相同）。
+    #[test]
+    fn collect_place_lines_falls_back_to_preview_when_a_file_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let normal = dir.path().join("normal.log");
+        std::fs::write(&normal, "full line here\n").unwrap();
+        // 稀疏文件撑到 8MB+1：超单文件上限，读之前就被预算挡下（不落盘也不读盘）。
+        let big = dir.path().join("big.log");
+        let file = std::fs::File::create(&big).unwrap();
+        file.set_len(8 * 1024 * 1024 + 1).unwrap();
+
+        let place = |path: PathBuf, preview: &str| Place {
+            path,
+            relative: String::new(),
+            line: 0,
+            col: Some(0),
+            protocol_range: None,
+            preview: preview.to_owned(),
+            marks: Vec::new(),
+        };
+        let app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+
+        // 记录分支（带缓存与预算）：超上限的回退预览，正常的取原文。
+        let mut lines = ExportLines::default();
+        let places = vec![
+            place(big.clone(), "truncated preview"),
+            place(normal.clone(), "stale preview"),
+        ];
+        assert_eq!(
+            app.collect_place_lines(Some(&mut lines), &places),
+            "truncated preview\nfull line here"
+        );
+
+        // 钉住分支（原路径）：读不出来的文件同样回退预览。
+        let gone = place(dir.path().join("missing.log"), "gone preview");
+        assert_eq!(
+            app.collect_place_lines(None, std::slice::from_ref(&gone)),
+            "gone preview"
+        );
     }
 }

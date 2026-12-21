@@ -16,6 +16,7 @@ use winc_i18n::t;
 use super::*;
 use crate::app::animation::Presence;
 use crate::app::input::context_menu::MenuCommand;
+use crate::app::workspace::search_dialog::DockRow;
 use winc_layout::{PanelButton, PanelParts, PanelTool, RowAction, SidebarView};
 
 mod export;
@@ -24,7 +25,7 @@ mod open;
 mod replace;
 mod tree;
 
-pub(in crate::app::workspace) use export::{EXPORT_MAX_FILE_BYTES, EXPORT_MAX_TOTAL_BYTES};
+pub(crate) use export::ExportLines;
 pub use motion::ResultMotion;
 use replace::ReplaceTally;
 pub(crate) use tree::{ResultLayout, ResultTree};
@@ -1014,8 +1015,12 @@ impl App {
 
     /// 跳到下一处匹配（`backwards` 为 `true` 时为上一处），跳过目录行和文件行（`F4` / `⇧F4`）。
     ///
-    /// 已折叠的目录和文件会先全部展开。
+    /// 已折叠的目录和文件会先全部展开。停靠「搜索」标签的记录列表显示着时改在它的匹配行之间循环
+    /// 跳转（含冻结记录），见 [`Self::records_next_result`]。
     pub(in crate::app) fn next_result(&mut self, backwards: bool) {
+        if self.records_next_result(backwards) {
+            return;
+        }
         if self.panels.global.engine.results.is_empty() {
             return;
         }
@@ -1041,6 +1046,58 @@ impl App {
         if let Some(index) = self.panels.global.selected_row() {
             self.open_result(index, false, false);
         }
+    }
+
+    /// 记录模式下的 `F4` / `⇧F4`：在停靠「搜索」标签的记录列表（含冻结记录）的匹配行之间循环
+    /// 跳转，跳到的那一处按回车打开的同一套路径打开（见 [`App::open_dock_match`]）。
+    ///
+    /// 记录列表显示着、且焦点不在侧栏搜索面板里（或侧栏一条结果都没有）时才走这里；有匹配行时
+    /// 返回 `true`（已经处理），没有时返回 `false`，继续走侧栏的结果列表。
+    fn records_next_result(&mut self, backwards: bool) -> bool {
+        if !self.search_records_list() {
+            return false;
+        }
+        // 焦点在侧栏搜索面板里、面板里也有结果时仍归侧栏管；侧栏为空时照样在记录列表里继续。
+        if self.focus.in_panel() && !self.panels.global.engine.results.is_empty() {
+            return false;
+        }
+        self.refresh_dock_rows();
+        // 已折叠的记录、文件里的匹配也必须能跳到，先全部展开（同侧栏结果列表的处理；新搜索前
+        // 旧记录会自动折叠，见 `freeze_search_record`）。
+        let collapsed = {
+            let d = &self.search_dialog;
+            d.active_collapsed
+                || !d.active_collapsed_files.is_empty()
+                || (d.frozen.iter())
+                    .any(|record| record.collapsed || !record.collapsed_files.is_empty())
+        };
+        if collapsed {
+            self.fold_all_records(false);
+        }
+        let found: Vec<usize> = (self.search_dialog.dock_rows.iter().enumerate())
+            .filter(|(_, row)| matches!(row, DockRow::Match(..)))
+            .map(|(index, _)| index)
+            .collect();
+        if found.is_empty() {
+            return false;
+        }
+        let cursor = self.search_dialog.dock_cursor;
+        // 从光标所在的行往前后各找一处匹配，越界时绕回另一头。
+        let target = if backwards {
+            (found.iter().rev().copied().find(|&index| index < cursor))
+                .or_else(|| found.last().copied())
+        } else {
+            (found.iter().copied().find(|&index| index > cursor)).or_else(|| found.first().copied())
+        };
+        let Some(target) = target else {
+            return false;
+        };
+        self.set_dock_cursor(target);
+        self.scroll_dock_row_into_view(target);
+        let row = self.search_dialog.dock_rows[target];
+        self.open_dock_match(row);
+        self.request_redraw();
+        true
     }
 
     /// 输入框中的条件是否与当前结果不一致（条件已修改但尚未搜索）。

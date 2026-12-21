@@ -242,6 +242,7 @@ cmd-open-search-dialog = 在文件中查找（对话框）
 cmd-replace-all-in-files = 在文件中全部替换
 cmd-next-result = 下一个搜索结果
 cmd-previous-result = 上一个搜索结果
+cmd-focus-search-results = 聚焦搜索结果标签
 cmd-rename-file = 重命名…
 cmd-delete-file = 删除
 cmd-delete-file-permanently = 永久删除

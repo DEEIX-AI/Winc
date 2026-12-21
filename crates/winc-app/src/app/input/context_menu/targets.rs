@@ -62,6 +62,16 @@ impl App {
         else {
             return None;
         };
+        // 记录模式下 `index` 是可见行的下标，选中按行的种类走；冻结的记录不受活动记录淡显的影响。
+        if self.search_records_list() {
+            let row = *self.search_dialog.dock_rows.get(index)?;
+            if self.search_dialog.stale && row.record() == 0 {
+                return None;
+            }
+            self.set_dock_cursor(index);
+            self.set_focus(Focus::SearchDock);
+            return Some(index);
+        }
         if self.search_dialog.stale {
             return None;
         }

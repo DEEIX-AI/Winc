@@ -859,6 +859,15 @@ pub enum MenuCommand {
     CopyAllSearchResults,
     /// 搜索结果：将当前全部搜索结果导出到新的编辑器标签页。
     OpenSearchInEditor,
+    /// 停靠「搜索」标签的记录列表：全部折叠（`true`）或全部展开，见 `docked_search_menu`。
+    FoldSearchRecords(bool),
+    /// 停靠「搜索」标签的记录列表：清除全部记录——只清冻结的记录，活动结果不动（与查询清空时的
+    /// 「清除搜索结果」区分）。
+    ClearSearchRecords,
+    /// 停靠「搜索」标签的记录列表：「在这些结果中查找」——以右键的记录（或全部记录）的行集合
+    /// 过滤当前查询的结果，产出一条带「[仅限已找到的行]」标记的新记录，见
+    /// `App::find_in_search_results`。
+    FindInSearchResults,
     /// 可编辑的预览中光标位于表格内时的表格操作：增删行和列、修改对齐、删除整张表。
     ///
     /// 操作名与表格工具栏共用，见 `view::preview::markdown` 的 `table_tools`。

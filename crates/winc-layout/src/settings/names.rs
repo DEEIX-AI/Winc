@@ -81,6 +81,8 @@ impl Setting {
             S::SmoothScrolling => "editor.smoothScrolling",
             S::DropFolder => "editor.dropFolder",
             S::FindInFiles => "editor.findInFiles",
+            S::SearchRecords => "editor.searchRecords",
+            S::SearchOnePerLine => "editor.searchOnePerLine",
             S::VimMode => "vim.enabled",
             S::VimClipboard => "vim.clipboard",
             S::VimRelativeNumber => "vim.relativeNumber",
@@ -298,6 +300,8 @@ impl Setting {
             Setting::AutoPair(pair) => auto_pair_label(pair),
             Setting::DropFolder => t!("settings-drop-folder"),
             Setting::FindInFiles => t!("settings-find-in-files"),
+            Setting::SearchRecords => t!("settings-search-records"),
+            Setting::SearchOnePerLine => t!("settings-search-one-per-line"),
             Setting::StickyScroll => t!("settings-sticky-scroll"),
             Setting::CursorStyle | Setting::TerminalCursorStyle => t!("settings-cursor-style"),
             Setting::TerminalTheme => t!("settings-terminal-theme"),
@@ -519,6 +523,37 @@ impl Setting {
             Setting::KeySearch => t!("settings-key-search"),
             Setting::Keymap => t!("settings-keys-keymap"),
             Setting::KeyMatches => t!("settings-key-matches"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 设置项的键名都能在配置的 `fields` 表里找到（十步接线的 names ↔ fields 一致性）：键名写岔
+    /// （如 `editor.searchRecord` 少个 s）时在这里就失败，而不是等设置页的读写或「恢复默认」静默
+    /// 失效；没有键名的（按钮、插件行等）跳过。
+    #[test]
+    fn every_setting_key_exists_in_the_config_fields() {
+        let listed = Listed::default();
+        let modules = Modules {
+            git: true,
+            terminal: true,
+            remote: true,
+            lsp: true,
+            debug: true,
+            plugins: true,
+        };
+        for setting in Setting::all(&listed, modules) {
+            let Some(key) = setting.key() else {
+                continue;
+            };
+            assert!(
+                winc_config::Config::has_field(key),
+                "{}（{key}）不在配置字段表里",
+                setting.label()
+            );
         }
     }
 }

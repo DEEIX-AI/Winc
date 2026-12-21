@@ -905,6 +905,21 @@ fn ui_text_italic(
     frame.text(Font::ui(size).italic(), (x, baseline), text, color, clip)
 }
 
+/// 与 [`ui_text`] 相同，文字加粗；用于搜索记录列表的标题行。
+fn ui_text_bold(
+    frame: &mut Frame<'_>,
+    app: &App,
+    x: f32,
+    row: Rect,
+    text: &str,
+    color: Color,
+    clip: Rect,
+) -> f32 {
+    let size = app.fonts.ui;
+    let baseline = ui_baseline(app, row, size);
+    frame.text(Font::ui(size).bold(), (x, baseline), text, color, clip)
+}
+
 /// 在 `row` 内按小字号垂直居中绘制一段界面文本，返回文本末尾的 x 坐标。
 fn ui_text_small(
     frame: &mut Frame<'_>,

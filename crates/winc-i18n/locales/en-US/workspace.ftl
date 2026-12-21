@@ -140,9 +140,15 @@ workspace-search-mask-apply = Apply file mask
 workspace-search-mask-pause = Pause file mask
 workspace-search-exclude-example = e.g. *.min.js, docs
 workspace-search-searching = Searching…
+workspace-search-searching-scanned = Searching… ({ $scanned ->
+        [one] { $scanned } file scanned
+       *[other] { $scanned } files scanned
+    })
+workspace-search-searching-stop = Stop Search
 workspace-search-scope-project = In Project
 workspace-search-scope-directory = Directory
 workspace-search-scope-file = Current File
+workspace-search-scope-opened = All Opened
 workspace-search-dock-bottom = Show in Bottom Panel
 workspace-search-dock-right = Show in Right Panel
 workspace-search-dock-tab = Search
@@ -174,12 +180,14 @@ workspace-search-remote-failed-hint = The results are incomplete; search again
 workspace-search-not-utf8 = Not UTF-8 encoded; can’t replace
 workspace-search-tool-refresh = Search again
 workspace-search-tool-clear = Clear search results
+workspace-search-tool-clear-records = Clear All Records
 workspace-search-tool-open-in-editor = Open results in editor
 workspace-search-tool-copy-all = Copy all matching lines
 workspace-search-editor-title = Search: { $query }
 workspace-search-tool-open-dialog = Open in a dialog
 workspace-search-tool-expand-all = Expand all
 workspace-search-tool-collapse-all = Collapse all
+workspace-search-tool-find-in-results = Find in Search Results
 workspace-search-hide-filters = Hide filters
 workspace-search-filter-files = Filter files
 workspace-search-row-replace-all = Replace all
@@ -189,6 +197,31 @@ workspace-search-regex-error = Invalid regular expression: { $error }
 workspace-search-include-error = Invalid include pattern: { $error }
 workspace-search-exclude-error = Invalid exclude pattern: { $error }
 workspace-search-line-copied = Line copied
+workspace-search-record-title = Search “{ $query }” ({ $total ->
+        [one] { $total }{ $more } match
+       *[other] { $total }{ $more } matches
+    } in { $files ->
+        [one] { $files } file
+       *[other] { $files } files
+    }{ $scanned })
+workspace-search-record-scanned = , { $scanned ->
+        [one] { $scanned } file searched
+       *[other] { $scanned } files searched
+    }
+workspace-search-record-regex = Regex
+workspace-search-record-normal = Normal
+workspace-search-record-case = Case
+workspace-search-record-word = Word
+workspace-search-record-line-filter = [Only Found Lines]
+workspace-search-results-title = Search Results - ({ $count ->
+        [one] { $count }{ $more } match
+       *[other] { $count }{ $more } matches
+    })
+workspace-search-line-prefix = Line { $line }:
+workspace-search-file-matches = ({ $count ->
+        [one] { $count } match
+       *[other] { $count } matches
+    })
 
 ## Global replace
 

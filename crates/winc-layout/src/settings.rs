@@ -435,6 +435,10 @@ pub enum Setting {
     DropFolder,
     /// 「在文件中查找」打开在侧栏还是对话框中。
     FindInFiles,
+    /// 底部「搜索」标签是否用记录列表保留每次搜索（`editor.searchRecords`）。
+    SearchRecords,
+    /// 记录列表中同一行的多处命中是否只显示一条（`editor.searchOnePerLine`）。
+    SearchOnePerLine,
     /// `git` 程序的路径（`git.path`）；未设置时在 `PATH` 里查找。
     GitPath,
     /// 是否在提交视图中用模型生成提交信息（`git.generateCommitMessage`）。

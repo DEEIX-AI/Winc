@@ -330,6 +330,11 @@ pub enum Action {
     ReplaceAllInFiles,
     NextResult,
     PreviousResult,
+    /// 打开或聚焦辅助栏中的「搜索」标签（搜索结果窗口）；还没有这个标签时什么都不做。
+    ///
+    /// N++ 用 `F7`，这里 `F7` 已被 [`Self::NextDifference`] 占用，因此两个内置方案都不给它默认
+    /// 键位，交给用户在「快捷键」页里绑定。
+    FocusSearchResults,
 
     RenameFile,
     DeleteFile,

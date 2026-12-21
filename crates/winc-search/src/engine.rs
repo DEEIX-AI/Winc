@@ -96,6 +96,8 @@ pub struct Budget {
     limit: usize,
     /// 已记入的匹配数，由多个线程共用。
     count: AtomicUsize,
+    /// 已查找过的文件数（个），由多个线程共用；含没有匹配、无法读取和二进制的文件。
+    scanned: AtomicUsize,
     /// 是否因达到上限而停止，即结果不全。
     truncated: AtomicBool,
     /// 搜索是否应当停止：被取消，或达到了上限。
@@ -108,6 +110,7 @@ impl Budget {
         Self {
             limit,
             count: AtomicUsize::new(0),
+            scanned: AtomicUsize::new(0),
             truncated: AtomicBool::new(false),
             stop: AtomicBool::new(false),
         }
@@ -144,6 +147,16 @@ impl Budget {
     /// 是否因达到上限而停止，即结果不全。
     pub fn truncated(&self) -> bool {
         self.truncated.load(Relaxed)
+    }
+
+    /// 记入一个被查找过的文件：文件进入查找即计数，无论有无匹配、能否读取。
+    pub fn count_scanned(&self) {
+        self.scanned.fetch_add(1, Relaxed);
+    }
+
+    /// 已查找过的文件数（个），含没有匹配的文件。
+    pub fn scanned(&self) -> usize {
+        self.scanned.load(Relaxed)
     }
 
     /// 让搜索尽快停止。
@@ -218,7 +231,12 @@ pub fn search_parallel(
         .min(MAX_THREADS);
     let queue = Queue::default();
     let handle = |searcher: &mut Searcher<'_>, path: &Path| {
-        if !budget.stopped() && visit(searcher, path).is_break() {
+        if budget.stopped() {
+            return;
+        }
+        // 文件进入查找就计入已扫描数：没有匹配、无法读取和二进制的文件也算被查找过。
+        budget.count_scanned();
+        if visit(searcher, path).is_break() {
             budget.stop();
         }
     };

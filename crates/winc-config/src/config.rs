@@ -158,6 +158,14 @@ pub struct Config {
     pub drop_folder: Option<FolderDrop>,
     /// 「在文件中查找」打开在哪里；没写时按键位方案：`idea` 为对话框，否则为侧栏。
     pub find_in_files: Option<SearchStyle>,
+    /// 底部「搜索」标签是否用 Notepad++ 风格的搜索结果记录列表（`editor.searchRecords`），
+    /// 默认为否：关闭时与现在一样每次搜索覆盖上一次的结果，开启后每次搜索追加为一条可展开的
+    /// 记录（搜索 → 文件 → 行）。
+    pub search_records: Option<bool>,
+    /// 记录列表中同一行的多处命中是否只显示一条（`editor.searchOnePerLine`），默认为否：
+    /// 开启后摊平可见行时按 (path, line) 去重，同一行只留第一处匹配，只影响显示，不改变
+    /// 搜索统计（Notepad++ 的「Show only one entry per found line」）。
+    pub search_one_per_line: Option<bool>,
     /// 已经打开了目录的窗口里再打开另一个目录时，`true` 在新窗口打开，`false` 在此窗口打开
     /// （替换当前目录）；没写时每次询问。
     ///
@@ -1224,6 +1232,12 @@ impl Config {
     /// 没有这项设置时为否。
     pub fn is_set(&self, name: &str) -> bool {
         fields::named(name).is_some_and(|field| (field.write)(self).is_some())
+    }
+
+    /// 名为 `name` 的设置是否存在（`fields` 表里有这一项，见 [`Self::is_set`]）：不看有没有写过
+    /// 值，供设置页核对键名与配置字段表的对应。
+    pub fn has_field(name: &str) -> bool {
+        fields::named(name).is_some()
     }
 
     /// 去掉名为 `name` 的设置的值，使它回到默认；其余各项不变。

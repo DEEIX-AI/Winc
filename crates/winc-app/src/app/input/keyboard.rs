@@ -71,6 +71,9 @@ impl App {
     /// 最后按焦点分发。
     pub(in crate::app) fn on_key(&mut self, event: &KeyEvent) {
         self.key_pressed(event);
+        // 按键已经作用在用户看到的那一行上，随后把记录模式下节流窗口里攒着的批次换上
+        // （HIGH-1(a)）：换完快照再按稳定键把选中找回来。记录开关关着时什么都不做。
+        self.flush_search_sync();
         self.settle_tree();
     }
 
@@ -777,6 +780,10 @@ impl App {
     /// 处理查找结果列表（辅助栏，或 Vim 普通模式中的对话框）中的按键：`↑` `↓` `PageUp`
     /// `PageDown` 移动选中项，`Home` `End` 选中第一条、最后一条，回车打开。
     pub(in crate::app) fn search_list_key(&mut self, key: &Key) {
+        // 记录模式下列表是三层记录，按键在可见行上走；对话框里仍是平铺的。
+        if self.search_records_list() {
+            return self.search_records_key(key);
+        }
         let selected = self.search_dialog.selected;
         let page = self.search_dialog_page();
         match key {

@@ -539,6 +539,7 @@ impl App {
             ReplaceAllInFiles => self.ask_replace_all(),
             NextResult => self.next_result(false),
             PreviousResult => self.next_result(true),
+            FocusSearchResults => self.focus_search_results(),
 
             FindInFolder => {
                 let target = self

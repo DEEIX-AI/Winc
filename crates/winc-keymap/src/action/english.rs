@@ -244,6 +244,7 @@ impl Action {
             ReplaceAllInFiles => "Replace All in Files",
             NextResult => "Focus Next Search Result",
             PreviousResult => "Focus Previous Search Result",
+            FocusSearchResults => "Focus Search Results",
             RenameFile => "Rename",
             DeleteFile => "Delete",
             DeleteFilePermanently => "Delete Permanently",

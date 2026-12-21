@@ -105,6 +105,84 @@ fn unsaved_documents_are_searched_in_memory_and_results_are_capped() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// 扫描计数覆盖被查找过的文件（含没有匹配的文件），有匹配的文件数只是它的下界。
+#[test]
+fn scanned_counts_every_searched_file() {
+    let dir = scratch("scanned");
+    write(&dir, "hit1.rs", b"needle\n");
+    write(&dir, "hit2.rs", b"needle\n");
+    write(&dir, "quiet.rs", b"nothing here\n");
+    write(&dir, "quiet.txt", b"nothing here\n");
+
+    let mut found = search(&dir, &query("needle"));
+    assert_eq!(files(&found), ["hit1.rs", "hit2.rs"]);
+    let scanned = found.scanned().expect("本机搜索给出扫描计数");
+    assert!(scanned >= found.results.len() as u64, "计数 {scanned}");
+    assert!(scanned >= 4, "被查找过的文件都应计数：{scanned}");
+
+    // 清空结果时计数一并清空，下一次搜索重新计数。
+    found.clear();
+    assert_eq!(found.scanned(), None);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 「停止」让后台搜索尽快结束，但**保留条件和已经收到的结果**（与 [`ProjectSearch::clear`] 相对）；
+/// 没有搜索在进行时是空操作。
+#[test]
+fn stopping_keeps_the_results_and_the_query() {
+    let dir = scratch("stop");
+    for i in 0..40 {
+        write(&dir, &format!("f{i}.rs"), b"needle\n");
+    }
+    let mut found = ProjectSearch::default();
+    found.start(&dir, &query("needle"), Vec::new(), || {});
+    // 先等到至少一处结果落袋再停：让「保留已产生的部分结果」成为可失败的断言（立刻停的话后台
+    // 可能一个文件都没送到，空结果对「清空结果」的回归也照样全绿）。
+    let before = {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            found.poll();
+            if !found.results.is_empty() {
+                break found.results.len();
+            }
+            assert!(std::time::Instant::now() < deadline, "搜索一直没有产出结果");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    let total_before = found.total();
+    found.stop();
+    found.wait();
+
+    assert!(!found.is_running());
+    assert_eq!(found.query().map(|q| q.text.as_str()), Some("needle"));
+    // 收到多少算多少，但不能比停止前少（停止不清结果；停止到线程退出之间在途的文件可能多送来
+    // 几处，所以是「不少于」而不是等值），计数与结果一致，每处匹配都真的在。
+    assert!(
+        found.results.len() >= before,
+        "停止保留已收到的结果：{before} → {} 个文件",
+        found.results.len()
+    );
+    assert!(found.total() >= total_before, "停止不清计数");
+    assert_eq!(
+        found.total(),
+        found.results.iter().map(|f| f.matches.len()).sum::<usize>()
+    );
+    for file in found.results.iter() {
+        assert!(file.matches.iter().all(|m| m.preview.contains("needle")));
+    }
+
+    // 搜完之后再停是空操作，结果与条件原样不动。
+    let (results, total) = (found.results.len(), found.total());
+    found.stop();
+    assert!(!found.is_running());
+    assert_eq!(found.results.len(), results);
+    assert_eq!(found.total(), total);
+    assert!(found.query().is_some());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn replace_in_files_keeps_encoding_and_line_endings() {
     let dir = scratch("replace");
@@ -475,6 +553,9 @@ fn open_files_and_untitled_documents_are_searched_alone() {
     assert_eq!(untitled_id(&draft.path), Some(DocumentId(7)));
     assert_eq!(draft.matches[0].line, 1);
     assert_eq!(found.total(), 4);
+    // 未命名文档不走 `search_parallel`，扫描计数也要把它们算上，标题里的「总计查找」才不会
+    // 说成 0 个文件：3 个打开的文件 + 2 个未命名文档。
+    assert_eq!(found.scanned(), Some(5), "打开的文件与未命名文档都应计数");
 
     let rs = Query {
         include: "*.rs".into(),

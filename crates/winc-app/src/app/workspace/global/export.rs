@@ -165,7 +165,7 @@ impl App {
         }
         targets.push(None);
         let mut budget = EXPORT_MAX_TOTAL_BYTES;
-        for file in &engine.results {
+        for file in engine.results.iter() {
             if file.matches.is_empty() {
                 continue;
             }
@@ -196,7 +196,7 @@ impl App {
     pub(in crate::app) fn collect_engine_lines(&self, engine: &ProjectSearch) -> String {
         let mut out = String::new();
         let mut budget = EXPORT_MAX_TOTAL_BYTES;
-        for file in &engine.results {
+        for file in engine.results.iter() {
             if file.matches.is_empty() {
                 continue;
             }
@@ -277,6 +277,118 @@ impl App {
         let (text, _) = winc_editor::encoding::decode_unknown(&bytes);
         text.lines().nth(line).map(str::to_owned)
     }
+
+    /// 同 [`Self::line_text`]，但按 `lines` 的路径缓存读盘（HIGH-2）：同一次复制/导出里每个文件
+    /// 最多读一次，读之前过 [`EXPORT_MAX_FILE_BYTES`]（单文件）与 [`EXPORT_MAX_TOTAL_BYTES`]
+    /// （本次操作累计）预算；远端工作区、未命名文档、超预算与读失败都不读盘、返回 `None`，
+    /// 调用方回退到 `place.preview`——与平铺路径的 `visit_file_match_lines` 同一套保护。
+    ///
+    /// 取行按 [`ExportText`] 的行起始表二分定位，不再每次从文件头逐行扫（同一次导出里行号靠后
+    /// 的匹配要扫过前面每一行，残留 O(匹配数 × 行数)）。
+    pub(in crate::app::workspace) fn cached_line_text(
+        &self,
+        lines: &mut ExportLines,
+        path: &Path,
+        line: usize,
+    ) -> Option<String> {
+        if let Some(doc) = self.result_document(path) {
+            let rope = doc.text().rope()?;
+            return (line < rope.len_lines()).then(|| line_slice(rope, line).to_string());
+        }
+        // 未命名文档的键不是路径，不读磁盘；远端工作区不能在界面线程上同步读（原先逐处读会
+        // 卡在 SSH 上，见 HIGH-2）。
+        if untitled_id(path).is_some() || winc_backend::is_remote(path) {
+            return None;
+        }
+        if let Some(entry) = lines.files.get(path) {
+            return entry
+                .as_ref()
+                .and_then(|text| text.line(line).map(str::to_owned));
+        }
+        let entry = read_export_file(path, &mut lines.budget);
+        let found = entry
+            .as_ref()
+            .and_then(|text| text.line(line).map(str::to_owned));
+        lines.files.insert(path.to_path_buf(), entry);
+        found
+    }
+}
+
+/// 一次复制/导出期间按路径缓存的文件内容（HIGH-2）：记录分支原先逐处整文件 `fs::read`，同一
+/// 个文件的每一行都重读一遍、没有预算、也不判远端。
+pub(crate) struct ExportLines {
+    /// 已经读出来的文件内容；`None` 表示这个文件本次不读（远端、超预算、读失败）。
+    files: HashMap<PathBuf, Option<ExportText>>,
+    /// 本次操作还剩的读盘预算（字节）。
+    budget: u64,
+}
+
+impl Default for ExportLines {
+    fn default() -> Self {
+        Self {
+            files: HashMap::new(),
+            budget: EXPORT_MAX_TOTAL_BYTES,
+        }
+    }
+}
+
+/// 读出来的文件文字与它的行起始下标：同一次导出里按行取文时二分定位（HIGH-2），不再每次
+/// `lines().nth(line)` 从文件头逐行扫。
+struct ExportText {
+    text: String,
+    /// 每行首字节的下标，切分与 `str::lines()` 完全一致（换行符不计入行内，`\r\n` 的 `\r`
+    /// 归上一行；文件末尾没有换行时最后一行也算一行）。
+    starts: Vec<usize>,
+}
+
+impl ExportText {
+    fn new(text: String) -> Self {
+        let mut starts = Vec::new();
+        let mut at = 0;
+        for (index, byte) in text.bytes().enumerate() {
+            if byte == b'\n' {
+                starts.push(at);
+                at = index + 1;
+            }
+        }
+        // `lines()` 不产出末尾换行后面的空行。
+        if at < text.len() {
+            starts.push(at);
+        }
+        Self { text, starts }
+    }
+
+    /// 第 `line` 行（从 0 起）的文字，与 `text.lines().nth(line)` 一致。
+    fn line(&self, line: usize) -> Option<&str> {
+        let start = *self.starts.get(line)?;
+        let end = match self.starts.get(line + 1) {
+            // 下一行从换行符后面开始：本行到换行符为止。
+            Some(&next) => next - 1,
+            // 最后一行：到行尾换行为止，没有换行就到文件尾。
+            None => self.text[start..]
+                .find('\n')
+                .map_or(self.text.len(), |at| start + at),
+        };
+        let raw = &self.text[start..end];
+        // 行尾是 `\r\n` 时把 `\r` 一并去掉；没有行尾换行（文件末行）时它是行内文字。
+        if end < self.text.len() && self.text.as_bytes()[end] == b'\n' {
+            Some(raw.strip_suffix('\r').unwrap_or(raw))
+        } else {
+            Some(raw)
+        }
+    }
+}
+
+/// 读 `path` 的全部文字供一次导出/复制使用：过单文件与剩余预算，超了或读不出来返回 `None`。
+fn read_export_file(path: &Path, budget: &mut u64) -> Option<ExportText> {
+    let meta = winc_backend::fs::metadata(path).ok()?;
+    if meta.len > EXPORT_MAX_FILE_BYTES || meta.len > *budget {
+        return None;
+    }
+    let bytes = winc_backend::fs::read(path).ok()?;
+    *budget = budget.saturating_sub(meta.len);
+    let (text, _) = winc_editor::encoding::decode_unknown(&bytes);
+    Some(ExportText::new(text))
 }
 
 /// 导出或复制搜索结果时，单个离线文件与一次操作读取原文的字节上限。
@@ -299,4 +411,117 @@ fn search_editor_title(query: &str) -> String {
         short
     };
     t!("workspace-search-editor-title", query = shown)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 行切分与 `str::lines()` 逐行一致（含 `\r\n`、空行、末尾无换行与结尾孤立 `\r`）：按行取文
+    /// 换成行起始表二分后，导出文本不能有一个字节的差别。
+    #[test]
+    fn export_text_lines_match_str_lines() {
+        for text in [
+            "a\nb\n",
+            "a\r\nb\r\n",
+            "",
+            "\n",
+            "a\n\nb",
+            "no newline",
+            "trailing\r",
+            "a\r\n\nb\r",
+            "第\n二\n行\n",
+        ] {
+            let split = ExportText::new(text.to_owned());
+            for line in 0..text.lines().count() + 2 {
+                assert_eq!(
+                    split.line(line),
+                    text.lines().nth(line),
+                    "{text:?} 的第 {line} 行"
+                );
+            }
+        }
+    }
+
+    /// 读盘过预算：预算不够、超过单文件上限都不读盘也不扣预算；读了就按文件大小扣。
+    #[test]
+    fn read_export_file_honors_budget_and_the_single_file_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let small = dir.path().join("small.log");
+        std::fs::write(&small, "one\ntwo\n").unwrap();
+        let len = std::fs::metadata(&small).unwrap().len();
+
+        // 预算不够：不读盘，预算原样留着（调用方回退 place.preview）。
+        let mut budget = len - 1;
+        assert!(read_export_file(&small, &mut budget).is_none());
+        assert_eq!(budget, len - 1, "没读就不扣预算");
+
+        // 预算够：读一次并按文件大小扣。
+        let mut budget = 1024;
+        let text = read_export_file(&small, &mut budget).expect("预算够就读得出来");
+        assert_eq!(text.line(1), Some("two"));
+        assert_eq!(budget, 1024 - len);
+
+        // 超过单文件上限（稀疏文件撑到 8MB+1，不落盘）：不读盘、不扣预算。
+        let big = dir.path().join("big.log");
+        let file = std::fs::File::create(&big).unwrap();
+        file.set_len(EXPORT_MAX_FILE_BYTES + 1).unwrap();
+        let mut budget = u64::MAX;
+        assert!(read_export_file(&big, &mut budget).is_none());
+        assert_eq!(budget, u64::MAX, "超上限的文件一个字节都不读");
+
+        // 不存在的文件读不出来，同样返回 None。
+        let mut budget = 1024;
+        assert!(read_export_file(&dir.path().join("missing.log"), &mut budget).is_none());
+        assert_eq!(budget, 1024);
+    }
+
+    /// 同一次导出里按路径缓存：同一文件的多处匹配只读一次盘（预算只扣一次），预算耗尽与远端
+    /// 路径都不再读盘、返回 `None`，调用方回退 `place.preview`（HIGH-2）。
+    #[test]
+    fn cached_line_text_reads_each_file_once_and_falls_back_when_out_of_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.log");
+        let second = dir.path().join("second.log");
+        std::fs::write(&first, "first one\nfirst two\nfirst three\n").unwrap();
+        std::fs::write(&second, "second one\n").unwrap();
+        let first_len = std::fs::metadata(&first).unwrap().len();
+
+        let app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        let mut lines = ExportLines::default();
+        assert_eq!(
+            app.cached_line_text(&mut lines, &first, 1).as_deref(),
+            Some("first two")
+        );
+        let after_first = lines.budget;
+        assert_eq!(
+            after_first,
+            EXPORT_MAX_TOTAL_BYTES - first_len,
+            "读一次按文件大小扣预算"
+        );
+        // 同一文件的第二处匹配：直接取缓存，不再扣预算（原先逐处整文件读）。
+        assert_eq!(
+            app.cached_line_text(&mut lines, &first, 2).as_deref(),
+            Some("first three")
+        );
+        assert_eq!(lines.budget, after_first, "同一个文件只读一次盘");
+
+        // 预算耗尽：后面的文件读不出来，返回 None 由调用方回退预览。
+        lines.budget = 0;
+        assert!(app.cached_line_text(&mut lines, &second, 0).is_none());
+        assert_eq!(lines.budget, 0);
+
+        // 远端路径：一个字节都不读（原先逐处读会卡在界面线程的同步 SSH 上），预算原样留着。
+        lines.budget = 4096;
+        let remote = winc_backend::virtual_path(
+            &winc_backend::Target::new("myhost").expect("合法的连接目标"),
+            b"/share/notes.log",
+        );
+        assert!(winc_backend::is_remote(&remote), "构造出的应是远端路径");
+        assert!(app.cached_line_text(&mut lines, &remote, 0).is_none());
+        assert_eq!(lines.budget, 4096, "远端路径不读盘也不扣预算");
+    }
 }

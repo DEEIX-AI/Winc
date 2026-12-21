@@ -51,6 +51,11 @@ impl App {
     /// 它的书签排在最前。
     pub(in crate::app) fn restore_result_tabs(&mut self, session: Option<&AuxSession>) {
         self.list_results();
+        // 换了现场（多半也是换了目录）：上一个现场攒下的搜索记录不再留着，免得新目录的结果与
+        // 旧目录里已经不存在的路径并列；记录不落盘，这里只清内存里的。换现场不判记录开关——关着
+        // 开关期间切目录也要清掉，否则再打开开关时旧目录的记录会与新目录的结果并列（见
+        // `reset_search_records`）。
+        self.reset_search_records();
         let first = session
             .and_then(|s| s.bookmarks.as_deref())
             .and_then(|file| {

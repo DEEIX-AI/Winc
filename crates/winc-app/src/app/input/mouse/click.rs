@@ -17,6 +17,10 @@ impl App {
             return;
         }
         self.mouse_pressed(button);
+        // 这次按下已经作用在用户看到的那一行上，随后把记录模式下节流窗口里攒着的批次换上
+        // （HIGH-1(a)）：换完快照再按稳定键把选中找回来。记录开关关着时什么都不做，平铺路径的
+        // sync 节奏逐字节不变（红线）。
+        self.flush_search_sync();
         self.settle_tree();
     }
 

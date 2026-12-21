@@ -60,6 +60,7 @@ pub const ACTIONS: &[Action] = {
         ReplaceAllInFiles,
         NextResult,
         PreviousResult,
+        FocusSearchResults,
         NewFile,
         NewFileInCurrentFolder,
         NewFileInRoot,

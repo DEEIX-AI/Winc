@@ -146,3 +146,43 @@ fn external_locale_overrides_known_keys_and_falls_back_for_missing_ones() {
     assert_eq!(external_tag(), None);
     assert_eq!(t!("common-cancel"), "Cancel");
 }
+
+/// 各语言同一条消息的 id 集合与参数集合相同：三语的参数名一致（红线），某一种语言漏译或把
+/// `$param` 写岔时在这里就失败，不必等界面上出现裸 id。
+#[test]
+fn every_locale_shares_message_ids_and_parameters() {
+    /// （文件名，消息 id）→ 参数集合。
+    type Flat = BTreeMap<(String, String), BTreeSet<String>>;
+    // 摊平成一张表来比对。
+    let mut per_locale: Vec<(Locale, Flat)> = Vec::new();
+    for locale in Locale::ALL {
+        let mut flat = BTreeMap::new();
+        for (file, messages) in messages(locale) {
+            for (id, vars) in messages {
+                flat.insert((file.to_owned(), id), vars);
+            }
+        }
+        per_locale.push((locale, flat));
+    }
+    let (first_locale, first) = &per_locale[0];
+    for (locale, messages) in &per_locale[1..] {
+        assert_eq!(
+            messages.keys().collect::<BTreeSet<_>>(),
+            first.keys().collect::<BTreeSet<_>>(),
+            "{} 与 {} 的消息 id 集合不同",
+            first_locale.tag(),
+            locale.tag()
+        );
+        for (key, expected) in first {
+            assert_eq!(
+                messages.get(key),
+                Some(expected),
+                "{} 与 {} 的 {}/{} 参数不同",
+                first_locale.tag(),
+                locale.tag(),
+                key.0,
+                key.1
+            );
+        }
+    }
+}

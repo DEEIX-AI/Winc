@@ -176,6 +176,8 @@ impl Setting {
             | Setting::FullTabNames
             | Setting::CloseTabOnDoubleClick
             | Setting::RenameOnTabClick
+            | Setting::SearchRecords
+            | Setting::SearchOnePerLine
             | Setting::NewFileOnDoubleClick
             | Setting::RestoreWindow
             | Setting::OpenFilesInNewWindow

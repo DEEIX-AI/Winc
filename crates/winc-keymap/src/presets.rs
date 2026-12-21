@@ -517,6 +517,8 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(ReplaceInFiles, Global, &["shift+cmd+r"], &["ctrl+shift+r"]),
     row(NextResult, Global, &["alt+cmd+down"], &["ctrl+alt+down"]),
     row(PreviousResult, Global, &["alt+cmd+up"], &["ctrl+alt+up"]),
+    // N++ 用 F7 聚焦搜索结果窗口，这里 F7 是「下一处差异」，不给默认键位，交给用户绑定。
+    row(FocusSearchResults, Global, &[], &[]),
     row(
         NewFile,
         Global,
@@ -933,6 +935,8 @@ pub(super) const VSCODE: &[PresetRow] = &[
     row(ReplaceInFiles, Global, &["shift+cmd+h"], &["ctrl+shift+h"]),
     row(NextResult, Global, &["f4"], &["f4"]),
     row(PreviousResult, Global, &["shift+f4"], &["shift+f4"]),
+    // N++ 用 F7 聚焦搜索结果窗口，这里 F7 是「下一处差异」，不给默认键位，交给用户绑定。
+    row(FocusSearchResults, Global, &[], &[]),
     // 排在下一处问题之前：编辑 LaTeX 源码时 F8 切换专注模式，其余文件转到下一处问题。
     row(LatexFocusMode, Editor, &["f8"], &["f8"]),
     row(LspNextProblem, Editor, &["f8"], &["f8"]),

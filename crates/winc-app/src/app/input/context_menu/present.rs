@@ -974,17 +974,21 @@ impl App {
                 search_result_menu((m.is_none(), dir, named, inside), g.replace_open)
             }
             MenuTarget::SearchDock(index) => {
-                let place = self
-                    .search_dialog
-                    .places
-                    .as_ref()
-                    .and_then(|p| p.items.get(*index));
+                let place = self.dock_place_at(*index);
                 let path = place.map(|p| p.path.as_path());
                 let named = path.is_some_and(|p| {
                     !p.as_os_str().is_empty() && winc_editor::untitled_id(p).is_none()
                 });
                 let inside = path.is_some_and(|p| self.relative_path(p).is_some());
-                docked_search_menu(named, inside)
+                // 记录三项只在记录列表显示中列出（对话框开着时停靠的是平铺列表，`nested` 的灰项
+                // 判断随它一起），见 `App::search_records_list`。
+                let records = self.search_records_list();
+                docked_search_menu(
+                    named,
+                    inside,
+                    records,
+                    records && self.find_in_results_available(),
+                )
             }
             MenuTarget::CommitMore => self.commit_more_menu(),
             MenuTarget::StashRow(i) => {

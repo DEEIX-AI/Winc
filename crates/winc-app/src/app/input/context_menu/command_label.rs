@@ -300,6 +300,10 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::DismissResult => t!("menu-search-dismiss"),
         MenuCommand::CopyAllSearchResults => t!("workspace-search-tool-copy-all"),
         MenuCommand::OpenSearchInEditor => t!("workspace-search-tool-open-in-editor"),
+        MenuCommand::FoldSearchRecords(true) => t!("workspace-search-tool-collapse-all"),
+        MenuCommand::FoldSearchRecords(false) => t!("workspace-search-tool-expand-all"),
+        MenuCommand::ClearSearchRecords => t!("workspace-search-tool-clear-records"),
+        MenuCommand::FindInSearchResults => t!("workspace-search-tool-find-in-results"),
         MenuCommand::Table(op) => match op {
             "row-above" => t!("menu-table-insert-row-above"),
             "row" => t!("menu-table-insert-row-below"),

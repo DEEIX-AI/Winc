@@ -778,8 +778,16 @@ pub fn search_result_menu(row: (bool, bool, bool, bool), replace: bool) -> Vec<M
     menu
 }
 
-/// 返回底部面板「搜索」结果行的右键菜单：打开、复制行/全部匹配行、路径操作以及在编辑器中打开。
-pub fn docked_search_menu(named: bool, inside: bool) -> Vec<MenuEntry> {
+/// 返回底部面板「搜索」结果行的右键菜单：打开、复制行/全部匹配行、路径操作、在编辑器中打开，以及
+/// 记录模式下的「在这些结果中查找」、全部折叠/展开与清除全部记录（`records` 为真时才列出，见
+/// [`App::search_records_on`]；`nested` 是「在这些结果中查找」当前是否可用，见
+/// [`App::find_in_results_available`]）。
+pub fn docked_search_menu(
+    named: bool,
+    inside: bool,
+    records: bool,
+    nested: bool,
+) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
@@ -800,6 +808,17 @@ pub fn docked_search_menu(named: bool, inside: bool) -> Vec<MenuEntry> {
         ]);
     }
     menu.extend([Separator, Item(OpenSearchInEditor, true)]);
+    if records {
+        // 记录列表专属：嵌套的「在这些结果中查找」（不可用时灰着），一键折叠/展开全部记录，
+        // 以及只清冻结记录的「清除全部记录」。
+        menu.extend([
+            Separator,
+            Item(FindInSearchResults, nested),
+            Item(FoldSearchRecords(true), true),
+            Item(FoldSearchRecords(false), true),
+            Item(ClearSearchRecords, true),
+        ]);
+    }
     menu
 }
 

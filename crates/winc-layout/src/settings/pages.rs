@@ -348,7 +348,10 @@ impl SettingsPage {
                     t!("settings-group-outline"),
                     vec![S::Outline, S::OutlinePosition],
                 ),
-                group(t!("settings-group-find"), vec![S::FindInFiles]),
+                group(
+                    t!("settings-group-find"),
+                    vec![S::FindInFiles, S::SearchRecords, S::SearchOnePerLine],
+                ),
             ],
             SettingsPage::Markdown => vec![
                 group(
@@ -739,7 +742,9 @@ impl Setting {
             | S::CopyRelativePathSeparator
             | S::Outline
             | S::OutlinePosition
-            | S::FindInFiles => SettingsPage::Files,
+            | S::FindInFiles
+            | S::SearchRecords
+            | S::SearchOnePerLine => SettingsPage::Files,
             S::AutoReveal => SettingsPage::Files,
             S::MarkdownFont
             | S::MarkdownSize

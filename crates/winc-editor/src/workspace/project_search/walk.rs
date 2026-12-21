@@ -27,6 +27,12 @@ impl ProjectSearch {
         };
         let (sender, receiver) = mpsc::channel();
         let run = Arc::new(Run::default());
+        // 有没有远端的部分在界面线程上先判一次：搜索线程要等调度才写这个标志，而扫描计数每次
+        // poll 都要读它（见 `ProjectSearch::finish`），晚一拍会让标题先闪一下「总计查找 0 个
+        // 文件」。判据与下面 `Walk::run` 划分本机、远端时一致，宁可多报未知也不误报有数。
+        if has_remote_part(&source, &self.root, &self.labelled, &dirty) {
+            run.remote_used.store(true, Relaxed);
+        }
         let walk = Walk {
             root: self.root.clone(),
             extra: Arc::clone(&self.labelled),
@@ -47,6 +53,27 @@ impl ProjectSearch {
     }
 }
 
+/// 这次搜索有没有远端主机上的部分；判据与 [`Walk::run`] 里划分本机、远端时一致（远端目录、
+/// 未保存修改之外的远端文件）。
+fn has_remote_part(
+    source: &Source,
+    root: &Path,
+    extra: &[(String, PathBuf)],
+    dirty: &HashMap<PathBuf, Rope>,
+) -> bool {
+    match source {
+        Source::Tree(..) | Source::Dependencies => (std::iter::once(root)
+            .chain(extra.iter().map(|(_, dir)| dir.as_path())))
+        .any(winc_backend::is_remote),
+        Source::Files(files) | Source::Open(files, _) => {
+            // 有未保存修改的远端文件按内存中的内容搜索，和本机的文件一起处理。
+            files
+                .iter()
+                .any(|file| winc_backend::is_remote(file) && !dirty.contains_key(file))
+        }
+    }
+}
+
 /// 后台搜索哪些文件。
 pub(super) enum Source {
     /// 遍历根目录和附加目录下的全部文件，按「包含」「排除」过滤（整体搜索）；第二项为是否也
@@ -64,6 +91,8 @@ pub(super) enum Source {
 pub(super) struct Run {
     /// 匹配数的上限，以及停止标志。
     pub(super) budget: Budget,
+    /// 有远端主机上的搜索参与：远端扫描的文件数拿不到（协议不传），整体的扫描计数只能报未知。
+    pub(super) remote_used: AtomicBool,
     /// 有远端主机上的搜索没能完成（连接中断、远端出错），结果不全。
     pub(super) remote_failed: AtomicBool,
     /// 进行中的远端搜索各自的结束句柄；停止后放进来的立即结束。
@@ -74,6 +103,7 @@ impl Default for Run {
     fn default() -> Self {
         Self {
             budget: Budget::new(MAX_RESULTS),
+            remote_used: AtomicBool::new(false),
             remote_failed: AtomicBool::new(false),
             remote: Mutex::default(),
         }
@@ -149,6 +179,11 @@ impl Walk {
                 (Scope::Files(here), self.file_requests(there))
             }
         };
+        // 有远端主机上的部分时，远端扫描的文件数不回传，整体的扫描计数报未知（见
+        // `ProjectSearch::scanned`）。
+        if !requests.is_empty() {
+            self.run.remote_used.store(true, Relaxed);
+        }
         if let Source::Open(_, untitled) = &self.source
             && self.search_untitled(untitled, sender).is_break()
         {
@@ -194,6 +229,9 @@ impl Walk {
             if self.run.budget.stopped() {
                 return ControlFlow::Break(());
             }
+            // 与 `search_parallel` 一致：进入查找就计入已扫描数，标题里的「总计查找」才不会把
+            // 这些文档漏掉（未命名文档不走 `search_parallel`）。
+            self.run.budget.count_scanned();
             if let Some(matches) = searcher.text(&doc.text) {
                 let (path, name) = (untitled_key(doc.id), doc.name.clone());
                 self.send(path, name, matches, false, sender)?;

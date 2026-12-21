@@ -258,6 +258,7 @@ impl Action {
             ReplaceAllInFiles => t!("cmd-replace-all-in-files"),
             NextResult => t!("cmd-next-result"),
             PreviousResult => t!("cmd-previous-result"),
+            FocusSearchResults => t!("cmd-focus-search-results"),
             RenameFile => t!("cmd-rename-file"),
             DeleteFile => t!("cmd-delete-file"),
             DeleteFilePermanently => t!("cmd-delete-file-permanently"),

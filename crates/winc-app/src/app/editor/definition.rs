@@ -157,6 +157,18 @@ impl Places {
         self.widest_label = Default::default();
     }
 
+    /// 把 `prev` 上一次量到的最宽标签宽度沿用过来（缓存键只有字号，条目一换就清掉；见
+    /// [`Self::widest_label`]）。
+    ///
+    /// 流式搜索每批都换一遍条目，逐批重测要把几万条量一遍（每批约 3.5ms），期间沿用上一宽度、
+    /// 搜索结束后再按终态条目现量（MED-5）。`prev` 没量过或字号不同（缓存里记着字号）时不沿用，
+    /// 照常现量。
+    pub fn carry_widest_from(&mut self, prev: &Places) {
+        if let Some(cached) = prev.widest_label.get() {
+            self.widest_label.set(Some(cached));
+        }
+    }
+
     /// 返回全部条目中最宽的「文件名 + 行号」的宽度（逻辑像素），由 `measure` 量出。
     ///
     /// 这一栏的宽度只取决于条目和字号（`sizes`：界面字号、小字号），条目在浮窗打开期间不变，
@@ -1145,4 +1157,58 @@ fn name_in_preview(
     let start = highlight.start + hit.rfind(name)?;
     let from = preview[..start].chars().count();
     Some(from..from + name.chars().count())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// MED-5：`carry_widest_from` 把上一批量到的最宽标签宽度带过来——同字号直接命中、不再现量；
+    /// 字号不同不沿用、重新量（缓存键含字号）。
+    #[test]
+    fn carry_widest_from_reuses_the_width_only_at_the_same_size() {
+        let prev = Places::search("needle".into(), Vec::new());
+        let calls = Cell::new(0);
+        let measured = prev.widest_label((14.0, 12.0), |_| {
+            calls.set(calls.get() + 1);
+            60.0
+        });
+        assert_eq!((measured, calls.get()), (60.0, 1));
+
+        let mut next = Places::search("needle".into(), Vec::new());
+        next.carry_widest_from(&prev);
+        let calls = Cell::new(0);
+        let carried = next.widest_label((14.0, 12.0), |_| {
+            calls.set(calls.get() + 1);
+            99.0
+        });
+        assert_eq!(
+            (carried, calls.get()),
+            (60.0, 0),
+            "同字号沿用上一宽度，不再现量"
+        );
+
+        // 字号变了：不沿用，按新字号现量。
+        let calls = Cell::new(0);
+        let resized = next.widest_label((15.0, 12.0), |_| {
+            calls.set(calls.get() + 1);
+            77.0
+        });
+        assert_eq!((resized, calls.get()), (77.0, 1), "字号不同重新量");
+    }
+
+    /// 上一批没量过（缓存是空的）时不沿用：照常现量。
+    #[test]
+    fn carry_widest_from_does_nothing_when_prev_was_never_measured() {
+        let prev = Places::search("needle".into(), Vec::new());
+        let mut next = Places::search("needle".into(), Vec::new());
+        next.carry_widest_from(&prev);
+        let calls = Cell::new(0);
+        next.widest_label((14.0, 12.0), |_| {
+            calls.set(calls.get() + 1);
+            5.0
+        });
+        assert_eq!(calls.get(), 1, "没量过就照常现量");
+    }
 }

@@ -218,6 +218,8 @@ pub(super) const EDITOR: &[Field] = &[
             Some(Json::String(value.into()))
         },
     },
+    bool_field!("searchRecords", search_records),
+    bool_field!("searchOnePerLine", search_one_per_line),
     bool_field!("stickyScroll", sticky_scroll),
     bool_field!("dragAndDrop", drag_and_drop),
     auto_pair_field!(Brackets),

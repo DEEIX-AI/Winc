@@ -159,6 +159,9 @@ pub struct ProjectSearch {
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
     total: usize,
     truncated: bool,
+    /// 已查找过的文件数（个）；为 `None` 时尚未搜索，或有远端主机上的部分（拿不到远端的计数）。
+    /// 搜索进行中由 [`Self::poll`] 刷新为实时值。
+    scanned: Option<u64>,
     /// 见 [`Self::remote_failed`]。
     remote_failed: bool,
     error: Option<SearchError>,
@@ -291,6 +294,7 @@ impl ProjectSearch {
         self.wake = None;
         self.total = 0;
         self.truncated = false;
+        self.scanned = None;
         self.remote_failed = false;
         self.error = None;
     }
@@ -339,6 +343,15 @@ impl ProjectSearch {
     ///
     /// 重新搜索一批文件时，送来的结果先存起来，搜完时才替换这些文件原有的结果（见 [`Refresh`]）。
     fn finish(&mut self, batch: Vec<FileResult>, done: bool) -> bool {
+        // 整体搜索的扫描计数随每次收取刷新为实时值；重新搜索一批文件只覆盖其中几个文件，
+        // 它的计数不改整体的计数。
+        if let Some(job) = &self.job
+            && job.refresh.is_none()
+        {
+            let scanned = job.run.budget.scanned() as u64;
+            let remote = job.run.remote_used.load(Relaxed);
+            self.scanned = (!remote).then_some(scanned);
+        }
         if let Some(job) = &mut self.job
             && let Some(refresh) = &mut job.refresh
         {
@@ -385,6 +398,17 @@ impl ProjectSearch {
         self.job.is_some()
     }
 
+    /// 让正在进行的搜索尽快停止，**保留已经收到的结果**；没有搜索在进行时什么都不做。
+    ///
+    /// 与 [`Self::clear`] 不同：结果和条件都留着，只是让后台线程和远端的搜索结束（停止标志一置
+    /// 上，遍历就会在下一个文件前退出并送出 `Done`，下一次 [`Self::poll`] 收尾）。用户在搜索途中
+    /// 点「停止」走这里。
+    pub fn stop(&mut self) {
+        if let Some(job) = &self.job {
+            job.run.stop();
+        }
+    }
+
     /// 返回当前结果对应的条件；尚未搜索时返回 `None`。
     pub fn query(&self) -> Option<&Query> {
         self.query.as_ref()
@@ -393,6 +417,13 @@ impl ProjectSearch {
     /// 返回匹配的总数（处）。
     pub fn total(&self) -> usize {
         self.total
+    }
+
+    /// 返回本次搜索已查找过的文件数（个），含没有匹配的文件；搜索进行中是实时值。
+    ///
+    /// 尚未搜索、或有远端主机上的部分（远端扫描的文件数不回传）时返回 `None`。
+    pub fn scanned(&self) -> Option<u64> {
+        self.scanned
     }
 
     /// 是否因结果达到 [`MAX_RESULTS`] 而停止搜索，即结果不全。
