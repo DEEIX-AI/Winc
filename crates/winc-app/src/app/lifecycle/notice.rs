@@ -67,6 +67,8 @@ pub enum NoticeAction {
     CancelConnect,
     /// 「取消」：取消文件树里正在进行的复制。
     CancelCopy,
+    /// 「取消」：取消正在进行的后台删除。
+    CancelDelete,
     /// 在系统文件管理器中显示这个路径，如刚下载到本机的文件。
     Reveal(PathBuf),
     /// 「以管理员身份重试…」：保存被系统拒绝的文档，经系统的授权对话框再保存一次。
@@ -123,7 +125,10 @@ pub enum NoticeKind {
 impl NoticeAction {
     /// 是否这条提示说明的事情正在进行：提示条上显示转动的图标，而不是提醒图标。
     pub fn in_progress(&self) -> bool {
-        matches!(self, NoticeAction::CancelConnect | NoticeAction::CancelCopy)
+        matches!(
+            self,
+            NoticeAction::CancelConnect | NoticeAction::CancelCopy | NoticeAction::CancelDelete
+        )
     }
 
     /// 第二个按钮的文字，没有此按钮时返回空值。
@@ -160,7 +165,7 @@ impl NoticeAction {
             NoticeAction::Reconnect(_) => t!("workspace-notice-reconnect"),
             NoticeAction::ConnectionError(_) => t!("common-dialog-error-details"),
             NoticeAction::ImportRemoteServer(_) => t!("workspace-remote-import-action"),
-            NoticeAction::CancelConnect | NoticeAction::CancelCopy => {
+            NoticeAction::CancelConnect | NoticeAction::CancelCopy | NoticeAction::CancelDelete => {
                 t!("workspace-notice-cancel")
             }
             NoticeAction::ReleaseNotes(_) => t!("workspace-notice-release-notes"),
@@ -507,6 +512,7 @@ impl App {
             }
             NoticeAction::CancelConnect => self.cancel_remote(),
             NoticeAction::CancelCopy => self.cancel_copies(),
+            NoticeAction::CancelDelete => self.cancel_deletions(),
             NoticeAction::Reveal(path) => self.reveal_in_file_manager(&path),
             NoticeAction::SaveAsAdmin(id) => self.save_as_admin(id),
             NoticeAction::ReleaseNotes(previous) => {

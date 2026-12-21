@@ -61,6 +61,17 @@ impl App {
             then(self, outcome);
             return;
         }
+        self.file_work_in_background(work, then);
+    }
+
+    /// 同 [`App::file_work`]，但总是在后台有序线程上执行（测试中没有事件循环时仍就地执行）。
+    ///
+    /// 用于删除等耗时随目录规模增长的操作，避免本机或 WSL 批量删除阻塞界面线程。
+    pub(in crate::app) fn file_work_in_background<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce() -> T + Send + 'static,
+        then: impl FnOnce(&mut App, T) + 'static,
+    ) {
         let id = self.disk.file_work.next;
         self.disk.file_work.next += 1;
         let then: Then = Box::new(move |app, outcome| {

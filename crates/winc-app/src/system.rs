@@ -283,9 +283,15 @@ pub fn move_to_trash(path: &Path) -> io::Result<()> {
 
 /// 批量把路径移到系统废纸篓（远端路径直接删除）：Windows 上使用默认废纸篓且有多个本机路径时，
 /// 走单次 `SHFileOperationW` 批量调用，避免大批量回滚或删除时按文件逐个弹窗确认。
+///
+/// 逐项处理前后通知 `on_item` 和 `on_done`，每项开始前检查 `cancelled`；`cancelled` 返回真时
+/// 停止处理剩余项，返回已经处理完的各项结果。
 pub fn trash_many(
     paths: Vec<std::path::PathBuf>,
     trash: fn(&Path) -> io::Result<()>,
+    on_item: impl Fn(&Path),
+    on_done: impl Fn(usize),
+    cancelled: impl Fn() -> bool,
 ) -> Vec<(std::path::PathBuf, io::Result<()>)> {
     #[cfg(windows)]
     if paths.len() > 1
@@ -295,16 +301,26 @@ pub fn trash_many(
         let mut results = Vec::new();
         let mut batch = Vec::new();
         for path in paths {
+            if cancelled() {
+                break;
+            }
             if let Err(e) = winc_backend::ensure_local(&path) {
                 results.push((path, Err(e)));
+                on_done(1);
             } else if has_no_trash(&path, true) {
+                on_item(&path);
                 let res = winc_backend::fs::remove_all(&path);
                 results.push((path, res));
+                on_done(1);
             } else {
                 batch.push(path);
             }
         }
-        if !batch.is_empty() {
+        if !batch.is_empty() && !cancelled() {
+            if let Some(first) = batch.first() {
+                on_item(first);
+            }
+            let count = batch.len();
             match crate::windows::move_all_to_recycle_bin(&batch) {
                 Ok(()) => results.extend(batch.into_iter().map(|p| (p, Ok(())))),
                 Err(e) => {
@@ -313,19 +329,24 @@ pub fn trash_many(
                     }
                 }
             }
+            on_done(count);
         }
         return results;
     }
-    paths
-        .into_iter()
-        .map(|path| {
-            let result = match winc_backend::is_remote(&path) {
-                true => winc_backend::fs::remove_all(&path),
-                false => trash(&path),
-            };
-            (path, result)
-        })
-        .collect()
+    let mut results = Vec::with_capacity(paths.len());
+    for path in paths {
+        if cancelled() {
+            break;
+        }
+        on_item(&path);
+        let result = match winc_backend::is_remote(&path) {
+            true => winc_backend::fs::remove_all(&path),
+            false => trash(&path),
+        };
+        results.push((path, result));
+        on_done(1);
+    }
+    results
 }
 
 /// 在文件管理器中显示并选中 `path`。

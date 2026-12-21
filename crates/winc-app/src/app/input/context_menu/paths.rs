@@ -312,51 +312,90 @@ impl App {
     /// 把 `paths` 里的各项删除：`permanent` 时直接删除，否则移到废纸篓（远端的路径总是直接
     /// 删除）。
     ///
-    /// 其中文件对应的标签：没有修改的关闭，有修改的保留，内容仍在，保存时会重新创建文件。
-    /// 某一项删除失败时提示原因，其余各项仍然删除。
+    /// 删除在后台有序线程上执行，不阻塞界面；耗时较长时显示进度并允许取消。其中文件对应的标签：
+    /// 没有修改的关闭，有修改的保留，内容仍在，保存时会重新创建文件。某一项删除失败时提示原因，
+    /// 其余各项仍然删除。
     pub(in crate::app) fn delete_entries(&mut self, paths: &[PathBuf], permanent: bool) {
-        // 先等待后台保存完成，否则已删除的文件会被保存重新写出。远端的保存与删除按顺序执行。
+        // 先等待已发起的后台保存完成，否则已删除的文件会被保存重新写出。远端的保存与删除在同一个
+        // 线程上按顺序执行。
         if !paths.iter().any(|path| winc_backend::is_remote(path)) {
             self.wait_for_saves();
         }
-        let Some(first) = paths.first().cloned() else {
+        if paths.is_empty() {
             return;
-        };
+        }
+        let deleting = self.begin_deleting(paths, permanent);
+        let deleting_work = std::sync::Arc::clone(&deleting);
         let (trash, paths) = (self.trash, paths.to_vec());
         let delete = move || {
             if !permanent {
-                return crate::system::trash_many(paths, trash).into_iter().unzip();
+                return crate::system::trash_many(
+                    paths,
+                    trash,
+                    |path| deleting_work.begin(winc_editor::display_name(path).into_owned()),
+                    |count| deleting_work.advance(count),
+                    || deleting_work.is_cancelled(),
+                )
+                .into_iter()
+                .unzip();
             }
-            let results: Vec<std::io::Result<()>> =
-                paths.iter().map(winc_backend::fs::remove_all).collect();
-            (paths, results)
+            let mut done = Vec::with_capacity(paths.len());
+            let mut results = Vec::with_capacity(paths.len());
+            for path in paths {
+                if deleting_work.is_cancelled() {
+                    break;
+                }
+                deleting_work.begin(winc_editor::display_name(&path).into_owned());
+                let result = winc_backend::fs::remove_all(&path);
+                done.push(path);
+                results.push(result);
+                deleting_work.advance(1);
+            }
+            (done, results)
         };
-        self.file_work(&first, delete, move |app, (paths, results)| {
-            app.entries_deleted(paths, results, permanent);
+        self.file_work_in_background(delete, move |app, (paths, results)| {
+            let canceled = app.finish_deleting(&deleting);
+            app.entries_deleted(paths, results, permanent, canceled);
         });
     }
 
     /// 删除完成：关闭对应的标签，更新文件树并提示；`results` 是 `paths` 中各项的结果，
-    /// `permanent` 表示没有经过废纸篓。
+    /// `permanent` 表示没有经过废纸篓，`canceled` 表示用户中途取消了剩余项。
     fn entries_deleted(
         &mut self,
         paths: Vec<PathBuf>,
         results: Vec<std::io::Result<()>>,
         permanent: bool,
+        canceled: bool,
     ) {
         let mut deleted = Vec::new();
+        let mut failures = Vec::new();
         for (path, result) in paths.into_iter().zip(results) {
             match result {
                 Ok(()) => deleted.push(path),
-                Err(e) => {
-                    let name = winc_editor::display_name(&path);
-                    let error = e.to_string();
-                    self.notify(
-                        NoticeKind::Error,
-                        t!("common-trash-delete-failed", name = name, error = error),
-                    );
-                }
+                Err(e) => failures.push((path, e)),
             }
+        }
+        if failures.len() == 1 {
+            let (path, e) = &failures[0];
+            let name = winc_editor::display_name(path);
+            let error = e.to_string();
+            self.notify(
+                NoticeKind::Error,
+                t!("common-trash-delete-failed", name = name, error = error),
+            );
+        } else if let Some((path, e)) = failures.first() {
+            let name = winc_editor::display_name(path);
+            let error = e.to_string();
+            self.notify(
+                NoticeKind::Error,
+                t!(
+                    "common-trash-delete-failed-many",
+                    count = failures.len(),
+                    name = name,
+                    error = error
+                ),
+            );
         }
         if deleted.is_empty() {
             return;
@@ -384,8 +423,11 @@ impl App {
 
         // 选中原位置上的下一行，便于继续用 `⌘⌫` 连续删除。
         if let Some(ws) = &self.editor.workspace {
+            let deleted_set: std::collections::HashSet<&Path> =
+                deleted.iter().map(PathBuf::as_path).collect();
             let was = ws.rows().iter().position(|e| {
-                deleted.contains(&e.path) || e.chain().iter().any(|p| deleted.contains(p))
+                deleted_set.contains(e.path.as_path())
+                    || e.chain().iter().any(|p| deleted_set.contains(p.as_path()))
             });
             self.rescan_tree(move |app| {
                 if let Some(ws) = &mut app.editor.workspace {
@@ -398,7 +440,7 @@ impl App {
             });
         }
 
-        let message = match deleted.as_slice() {
+        let message = (!canceled).then(|| match deleted.as_slice() {
             [path] if permanent => t!(
                 "common-deleted-item",
                 name = winc_editor::display_name(path)
@@ -409,11 +451,13 @@ impl App {
             }
             many if permanent => t!("common-deleted-items", count = many.len()),
             many => t!("common-trash-moved-items", count = many.len()),
-        };
+        });
         self.forget_recent(&deleted);
         self.picker_touched(deleted);
         self.files_changed_under_results();
-        self.flash(message);
+        if let Some(message) = message {
+            self.flash(message);
+        }
         self.relayout();
         self.request_redraw();
     }

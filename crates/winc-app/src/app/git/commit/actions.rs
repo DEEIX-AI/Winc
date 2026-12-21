@@ -885,28 +885,61 @@ impl App {
         };
         let current = self.git.root.as_deref() == Some(root.as_path());
         let count = paths.len() + partial.len();
-        // 本机的文件在界面线程上移到废纸篓（和文件树的删除同一个入口）；远端主机上的文件在后台
-        // 直接删除，删完后再刷新一次状态。git 在后台。
-        if let Some(first) = trash.first().cloned() {
-            let (to_trash, remote) = (self.trash, winc_backend::is_remote(&first));
-            let remove = move || crate::system::trash_many(trash, to_trash);
-            self.file_work(&first, remove, move |app, results| {
+        let only_trash = restore.is_empty() && added.is_empty() && partial.is_empty();
+        // 未跟踪文件的删除统一在后台有序线程上执行，避免批量回滚阻塞界面；删完后再刷新 Git 状态。
+        if !trash.is_empty() {
+            let to_trash = self.trash;
+            let permanent = crate::system::has_no_trash(&trash[0], cfg!(windows));
+            let deleting = self.begin_deleting(&trash, permanent);
+            let deleting_work = std::sync::Arc::clone(&deleting);
+            let remove = move || {
+                crate::system::trash_many(
+                    trash,
+                    to_trash,
+                    |path| deleting_work.begin(winc_editor::display_name(path).into_owned()),
+                    |done| deleting_work.advance(done),
+                    || deleting_work.is_cancelled(),
+                )
+            };
+            self.file_work_in_background(remove, move |app, results| {
+                let canceled = app.finish_deleting(&deleting);
+                let mut failures = Vec::new();
                 for (path, result) in results {
                     if let Err(e) = result {
-                        let (name, error) = (winc_editor::display_name(&path), e.to_string());
-                        app.notify(
-                            NoticeKind::Error,
-                            t!("git-rollback-file-failed", name = name, error = error),
-                        );
+                        failures.push((path, e));
                     }
                 }
-                if remote {
-                    app.git_refresh();
-                    app.git_read_summaries();
+                if failures.len() == 1 {
+                    let (path, e) = &failures[0];
+                    let (name, error) = (winc_editor::display_name(path), e.to_string());
+                    app.notify(
+                        NoticeKind::Error,
+                        t!("git-rollback-file-failed", name = name, error = error),
+                    );
+                } else if let Some((path, e)) = failures.first() {
+                    let (name, error) = (winc_editor::display_name(path), e.to_string());
+                    app.notify(
+                        NoticeKind::Error,
+                        t!(
+                            "common-trash-delete-failed-many",
+                            count = failures.len(),
+                            name = name,
+                            error = error
+                        ),
+                    );
+                }
+                if only_trash && !canceled {
+                    app.flash(t!("git-rollback-done", count = count));
+                }
+                match current {
+                    true => app.git_refresh(),
+                    false => app.git_read_summaries(),
                 }
             });
-        }
-        if restore.is_empty() && added.is_empty() && partial.is_empty() {
+            if only_trash {
+                return;
+            }
+        } else if only_trash {
             self.flash(t!("git-rollback-done", count = count));
             match current {
                 true => self.git_refresh(),
