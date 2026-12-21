@@ -1208,10 +1208,13 @@ impl Git {
         // （本机 `git` 的路径和本机 shell 的环境在远端没有意义），带上用户为那台主机设置的
         // 变量。命令经 `process::run` 在该目录所在的主机上运行。
         if winc_backend::is_remote(root) {
+            let windows = winc_backend::locate(root)
+                .is_some_and(|at| crate::remote_env::on_windows(&at.target));
             let mut command = Command::new("git");
-            command
-                .current_dir(root)
-                .envs(crate::remote_env::tool_env(root, false));
+            command.current_dir(root).envs(filter_remote_env(
+                crate::remote_env::tool_env(root, true),
+                windows,
+            ));
             return command;
         }
         let mut command = match crate::wsl::locate_here(root) {
@@ -1445,6 +1448,20 @@ fn online<'a>(args: impl IntoIterator<Item = &'a OsStr>) -> bool {
         return ONLINE.iter().any(|command| arg == *command);
     }
     false
+}
+
+/// 过滤远端 `git` 不应从环境继承的仓库定位变量（[`REPOSITORY_ENV`]）。
+///
+/// Windows 远端主机的环境变量名不区分大小写，其余主机按精确名称过滤。
+fn filter_remote_env(
+    env: impl IntoIterator<Item = (String, String)>,
+    windows: bool,
+) -> impl Iterator<Item = (String, String)> {
+    env.into_iter().filter(move |(name, _)| {
+        !REPOSITORY_ENV
+            .iter()
+            .any(|var| name == var || (windows && name.eq_ignore_ascii_case(var)))
+    })
 }
 
 #[cfg(test)]

@@ -1377,7 +1377,10 @@ impl App {
                 }
             }
             // 连接期间模块被关闭：关闭时这条连接尚未登记，在这里断开。
-            Ok(_) => remote::disconnect(&target),
+            Ok(_) => {
+                remote::disconnect(&target);
+                winc_editor::remote_env::forget_login_path(&target);
+            }
             Err(_) if std::mem::take(&mut self.remote.declined) => {
                 self.remote.paused = self.remote.after == After::Restore;
                 self.flash(t!("workspace-remote-canceled"));
@@ -1493,11 +1496,13 @@ impl App {
         self.remote.lost = true;
         self.close_folder();
         remote::disconnect(&target);
+        winc_editor::remote_env::forget_login_path(&target);
     }
 
     /// 关闭远程模块时调用：断开全部连接。
     pub(in crate::app) fn stop_remote(&mut self) {
         remote::disconnect_all();
+        winc_editor::remote_env::forget_all();
     }
 }
 

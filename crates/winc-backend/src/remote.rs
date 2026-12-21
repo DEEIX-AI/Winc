@@ -46,11 +46,15 @@ use wire::{Frame, Reader, Writer, kind};
 use crate::Target;
 use crate::fs::{Kind, Metadata, SaveError};
 
+/// 每次建立连接分配的唯一编号，用于识别断开重连后的新连接。
+static NEXT_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
+
 /// 到服务进程的一个连接。
 ///
 /// 多个线程可以同时发出请求，各自等待自己的应答：一个运行很久的命令不妨碍其他线程读取文件。
 /// 丢弃时关闭子进程的标准输入并结束子进程；服务进程在输入结束时结束它启动的命令并退出。
 pub struct Connection {
+    id: u64,
     link: Arc<Link>,
     reader: Option<thread::JoinHandle<()>>,
     /// 对端主机的系统和登录 shell；建立在其他字节流上的连接（见 [`Connection::over`]）为 Unix。
@@ -382,6 +386,7 @@ impl Connection {
         let watched = Arc::downgrade(&link);
         thread::spawn(move || Link::watch(watched));
         Self {
+            id: NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed),
             link,
             reader: Some(reader),
             host: Host::Unix,
@@ -1015,10 +1020,18 @@ pub fn disconnect_all() {
 
 /// 是否有到 `target` 的可用连接：已登记，且没有中断。
 pub fn is_connected(target: &Target) -> bool {
+    connection_id(target).is_some()
+}
+
+/// 返回到 `target` 当前可用连接的唯一编号；未连接或连接已中断时返回 `None`。
+///
+/// 每次重新建立连接都会分配新的编号，用于按连接生命周期缓存远端主机信息。
+pub fn connection_id(target: &Target) -> Option<u64> {
     let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
     (connections.as_ref())
         .and_then(|all| all.get(target))
-        .is_some_and(|connection| !connection.link.closed())
+        .filter(|connection| !connection.link.closed())
+        .map(|connection| connection.id)
 }
 
 /// 是否到 `target` 的连接上有请求在等待，而对端已有 20 秒没有任何动静：网络多半已经

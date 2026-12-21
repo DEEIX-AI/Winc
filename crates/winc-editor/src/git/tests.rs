@@ -915,3 +915,34 @@ fn only_msys_git_commands_turn_off_argument_expansion() {
     let inherited = std::env::var_os("MSYS").map(|value| value.to_string_lossy().into_owned());
     assert_eq!(msys(&git), inherited);
 }
+
+#[test]
+fn remote_git_filters_repository_env_vars() {
+    let vars = vec![
+        ("PATH".to_owned(), "/usr/bin".to_owned()),
+        ("GIT_DIR".to_owned(), "/tmp/hijack/.git".to_owned()),
+        ("GIT_WORK_TREE".to_owned(), "/tmp/hijack".to_owned()),
+        ("GIT_INDEX_FILE".to_owned(), "/tmp/index".to_owned()),
+        ("git_config".to_owned(), "/tmp/gitconfig".to_owned()),
+        ("CUSTOM_TOKEN".to_owned(), "secret".to_owned()),
+    ];
+
+    let unix: Vec<_> = filter_remote_env(vars.clone(), false).collect();
+    assert_eq!(
+        unix,
+        vec![
+            ("PATH".to_owned(), "/usr/bin".to_owned()),
+            ("git_config".to_owned(), "/tmp/gitconfig".to_owned()),
+            ("CUSTOM_TOKEN".to_owned(), "secret".to_owned()),
+        ]
+    );
+
+    let windows: Vec<_> = filter_remote_env(vars, true).collect();
+    assert_eq!(
+        windows,
+        vec![
+            ("PATH".to_owned(), "/usr/bin".to_owned()),
+            ("CUSTOM_TOKEN".to_owned(), "secret".to_owned()),
+        ]
+    );
+}
