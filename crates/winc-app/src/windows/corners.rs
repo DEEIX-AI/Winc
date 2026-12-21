@@ -32,16 +32,10 @@ fn hwnd(window: &Window) -> Option<HWND> {
 /// 使去除系统边框、由应用绘制标题栏（`custom`）的窗口 `window` 保留阴影，与其他窗口重叠时
 /// 可以区分边界。
 ///
-/// winit 的阴影选项在客户区上方留出一像素：系统支持圆角（`rounded`，Windows 11 起）时被系统
-/// 绘制的窗口边线盖住；Windows 10 上显示为黑线，改为把窗口框架向客户区延伸一像素，由背景盖住。
+/// winit 的无边框阴影会把整个客户区下移一像素，底边超出窗口，导致 DXGI 将画面纵向压缩一像素。
+/// 让 DWM 把窗口框架向客户区内延伸一像素，保持客户区与窗口对齐。切回系统标题栏时取消延伸。
 #[allow(unsafe_code)] // DwmExtendFrameIntoClientArea
-pub fn keep_shadow(window: &Window, rounded: bool, custom: bool) {
-    use winit::platform::windows::WindowExtWindows;
-
-    if rounded {
-        window.set_undecorated_shadow(true);
-        return;
-    }
+pub fn keep_shadow(window: &Window, custom: bool) {
     let Some(hwnd) = hwnd(window) else {
         return;
     };
@@ -118,4 +112,53 @@ fn is_arranged(hwnd: HWND) -> bool {
     });
     // SAFETY: `function` 是 `user32.dll` 中的 `IsWindowArranged`；`hwnd` 属于存活的窗口。
     function.is_some_and(|function| unsafe { function(hwnd) } != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use winit::application::ApplicationHandler;
+    use winit::event::WindowEvent;
+    use winit::event_loop::{ActiveEventLoop, EventLoop};
+    use winit::platform::windows::EventLoopBuilderExtWindows;
+    use winit::window::{Window, WindowId};
+
+    use super::{keep_shadow, request_round_corners};
+
+    #[test]
+    #[ignore = "creates a temporary window; requires an interactive Windows desktop"]
+    fn custom_title_bar_keeps_client_area_aligned() {
+        struct TestApp;
+
+        impl ApplicationHandler for TestApp {
+            fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+                let window = event_loop
+                    .create_window(
+                        Window::default_attributes()
+                            .with_visible(false)
+                            .with_decorations(false),
+                    )
+                    .unwrap();
+                request_round_corners(&window);
+                for custom in [true, false, true] {
+                    window.set_decorations(!custom);
+                    keep_shadow(&window, custom);
+                    if custom {
+                        assert_eq!(
+                            window.inner_position().unwrap(),
+                            window.outer_position().unwrap()
+                        );
+                        assert_eq!(window.inner_size(), window.outer_size());
+                    } else {
+                        assert!(window.inner_size().height < window.outer_size().height);
+                    }
+                }
+                event_loop.exit();
+            }
+
+            fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+        }
+
+        let event_loop = EventLoop::builder().with_any_thread(true).build().unwrap();
+        event_loop.run_app(&mut TestApp).unwrap();
+    }
 }

@@ -26,7 +26,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::platform::windows::{EventLoopBuilderExtWindows, WindowAttributesExtWindows};
+use winit::platform::windows::EventLoopBuilderExtWindows;
 use winit::window::{WindowId, WindowLevel};
 
 use super::*;
@@ -61,7 +61,6 @@ fn native_touch_uses_system_move_resize_and_snap() {
                     Window::default_attributes()
                         .with_title("Winc native touch test")
                         .with_decorations(false)
-                        .with_undecorated_shadow(true)
                         .with_active(false)
                         .with_window_level(WindowLevel::AlwaysOnTop)
                         .with_position(PhysicalPosition::new(200, 200))
@@ -69,6 +68,7 @@ fn native_touch_uses_system_move_resize_and_snap() {
                         .with_min_inner_size(PhysicalSize::new(200, 150)),
                 )
                 .unwrap();
+            crate::windows::keep_shadow(&window, true);
             WindowInput::new(&window, true, Box::new(|_| {}), Box::new(|| {}))
                 .unwrap()
                 .update(WindowHitTest {
