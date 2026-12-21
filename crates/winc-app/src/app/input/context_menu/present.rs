@@ -9,6 +9,8 @@ use crate::app::preview::images::is_picture_file;
 use super::prepare::Prepared;
 use super::*;
 
+mod project;
+
 /// 子菜单 `items` 这一行用谁的图标：第一项打开整个目录组时用它的，其余子菜单没有图标。
 pub(super) fn submenu_lead(items: &[MenuEntry]) -> Option<MenuCommand> {
     match items.first() {
@@ -61,6 +63,16 @@ impl App {
             || self.overlays.picker.open
             || self.blocks_context_menu(x, y)
         {
+            return;
+        }
+
+        if self.window_tabs_visible()
+            && let Some(
+                crate::app::window_tabs::Hit::Select(key)
+                | crate::app::window_tabs::Hit::Close(key),
+            ) = self.window_tab_parts().hit(x, y)
+        {
+            self.open_context_menu(MenuTarget::WindowTab(key), (x, y));
             return;
         }
 
@@ -752,6 +764,27 @@ impl App {
                 }
                 vec![MenuEntry::Item(MenuCommand::ToggleBlame, true)]
             }
+            MenuTarget::WincAiConversations => {
+                let mut entries = vec![MenuEntry::Item(MenuCommand::NewWincAiConversation, true)];
+                if !self.winc_ai.history.is_empty() {
+                    entries.push(MenuEntry::Separator);
+                    entries.extend((0..self.winc_ai.history.len()).map(|index| {
+                        MenuEntry::Item(MenuCommand::OpenWincAiConversation(index), true)
+                    }));
+                }
+                entries
+            }
+            MenuTarget::WindowTab(key) => {
+                if !self.window_tabs.iter().any(|tab| tab.key == *key) {
+                    return;
+                }
+                let multiple = self.window_tabs.len() > 1;
+                vec![
+                    MenuEntry::Item(MenuCommand::CloseWindowTab, true),
+                    MenuEntry::Item(MenuCommand::CloseOtherWindowTabs, multiple),
+                    MenuEntry::Item(MenuCommand::MoveWindowTabToNewWindow, multiple),
+                ]
+            }
             MenuTarget::Tab(id) => {
                 let Some(index) = self.tab_index(*id) else {
                     return;
@@ -1374,7 +1407,13 @@ impl App {
             _ => None,
         };
         // 日期菜单和其余日志筛选面板一样在窗口内绘制。
-        let in_window = matches!(target, MenuTarget::MarkdownBlock(..) | MenuTarget::LogDate);
+        let in_window = matches!(
+            target,
+            MenuTarget::MarkdownBlock(..)
+                | MenuTarget::LogDate
+                | MenuTarget::WindowTab(_)
+                | MenuTarget::WincAiConversations
+        );
         self.overlays.context_menu = Some(ContextMenu {
             log_root,
             target,
@@ -1436,31 +1475,6 @@ impl App {
                 self.end_pane_hold_after_press();
             }
         }
-    }
-
-    /// 文件树工具栏「⋯」的菜单：列出收起的各个工具，按工具栏中的顺序排列。
-    pub(super) fn tree_tools_menu(&self) -> Vec<MenuEntry> {
-        winc_layout::folded_tools(self.hits.tree_tools.len())
-            .iter()
-            .map(|&tool| {
-                let command = match tool {
-                    TreeTool::NewFile => MenuCommand::NewFile,
-                    TreeTool::NewFolder => MenuCommand::NewFolder,
-                    TreeTool::Refresh => MenuCommand::TreeRefresh,
-                    TreeTool::CollapseAll => MenuCommand::TreeCollapseAll,
-                    TreeTool::Locate => MenuCommand::TreeLocate,
-                };
-                MenuEntry::Item(command, true)
-            })
-            .collect()
-    }
-
-    /// 处理对项目名的点击：在项目名下方弹出最近项目菜单。
-    pub(in crate::app) fn open_project_menu(&mut self) {
-        self.git_discover();
-        self.git_scan_repositories();
-        let hit = self.hits.project;
-        self.open_button_menu(MenuButton::Project, MenuTarget::Project, menu_below(hit));
     }
 
     /// 从按钮 `button` 上弹出 `target` 的菜单（在 `at` 处，见 [`App::open_context_menu`]）：系统

@@ -2,6 +2,7 @@
 //!
 //! 每一项设置的键名和读写规则由 `fields` 模块给出。
 
+mod ai;
 mod auto_pairs;
 mod completion;
 pub use completion::ConfigFile;
@@ -27,6 +28,7 @@ use crate::{
 use fields::*;
 use winc_i18n::{LocaleChoice, t};
 
+pub use ai::AiProtocol;
 pub use auto_pairs::{AutoPair, AutoPairs};
 pub use display::{
     BackgroundFit, BracketGuides, CursorStyle, RenderWhitespace, SmoothCaret, SplitPosition,
@@ -104,6 +106,8 @@ pub struct Config {
     ///
     /// 写成 `"custom"` 或没写时，窗口按钮在 winc 的顶栏中绘制。只影响 macOS 以外的平台。
     pub ui_native_title_bar: Option<bool>,
+    /// macOS 原生窗口标签页；重启后生效。
+    pub ui_window_tabs: Option<bool>,
     /// 是否播放界面的过渡动画（面板、弹出层、列表的变化）。
     ///
     /// 没写时跟随系统的「减弱动态效果」设置；系统没有该设置或未读取时为是。
@@ -538,6 +542,8 @@ pub struct Config {
     pub ai_reasoning_effort: Option<String>,
     /// 接口的密钥；不需要认证的接口（如本地部署的模型）不设置。
     pub ai_api_key: Option<String>,
+    /// Whether the API key is stored in the system credential store.
+    pub ai_keychain_api_key: bool,
     /// 等待模型响应的最长时间（秒），默认 [`Config::AI_TIMEOUT`]，可用范围见
     /// [`Config::AI_TIMEOUT_RANGE`]。
     pub ai_timeout: Option<u64>,
@@ -545,6 +551,8 @@ pub struct Config {
     pub ai_verify_certificate: Option<bool>,
     /// 请求模型服务时附加的请求头（名称 → 值），名称相同（不分大小写）时代替内置的请求头。
     pub ai_headers: BTreeMap<String, String>,
+    /// Request header names whose values are stored in the system credential store.
+    pub ai_keychain_headers: Vec<String>,
     /// 文件树、快速打开、全局搜索和目录监视排除的条目（`files.exclude`），按 `.gitignore`
     /// 的写法；为 `None` 时使用默认的名单（`winc_search::DEFAULT_EXCLUDE`）。项目配置中的规则
     /// 追加在用户配置之后。
@@ -841,59 +849,6 @@ impl PullMode {
             Self::Config => None,
             Self::Merge => Some(false),
             Self::Rebase => Some(true),
-        }
-    }
-}
-
-/// 调用模型的接口协议：请求的路径、认证的请求头、请求和响应的写法都随协议而定。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum AiProtocol {
-    /// `POST /chat/completions`，`Authorization: Bearer` 认证。
-    #[default]
-    ChatCompletions,
-    /// `POST /responses`，`Authorization: Bearer` 认证。
-    Responses,
-    /// `POST /messages`，`x-api-key` 认证。
-    Messages,
-    /// `POST /interactions`，`x-goog-api-key` 认证。
-    Interactions,
-}
-
-impl AiProtocol {
-    /// 全部取值，按设置菜单中的顺序排列。
-    pub const ALL: [Self; 4] = [
-        Self::ChatCompletions,
-        Self::Responses,
-        Self::Messages,
-        Self::Interactions,
-    ];
-
-    /// 返回配置文件中的写法。
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::ChatCompletions => "chatCompletions",
-            Self::Responses => "responses",
-            Self::Messages => "messages",
-            Self::Interactions => "interactions",
-        }
-    }
-
-    /// 返回协议的名称，用于设置中的显示。
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::ChatCompletions => "Chat Completions",
-            Self::Responses => "Responses",
-            Self::Messages => "Messages",
-            Self::Interactions => "Interactions",
-        }
-    }
-
-    /// 返回未设置接口地址时使用的官方地址。
-    pub fn default_base_url(self) -> &'static str {
-        match self {
-            Self::ChatCompletions | Self::Responses => "https://api.openai.com/v1",
-            Self::Messages => "https://api.anthropic.com/v1",
-            Self::Interactions => "https://generativelanguage.googleapis.com/v1beta",
         }
     }
 }

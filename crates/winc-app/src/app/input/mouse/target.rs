@@ -321,6 +321,7 @@ impl App {
             Target::ProjectName => Hover::ProjectName,
             Target::SidebarButton => Hover::SidebarButton,
             Target::NewTab => Hover::NewTab,
+            Target::WindowTab(hit) => Hover::WindowTab(hit),
             Target::TabList => Hover::TabList,
             Target::Preview(mode) => Hover::Preview(mode),
             Target::BarButton(id) => Hover::BarButton(id),
@@ -397,7 +398,10 @@ impl App {
                 Hover::TerminalLink(link.line, link.start)
             }),
             // 遮挡下方但没有按钮的区域，以及没有悬停效果的部件：输入条、顶栏空白、编辑区文字。
-            Target::Blocked
+            Target::WincAiButton(send) => Hover::WincAiButton(send),
+            Target::WincAiSettings => Hover::WincAiSettings,
+            Target::WincAiField
+            | Target::Blocked
             | Target::Prompt
             | Target::TreeFilter
             | Target::TitleBar
@@ -452,6 +456,12 @@ impl App {
         }
         if let Some(control) = self.window_control_at(x, y) {
             return Target::WindowControl(control);
+        }
+        if self.window_tabs_visible() && y < crate::app::window_tabs::HEIGHT {
+            return self
+                .window_tab_parts()
+                .hit(x, y)
+                .map_or(Target::TitleBar, Target::WindowTab);
         }
         // 最大化的 Git 面板盖住了编辑区：编辑区里的补全、选区工具、改动卡片和冲突按钮在面板下面，
         // 不响应；提示条、快速打开面板和查找对话框仍在面板上面。
@@ -718,13 +728,28 @@ impl App {
         if let Some(index) = self.terminal_split_at(x, y) {
             return Target::TerminalSplit(index);
         }
+        if self.winc_ai_shown() {
+            let parts = self.winc_ai_parts();
+            if parts.send.contains(x, y) {
+                return Target::WincAiButton(true);
+            }
+            if parts.new.contains(x, y) {
+                return Target::WincAiButton(false);
+            }
+            if parts.settings.contains(x, y) {
+                return Target::WincAiSettings;
+            }
+            if self.field_at(x, y) == Some(Focus::WincAi) {
+                return Target::WincAiField;
+            }
+        }
         if let Some(hit) = hit(self.terminal_hits_at(x, y), x, y) {
             return Target::TerminalHeader(hit);
         }
         if let Some(group) = self.terminal_list_edge_at(x, y) {
             return Target::TerminalListEdge(group);
         }
-        if y < TOP_BAR_END {
+        if y < self.layout.top_bar.bottom() {
             // 前台以外窗格的标签栏控件：按下时先切换到该窗格（见 `on_mouse_down`）。
             if self.background_tab_controls().any(|r| r.contains(x, y)) {
                 return Target::Blocked;
@@ -1202,6 +1227,10 @@ impl App {
 /// 窗口中某一点上最上层的可交互目标，见 [`App::target_at`]。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Target {
+    WindowTab(crate::app::window_tabs::Hit),
+    WincAiButton(bool),
+    WincAiSettings,
+    WincAiField,
     /// 在文件中查找的对话框中的部位。
     SearchDialog(crate::app::workspace::search_dialog::DialogPart),
     /// 辅助栏的「搜索」标签中的部位。

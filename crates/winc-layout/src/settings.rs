@@ -306,6 +306,8 @@ pub enum Setting {
     Zoom,
     /// 用系统的标题栏和边框，而不是由应用在顶栏中绘制窗口按钮（macOS 以外的平台）。
     SystemTitleBar,
+    /// macOS 原生窗口标签页，重启后生效。
+    WindowTabs,
     /// 保存时删除行尾空白（`files.trimTrailingWhitespace`）。
     TrimTrailingWhitespace,
     /// 保存时在文件末尾补换行（`files.insertFinalNewline`）。

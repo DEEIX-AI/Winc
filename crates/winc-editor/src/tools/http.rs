@@ -188,7 +188,7 @@ pub fn send(request: &Request, mut curl: Command, cancel: &Cancel) -> Result<Res
 /// 供 [`parse_response`] 解析的 `curl` 参数：输出带响应头，不带代理对 `CONNECT` 的应答。
 ///
 /// 代理的应答与目标服务器的响应形式相同（状态说明由代理任意填写），无法从输出中区分。
-pub(crate) const RESPONSE_ARGS: [&str; 4] = [
+pub const RESPONSE_ARGS: [&str; 4] = [
     "--silent",
     "--show-error",
     "--include",
@@ -197,7 +197,7 @@ pub(crate) const RESPONSE_ARGS: [&str; 4] = [
 
 /// 从按 [`RESPONSE_ARGS`] 运行的 `curl` 输出中取出最终的响应：跳过 `1xx` 临时响应和重定向，它们的
 /// 响应头之后紧跟着下一段响应。
-pub(crate) fn parse_response(out: &[u8]) -> Option<Response> {
+pub fn parse_response(out: &[u8]) -> Option<Response> {
     let mut rest = out;
     loop {
         if !rest.starts_with(b"HTTP/") {

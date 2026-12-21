@@ -28,6 +28,7 @@ mod lsp;
 mod preview;
 #[cfg(unix)]
 mod remote;
+mod right_panel;
 mod selected;
 mod settings;
 mod table;
@@ -35,6 +36,7 @@ mod table;
 mod terminal;
 mod terminal_area;
 mod tiny;
+mod winc_ai;
 mod windows;
 mod workspace;
 

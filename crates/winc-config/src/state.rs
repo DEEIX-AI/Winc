@@ -98,9 +98,24 @@ impl LspState {
     }
 }
 
+/// Shared Winc AI panel preferences. The thread identifier is opaque.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AiPanelState {
+    /// Whether the panel tab is open.
+    pub open: bool,
+    /// Whether the tab is currently visible.
+    pub visible: bool,
+    /// Whether the tab is on the right side.
+    pub right: bool,
+    /// Last selected conversation identifier.
+    pub thread: Option<String>,
+}
+
 /// 由程序维护的运行状态：最近目录、各目录的现场和项目工具选择。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct State {
+    /// Winc AI panel preferences shared by windows.
+    pub ai_panel: Option<AiPanelState>,
     /// 启动时读取的语言服务器许可。
     pub lsp: LspState,
     /// 最近打开的目录，最新的在前，不重复。
@@ -665,6 +680,18 @@ impl State {
             .and_then(Json::as_object)
             .and_then(window_frame);
         state.setup_pending = root.get("setupPending").and_then(Json::as_bool) == Some(true);
+        state.ai_panel = root
+            .get("aiPanel")
+            .and_then(Json::as_object)
+            .map(|panel| AiPanelState {
+                open: panel.get("open").and_then(Json::as_bool) == Some(true),
+                visible: panel.get("visible").and_then(Json::as_bool) == Some(true),
+                right: panel.get("right").and_then(Json::as_bool) == Some(true),
+                thread: panel
+                    .get("thread")
+                    .and_then(Json::as_str)
+                    .map(str::to_owned),
+            });
         state.version = root
             .get("version")
             .and_then(Json::as_str)
@@ -907,6 +934,17 @@ impl State {
         }
         if self.setup_pending {
             fields.push(("setupPending", Json::Bool(true)));
+        }
+        if let Some(panel) = &self.ai_panel {
+            let mut values = vec![
+                ("open", Json::Bool(panel.open)),
+                ("visible", Json::Bool(panel.visible)),
+                ("right", Json::Bool(panel.right)),
+            ];
+            if let Some(thread) = &panel.thread {
+                values.push(("thread", Json::String(thread.clone())));
+            }
+            fields.push(("aiPanel", Json::object(values)));
         }
         if let Some(frame) = &self.window {
             fields.push(("window", window_json(frame)));

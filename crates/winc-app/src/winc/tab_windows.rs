@@ -19,7 +19,7 @@ impl Winc {
         documents: Handoff,
     ) {
         // 不能新建窗口时将文档放回来源窗口。
-        let key = self.new_window(event_loop, None, None, true);
+        let key = self.new_window_with_fullscreen(event_loop, None, None, true, true);
         if let Some(app) = self.by_key(key.unwrap_or(from)) {
             app.adopt_documents(documents.take());
         }

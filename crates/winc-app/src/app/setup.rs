@@ -53,6 +53,8 @@ const DOT_DROP: f32 = 120.0;
 /// 「首次设置」中快捷键一页的状态。
 #[derive(Debug, Default)]
 pub(crate) struct SetupKeys {
+    /// A new window uses the existing application setup.
+    pub skip: bool,
     /// 是否在显示这一页。
     pub shown: bool,
     /// 本机可以导入快捷键的来源，进入这一页时查找。
@@ -68,7 +70,14 @@ impl App {
     ///
     /// 是否完成记在状态中（`State::setup_pending`），各窗口和各进程看到的是同一份。
     pub(crate) fn setup_shown(&self) -> bool {
-        self.state.setup_pending && self.editor.workspace.is_none() && self.editor.active.is_none()
+        !self.setup.skip
+            && self.state.setup_pending
+            && self.editor.workspace.is_none()
+            && self.editor.active.is_none()
+    }
+
+    pub(crate) fn skip_setup_for_new_window(&mut self) {
+        self.setup.skip = true;
     }
 
     /// 窗口建好后调用：开始页显示「首次设置」时播放启动动画。

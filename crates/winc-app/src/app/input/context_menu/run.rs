@@ -55,6 +55,26 @@ impl App {
 
         match menu.target {
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
+            MenuTarget::WincAiConversations => match command {
+                MenuCommand::NewWincAiConversation => self.new_winc_ai(),
+                MenuCommand::OpenWincAiConversation(index) => {
+                    if let Some(id) = self.winc_ai.history.get(index).map(|t| t.id.clone()) {
+                        self.load_winc_ai_thread(&id);
+                        self.remember_winc_ai();
+                    }
+                }
+                _ => {}
+            },
+            MenuTarget::WindowTab(key) => {
+                use crate::winc::{Request, WindowTabCommand};
+                let action = match command {
+                    MenuCommand::CloseWindowTab => WindowTabCommand::Close(key),
+                    MenuCommand::CloseOtherWindowTabs => WindowTabCommand::CloseOthers(key),
+                    MenuCommand::MoveWindowTabToNewWindow => WindowTabCommand::MoveToWindow(key),
+                    _ => return,
+                };
+                self.link.shared.request(Request::WindowTab(action));
+            }
             MenuTarget::Tab(id) => self.run_tab_command(command, id),
             MenuTarget::CommitFile(root, paths) => {
                 self.run_commit_file_command(command, root, paths)

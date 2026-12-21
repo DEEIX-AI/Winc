@@ -96,3 +96,28 @@ net-network = 连不上服务器
 net-server = 服务器返回了错误
 net-rate-limited = 请求过于频繁，请稍后再试
 net-invalid = 收到的内容无效
+
+winc-ai-title = Winc AI
+winc-ai-settings = AI 设置
+winc-ai-empty = 模型未返回文本。
+
+winc-ai-new = 新建对话
+winc-ai-send = 发送
+winc-ai-start = 开始对话
+winc-ai-intro = 在下方输入消息。
+winc-ai-you = 你
+winc-ai-assistant = 助手
+winc-ai-waiting = 正在等待回复…
+winc-ai-placeholder = 向 Winc AI 发送消息…
+winc-ai-model-required = 请在设置 › AI 中设置模型以发送消息。
+
+winc-ai-toggle = 切换 Winc AI 面板
+
+winc-ai-conversation = 对话
+winc-ai-opening = 正在打开本地存储…
+winc-ai-settings-changed = AI 设置已更改，请重新发送消息。
+right-panel-empty = 此处没有停靠的面板
+
+winc-ai-conversations = 对话列表
+winc-ai-history-details = { $model } · { $date } · { $count } 条消息
+winc-ai-credentials-unavailable = 当前服务地址的 AI 凭据不可用，请检查“设置 › AI”。

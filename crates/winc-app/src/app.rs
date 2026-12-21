@@ -31,6 +31,8 @@ mod status;
 pub(crate) mod terminal;
 pub(crate) mod tickets;
 pub(crate) mod vim;
+pub(crate) mod winc_ai;
+pub(crate) mod window_tabs;
 pub(crate) mod workspace;
 
 pub use animation::Clock;
@@ -174,6 +176,12 @@ pub enum UserEvent {
     BrowserOpened(std::io::Result<()>, bool),
     /// 全局搜索产生了新结果，或已搜索完成。
     Searched,
+    /// A Winc AI request has completed.
+    WincAiReady,
+    /// The encrypted local store has finished opening.
+    WincAiStoreReady,
+    /// Provider credentials have been resolved on a background thread.
+    WincAiCredentialsReady,
     /// 快速打开的文件索引已建好。
     Indexed,
     /// macOS 上按下 ⌘Q（或程序坞中的「退出」）。
@@ -361,6 +369,11 @@ pub enum UserEvent {
     /// 程序坞菜单中选择了「新建窗口」。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     NewWindow,
+    /// macOS 原生标签栏中新建一个编辑窗口标签页。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    NewWindowTab,
+    /// A command from the macOS Window menu.
+    WindowTabMenu(crate::winc::WindowTabMenu),
     /// 提示框中选择切换到已打开参数所指目录的另一个窗口。
     FocusFolder(PathBuf),
     /// 保存磁盘上已被修改的文档时，提示框上选择了是否覆盖。
@@ -633,7 +646,9 @@ pub enum Focus {
     PluginInput,
     /// 文件标签页上的内联重命名输入框。
     TabRename,
-    /// 调试面板或问题面板最大化时占位，避免按键与输入法写入被遮挡的编辑区。
+    /// Winc AI message input.
+    WincAi,
+    /// 调试面板最大化时占位，避免按键与输入法写入被遮挡的编辑区。
     Debug,
 }
 
@@ -958,6 +973,11 @@ pub struct App {
     pub(crate) run: terminal::run::RunConfigs,
     /// 调试会话和调试面板（调试模块）。
     pub(crate) debug: debug::Debugger,
+    /// Chat state for the current window.
+    pub(crate) winc_ai: winc_ai::WincAiPanel,
+    pub(crate) window_tabs: Vec<window_tabs::WindowTab>,
+    /// An empty right dock opened by the panel shortcut.
+    pub(crate) empty_right_panel: bool,
     /// 远端目录的项目配置（排除规则和格式化设置）。
     pub(crate) remote_projects: workspace::exclude::RemoteProjects,
     /// 当前生效的配置。
@@ -1198,6 +1218,8 @@ impl App {
     /// 事件循环与测试中就地运行的任务都经由此处，事件与结果处理函数的对应关系只在此处定义。
     fn finished(&mut self, done: UserEvent) {
         match done {
+            UserEvent::WincAiCredentialsReady => self.finish_winc_ai_credentials(),
+            UserEvent::WincAiStoreReady => self.finish_winc_ai_store(),
             UserEvent::GitStatus => self.poll_git(),
             UserEvent::GitContent => self.poll_git_content(),
             UserEvent::GitCombined => self.poll_combined(),

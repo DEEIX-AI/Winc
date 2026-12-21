@@ -25,6 +25,10 @@ pub enum MenuTarget {
     OutlineHeader,
     /// 文件树中的一项，`None` 表示空白处，即根目录。
     Tree(Option<PathBuf>),
+    /// A tab in the Winc window bar.
+    WindowTab(crate::winc::WindowKey),
+    /// Winc AI conversation picker.
+    WincAiConversations,
     /// 标签栏中的一个标签。
     Tab(DocumentId),
     /// 编辑区中当前标签的文字。

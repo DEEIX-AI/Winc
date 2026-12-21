@@ -127,6 +127,15 @@ impl App {
             NewFileInCurrentFolder => self.start_new_file_in_current_folder(),
             NewFileInRoot => self.start_new_file_in_root(),
             NewWindow => self.new_window(None),
+            NewWindowTab
+            | CloseWindowTab
+            | CloseOtherWindowTabs
+            | PreviousWindowTab
+            | NextWindowTab
+            | MoveWindowTabToNewWindow
+            | MergeAllWindows => {
+                self.run_window_tab_action(action);
+            }
             ReloadFromDisk => self.reload_from_disk(),
             OpenFile => self.pick(Pick::Open),
             OpenFolder => self.choose_folder_to_open(),
@@ -567,9 +576,11 @@ impl App {
             PreviewSelected => self.open_selected(true),
 
             ToggleSidebar => self.toggle_sidebar(),
+            ToggleRightPanel => self.toggle_right_panel(),
             CollapseAllFolders => self.run_tree_tool(winc_layout::TreeTool::CollapseAll),
             FocusSidebar => self.focus_sidebar(),
             ShowFiles => self.show_files(),
+            ShowWincAi => self.show_winc_ai(),
             IncreaseFontSize => self.step_font_size(Some(true)),
             DecreaseFontSize => self.step_font_size(Some(false)),
             ResetFontSize => self.step_font_size(None),
@@ -872,6 +883,16 @@ impl App {
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
         match action {
+            Action::NewWindowTab | Action::MergeAllWindows => {
+                return self.window_tabs_enabled();
+            }
+            Action::CloseWindowTab
+            | Action::CloseOtherWindowTabs
+            | Action::PreviousWindowTab
+            | Action::NextWindowTab
+            | Action::MoveWindowTabToNewWindow => {
+                return self.window_tabs_visible();
+            }
             Action::Save | Action::SaveWithoutFormatting | Action::SaveAs
                 if self.editor.active().is_some_and(|doc| doc.terminal) =>
             {

@@ -681,7 +681,7 @@ fn draw_tab(
         // 固定的标签在关闭按钮的位置显示图钉，点击取消固定。
         let on = app.pointer.hover == Hover::Tab(index, true);
         if on {
-            frame.rect_clipped(close, close.h / 2.0, p.hover, view);
+            frame.rect_clipped(close, close.h / 2.0, p.tab_edge, view);
         }
         let color = if on { p.text_muted } else { p.text_dim };
         icons::pin(frame, center(close), color, view);
@@ -750,9 +750,9 @@ pub(in crate::view) fn draw_tab_close(
     clip: Rect,
 ) {
     if on {
-        frame.rect_clipped(close, close.h / 2.0, p.hover, clip);
+        frame.rect_clipped(close, close.h / 2.0, p.tab_edge, clip);
     }
-    let color = if on { p.text_muted } else { p.text_dim };
+    let color = if on { p.text } else { p.text_dim };
     icons::close(frame, center(close), 6.5, color, clip);
 }
 

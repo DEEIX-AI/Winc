@@ -85,6 +85,13 @@ impl Action {
             | OpenInTerminal
             | Quit => Group::File,
             NewWindow
+            | NewWindowTab
+            | CloseWindowTab
+            | CloseOtherWindowTabs
+            | PreviousWindowTab
+            | NextWindowTab
+            | MoveWindowTabToNewWindow
+            | MergeAllWindows
             | ReloadFromDisk
             | Restart
             | OpenRecent
@@ -229,8 +236,10 @@ impl Action {
             | FindInFolder
             | CollapseAllFolders => Group::Tree,
             ToggleSidebar
+            | ToggleRightPanel
             | FocusSidebar
             | ShowFiles
+            | ShowWincAi
             | ShowOutline
             | ToggleProblems
             | OpenInBrowser

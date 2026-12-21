@@ -20,6 +20,7 @@ impl App {
                 .map(|entry| entry.line.clone()),
             None if self.plugin_value_secret(setting).is_some() => None,
             None if setting == Setting::GithubToken => None,
+            None if setting == Setting::AiApiKey => None,
             None if matches!(setting, Setting::PluginValue(..)) => self.plugin_value_text(setting),
             None if setting == Setting::TerminalShell => self.config.terminal_shell.clone(),
             None if setting == Setting::Proxy => self.config.network_proxy.clone(),
@@ -37,7 +38,7 @@ impl App {
         };
         // 输入密钥和机密设置时以圆点代替明文，输入框从空白开始。
         let mut field = match setting {
-            Setting::AiApiKey | Setting::GithubToken => TextField::masked(),
+            Setting::AiApiKey | Setting::GithubToken | Setting::AiHeader(_) => TextField::masked(),
             _ if self.plugin_value_secret(setting).is_some() => TextField::masked(),
             _ if self.plugin_value_multiline(setting) => TextField::multiline(),
             _ => TextField::default(),
@@ -126,6 +127,7 @@ impl App {
                 self.commit_plugin_field(setting)
             }
             None if setting == Setting::GithubToken => self.commit_github_token(),
+            None if setting == Setting::AiApiKey => self.commit_ai_key(value),
             None if let Setting::LspCommand(id, slot) = setting => {
                 self.settings_commit_lsp(id, slot, value)
             }

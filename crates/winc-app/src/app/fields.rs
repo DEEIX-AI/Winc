@@ -49,6 +49,7 @@ impl App {
             Focus::Replace => Some(&mut self.bars.find.replace_input),
             Focus::Prompt => self.prompt_field_mut(),
             Focus::GlobalQuery => Some(&mut self.panels.global.query),
+            Focus::WincAi => Some(&mut self.winc_ai.composer.textarea.field),
             Focus::CommitMessage => Some(&mut self.git.commit.message),
             Focus::GlobalReplace => Some(&mut self.panels.global.replace),
             Focus::GlobalInclude => Some(&mut self.panels.global.include),

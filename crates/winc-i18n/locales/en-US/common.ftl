@@ -102,3 +102,28 @@ net-network = Couldn’t reach the server
 net-server = The server returned an error
 net-rate-limited = Too many requests. Try again later
 net-invalid = The response wasn’t valid
+
+winc-ai-title = Winc AI
+
+winc-ai-new = New conversation
+winc-ai-settings = AI Settings
+winc-ai-send = Send
+winc-ai-start = Start a conversation
+winc-ai-intro = Write a message below.
+winc-ai-you = You
+winc-ai-assistant = Assistant
+winc-ai-waiting = Waiting for response…
+winc-ai-placeholder = Message Winc AI…
+winc-ai-model-required = Set an AI model in Settings › AI to send messages.
+winc-ai-credentials-unavailable = AI credentials are unavailable for this service address. Check Settings › AI.
+winc-ai-empty = The model returned no response text.
+
+winc-ai-toggle = Toggle Winc AI
+
+winc-ai-conversation = Conversation
+winc-ai-opening = Opening local storage…
+winc-ai-settings-changed = AI settings changed. Send the message again.
+right-panel-empty = No panels docked here
+
+winc-ai-conversations = Conversations
+winc-ai-history-details = { $model } · { $date } · { $count } messages

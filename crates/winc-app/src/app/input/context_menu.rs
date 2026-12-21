@@ -230,6 +230,12 @@ pub enum MenuCommand {
     SaveAs,
     Close,
     CloseOthers,
+    /// Actions for the window tab bar.
+    CloseWindowTab,
+    CloseOtherWindowTabs,
+    MoveWindowTabToNewWindow,
+    NewWincAiConversation,
+    OpenWincAiConversation(usize),
     /// 固定（`true`）或取消固定标签。
     PinTab(bool),
     CloseRight,

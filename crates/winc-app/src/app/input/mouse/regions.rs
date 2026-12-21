@@ -624,6 +624,11 @@ impl App {
         let shown = self.panel_shown();
         let g = &self.panels.global;
         let panel = [
+            (
+                Focus::WincAi,
+                self.winc_ai_shown(),
+                &self.winc_ai.composer.textarea.field,
+            ),
             (Focus::GlobalQuery, shown, &g.query),
             (Focus::GlobalReplace, shown && g.replace_open, &g.replace),
             (Focus::GlobalInclude, shown && g.details_open, &g.include),

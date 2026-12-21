@@ -1,6 +1,7 @@
 //! 停靠面板的可见性、动画和焦点。
 
 use super::*;
+use crate::app::AuxTab;
 
 /// 终端面板相对于 `terminal.position` 所指定默认位置的归属。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -255,6 +256,9 @@ impl App {
         if open == self.terminal.dock(dock).open {
             return;
         }
+        if !open && self.dock_right(dock) {
+            self.empty_right_panel = false;
+        }
         // 换位置动画的前半段仍在原处收起默认面板，该处也是另一侧面板的目标位置。
         // 展开另一侧面板前结束换位置动画，使两个面板在各自的位置上显示。
         if open
@@ -310,6 +314,9 @@ impl App {
                     moved: false,
                     clock,
                 });
+        if self.winc_ai.in_panel && self.aux_tab_dock(AuxTab::WincAi) == dock {
+            self.remember_winc_ai();
+        }
     }
 
     /// 状态栏上的终端按钮和 ⌘J：默认面板开着就收起，收起时就打开（没有标签时开一个）。
@@ -346,12 +353,48 @@ impl App {
         self.request_redraw();
     }
 
+    /// Toggle the physical right dock regardless of the default terminal position.
+    pub(in crate::app) fn toggle_right_panel(&mut self) {
+        let dock = if self.terminal_right() {
+            Dock::Primary
+        } else {
+            Dock::Other
+        };
+        if self.terminal.dock(dock).open {
+            match self.shown_aux_tab_in(dock) {
+                Some(AuxTab::WincAi) if self.focus == Focus::WincAi => {
+                    self.set_focus(Focus::Editor)
+                }
+                Some(AuxTab::Debug) if self.focus == Focus::Debug => self.set_focus(Focus::Editor),
+                _ => {}
+            }
+            self.set_dock_open(dock, false);
+        } else if let Some(tab) = self.aux_tabs_in(dock).last().copied() {
+            self.show_aux_tab(tab);
+        } else if self.terminal_enabled() && self.terminal.dock_has_tabs(dock) {
+            self.reveal_terminal_dock(dock);
+            self.set_dock_open(dock, true);
+            self.focus_terminal_dock(dock);
+            self.start_terminal();
+        } else if self.winc_ai.right && !self.winc_ai.open {
+            self.show_winc_ai();
+        } else {
+            self.empty_right_panel = true;
+            self.reveal_terminal_dock(dock);
+            self.set_dock_open(dock, true);
+        }
+        self.reset_blink();
+        self.relayout();
+        self.request_redraw();
+    }
+
     /// 面板 `dock` 里有东西可显示：终端（含等着建的和排队的运行）、辅助标签，或者是拖动时临时
     /// 展开的默认面板。空的面板不应开着，见 [`Self::collapse_empty_docks`]。
     pub(in crate::app) fn dock_in_use(&self, dock: Dock) -> bool {
         let t = &self.terminal;
         t.dock_has_tabs(dock)
             || self.has_aux_tabs_in(dock)
+            || (self.empty_right_panel && self.dock_right(dock))
             || (dock == Dock::Primary && t.drag_opened)
     }
 
@@ -464,6 +507,7 @@ impl App {
     pub(in crate::app) fn focus_maximized_dock(&mut self, dock: Dock) {
         match self.shown_aux_tab_in(dock) {
             Some(crate::app::AuxTab::Result(_)) => self.set_focus(Focus::SearchDock),
+            Some(crate::app::AuxTab::WincAi) => self.set_focus(Focus::WincAi),
             Some(crate::app::AuxTab::Outline) => self.set_focus(Focus::Outline),
             Some(crate::app::AuxTab::Debug | crate::app::AuxTab::Problems) => {
                 self.set_focus(Focus::Debug);

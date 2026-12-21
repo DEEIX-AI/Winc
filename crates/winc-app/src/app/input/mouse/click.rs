@@ -40,7 +40,10 @@ impl App {
         }
         matches!(
             target,
-            Target::NoticeButton(..)
+            Target::WincAiButton(_)
+                | Target::WindowTab(_)
+                | Target::WincAiSettings
+                | Target::NoticeButton(..)
                 | Target::NoticeClose(_)
                 | Target::TreeTool(_)
                 | Target::SidebarButton
@@ -487,6 +490,10 @@ impl App {
         // 点击的目标由 `target_at` 决定（与悬停同一个顺序）；只有点击才有的规则写成前面的
         // 分支。
         match target {
+            Target::WindowTab(hit) if button == MouseButton::Left => self.press_window_tab(hit),
+            Target::WindowTab(_) => {}
+            Target::WincAiButton(_) | Target::WincAiSettings | Target::WincAiField
+                if button != MouseButton::Left => {}
             Target::Blocked
             | Target::Notice(_)
             | Target::LspFix
@@ -532,6 +539,24 @@ impl App {
             ) => {
                 self.grab_scrollbar(bar, grab);
             }
+            Target::WincAiButton(send) if button == MouseButton::Left => {
+                if send {
+                    self.send_winc_ai();
+                } else {
+                    self.open_winc_ai_conversations();
+                }
+            }
+            Target::WincAiSettings if button == MouseButton::Left => {
+                self.open_settings_target(crate::winc::SettingsTarget::Page(
+                    winc_layout::SettingsPage::Ai,
+                ));
+            }
+            Target::WincAiField if button == MouseButton::Left => {
+                self.set_focus(Focus::WincAi);
+                self.click_field(x, y);
+                self.request_redraw();
+            }
+            Target::WincAiButton(_) | Target::WincAiSettings | Target::WincAiField => {}
             Target::Panel(_) => {
                 self.click_panel(x, y);
             }

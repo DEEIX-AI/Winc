@@ -153,6 +153,9 @@ The workspace is split into crates by responsibility:
 
 | Crate | Responsibility |
 | --- | --- |
+| `winc-ai` | AI conversations and model protocol encoding and decoding |
+| `winc-store` | Authenticated encrypted local records backed by SQLite |
+| `winc-ui` | Reusable interface controls and text fields |
 | `winc-core` | Text, editing, undo, and diffing, independent of the interface |
 | `winc-syntax` | Syntax highlighting: built-in `limn` grammars and runtime hybrid-DFA language definitions |
 | `winc-search` | Project search, `.gitignore` and `files.exclude` filtering, and background search workers |
@@ -172,6 +175,25 @@ The workspace is split into crates by responsibility:
 | `winc-app` | The application: windows, events, and views |
 | `winc` | The executable's entry point, which only calls into `winc-app` |
 | `xtask` | Development automation: tests, benchmarks, and packaging |
+
+Winc AI stores conversations and their metadata in the local encrypted store. The
+encryption key and API keys entered in AI Settings use the operating system's
+credential store. If that store is unavailable, Winc cannot open the history.
+Custom request headers entered in AI Settings also use the credential store.
+Stored credentials are scoped to the configured service address. Changing that
+address requires entering credentials for the new address.
+Existing `ai.apiKey` and `ai.headers` values in configuration files remain
+supported and are plaintext in those files. Re-enter a legacy key or header in
+AI Settings to move it to the credential store. Existing config backups may
+still contain the old value.
+
+`winc-store` exposes namespaced records with revision-checked updates. Record
+values are authenticated and encrypted with AES-256-GCM. Namespaces, opaque
+record IDs, and revisions remain visible in the database. The application opens
+the store through `secure_store::open`, which supplies the system-managed key.
+
+See [Winc AI and window tabs](WINC_AI.md) for setup,
+storage security, architecture, and validation.
 
 ## Contributing
 

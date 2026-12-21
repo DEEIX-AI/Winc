@@ -45,6 +45,10 @@ pub(crate) enum ScrollTarget {
     Debug(DebugPane),
     /// 问题面板的列表。
     Problems,
+    /// The Winc AI conversation.
+    WincAi,
+    /// The Winc AI input field.
+    WincAiInput,
     /// 全局搜索的结果列表。
     Results,
     /// 文件树。
@@ -217,6 +221,10 @@ impl App {
             ScrollTarget::Debug(pane)
         } else if self.problems_tab_shown() && self.problems_list().contains(x, y) {
             ScrollTarget::Problems
+        } else if self.winc_ai_shown() && self.winc_ai_parts().body.contains(x, y) {
+            ScrollTarget::WincAi
+        } else if self.winc_ai_shown() && self.winc_ai_parts().input.contains(x, y) {
+            ScrollTarget::WincAiInput
         } else if self.panel_shown() && l.sidebar.contains(x, y) {
             ScrollTarget::Results
         } else if l.sidebar.contains(x, y) || self.in_tree_overflow(x, y) {
@@ -325,6 +333,10 @@ impl App {
                 };
                 field.view.scroll = (field.view.scroll - dy).max(0.0);
             }
+            ScrollTarget::WincAiInput => {
+                let view = &mut self.winc_ai.composer.textarea.field.view;
+                view.scroll = (view.scroll - dy).max(0.0);
+            }
             ScrollTarget::Tree => {
                 self.scroll_pane_by(target, sy);
                 // 斜向滚动只取主方向，竖直滚动时不同时产生左右位移。
@@ -364,6 +376,7 @@ impl App {
             | ScrollTarget::Outline
             | ScrollTarget::Debug(_)
             | ScrollTarget::Problems
+            | ScrollTarget::WincAi
             | ScrollTarget::Results
             | ScrollTarget::LogDetails
             | ScrollTarget::LogBranches
@@ -408,6 +421,11 @@ impl App {
             ScrollTarget::Outline => Some(self.panels.outline.scroll),
             ScrollTarget::Debug(pane) => Some(self.debug_scroll(pane)),
             ScrollTarget::Problems => Some(self.problems_scroll()),
+            ScrollTarget::WincAi => Some(
+                self.winc_ai
+                    .scroll
+                    .unwrap_or_else(|| self.winc_ai_max_scroll()),
+            ),
             ScrollTarget::Results => Some(self.panels.global.scroll),
             ScrollTarget::Tree => Some(self.panels.tree.scroll),
             ScrollTarget::LogDetails => {
@@ -442,6 +460,7 @@ impl App {
             ScrollTarget::Outline => self.outline_max_scroll(),
             ScrollTarget::Debug(pane) => self.debug_max_scroll(pane),
             ScrollTarget::Problems => self.problems_max_scroll(),
+            ScrollTarget::WincAi => self.winc_ai_max_scroll(),
             ScrollTarget::Results => self.results_max_scroll(),
             ScrollTarget::Tree => {
                 let rows = self.editor.workspace.as_ref().map_or(0, |w| w.rows().len());
@@ -484,6 +503,9 @@ impl App {
             ScrollTarget::Outline => self.panels.outline.scroll = scroll,
             ScrollTarget::Debug(pane) => self.set_debug_scroll(pane, scroll),
             ScrollTarget::Problems => self.lsp.panel.scroll = scroll,
+            ScrollTarget::WincAi => {
+                self.winc_ai.scroll = (scroll < self.winc_ai_max_scroll()).then_some(scroll);
+            }
             ScrollTarget::Results => self.panels.global.scroll = scroll,
             ScrollTarget::Tree => self.panels.tree.scroll = scroll,
             ScrollTarget::LogDetails => {

@@ -206,6 +206,24 @@ fn tree_tip(app: &App) -> Option<(Rect, String)> {
 /// 鼠标不在这些按钮上时为 `None`。
 fn button_tip(app: &App) -> Option<(Rect, String)> {
     Some(match app.pointer.hover {
+        Hover::WindowTab(crate::app::window_tabs::Hit::Close(key)) => {
+            let tab = app
+                .window_tab_parts()
+                .tabs
+                .into_iter()
+                .find(|tab| tab.key == key)?;
+            (
+                tab.close,
+                winc_layout::with_key(
+                    winc_i18n::t!("workspace-tip-close-tab"),
+                    Some(winc_keymap::Action::CloseWindowTab),
+                ),
+            )
+        }
+        Hover::WindowTab(crate::app::window_tabs::Hit::New) => (
+            app.window_tab_parts().new,
+            winc_i18n::t!("menu-window-new-tab").to_owned(),
+        ),
         Hover::Search(winc_layout::SearchButton::Dock) => (
             app.layout.search_parts().dock,
             workspace::search_dialog::dock_name(app).to_owned(),

@@ -62,6 +62,13 @@ pub enum Action {
     /// 在当前工作区根目录中新建文件。
     NewFileInRoot,
     NewWindow,
+    NewWindowTab,
+    CloseWindowTab,
+    CloseOtherWindowTabs,
+    PreviousWindowTab,
+    NextWindowTab,
+    MoveWindowTabToNewWindow,
+    MergeAllWindows,
     /// 从磁盘重新加载：重新扫描打开的目录，按磁盘核对已打开的文档，重启中断的监视。
     ReloadFromDisk,
     OpenFile,
@@ -341,8 +348,12 @@ pub enum Action {
     CollapseAllFolders,
 
     ToggleSidebar,
+    /// Show or hide the panel on the right side of the editor.
+    ToggleRightPanel,
     FocusSidebar,
     ShowFiles,
+    /// Open the Winc AI dock.
+    ShowWincAi,
     ShowOutline,
     /// 显示或隐藏问题面板。
     ToggleProblems,

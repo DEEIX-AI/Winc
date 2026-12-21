@@ -12,8 +12,11 @@ repository = "https://github.com/DEEIX-AI/Winc"
 homepage = "https://winc.si"
 
 [workspace.dependencies]
+winc-ai = { path = "crates/winc-ai" }
+winc-store = { path = "crates/winc-store" }
 winc-config = { path = "crates/winc-config" }
 winc-core = { path = "crates/winc-core" }
+winc-ui = { path = "crates/winc-ui" }
 winc-emoji = { path = "crates/winc-emoji" }
 winc-syntax = { path = "crates/winc-syntax" }
 winc-search = { path = "crates/winc-search" }

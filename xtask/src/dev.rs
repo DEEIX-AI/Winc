@@ -32,6 +32,7 @@ const LAYERS: &[(&str, &[&str])] = &[
     (
         "winc-app",
         &[
+            "winc-ai",
             "winc-backend",
             "winc-config",
             "winc-core",
@@ -45,12 +46,19 @@ const LAYERS: &[(&str, &[&str])] = &[
             "winc-pty",
             "winc-search",
             "winc-syntax",
+            "winc-store",
             "winc-theme",
             "winc-typeset",
+            "winc-ui",
             "winc-version",
             "winc-vim",
         ],
     ),
+    (
+        "winc-ai",
+        &["winc-config", "winc-store", "winc-theme", "winc-ui"],
+    ),
+    ("winc-ui", &["winc-core", "winc-theme"]),
     (
         "winc-editor",
         &[

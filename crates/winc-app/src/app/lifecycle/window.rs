@@ -457,7 +457,7 @@ impl App {
     ///
     /// 切换窗口外观、修改标题或改变窗口大小后 `AppKit` 会把它们恢复到默认位置，因此需要再次
     /// 摆放。
-    pub(super) fn place_traffic_lights(&self) {
+    pub(in crate::app) fn place_traffic_lights(&self) {
         #[cfg(target_os = "macos")]
         if let (Some(window), Some(lights)) = (&self.window.handle, &self.link.traffic_lights)
             && lights.place()

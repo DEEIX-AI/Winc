@@ -623,15 +623,19 @@ fn log_left_rail_locates_head_and_folds_branch_tree() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 刷新日志命令只在焦点位于日志视图时可用，且在两套预设中按平台绑定（macOS `⌘R`、其他系统 `F5`）。
+/// 刷新日志命令只在日志视图中可用，macOS 使用 `⌥⇧⌘R`，其他系统使用 `F5`。
 #[test]
 fn git_refresh_log_action_scoped_to_log_view_and_bound_in_presets() {
     use winc_keymap::{Action, Context, KeyCode, Lookup, Mods, Os, Preset, Stroke, lookup};
 
-    // 两套预设在 macOS 上以 `⌘R`、Windows/Linux 上以 `F5` 绑定到编辑区范围，且早于全局替换。
+    // `⌘R` 切换右侧面板，刷新日志使用带修饰键的快捷键。
     let cmd_r = Stroke {
         key: KeyCode::Char('r'),
         mods: Mods::META,
+    };
+    let refresh = Stroke {
+        key: KeyCode::Char('r'),
+        mods: Mods::META | Mods::ALT | Mods::SHIFT,
     };
     let f5 = Stroke {
         key: KeyCode::F(5),
@@ -639,13 +643,15 @@ fn git_refresh_log_action_scoped_to_log_view_and_bound_in_presets() {
     };
     for preset in [Preset::Idea, Preset::VsCode, Preset::Eclipse] {
         let mac = preset.bindings(Os::Mac);
-        let Lookup::Run(actions) = lookup(&mac, cmd_r, None, Context::Editor) else {
-            panic!("expected cmd+r to resolve in Editor context for {preset:?}");
+        assert!(matches!(lookup(&mac, cmd_r, None, Context::Editor),
+            Lookup::Run(actions) if actions.first() == Some(&Action::ToggleRightPanel)));
+        let Lookup::Run(actions) = lookup(&mac, refresh, None, Context::Editor) else {
+            panic!("expected log refresh to resolve in Editor context for {preset:?}");
         };
         assert_eq!(actions.first(), Some(&Action::GitRefreshLog));
         assert!(
             !matches!(
-                lookup(&mac, cmd_r, None, Context::Terminal),
+                lookup(&mac, refresh, None, Context::Terminal),
                 Lookup::Run(ref a) if a.contains(&Action::GitRefreshLog)
             ),
             "GitRefreshLog should not fire in Terminal"

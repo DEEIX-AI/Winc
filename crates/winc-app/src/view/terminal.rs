@@ -147,7 +147,9 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
     for dock in Dock::ALL {
         let card = app.terminal_dock_card(dock);
         if card.w > 0.0 && card.h > 0.0 {
-            let target_bg = if app.shown_aux_tab_in(dock).is_some() {
+            let target_bg = if app.shown_aux_tab_in(dock).is_some()
+                || app.empty_right_panel && app.dock_right(dock)
+            {
                 p.editor_bg
             } else {
                 term_palette.editor_bg
@@ -177,6 +179,7 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
             let card = cards[at];
             card.h > 0.0
                 && card.w > 0.0
+                && !(app.empty_right_panel && app.dock_right(app.terminal.group_dock(at)))
                 && (aux_groups.contains(&at)
                     || app.shown_aux_tab_in(app.terminal.group_dock(at)).is_none())
         })

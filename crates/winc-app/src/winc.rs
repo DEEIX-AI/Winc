@@ -11,6 +11,9 @@ mod quit;
 mod settings;
 pub use settings::{EditorRequest, LspSettingsAction};
 mod tab_windows;
+#[cfg(target_os = "macos")]
+mod window_tabs;
+mod windows;
 pub use tab_windows::MovingTab;
 mod theme_watch;
 
@@ -40,6 +43,28 @@ use winc_theme::Themes;
 /// 后台任务送回的事件靠它找回自己的窗口。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WindowKey(u32);
+
+/// Actions for Winc-managed window tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowTabCommand {
+    New(WindowKey),
+    Select(WindowKey),
+    Close(WindowKey),
+    CloseOthers(WindowKey),
+    Previous(WindowKey),
+    Next(WindowKey),
+    MoveToWindow(WindowKey),
+    MergeAll,
+}
+
+/// Commands exposed in the macOS Window menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowTabMenu {
+    Previous,
+    Next,
+    MoveToWindow,
+    MergeAll,
+}
 
 /// 事件交给谁。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +135,8 @@ pub enum SettingsTarget {
 /// 由 [`Winc`] 在处理完当前事件后执行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
+    /// Manage a window tab without closing its editor state.
+    WindowTab(WindowTabCommand),
     /// 新建一个窗口；带目录时在里面打开它，目录已经开在某个窗口里时切到那个窗口。
     NewWindow(Option<PathBuf>),
     /// 新建一个窗口并在其中打开指定文件。
@@ -440,6 +467,10 @@ struct Slot {
     config_rev: u64,
     /// 最近一次成为当前窗口时的序号（见 [`Winc::activate`]）；从未成为当前窗口时为 0。
     active_at: u64,
+    #[cfg(target_os = "macos")]
+    tab_group: u64,
+    #[cfg(target_os = "macos")]
+    tab_selected: bool,
 }
 
 /// 整个应用：所有窗口，和当前是哪个（最近获得焦点或按下鼠标的）。
@@ -454,6 +485,10 @@ pub struct Winc {
     activations: u64,
     /// 下一个窗口的编号（[`WindowKey`] 的序号，从 0 起递增）。
     next_key: u32,
+    #[cfg(target_os = "macos")]
+    next_tab_group: u64,
+    #[cfg(target_os = "macos")]
+    closing_window_tabs: Option<window_tabs::WindowTabClosures>,
     /// 各窗口共用的状态，每个 [`App`] 都持有同一个副本的引用。
     shared: Rc<Shared>,
     /// 新建窗口用的配置和文件位置；不能新建窗口时为 `None`。
@@ -492,6 +527,10 @@ impl Winc {
             active: None,
             activations: 0,
             next_key: 0,
+            #[cfg(target_os = "macos")]
+            next_tab_group: 0,
+            #[cfg(target_os = "macos")]
+            closing_window_tabs: None,
             shared: Rc::default(),
             template,
             theme_watcher: None,
@@ -596,11 +635,17 @@ impl Winc {
         (app.clipboard).share_writes(Arc::clone(&self.shared.clipboard_writes));
         self.active.get_or_insert(key);
         let config_rev = app.store.config_rev;
+        #[cfg(target_os = "macos")]
+        let tab_group = self.new_tab_group();
         self.windows.push(Slot {
             key,
             app,
             config_rev,
             active_at: 0,
+            #[cfg(target_os = "macos")]
+            tab_group,
+            #[cfg(target_os = "macos")]
+            tab_selected: true,
         });
         self.refresh_shared();
     }
@@ -631,6 +676,15 @@ impl Winc {
 
     /// 把 `key` 设为当前窗口，并记下这次成为当前窗口的序号。
     fn activate(&mut self, key: WindowKey) {
+        #[cfg(target_os = "macos")]
+        if self
+            .windows
+            .iter()
+            .any(|s| s.key == key && !s.tab_selected && !s.app.window.hidden)
+        {
+            self.select_window_tab(key);
+            return;
+        }
         self.shared.lsp.borrow_mut().focus(Some(key));
         self.active = Some(key);
         self.activations += 1;
@@ -672,6 +726,8 @@ impl Winc {
     fn settle(&mut self) -> (Vec<Request>, bool) {
         self.deliver_lsp();
         self.sync_config();
+        #[cfg(target_os = "macos")]
+        self.advance_window_tab_closures();
         self.drop_closed();
         for slot in &mut self.windows {
             slot.app.finish_waiting();
@@ -806,6 +862,8 @@ impl Winc {
     /// 关掉之前目录的现场、未保存内容的备份都已记下，语言服务器的关闭握手由各窗口共用的
     /// [`Shared::lsp`] 完成。
     fn drop_closed(&mut self) {
+        #[cfg(target_os = "macos")]
+        self.restore_window_tab();
         // 独立设置窗口关闭后总是直接移除，不留在隐藏槽位里。
         self.windows
             .retain(|slot| !(slot.app.is_settings_window() && slot.app.window.hidden));
@@ -824,6 +882,8 @@ impl Winc {
     ///
     /// 每个事件之后都调用（包括鼠标移动），目录没变时不重建列表。
     fn refresh_shared(&mut self) {
+        #[cfg(target_os = "macos")]
+        self.refresh_window_tabs();
         let editors = self
             .windows
             .iter()
@@ -961,6 +1021,12 @@ impl Winc {
                             app.raise();
                         }
                         self.activate(key);
+                    }
+                    Request::WindowTab(command) => {
+                        #[cfg(target_os = "macos")]
+                        self.window_tab_command(event_loop, command);
+                        #[cfg(not(target_os = "macos"))]
+                        let _ = command;
                     }
                     // 已在 `settle` 里处理。
                     Request::Recent(..)
@@ -1231,119 +1297,6 @@ impl Winc {
             .map(|slot| slot.key)
     }
 
-    /// 新建一个窗口；带 `folder` 时在里面打开它。
-    ///
-    /// 目录已经开在某个窗口里时切到那个窗口；关着的窗口（macOS 上关掉了最后一个窗口）先拿来用。
-    /// 当前窗口处于全屏时，新窗口同样进入全屏。`cascade` 为真时新窗口相对当前窗口往右下错开，
-    /// 否则用目录记下的大小和位置。`token` 同 [`Self::open_targets`]。
-    fn new_window(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        folder: Option<PathBuf>,
-        token: Option<String>,
-        cascade: bool,
-    ) -> Option<WindowKey> {
-        let folder = folder.map(|f| winc_editor::given_path(&f));
-        if let Some(key) = folder
-            .as_ref()
-            .and_then(|f| self.shared.window_with(f, None))
-        {
-            if let Some(app) = self.by_key(key) {
-                app.set_activation(token);
-                app.raise();
-            }
-            return Some(key);
-        }
-        let Some(template) = self.template.clone() else {
-            if let Some(app) = self.active_key().and_then(|key| self.by_key(key)) {
-                app.flash(winc_i18n::t!("cmd-one-off-no-new-window"));
-            }
-            return None;
-        };
-        // 当前窗口处于全屏时，新窗口同样进入全屏。
-        let fullscreen = (self.windows.iter())
-            .find(|slot| Some(slot.key) == self.active_key())
-            .is_some_and(|slot| slot.app.is_fullscreen());
-        // 关着的窗口在开始页上，拿来用，不再建一个。
-        let hidden = self
-            .windows
-            .iter()
-            .find(|s| s.app.window.hidden)
-            .map(|s| s.key);
-        if let Some(key) = hidden {
-            if let Some(app) = self.by_key(key) {
-                match &folder {
-                    Some(folder) => app.open_folder_now(folder),
-                    None => app.show_startup_view(),
-                }
-                app.set_activation(token);
-                app.raise();
-                if fullscreen {
-                    app.enter_fullscreen();
-                }
-            }
-            self.activate(key);
-            self.refresh_shared();
-            return Some(key);
-        }
-
-        // 配置用当前窗口的（和配置文件一样，各窗口之间已同步），最近列表重新读。
-        let from = self.active_key().and_then(|key| {
-            let slot = self.windows.iter().find(|s| s.key == key)?;
-            let app = &slot.app;
-            let from = app.cascade_from().filter(|_| cascade);
-            Some((app.config.clone(), from, Some(app.fonts())))
-        });
-        let (config, cascade, fonts) = from.unwrap_or_default();
-        // 同一进程中新开的窗口复用来源窗口的字体和字形缓存，两者配置相同，无需重新加载。
-        let fonts = match fonts.map_or_else(|| crate::app::new_font_system(&font_set(&config)), Ok)
-        {
-            Ok(fonts) => fonts,
-            Err(e) => {
-                eprintln!("winc: 无法初始化渲染：{e}");
-                return None;
-            }
-        };
-        let mut editor = Editor::default();
-        editor.tab_width = config.tab_width.unwrap_or(editor.tab_width);
-        editor.set_indent_defaults(config.insert_spaces, config.tab_width);
-        let (key, proxy) = self.reserve();
-        let mut app = App::new(editor, proxy, Bench::off(), config, fonts, template.themes);
-        app.watch_git_output();
-        app.store.config_path = template.config_path;
-        // 新窗口从文件读状态：先等其他窗口提交的修改写完。
-        winc_config::state_writer::flush();
-        app.state = (template.state_path.as_deref())
-            .map(State::load_from)
-            .unwrap_or_default();
-        app.vim_restore_history();
-        app.git.commit.set_flat(!app.git_commit_tree_on());
-        let sort = crate::app::CommitSort::from_key(&app.state.commit_sort);
-        app.git.commit.set_sort(sort);
-        app.restore_panel_width();
-        app.editor.diff_unified = app.config.diff_inline == Some(true);
-        (app.editor).set_align_columns(app.config.align_columns != Some(false));
-        (app.editor).set_render_controls(app.render_control_characters());
-        app.editor.diff_collapse = app.config.diff_collapse_unchanged != Some(false);
-        app.editor.diff_indent_heuristic = app.config.diff_indent_heuristic != Some(false);
-        app.apply_preview_state();
-        app.store.state_path = template.state_path;
-        app.backup.root = template.backup_root;
-        app.opening.cascade = cascade;
-        app.opening.fullscreen = fullscreen;
-        self.add(key, app);
-        self.activate(key);
-        let app = self.by_key(key)?;
-        match &folder {
-            Some(folder) => app.open_folder_now(folder),
-            None => app.show_startup_view(),
-        }
-        app.set_activation(token);
-        app.resumed(event_loop);
-        self.refresh_shared();
-        Some(key)
-    }
-
     /// 各窗口下一次要醒来的时刻里最早的一个。
     fn next_wake(&mut self) -> Option<Instant> {
         let lsp = self.shared.lsp.borrow_mut().stop_idle(Instant::now());
@@ -1372,6 +1325,20 @@ impl ApplicationHandler<Envelope> for Winc {
                 if let Some(app) = key.and_then(|key| self.by_key(key)) {
                     app.raise();
                 }
+            }
+            UserEvent::NewWindowTab => {
+                #[cfg(target_os = "macos")]
+                if crate::macos::window_tabs_enabled()
+                    && let Some(key) = self.recent_editor_key(true)
+                {
+                    self.window_tab_command(event_loop, WindowTabCommand::New(key));
+                }
+            }
+            UserEvent::WindowTabMenu(menu) => {
+                #[cfg(target_os = "macos")]
+                self.window_tab_menu(event_loop, menu);
+                #[cfg(not(target_os = "macos"))]
+                let _ = menu;
             }
             UserEvent::UpdateFound(version) => {
                 *self.shared.update.borrow_mut() = version;

@@ -22,6 +22,7 @@ pub use process::{
     BackgroundExit, BackgroundOutput, Cancel, Feed, Kept, LISTING_LIMIT, PLUGIN_TEXT_LIMIT,
     capture_background, capture_listing,
 };
+pub use process::{Output as CommandOutput, RunError as CommandError, run as run_command};
 
 use std::ffi::{OsStr, OsString};
 use std::hash::{DefaultHasher, Hash, Hasher};

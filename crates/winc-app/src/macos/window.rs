@@ -9,6 +9,39 @@ use super::*;
 use objc2::Encode;
 use objc2::runtime::Bool;
 
+/// 窗口标签页的设置只在创建第一个窗口时读取。之后修改配置需要重启。
+static WINDOW_TABS: OnceLock<bool> = OnceLock::new();
+
+/// Disable `AppKit`'s automatic tabs before creating windows. Winc manages its own tab bar.
+pub fn configure_window_tabs(
+    event_loop: &winit::event_loop::ActiveEventLoop,
+    enabled: bool,
+) -> bool {
+    use winit::platform::macos::ActiveEventLoopExtMacOS;
+
+    *WINDOW_TABS.get_or_init(|| {
+        event_loop.set_allows_automatic_window_tabbing(false);
+        enabled
+    })
+}
+
+/// 当前进程启动时采用的窗口标签页设置。
+pub fn window_tabs_enabled() -> bool {
+    WINDOW_TABS.get().copied().unwrap_or(false)
+}
+
+/// Control whether `AppKit` may place this window in a native tab group.
+pub fn set_window_tab_mode(window: &Window, enabled: bool) {
+    let Some(window) = ns_window(window) else {
+        return;
+    };
+    // SAFETY: 窗口仍存活且在主线程调用。NSWindowTabbingMode 为 NSInteger，
+    // 0 表示 Automatic，2 表示 Disallowed。窗口显示前设置。
+    unsafe {
+        let () = msg_send![window, setTabbingMode: if enabled { 0isize } else { 2isize }];
+    }
+}
+
 /// `NSWindowButton` 的前三个值：关闭、最小化、缩放。
 pub(super) const BUTTONS: [usize; 3] = [0, 1, 2];
 
@@ -134,7 +167,7 @@ struct Lights {
     /// 窗口的 `NSWindow`，由本结构持有一份引用。
     window: Retained<AnyObject>,
     /// 顶栏的高度（逻辑像素），红绿灯在其中垂直居中。
-    bar_height: f64,
+    bar_height: std::cell::Cell<f64>,
     /// 第一个按钮距窗口左边缘的距离（逻辑像素）。
     left: f64,
     /// 最后一个按钮的右边缘距窗口左边缘的距离（逻辑像素），全屏时为 0。
@@ -172,7 +205,7 @@ impl TrafficLights {
         let fullscreen = style & STYLE_FULL_SCREEN != 0;
         let shared = std::rc::Rc::new(Lights {
             window,
-            bar_height,
+            bar_height: std::cell::Cell::new(bar_height),
             left,
             end: std::cell::Cell::new(if fullscreen {
                 0.0
@@ -230,6 +263,11 @@ impl TrafficLights {
     /// 窗口是否处于窗口模式：不在全屏中，也不在进入或退出全屏的过渡中。
     pub fn windowed(&self) -> bool {
         !self.shared.fullscreen.get() && !self.shared.exiting.get()
+    }
+
+    /// Update the height used to position the traffic lights when the tab bar appears.
+    pub fn set_bar_height(&self, height: f64) {
+        self.shared.bar_height.set(height);
     }
 
     /// 设置界面缩放倍数 `zoom`，之后的 [`Self::place`] 按缩放后的顶栏摆放。
@@ -334,7 +372,7 @@ impl Lights {
             // NSView 默认以左下角为原点：容器的底边放在窗口顶部向下 `bar_height` 处，使其占满
             // 顶栏。`AppKit` 可能忽略设置的高度，但按钮相对容器底边摆放，结果相同。
             let zoom = self.zoom.get();
-            let (bar_height, left) = (self.bar_height * zoom, self.left * zoom);
+            let (bar_height, left) = (self.bar_height.get() * zoom, self.left * zoom);
             let window_frame: CGRect = msg_send![ns_window, frame];
             let mut frame: CGRect = msg_send![container, frame];
             frame.size.height = bar_height;

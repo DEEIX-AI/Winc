@@ -59,6 +59,9 @@ impl App {
             terminal: terminal::TerminalPanel::default(),
             run: terminal::run::RunConfigs::default(),
             debug: Default::default(),
+            winc_ai: Default::default(),
+            window_tabs: Vec::new(),
+            empty_right_panel: false,
             remote_projects: Default::default(),
             store: crate::app::settings::Store {
                 problems: Vec::new(),
@@ -378,9 +381,19 @@ impl App {
             });
 
             let windows = proxy.clone();
-            crate::macos::add_window_menus(move || {
-                let _ = windows.send_event(UserEvent::NewWindow);
-            });
+            let tabs = proxy.clone();
+            let tab_menu = proxy.clone();
+            crate::macos::add_window_menus(
+                move || {
+                    let _ = windows.send_event(UserEvent::NewWindow);
+                },
+                move || {
+                    let _ = tabs.send_event(UserEvent::NewWindowTab);
+                },
+                move |menu| {
+                    let _ = tab_menu.send_event(UserEvent::WindowTabMenu(menu));
+                },
+            );
 
             let reopen = proxy.clone();
             crate::macos::on_reopen(move || {

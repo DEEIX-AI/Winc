@@ -25,7 +25,7 @@ pub(crate) const MAX_OUTPUT: usize = 64 << 20;
 
 /// 程序的运行结果：退出状态和捕获的输出。
 #[derive(Debug)]
-pub(crate) struct Output {
+pub struct Output {
     /// 程序的退出状态。
     pub status: ExitStatus,
     /// 标准输出的内容（字节）。
@@ -36,12 +36,12 @@ pub(crate) struct Output {
 
 /// 运行外部程序时的失败原因。
 #[derive(Debug)]
-pub(crate) enum RunError {
+pub enum RunError {
     /// 无法启动程序（如找不到、没有执行权限），或无法获取退出状态。
     Spawn(io::Error),
     /// 超过限定时间仍未结束。
     Timeout,
-    /// 输出超过了 [`MAX_OUTPUT`]。
+    /// 输出超过了捕获上限。
     TooLarge,
     /// 已被 [`Cancel`] 取消。
     Cancelled,
@@ -61,13 +61,13 @@ impl std::fmt::Display for RunError {
 /// 运行 `command`，最多等待 `timeout`，返回退出状态和捕获的输出。
 ///
 /// 标准输入不继承 winc 自己的；程序自成一个进程组，超时、取消、输出过多时终止整个进程组。
-/// `command` 的工作目录在远端主机上时，命令在该主机上运行（见 [`run_remote`]）。
+/// `command` 的工作目录在远端主机上时，命令在该主机上运行。
 ///
 /// # Errors
 ///
-/// 无法启动、超时、输出超过 [`MAX_OUTPUT`]、已取消时，分别返回 [`RunError::Spawn`]、
+/// 无法启动、超时、输出超过 64 MiB、已取消时，分别返回 [`RunError::Spawn`]、
 /// [`RunError::Timeout`]、[`RunError::TooLarge`]、[`RunError::Cancelled`]。
-pub(crate) fn run(
+pub fn run(
     command: &mut Command,
     input: Vec<u8>,
     timeout: Duration,

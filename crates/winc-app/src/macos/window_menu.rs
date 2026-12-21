@@ -17,6 +17,9 @@ const MOD_COMMAND: usize = 1 << 20;
 type NewWindowHandler = Box<dyn Fn() + Send + Sync>;
 
 static NEW_WINDOW_HANDLER: OnceLock<NewWindowHandler> = OnceLock::new();
+static NEW_TAB_HANDLER: OnceLock<NewWindowHandler> = OnceLock::new();
+static TAB_MENU_HANDLER: OnceLock<Box<dyn Fn(crate::winc::WindowTabMenu) + Send + Sync>> =
+    OnceLock::new();
 
 /// 程序坞菜单；建一次，一直留着（`applicationDockMenu:` 每次弹出都来要）。
 struct DockMenu(Retained<AnyObject>);
@@ -38,7 +41,11 @@ const NEW_WINDOW_ACTION: &CStr = c"wincNewWindow:";
 /// 的各窗口和窗口平铺项），并在程序坞菜单里加「新建窗口」，选中时调用 `new_window`。
 ///
 /// 必须在事件循环开始之后（`winit` 已建好菜单和应用委托）调用；只有第一次调用生效。
-pub fn add_window_menus(open: impl Fn() + Send + Sync + 'static) {
+pub fn add_window_menus(
+    open: impl Fn() + Send + Sync + 'static,
+    new_tab: impl Fn() + Send + Sync + 'static,
+    tab_menu: impl Fn(crate::winc::WindowTabMenu) + Send + Sync + 'static,
+) {
     if NEW_WINDOW_HANDLER.set(Box::new(open)).is_err() {
         return;
     }
@@ -46,6 +53,16 @@ pub fn add_window_menus(open: impl Fn() + Send + Sync + 'static) {
     /// 实现 `- (void)wincNewWindow:(id)sender`：程序坞菜单中「新建窗口」的动作。
     extern "C-unwind" fn new_window(_this: *mut AnyObject, _cmd: Sel, _sender: *mut AnyObject) {
         if let Some(open) = NEW_WINDOW_HANDLER.get() {
+            open();
+        }
+    }
+
+    extern "C-unwind" fn new_window_for_tab(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _sender: *mut AnyObject,
+    ) {
+        if let Some(open) = NEW_TAB_HANDLER.get() {
             open();
         }
     }
@@ -65,6 +82,36 @@ pub fn add_window_menus(open: impl Fn() + Send + Sync + 'static) {
         return;
     };
     add_method(delegate, NEW_WINDOW_ACTION, new_window);
+    let window_tabs = super::window::window_tabs_enabled();
+    if window_tabs {
+        let _ = NEW_TAB_HANDLER.set(Box::new(new_tab));
+        let _ = TAB_MENU_HANDLER.set(Box::new(tab_menu));
+        add_method(delegate, c"wincNewWindowTab:", new_window_for_tab);
+        extern "C-unwind" fn previous(_: *mut AnyObject, _: Sel, _: *mut AnyObject) {
+            if let Some(handler) = TAB_MENU_HANDLER.get() {
+                handler(crate::winc::WindowTabMenu::Previous);
+            }
+        }
+        extern "C-unwind" fn next(_: *mut AnyObject, _: Sel, _: *mut AnyObject) {
+            if let Some(handler) = TAB_MENU_HANDLER.get() {
+                handler(crate::winc::WindowTabMenu::Next);
+            }
+        }
+        extern "C-unwind" fn move_tab(_: *mut AnyObject, _: Sel, _: *mut AnyObject) {
+            if let Some(handler) = TAB_MENU_HANDLER.get() {
+                handler(crate::winc::WindowTabMenu::MoveToWindow);
+            }
+        }
+        extern "C-unwind" fn merge(_: *mut AnyObject, _: Sel, _: *mut AnyObject) {
+            if let Some(handler) = TAB_MENU_HANDLER.get() {
+                handler(crate::winc::WindowTabMenu::MergeAll);
+            }
+        }
+        add_method(delegate, c"wincPreviousWindowTab:", previous);
+        add_method(delegate, c"wincNextWindowTab:", next);
+        add_method(delegate, c"wincMoveWindowTab:", move_tab);
+        add_method(delegate, c"wincMergeWindows:", merge);
+    }
     type DockMenuImp = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> *mut AnyObject;
     // SAFETY: `DockMenuImp` 的签名与类型编码 `@@:@` 一致：返回对象（@），参数依次为 self（@）、
     // _cmd（:）、NSApplication（@）。两者同为 `extern "C-unwind"` 函数指针，大小相同。返回的菜单
@@ -145,6 +192,35 @@ pub fn add_window_menus(open: impl Fn() + Send + Sync + 'static) {
                 sel!(arrangeInFront:),
                 "",
             );
+            if window_tabs {
+                let separator: *mut AnyObject = msg_send![class!(NSMenuItem), separatorItem];
+                let () = msg_send![menu, addItem: separator];
+                let target: *mut AnyObject = msg_send![app, delegate];
+                for (title, action) in [
+                    (
+                        winc_i18n::t!("menu-window-new-tab"),
+                        sel!(wincNewWindowTab:),
+                    ),
+                    (
+                        winc_i18n::t!("menu-window-previous-tab"),
+                        sel!(wincPreviousWindowTab:),
+                    ),
+                    (
+                        winc_i18n::t!("menu-window-next-tab"),
+                        sel!(wincNextWindowTab:),
+                    ),
+                    (
+                        winc_i18n::t!("menu-window-move-tab"),
+                        sel!(wincMoveWindowTab:),
+                    ),
+                    (winc_i18n::t!("menu-window-merge"), sel!(wincMergeWindows:)),
+                ] {
+                    let item = add_item(menu, title, action, "");
+                    if let Some(item) = item.as_ref() {
+                        let () = msg_send![item, setTarget: target];
+                    }
+                }
+            }
 
             let item: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
             let item: *mut AnyObject = msg_send![item, init];
@@ -218,11 +294,23 @@ pub fn relocalize_window_menus() {
                 };
                 let action: Option<Sel> = msg_send![item, action];
                 let title = match action.and_then(|s| s.name().to_str().ok()) {
+                    Some("toggleFullScreen:") => {
+                        Some(winc_i18n::t!("menu-window-enter-full-screen"))
+                    }
                     Some("performMiniaturize:") => Some(winc_i18n::t!("menu-window-minimize")),
                     Some("performZoom:") => Some(winc_i18n::t!("menu-window-zoom")),
                     Some("arrangeInFront:") => {
                         Some(winc_i18n::t!("menu-window-bring-all-to-front"))
                     }
+                    Some("wincNewWindowTab:") => Some(winc_i18n::t!("menu-window-new-tab")),
+                    Some("toggleTabBar:") => Some(winc_i18n::t!("menu-window-show-tab-bar")),
+                    Some("toggleTabOverview:") => Some(winc_i18n::t!("menu-window-show-all-tabs")),
+                    Some("wincPreviousWindowTab:") => {
+                        Some(winc_i18n::t!("menu-window-previous-tab"))
+                    }
+                    Some("wincNextWindowTab:") => Some(winc_i18n::t!("menu-window-next-tab")),
+                    Some("wincMoveWindowTab:") => Some(winc_i18n::t!("menu-window-move-tab")),
+                    Some("wincMergeWindows:") => Some(winc_i18n::t!("menu-window-merge")),
                     _ => None,
                 };
                 if let Some(title) = title.and_then(ns_string) {

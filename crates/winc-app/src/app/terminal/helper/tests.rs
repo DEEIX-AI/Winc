@@ -267,7 +267,7 @@ fn a_docker_container_opens_docker_exec_locally_and_over_ssh() {
     assert!(args[5].starts_with("cd '/workspace' && "));
 
     let host = winc_backend::Target::new("alice@devbox:2222").unwrap();
-    let remote = winc_backend::Target::docker("gpu-box", Some(&host)).unwrap();
+    let remote = winc_backend::Target::docker("cpu-box", Some(&host)).unwrap();
     let remote_at =
         winc_backend::locate(&winc_backend::virtual_path(&remote, b"/srv/app")).unwrap();
     let launch = remote_launch(&remote_at, Integration::Off, None, None, None);
@@ -280,6 +280,6 @@ fn a_docker_container_opens_docker_exec_locally_and_over_ssh() {
     assert!(args.windows(2).any(|w| w == ["-p", "2222"]));
     assert!(args.contains(&"alice@devbox".to_owned()));
     let cmd = args.last().unwrap();
-    assert!(cmd.starts_with("docker exec -it 'gpu-box' sh -c "));
+    assert!(cmd.starts_with("docker exec -it 'cpu-box' sh -c "));
     assert!(cmd.contains("/srv/app"));
 }

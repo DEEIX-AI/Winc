@@ -13,7 +13,8 @@ impl App {
     /// 储藏、提交卡片和尚未推送的上一次提交。
     pub(crate) fn commit_parts(&self) -> CommitParts {
         let s = self.layout.sidebar;
-        let panel = Rect::new(s.x, TOP_BAR_END, s.w, (s.bottom() - TOP_BAR_END).max(0.0));
+        let top = self.layout.top_bar.bottom();
+        let panel = Rect::new(s.x, top, s.w, (s.bottom() - top).max(0.0));
         let header = Rect::new(panel.x, panel.y, panel.w, SIDEBAR_HEADER);
         let tool = |i: usize| {
             let x = header.right() - 8.0 - (4 - i) as f32 * TOOL;

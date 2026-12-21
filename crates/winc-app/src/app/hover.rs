@@ -6,6 +6,9 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hover {
     None,
+    WindowTab(crate::app::window_tabs::Hit),
+    WincAiButton(bool),
+    WincAiSettings,
     /// 文件视图底部大纲里的一处（符号行、行首箭头、标题行及其右端的按钮）。
     Outline(OutlineTarget),
     /// 编辑区右侧的缩略图。
@@ -165,7 +168,8 @@ impl Hover {
     pub fn has_tooltip(self) -> bool {
         matches!(
             self,
-            Hover::TreeTool(_)
+            Hover::WincAiButton(_) | Hover::WincAiSettings
+                | Hover::TreeTool(_)
                 | Hover::TerminalHeader(
                     terminal::HeaderHit::Position
                         | terminal::HeaderHit::SearchDialog

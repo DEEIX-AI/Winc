@@ -217,6 +217,9 @@ impl App {
 
     /// `setting` 是否写在配置文件里；没有对应配置项的为否。
     pub(crate) fn setting_is_set(&self, setting: Setting) -> bool {
+        if setting == Setting::AiApiKey {
+            return self.config.ai_api_key.is_some() || self.config.ai_keychain_api_key;
+        }
         if setting == Setting::Proxy {
             return self.config.network_proxy.is_some() || self.config.system_proxy.is_some();
         }
@@ -285,6 +288,19 @@ impl App {
         if self.github_token_state() == SecretState::Set {
             changed.push(Setting::GithubToken);
         }
+        if (self.config.ai_api_key.is_some() || self.config.ai_keychain_api_key)
+            && !changed.contains(&Setting::AiApiKey)
+        {
+            changed.push(Setting::AiApiKey);
+        }
+        changed.extend(
+            self.settings
+                .listed
+                .ai_headers
+                .iter()
+                .copied()
+                .map(Setting::AiHeader),
+        );
         if let Some(plugin) = self.active_plugin_detail_index() {
             changed.extend(
                 self.settings
@@ -303,6 +319,12 @@ impl App {
         }
         if setting == Setting::GithubToken {
             return self.clear_github_token();
+        }
+        if setting == Setting::AiApiKey {
+            return self.clear_ai_key();
+        }
+        if let Setting::AiHeader(name) = setting {
+            return self.clear_ai_header(name);
         }
         if setting == Setting::Proxy {
             self.settings_cancel_field();

@@ -1068,7 +1068,19 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         Setting::HostEnv(_) => (app.host_value(row.setting), ""),
         Setting::AddHostEnv => (None, t!("settings-host-env-placeholder")),
         Setting::Proxy => (None, t!("settings-proxy-placeholder")),
-        Setting::AiHeader(name) => (app.config.ai_headers.get(name).cloned(), ""),
+        Setting::AiHeader(name) => (
+            if app
+                .config
+                .ai_keychain_headers
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case(name))
+            {
+                Some("••••••••".to_owned())
+            } else {
+                app.config.ai_headers.get(name).map(|value| masked(value))
+            },
+            "",
+        ),
         Setting::AddAiHeader => (None, t!("settings-ai-header-placeholder")),
         Setting::GitPath => (app.config.git_path.clone(), t!("settings-git-path-auto")),
         Setting::LatexPath => (app.config.latex_path.clone(), latex_auto.as_str()),
@@ -1113,7 +1125,11 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         ),
         // 密钥不显示明文，只显示末尾几位，用于区分不同的密钥。
         Setting::AiApiKey => (
-            app.config.ai_api_key.as_deref().map(masked),
+            app.config.ai_api_key.as_deref().map(masked).or_else(|| {
+                app.config
+                    .ai_keychain_api_key
+                    .then(|| "••••••••".to_owned())
+            }),
             t!("settings-ai-api-key-unset"),
         ),
         _ => (app.config.editor_font.clone(), t!("settings-font-default")),

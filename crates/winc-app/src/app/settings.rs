@@ -5,6 +5,7 @@
 
 pub(crate) mod about;
 mod adopt;
+mod ai_key;
 pub(in crate::app) mod app_icon;
 mod card;
 mod choices;

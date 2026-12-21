@@ -136,6 +136,11 @@ impl ApplicationHandler<UserEvent> for App {
             }
         }
         #[cfg(target_os = "macos")]
+        let _window_tabs = crate::macos::configure_window_tabs(
+            event_loop,
+            self.config.ui_window_tabs == Some(true),
+        );
+        #[cfg(target_os = "macos")]
         {
             use winit::platform::macos::WindowAttributesExtMacOS;
             attributes = attributes
@@ -155,6 +160,7 @@ impl ApplicationHandler<UserEvent> for App {
 
         #[cfg(target_os = "macos")]
         {
+            crate::macos::set_window_tab_mode(&window, false);
             crate::macos::keep_title_bar_drags(&window);
             self.ime.context = crate::macos::hook_text_input(&window, self.link.proxy.clone());
             crate::macos::expose_selection(&window);
@@ -270,7 +276,11 @@ impl ApplicationHandler<UserEvent> for App {
                 &window,
                 // 这三个按钮在卡片顶部的顶栏里垂直居中：顶栏上方有 `ISLAND_MARGIN` 的留白，
                 // 按钮按高度为留白两倍加顶栏高度的区域居中。
-                f64::from(2.0 * winc_theme::ISLAND_MARGIN + winc_theme::TOP_BAR),
+                if self.window_tabs_visible() {
+                    f64::from(crate::app::window_tabs::HEIGHT)
+                } else {
+                    f64::from(2.0 * winc_theme::ISLAND_MARGIN + winc_theme::TOP_BAR)
+                },
                 f64::from(winc_theme::TRAFFIC_LIGHT_LEFT),
                 move || {
                     if let Some(proxy) = &proxy {
@@ -296,6 +306,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.load_run_configs_for_window();
         self.restore_terminal_for_window();
         self.restore_aux_for_window();
+        self.restore_winc_ai();
         self.restore_sidebar_for_window();
 
         // 开启「保存时格式化」时，启动后在后台预先读取用户 shell 的环境，避免第一次 `⌘S` 时等待；
@@ -711,6 +722,9 @@ impl App {
             UserEvent::BrowserOpened(result, dirty) => self.browser_opened(result, dirty),
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
+            UserEvent::WincAiReady => self.finish_winc_ai(),
+            UserEvent::WincAiStoreReady => self.finish_winc_ai_store(),
+            UserEvent::WincAiCredentialsReady => self.finish_winc_ai_credentials(),
             UserEvent::Searched => self.poll_global(),
             UserEvent::Definitions => {
                 self.poll_definitions();
@@ -887,6 +901,8 @@ impl App {
             }
             UserEvent::Opened(_)
             | UserEvent::NewWindow
+            | UserEvent::NewWindowTab
+            | UserEvent::WindowTabMenu(_)
             | UserEvent::UpdateFound(_)
             | UserEvent::UpdateTick
             | UserEvent::UpdateState(_)

@@ -5,7 +5,7 @@
 
 use std::fmt::Write;
 
-use winc_editor::ai::{self, AiError, Endpoint};
+use crate::web::ai::{self, AiError};
 use winc_editor::git::{FilePatch, Head, PatchLimits, PendingPatch};
 use winc_editor::http::SendError;
 use winc_editor::shell::Cancel;
@@ -166,11 +166,12 @@ impl App {
             self.notify_with(NoticeKind::Warning, t!("git-generate-off"), action);
             return;
         }
-        let Some(endpoint) = Endpoint::from_config(&self.config) else {
+        if ::winc_ai::Endpoint::from_config(&self.config).is_none() {
             let action = NoticeAction::ShowSetting(Setting::AiModel);
             self.notify_with(NoticeKind::Warning, t!("git-generate-unset"), action);
             return;
-        };
+        }
+        let config = self.config.clone();
         let Some(scopes) = self.commit_scopes() else {
             self.notify(NoticeKind::Info, t!("git-generate-nothing"));
             return;
@@ -203,6 +204,9 @@ impl App {
         self.run_git_job(move |git, root| {
             let failed = |message| (message, false);
             let result = git.map_err(failed).and_then(|git| {
+                let endpoint = ai::resolve_endpoint(&config)
+                    .map_err(failed)?
+                    .ok_or_else(|| (t!("git-generate-unset").to_owned(), false))?;
                 let changes = changes(git, root, &scopes, &cancel).map_err(failed)?;
                 let subjects = git
                     .recent_subjects(root, RECENT_SUBJECTS, &cancel)

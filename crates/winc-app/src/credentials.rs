@@ -326,3 +326,52 @@ fn hosts(names: &[String]) -> usize {
 
 #[cfg(test)]
 mod tests;
+
+/// Keys used by the shared encrypted local store.
+const LOCAL_STORE: &str = "Winc Local Storage";
+/// The optional AI provider API key.
+const AI: &str = "Winc AI";
+/// Values of custom AI request headers.
+const AI_HEADERS: &str = "Winc AI Headers";
+
+pub(crate) fn find_store_key(name: &str) -> Option<String> {
+    imp::get(LOCAL_STORE, name)
+}
+
+pub(crate) fn save_store_key(name: &str, key: &str) -> bool {
+    imp::set(LOCAL_STORE, name, key)
+}
+
+/// Bind credentials to the configured service address.
+fn ai_scope(config: &winc_config::Config) -> String {
+    let address = winc_ai::Endpoint::base_url(config);
+    format!("{:x}", Sha256::digest(address.as_bytes()))
+}
+
+fn ai_header_entry(config: &winc_config::Config, name: &str) -> String {
+    format!("{}/{}", ai_scope(config), name.to_ascii_lowercase())
+}
+
+pub(crate) fn find_ai_header(config: &winc_config::Config, name: &str) -> Option<String> {
+    imp::get(AI_HEADERS, &ai_header_entry(config, name))
+}
+
+pub(crate) fn save_ai_header(config: &winc_config::Config, name: &str, value: &str) -> bool {
+    imp::set(AI_HEADERS, &ai_header_entry(config, name), value)
+}
+
+pub(crate) fn forget_ai_header(config: &winc_config::Config, name: &str) {
+    imp::delete(AI_HEADERS, &ai_header_entry(config, name));
+}
+
+pub(crate) fn find_ai_key(config: &winc_config::Config) -> Option<String> {
+    imp::get(AI, &ai_scope(config))
+}
+
+pub(crate) fn save_ai_key(config: &winc_config::Config, key: &str) -> bool {
+    imp::set(AI, &ai_scope(config), key)
+}
+
+pub(crate) fn forget_ai_key(config: &winc_config::Config) {
+    imp::delete(AI, &ai_scope(config));
+}

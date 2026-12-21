@@ -121,6 +121,33 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// Reserve space above the editor and sidebar for the window tab bar.
+    pub fn reserve_window_tabs(&mut self, height: f32) {
+        let height = height.max(0.0).min(self.status.y.max(0.0));
+        for rect in [
+            &mut self.sidebar,
+            &mut self.tree,
+            &mut self.splitter,
+            &mut self.editor,
+            &mut self.gutter,
+            &mut self.text,
+        ] {
+            rect.y += height;
+            rect.h = (rect.h - height).max(0.0);
+        }
+        for rect in [
+            &mut self.sidebar_header,
+            &mut self.sidebar_button,
+            &mut self.top_bar,
+            &mut self.tabs,
+        ] {
+            rect.y += height;
+        }
+        if self.search.h > 0.0 {
+            self.search.y += height;
+        }
+    }
+
     /// 根据窗口大小和界面状态计算各区域的位置。
     ///
     /// - `width`、`height`：窗口的逻辑大小。

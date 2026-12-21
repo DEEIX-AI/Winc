@@ -4,7 +4,6 @@
 //! [`latex`] 找 TeX 程序并生成编译命令；[`host`] 为运行在其他主机上的程序换算路径；[`http`]
 //! 解析 `.http` 请求文件并用 `curl` 发送请求；[`ai`] 用 `curl` 调用模型生成文字。
 
-pub mod ai;
 pub mod format;
 pub mod host;
 pub mod http;

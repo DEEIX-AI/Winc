@@ -2,6 +2,8 @@
 //!
 //! 应用内更新、更新日志和 Markdown 网络图片都经过这里，跟随系统的代理设置。
 
+pub(crate) mod ai;
+
 use std::io::{self, Read, Write};
 use std::process::{Command, Output, Stdio};
 

@@ -1,0 +1,19 @@
+[package]
+name = "winc-ai"
+description = "AI conversations and model protocol support for Winc."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+winc-config.workspace = true
+winc-ui.workspace = true
+cpui-render.workspace = true
+winc-theme.workspace = true
+winc-store.workspace = true
+
+[lints]
+workspace = true

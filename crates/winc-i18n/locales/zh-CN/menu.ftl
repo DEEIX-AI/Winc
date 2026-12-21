@@ -20,6 +20,15 @@ menu-window = 窗口
 menu-window-enter-full-screen = 进入全屏幕
 menu-window-minimize = 最小化
 menu-window-zoom = 缩放
+menu-window-new-tab = 新建窗口标签页
+menu-window-show-tab-bar = 显示或隐藏标签页栏
+menu-window-show-all-tabs = 显示所有标签页
+menu-window-previous-tab = 显示上一个标签页
+menu-window-next-tab = 显示下一个标签页
+menu-window-close-tab = 关闭标签页
+menu-window-close-other-tabs = 关闭其他标签页
+menu-window-move-tab = 将标签页移到新窗口
+menu-window-merge = 合并所有窗口
 menu-window-bring-all-to-front = 前置全部窗口
 
 ## 状态栏菜单

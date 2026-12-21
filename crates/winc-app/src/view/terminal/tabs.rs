@@ -84,6 +84,7 @@ fn draw_search_tab(
 /// 辅助标签上的名字。
 pub(super) fn aux_label(tab: AuxTab) -> &'static str {
     match tab {
+        AuxTab::WincAi => winc_i18n::t!("winc-ai-title"),
         AuxTab::Outline => winc_i18n::t!("workspace-outline-title"),
         AuxTab::Debug => winc_i18n::t!("debug-title"),
         AuxTab::Problems => winc_i18n::t!("lsp-problems-title"),

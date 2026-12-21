@@ -1,20 +1,14 @@
-//! 调用模型生成文本：按配置的协议构造单轮对话的请求，用 `curl` 发送，从响应中取出文本。
+//! AI conversations and model protocol encoding for Winc.
 //!
-//! 支持 Chat Completions、Responses、Messages、Interactions 四种协议，不使用流式响应。网址、
-//! 请求头和正文以 `curl` 配置的形式从标准输入传入，密钥和正文不出现在进程的命令行参数中。
+//! Callers execute prepared requests and pass HTTP responses to the decoder.
+//! The UI module owns the reusable conversation composer.
+
+pub mod history;
+pub mod ui;
 
 use std::collections::BTreeMap;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use winc_config::{AiProtocol, Config, Json};
-
-use super::http::{RESPONSE_ARGS, SendError, parse_response};
-use super::shell::Cancel;
-use super::shell::process::{self, RunError};
-
-/// 进程超时比 `curl` 自身时限多出的时间：`curl` 先按自身时限退出并给出原因。
-const TIMEOUT_GRACE: Duration = Duration::from_secs(5);
 
 /// Messages 协议必填的输出上限（token）。
 ///
@@ -25,7 +19,7 @@ const MAX_TOKENS: f64 = 8192.0;
 const ANTHROPIC_VERSION: &str = "2026-10-21";
 
 /// 调用模型所需的设置。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Endpoint {
     /// 接口协议。
     pub protocol: AiProtocol,
@@ -45,20 +39,40 @@ pub struct Endpoint {
     pub headers: BTreeMap<String, String>,
 }
 
+impl std::fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Endpoint")
+            .field("protocol", &self.protocol)
+            .field("base_url", &"<redacted>")
+            .field("model", &self.model)
+            .field("effort", &self.effort)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .field("timeout", &self.timeout)
+            .field("verify_certificate", &self.verify_certificate)
+            .field("header_names", &self.headers.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
 impl Endpoint {
-    /// 由配置 `config` 创建；未设置模型时返回 `None`。
-    pub fn from_config(config: &Config) -> Option<Endpoint> {
+    /// Return the normalized service address, even before a model is configured.
+    pub fn base_url(config: &Config) -> String {
         let protocol = config.ai_protocol.unwrap_or_default();
         let base_url = (config.ai_base_url.as_deref()).unwrap_or(protocol.default_base_url());
         let base_url = base_url.trim().trim_end_matches('/');
         // 没写协议时按 HTTPS：`curl` 对没有协议的地址默认用 HTTP，密钥会以明文发送。
-        let base_url = match base_url.contains("://") {
+        match base_url.contains("://") {
             true => base_url.to_owned(),
             false => format!("https://{base_url}"),
-        };
+        }
+    }
+
+    /// 由配置 `config` 创建；未设置模型时返回 `None`。
+    pub fn from_config(config: &Config) -> Option<Endpoint> {
+        let protocol = config.ai_protocol.unwrap_or_default();
         Some(Endpoint {
             protocol,
-            base_url,
+            base_url: Self::base_url(config),
             model: config.ai_model.as_deref()?.trim().to_owned(),
             effort: (config.ai_reasoning_effort.as_deref())
                 .map(|effort| effort.trim().to_owned())
@@ -71,60 +85,109 @@ impl Endpoint {
     }
 }
 
-/// 调用模型失败的原因。
-#[derive(Debug)]
-pub enum AiError {
-    /// 请求未完成：无法运行 `curl`、超时、已取消或连接失败。
-    Send(SendError),
-    /// 服务器返回错误：状态码，以及响应中的说明（响应中有说明时）。
+/// A role in a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// A message from the user.
+    User,
+    /// A response from the model.
+    Assistant,
+}
+
+impl Role {
+    fn name(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+}
+
+/// One conversation message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Message {
+    /// Who wrote the message.
+    pub role: Role,
+    /// Message text.
+    pub text: String,
+    // Interactions requires model-generated steps to be returned unchanged.
+    interaction: Option<InteractionHistory>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct InteractionHistory {
+    base_url: String,
+    model: String,
+    steps: Vec<Json>,
+}
+
+impl Message {
+    /// Create a message from the user.
+    pub fn user(text: impl Into<String>) -> Self {
+        Self {
+            role: Role::User,
+            text: text.into(),
+            interaction: None,
+        }
+    }
+
+    /// Create a response from the model.
+    pub fn assistant(text: impl Into<String>) -> Self {
+        Self {
+            role: Role::Assistant,
+            text: text.into(),
+            interaction: None,
+        }
+    }
+}
+
+/// Messages in a conversation, in the order they were sent.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Conversation {
+    messages: Vec<Message>,
+}
+
+impl Conversation {
+    /// Return the messages in chronological order.
+    pub fn messages(&self) -> &[Message] {
+        &self.messages
+    }
+
+    /// Append a message.
+    pub fn push(&mut self, message: Message) {
+        self.messages.push(message);
+    }
+
+    /// Remove all messages.
+    pub fn clear(&mut self) {
+        self.messages.clear();
+    }
+}
+
+/// A model response could not be interpreted.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResponseError {
+    /// The server returned an unsuccessful HTTP status.
     Status(u16, Option<String>),
-    /// 响应中没有生成的文本。
+    /// The response did not contain generated text.
     Empty,
 }
 
-/// 以 `system` 为指示、`input` 为用户消息请求一次回答，返回生成的文本，去掉首尾空白和推理
-/// 模型写在正文开头的 `<think>` 段。
-///
-/// `curl` 是已设好代理等选项的命令。会等待网络，应在后台线程调用，最长等待
-/// [`Endpoint::timeout`] 秒，可经 `cancel` 取消。
+/// Decode a response body from the configured model protocol.
 ///
 /// # Errors
-///
-/// 请求未完成、服务器返回错误或响应中没有文本时返回 [`AiError`]。
-pub fn complete(
+/// Returns an HTTP status error or an empty response error.
+pub fn decode_response(
     endpoint: &Endpoint,
-    system: &str,
-    input: &str,
-    mut curl: Command,
-    cancel: &Cancel,
-) -> Result<String, AiError> {
-    let config = curl_config(endpoint, system, input);
-
-    curl.args(RESPONSE_ARGS)
-        .args(["--max-time", &endpoint.timeout.to_string()])
-        .args(["--proto", "=http,https"])
-        .args(["--config", "-"])
-        .stderr(Stdio::piped());
-    let timeout = Duration::from_secs(endpoint.timeout) + TIMEOUT_GRACE;
-    let output = process::run(&mut curl, config.into_bytes(), timeout, cancel).map_err(|e| {
-        AiError::Send(match e {
-            RunError::Spawn(e) => SendError::Spawn(e),
-            RunError::Timeout => SendError::Timeout,
-            RunError::TooLarge => SendError::TooLarge,
-            RunError::Cancelled => SendError::Cancelled,
-        })
-    })?;
-    if !output.status.success() {
-        return Err(AiError::Send(SendError::Curl {
-            code: output.status.code(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        }));
-    }
-    let response = parse_response(&output.stdout).ok_or(AiError::Send(SendError::Invalid))?;
-    let reply = Json::parse(&String::from_utf8_lossy(&response.body));
-    if !(200..300).contains(&response.status) {
-        let message = reply.as_ref().and_then(error_message);
-        return Err(AiError::Status(response.status, message));
+    status: u16,
+    body: &[u8],
+) -> Result<String, ResponseError> {
+    let reply = Json::parse(&String::from_utf8_lossy(body));
+    if !(200..300).contains(&status) {
+        return Err(ResponseError::Status(
+            status,
+            reply.as_ref().and_then(error_message),
+        ));
     }
     let text = reply
         .as_ref()
@@ -133,14 +196,48 @@ pub fn complete(
         .trim()
         .to_owned();
     if text.is_empty() {
-        return Err(AiError::Empty);
+        return Err(ResponseError::Empty);
     }
     Ok(text)
 }
 
+/// Decode a model response as an assistant message, retaining any protocol
+/// metadata needed to continue the conversation.
+///
+/// # Errors
+/// Returns an HTTP status error or an empty response error.
+pub fn decode_message(
+    endpoint: &Endpoint,
+    status: u16,
+    body: &[u8],
+) -> Result<Message, ResponseError> {
+    let text = decode_response(endpoint, status, body)?;
+    let mut message = Message::assistant(text);
+    if endpoint.protocol == AiProtocol::Interactions
+        && let Some(steps) = Json::parse(&String::from_utf8_lossy(body)).and_then(|json| {
+            json.get("steps")
+                .and_then(Json::as_array)
+                .map(<[Json]>::to_vec)
+        })
+    {
+        message.interaction = Some(InteractionHistory {
+            base_url: endpoint.base_url.clone(),
+            model: endpoint.model.clone(),
+            steps,
+        });
+    }
+    Ok(message)
+}
+
+/// Build a curl configuration for a conversation. It contains credentials and
+/// must be passed through standard input rather than command-line arguments.
+pub fn prepare_request(endpoint: &Endpoint, system: &str, messages: &[Message]) -> String {
+    curl_config(endpoint, system, messages)
+}
+
 /// 构造经标准输入传给 `curl` 的请求选项。配置的请求头代替同名（不分大小写）的内置请求头。
-fn curl_config(endpoint: &Endpoint, system: &str, input: &str) -> String {
-    let (path, body) = request(endpoint, system, input);
+fn curl_config(endpoint: &Endpoint, system: &str, messages: &[Message]) -> String {
+    let (path, body) = request_messages(endpoint, system, messages);
     let mut config = String::new();
     if !endpoint.verify_certificate {
         config.push_str("insecure\n");
@@ -162,6 +259,118 @@ fn curl_config(endpoint: &Endpoint, system: &str, input: &str) -> String {
     }
     option(&mut config, "data-binary", &body.compact());
     config
+}
+
+fn request_messages(
+    endpoint: &Endpoint,
+    system: &str,
+    messages: &[Message],
+) -> (&'static str, Json) {
+    if endpoint.protocol != AiProtocol::Interactions
+        && let [
+            Message {
+                role: Role::User,
+                text,
+                ..
+            },
+        ] = messages
+    {
+        return request(endpoint, system, text);
+    }
+    let text = |s: &str| Json::String(s.to_owned());
+    let model = ("model", text(&endpoint.model));
+    let message = |role: &str, content: &str| {
+        Json::object([("role", text(role)), ("content", text(content))])
+    };
+    let history = || messages.iter().map(|m| message(m.role.name(), &m.text));
+    let effort = |outer, inner| {
+        endpoint
+            .effort
+            .as_deref()
+            .map(|v| (outer, Json::object([(inner, text(v))])))
+    };
+    let instruction = |name| (!system.is_empty()).then(|| (name, text(system)));
+    match endpoint.protocol {
+        AiProtocol::ChatCompletions => {
+            let system = (!system.is_empty()).then(|| message("system", system));
+            let messages = Json::Array(system.into_iter().chain(history()).collect());
+            let effort = endpoint
+                .effort
+                .as_deref()
+                .map(|v| ("reasoning_effort", text(v)));
+            (
+                "/chat/completions",
+                Json::object([model, ("messages", messages)].into_iter().chain(effort)),
+            )
+        }
+        AiProtocol::Responses => {
+            let input = Json::Array(history().collect());
+            (
+                "/responses",
+                Json::object(
+                    [model, ("input", input), ("store", Json::Bool(false))]
+                        .into_iter()
+                        .chain(instruction("instructions"))
+                        .chain(effort("reasoning", "effort")),
+                ),
+            )
+        }
+        AiProtocol::Messages => {
+            let messages = Json::Array(history().collect());
+            (
+                "/messages",
+                Json::object(
+                    [
+                        model,
+                        ("max_tokens", Json::Number(MAX_TOKENS)),
+                        ("messages", messages),
+                    ]
+                    .into_iter()
+                    .chain(instruction("system"))
+                    .chain(effort("output_config", "effort")),
+                ),
+            )
+        }
+        AiProtocol::Interactions => {
+            let mut steps = Vec::new();
+            for message in messages {
+                if let Some(history) = &message.interaction
+                    && history.base_url == endpoint.base_url
+                    && history.model == endpoint.model
+                {
+                    steps.extend(history.steps.iter().cloned());
+                    continue;
+                }
+                let kind = match message.role {
+                    Role::User => "user_input",
+                    Role::Assistant => "model_output",
+                };
+                steps.push(Json::object([
+                    ("type", text(kind)),
+                    (
+                        "content",
+                        Json::Array(vec![Json::object([
+                            ("type", text("text")),
+                            ("text", text(&message.text)),
+                        ])]),
+                    ),
+                ]));
+            }
+            (
+                "/interactions",
+                Json::object(
+                    [
+                        model,
+                        ("input", Json::Array(steps)),
+                        ("store", Json::Bool(false)),
+                    ]
+                    .into_iter()
+                    .chain(instruction("system_instruction"))
+                    .chain(effort("generation_config", "thinking_level")),
+                ),
+            )
+        }
+    }
 }
 
 /// 返回请求的路径（接在接口地址之后）和正文；`system` 为空时不带系统指示。

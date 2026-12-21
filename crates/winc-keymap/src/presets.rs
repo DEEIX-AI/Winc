@@ -160,6 +160,7 @@ use When::*;
 /// 预览的显示方式在 Windows、Linux 上用 `Shift+Alt`：Windows 把 `AltGr` 当作 `Ctrl+Alt`，
 /// 不少键盘布局用 `AltGr` 加数字输入 `~`、`^` 等字符。
 pub(super) const COMMON: &[PresetRow] = &[
+    row(ToggleRightPanel, Global, &["cmd+r"], &["ctrl+r"]),
     row(ShowPreviewSource, Editor, &["alt+cmd+1"], &["shift+alt+1"]),
     row(ShowPreviewSplit, Editor, &["alt+cmd+2"], &["shift+alt+2"]),
     row(ShowPreviewOnly, Editor, &["alt+cmd+3"], &["shift+alt+3"]),
@@ -292,7 +293,7 @@ pub(super) const COMMON: &[PresetRow] = &[
         &["ctrl+shift+u"],
     ),
     // 日志视图中刷新提交日志、分支、工作树与未提交的更改（焦点在日志视图外时不生效）。
-    row(GitRefreshLog, Editor, &["cmd+r"], &["f5"]),
+    row(GitRefreshLog, Editor, &["shift+alt+cmd+r"], &["f5"]),
     // 两套方案在 macOS 上都用 ⌃⌘F，与菜单栏「窗口」菜单中的「进入全屏幕」相同。Windows、Linux
     // 上只有 VS Code 方案用 F11，IDEA 方案的 F11 是书签（见 `ToggleBookmark`）。
     row(ToggleFullScreen, Global, &["ctrl+cmd+f"], &[]),
@@ -512,7 +513,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(FindNext, EditorOrFind, &["cmd+g"], &["f3"]),
     row(FindPrevious, EditorOrFind, &["shift+cmd+g"], &["shift+f3"]),
     row(Find, Global, &["cmd+f"], &["ctrl+f"]),
-    row(Replace, Global, &["cmd+r"], &["ctrl+r"]),
+    row(Replace, Global, &["alt+cmd+f"], &["ctrl+h"]),
     row(FindInFiles, Global, &["shift+cmd+f"], &["ctrl+shift+f"]),
     row(ReplaceInFiles, Global, &["shift+cmd+r"], &["ctrl+shift+r"]),
     row(NextResult, Global, &["alt+cmd+down"], &["ctrl+alt+down"]),
@@ -600,7 +601,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(FocusTerminal8, Terminal, &["cmd+8"], &[]),
     row(FocusTerminal9, Everywhere, &["ctrl+9"], &["ctrl+shift+9"]),
     row(FocusTerminal9, Terminal, &["cmd+9"], &[]),
-    row(RunConfiguration, Global, &["ctrl+r"], &["shift+f10"]),
+    row(RunConfiguration, Global, &["shift+f10"], &["shift+f10"]),
     // 调试的命令只在调试期间可用，其余时候同一个键执行后面的命令。
     row(StopDebugging, Global, &["cmd+f2"], &["ctrl+f2"]),
     row(StopConfiguration, Global, &["cmd+f2"], &["ctrl+f2"]),
@@ -852,7 +853,7 @@ pub(super) const VSCODE: &[PresetRow] = &[
     row(NewFile, Global, &["cmd+n"], &["ctrl+n"]),
     row(NewWindow, Global, &["shift+cmd+n"], &["ctrl+shift+n"]),
     row(OpenFile, Global, &["cmd+o"], &["ctrl+o"]),
-    row(OpenRecent, Global, &["ctrl+r"], &["ctrl+r"]),
+    row(OpenRecent, Global, &["ctrl+r"], &["ctrl+alt+o"]),
     // 「打开最近的文件」没有对应的命令，不绑定：`Ctrl+E` 在本方案中是快速打开。
     row(Save, Global, &["cmd+s"], &["ctrl+s"]),
     row(SaveAs, Global, &["shift+cmd+s"], &["ctrl+shift+s"]),

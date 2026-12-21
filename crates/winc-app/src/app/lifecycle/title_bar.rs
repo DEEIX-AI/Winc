@@ -155,7 +155,7 @@ impl App {
     /// 0。
     ///
     /// [`TRAFFIC_LIGHTS_END`]: winc_theme::TRAFFIC_LIGHTS_END
-    fn traffic_lights_end(&self) -> f32 {
+    pub(in crate::app) fn traffic_lights_end(&self) -> f32 {
         #[cfg(target_os = "macos")]
         if let Some(lights) = &self.link.traffic_lights {
             return lights.end();
@@ -166,6 +166,9 @@ impl App {
     /// 顶栏左端的窗口按钮（红绿灯或应用绘制的窗口按钮）的右端距窗口左边缘的距离（逻辑像素），
     /// 没有时为 0。只取决于本窗口的状态，`Layout::compute` 据此让出侧栏开关和标签的位置。
     pub(in crate::app) fn left_end(&self) -> f32 {
+        if self.window_tabs_visible() {
+            return 0.0;
+        }
         self.traffic_lights_end().max(self.left_controls_end())
     }
 

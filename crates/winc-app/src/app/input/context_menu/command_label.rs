@@ -16,6 +16,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
             rest.map_or(title, str::trim_start)
         }
         MenuCommand::NewFile => t!("menu-new-file"),
+        MenuCommand::NewWincAiConversation => t!("winc-ai-new"),
+        MenuCommand::OpenWincAiConversation(_) => "",
         MenuCommand::NewFolder => t!("menu-new-folder"),
         MenuCommand::AddFolder => t!("cmd-add-folder"),
         MenuCommand::RemoveFolder => t!("menu-remove-folder"),
@@ -49,6 +51,9 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::Download => t!("menu-download"),
         MenuCommand::Save => t!("cmd-save"),
         MenuCommand::SaveAs => t!("cmd-save-as"),
+        MenuCommand::CloseWindowTab => t!("menu-window-close-tab"),
+        MenuCommand::CloseOtherWindowTabs => t!("menu-window-close-other-tabs"),
+        MenuCommand::MoveWindowTabToNewWindow => t!("menu-window-move-tab"),
         MenuCommand::Close => t!("common-close"),
         MenuCommand::CloseOthers => t!("cmd-close-other-tabs"),
         MenuCommand::PinTab(true) => t!("menu-pin-tab"),

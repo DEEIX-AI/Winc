@@ -3,6 +3,21 @@
 use super::*;
 
 #[test]
+fn ai_panel_state_round_trips_without_message_contents() {
+    let state = State {
+        ai_panel: Some(AiPanelState {
+            open: true,
+            visible: true,
+            right: false,
+            thread: Some("opaque-id".into()),
+        }),
+        ..State::default()
+    };
+    let encoded = state.to_json();
+    assert_eq!(State::parse(&encoded).ai_panel, state.ai_panel);
+}
+
+#[test]
 fn several_windows_keep_each_others_changes() {
     let dir = std::env::temp_dir().join(format!("winc-state-merge-{}", std::process::id()));
     let path = dir.join("state.json");

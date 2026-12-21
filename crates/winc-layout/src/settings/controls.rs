@@ -124,6 +124,7 @@ impl Setting {
             Setting::LightTheme | Setting::DarkTheme => SettingControl::ThemeList,
             Setting::AppIcon => SettingControl::AppIcons,
             Setting::SystemTitleBar
+            | Setting::WindowTabs
             | Setting::HotExit
             | Setting::CloseWithoutSaving
             | Setting::ConfirmClose

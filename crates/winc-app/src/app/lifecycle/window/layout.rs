@@ -74,6 +74,10 @@ impl App {
             status_height,
             self.left_end(),
         );
+        if self.window_tabs_visible() {
+            self.layout
+                .reserve_window_tabs(crate::app::window_tabs::HEIGHT);
+        }
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;
@@ -110,10 +114,10 @@ impl App {
         // 快速打开面板至少显示一行，最多显示 `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
         if self.overlays.picker.open {
             let bar = self.layout.plugin_toolbar;
-            let top = if bar.y == TOP_BAR_END {
+            let top = if bar.y == self.layout.top_bar.bottom() {
                 bar.bottom()
             } else {
-                TOP_BAR_END
+                self.layout.top_bar.bottom()
             };
             let room = (h - status_height - top - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
             let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);

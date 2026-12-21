@@ -118,7 +118,7 @@ pub(crate) static PLACED: [BuiltinButton; BAR_BUTTONS] = [
 ];
 
 /// 状态栏上的内置按钮，从右向左排列。
-pub(crate) static STATUS: [BuiltinButton; 7] = [
+pub(crate) static STATUS: [BuiltinButton; 8] = [
     BuiltinButton {
         action: Action::Settings,
         bar: ButtonLocation::StatusBar,
@@ -127,6 +127,18 @@ pub(crate) static STATUS: [BuiltinButton; 7] = [
         look: |_| ButtonLook::plain(|f, at, _, color, clip| icons::gear(f, at, color, clip)),
         tip: |_| t!("cmd-settings").into(),
         press: None,
+    },
+    BuiltinButton {
+        action: Action::ShowWincAi,
+        bar: ButtonLocation::StatusBar,
+        present: |_| true,
+        presence: None,
+        look: |app| {
+            let icon: DrawIcon = |f, at, _, color, clip| icons::sparkle(f, at, color, clip);
+            ButtonLook::toggle(app, icon, app.winc_ai_shown())
+        },
+        tip: |_| t!("winc-ai-toggle").into(),
+        press: Some(App::toggle_winc_ai),
     },
     BuiltinButton {
         action: Action::ToggleTerminalPanel,

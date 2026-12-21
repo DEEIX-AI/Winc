@@ -33,6 +33,7 @@ mod portal;
 mod recents;
 mod relaunch;
 mod release_notes;
+mod secure_store;
 mod shell_command;
 mod shell_integration;
 mod system;

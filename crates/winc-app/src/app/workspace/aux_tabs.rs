@@ -33,6 +33,8 @@ const DROP_EDGE: f32 = 96.0;
 /// 面板标签栏上的一个辅助标签。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AuxTab {
+    /// Winc AI.
+    WincAi,
     /// 大纲。
     Outline,
     /// 调试面板。
@@ -61,6 +63,7 @@ impl App {
     /// 辅助标签 `tab` 是否在右侧的辅助栏。
     pub(crate) fn aux_tab_right(&self, tab: AuxTab) -> bool {
         match tab {
+            AuxTab::WincAi => self.winc_ai.right,
             AuxTab::Outline => self.config.outline_position == Some(OutlinePosition::Right),
             AuxTab::Debug => (self.debug.panel.right).unwrap_or_else(|| self.terminal_right()),
             AuxTab::Problems => (self.lsp.panel.right).unwrap_or_else(|| self.terminal_right()),
@@ -79,12 +82,14 @@ impl App {
 
     /// 面板 `dock` 中的辅助标签，按标签栏上的顺序：大纲、调试面板、问题面板，其后是结果标签。
     pub(crate) fn aux_tabs_in(&self, dock: Dock) -> Vec<AuxTab> {
+        let chat = self.winc_ai.open.then_some(AuxTab::WincAi);
         let outline = self.outline_docked().then_some(AuxTab::Outline);
         let results = self.result_tabs().into_iter().map(AuxTab::Result);
         let debug = self.debug_tab_open().then_some(AuxTab::Debug);
         let problems = self.problems_tab_open().then_some(AuxTab::Problems);
-        (outline
+        (chat
             .into_iter()
+            .chain(outline)
             .chain(debug)
             .chain(problems)
             .chain(results))
@@ -110,7 +115,9 @@ impl App {
     pub(crate) fn shown_aux_tab_in(&self, dock: Dock) -> Option<AuxTab> {
         let outline = AuxTab::Outline;
         let result = AuxTab::Result(self.search_dialog.pinned);
-        if self.outline_tab_shown() && self.aux_tab_dock(outline) == dock {
+        if self.winc_ai_shown() && self.aux_tab_dock(AuxTab::WincAi) == dock {
+            Some(AuxTab::WincAi)
+        } else if self.outline_tab_shown() && self.aux_tab_dock(outline) == dock {
             Some(outline)
         } else if self.docked_search_shown() && self.aux_tab_dock(result) == dock {
             Some(result)
@@ -137,7 +144,14 @@ impl App {
 
     /// 面板 `dock` 改为显示终端：其中的辅助标签不再显示。
     pub(in crate::app) fn hide_aux_tab(&mut self, dock: Dock) {
+        if self.dock_right(dock) {
+            self.empty_right_panel = false;
+        }
         match self.shown_aux_tab_in(dock) {
+            Some(AuxTab::WincAi) => {
+                self.winc_ai.in_panel = false;
+                self.remember_winc_ai();
+            }
             Some(AuxTab::Outline) => self.panels.outline.in_panel = false,
             Some(AuxTab::Debug) => self.debug.panel.in_panel = false,
             Some(AuxTab::Problems) => self.lsp.panel.in_panel = false,
@@ -148,6 +162,9 @@ impl App {
 
     /// 打开面板 `dock`，换到放辅助标签的第一栏（没有栏时建一个空栏）。
     pub(in crate::app) fn reveal_aux_panel(&mut self, dock: Dock) {
+        if self.dock_right(dock) {
+            self.empty_right_panel = false;
+        }
         self.reveal_terminal_dock(dock);
         let group = self.ensure_terminal_dock_group(dock);
         self.focus_terminal_group(group);
@@ -178,6 +195,7 @@ impl App {
     /// 显示辅助标签 `tab`。
     pub(in crate::app) fn show_aux_tab(&mut self, tab: AuxTab) {
         match tab {
+            AuxTab::WincAi => self.show_winc_ai(),
             AuxTab::Outline => self.show_outline_tab(),
             AuxTab::Debug => self.show_debug_tab(),
             AuxTab::Problems => self.show_problems_tab(),
@@ -214,6 +232,10 @@ impl App {
 
     /// 面板 `dock` 中的大纲、调试面板和问题面板换下来，让给结果标签。
     pub(in crate::app) fn yield_aux_panel(&mut self, dock: Dock) {
+        if self.aux_tab_dock(AuxTab::WincAi) == dock && self.winc_ai.in_panel {
+            self.winc_ai.in_panel = false;
+            self.remember_winc_ai();
+        }
         if self.aux_tab_dock(AuxTab::Outline) == dock {
             self.panels.outline.in_panel = false;
         }
@@ -228,6 +250,7 @@ impl App {
     /// 关闭辅助标签 `tab`：大纲放回文件树下方，其他标签关掉。
     pub(in crate::app) fn close_aux_tab(&mut self, tab: AuxTab) {
         match tab {
+            AuxTab::WincAi => self.close_winc_ai(),
             AuxTab::Outline => self.set_outline_position(OutlinePosition::Sidebar),
             AuxTab::Debug => self.close_debug_tab(),
             AuxTab::Problems => self.close_problems_tab(),
@@ -281,6 +304,7 @@ impl App {
                 self.config.outline_position = Some(position);
                 self.save_config();
             }
+            AuxTab::WincAi => self.winc_ai.right = right,
             AuxTab::Debug => self.debug.panel.right = Some(right),
             AuxTab::Problems => self.lsp.panel.right = Some(right),
             AuxTab::Result(result) => {
@@ -297,6 +321,9 @@ impl App {
             self.relayout();
         }
         self.request_redraw();
+        if tab == AuxTab::WincAi {
+            self.remember_winc_ai();
+        }
     }
 
     /// 辅助标签离开了面板 `dock`：面板里没有终端、也没有别的辅助标签时收起。

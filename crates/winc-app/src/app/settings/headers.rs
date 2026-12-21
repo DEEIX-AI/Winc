@@ -4,16 +4,57 @@ use super::*;
 use winc_layout::kept;
 
 impl App {
-    /// 按配置重新列出请求头：打开设置、配置文件改动和提交请求头之后调用。
+    /// Remove a header and its stored credential.
+    pub(in crate::app) fn clear_ai_header(&mut self, name: &str) {
+        self.settings_cancel_field();
+        let stored = self
+            .config
+            .ai_keychain_headers
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(name));
+        self.config
+            .ai_headers
+            .retain(|n, _| !n.eq_ignore_ascii_case(name));
+        self.config
+            .ai_keychain_headers
+            .retain(|n| !n.eq_ignore_ascii_case(name));
+        if stored {
+            crate::credentials::forget_ai_header(&self.config, name);
+        }
+        self.save_config();
+        self.refresh_ai_header_rows();
+        self.refresh_changed_settings();
+        self.request_redraw();
+    }
+
+    /// Refresh names from both legacy configuration and the credential store.
     pub(in crate::app) fn refresh_ai_header_rows(&mut self) {
-        let names = self.config.ai_headers.keys().map(|name| kept(name));
-        self.settings.listed.ai_headers = names.collect();
+        let mut names: Vec<_> = self
+            .config
+            .ai_keychain_headers
+            .iter()
+            .chain(self.config.ai_headers.keys())
+            .collect();
+        names.sort_by_key(|name| name.to_ascii_lowercase());
+        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        self.settings.listed.ai_headers = names.into_iter().map(|name| kept(name)).collect();
     }
 
     /// 开始编辑时输入框中的内容：请求头的值；「添加请求头…」为空。
     pub(super) fn ai_header_value(&self, setting: Setting) -> Option<String> {
         match setting {
-            Setting::AiHeader(name) => self.config.ai_headers.get(name).cloned(),
+            Setting::AiHeader(name) => {
+                if self
+                    .config
+                    .ai_keychain_headers
+                    .iter()
+                    .any(|n| n.eq_ignore_ascii_case(name))
+                {
+                    crate::credentials::find_ai_header(&self.config, name)
+                } else {
+                    self.config.ai_headers.get(name).cloned()
+                }
+            }
             _ => None,
         }
     }
@@ -39,20 +80,37 @@ impl App {
             self.request_redraw();
             return;
         }
+        if let Some(value) = &value
+            && !crate::credentials::save_ai_header(&self.config, &name, value)
+        {
+            self.settings.error =
+                Some((setting, t!("settings-plugin-secret-unavailable").to_owned()));
+            self.request_redraw();
+            return;
+        }
+        // An inaccessible credential must never be removed just by leaving its field.
+        if value.is_none() && self.settings.editing_original.is_none() {
+            return self.settings_cancel_field();
+        }
         self.settings_cancel_field();
 
-        let index = (self.settings.listed.ai_headers.iter()).position(|&n| n == name);
-        let mut headers = self.config.ai_headers.clone();
-        headers.retain(|n, _| !n.eq_ignore_ascii_case(&name));
+        let index =
+            (self.settings.listed.ai_headers.iter()).position(|&n| n.eq_ignore_ascii_case(&name));
         let removed = value.is_none();
-        if let Some(value) = value {
-            headers.insert(name.clone(), value);
+        self.config
+            .ai_headers
+            .retain(|n, _| !n.eq_ignore_ascii_case(&name));
+        self.config
+            .ai_keychain_headers
+            .retain(|n| !n.eq_ignore_ascii_case(&name));
+        if removed {
+            crate::credentials::forget_ai_header(&self.config, &name);
+        } else {
+            self.config.ai_keychain_headers.push(name.clone());
         }
-        if headers != self.config.ai_headers {
-            self.config.ai_headers = headers;
-            self.save_config();
-            self.refresh_ai_header_rows();
-        }
+        self.save_config();
+        self.refresh_ai_header_rows();
+        self.refresh_changed_settings();
         // 移除后选中原位置上的下一行，没有了就选中「添加请求头…」。
         let listed = &self.settings.listed.ai_headers;
         self.settings.selected = if removed {

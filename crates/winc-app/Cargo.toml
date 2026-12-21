@@ -9,6 +9,9 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+winc-store.workspace = true
+winc-ai.workspace = true
+winc-ui.workspace = true
 winc-emoji.workspace = true
 winc-backend.workspace = true
 winc-config.workspace = true
@@ -37,6 +40,7 @@ tempfile = "3"
 # SHA-256：核对下载的远端服务进程（remote/programs.rs）和 Windows 的更新包。签名库已经带着这个
 # 包，版本与它保持一致。
 sha2 = { version = "0.10", default-features = false }
+zeroize = "1"
 
 # 全局分配器（large_alloc.rs，仅 macOS）的 mmap、munmap，测量（bench.rs）的 getrusage。
 [target.'cfg(unix)'.dependencies]

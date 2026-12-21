@@ -91,6 +91,7 @@ impl App {
             Setting::CheckUpdates => self.config.update_auto_check != Some(false),
             Setting::AiVerifyCertificate => self.config.ai_verify_certificate != Some(false),
             Setting::SystemTitleBar => self.config.ui_native_title_bar == Some(true),
+            Setting::WindowTabs => self.config.ui_window_tabs == Some(true),
             Setting::GitModule => self.git_enabled(),
             Setting::ProxyGit => self.config.network_proxy_git != Some(false),
             Setting::ProxyAi => self.config.network_proxy_ai != Some(false),
@@ -276,6 +277,7 @@ impl App {
             Setting::CheckUpdates => self.config.update_auto_check = Some(on),
             Setting::AiVerifyCertificate => self.config.ai_verify_certificate = Some(on),
             Setting::SystemTitleBar => self.config.ui_native_title_bar = Some(on),
+            Setting::WindowTabs => self.config.ui_window_tabs = Some(on),
             Setting::GitModule => self.config.git_enabled = Some(on),
             Setting::ProxyGit => {
                 self.config.network_proxy_git = Some(on);

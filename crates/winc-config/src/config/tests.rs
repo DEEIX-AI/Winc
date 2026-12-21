@@ -2,6 +2,17 @@
 
 use super::*;
 
+#[test]
+fn window_tabs_round_trip() {
+    for enabled in [true, false] {
+        let (config, problems) =
+            Config::parse(&format!(r#"{{"ui":{{"nativeWindowTabs":{enabled}}}}}"#));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config.ui_window_tabs, Some(enabled));
+        assert_eq!(Config::parse(&config.to_json()).0, config);
+    }
+}
+
 /// `editor.autoSave` 读三个取值，也读早先版本的开关。
 #[test]
 fn auto_save_reads_its_values_and_the_old_switch() {

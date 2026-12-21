@@ -245,6 +245,12 @@ impl App {
             | Focus::GlobalInclude
             | Focus::GlobalExclude => self.on_key_panel_field(event, &base, cmd),
             Focus::Results => self.on_key_results(event),
+            Focus::WincAi => match &event.logical_key {
+                Key::Named(NamedKey::Enter) if cmd => self.send_winc_ai(),
+                Key::Named(NamedKey::Enter) => self.edit_field(|f| f.insert("\n")),
+                Key::Named(NamedKey::Escape) => self.set_focus(Focus::Editor),
+                _ => self.on_key_field(event, &base, cmd),
+            },
             Focus::CommitMessage => self.on_key_commit_message(event, &base, cmd),
             Focus::CommitList => self.on_key_commit_list(event),
             Focus::Outline => self.outline_key(&event.logical_key),

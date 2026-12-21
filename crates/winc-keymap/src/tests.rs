@@ -2,6 +2,38 @@
 
 use super::*;
 
+#[test]
+fn right_panel_shortcut_works_in_every_preset() {
+    let contexts = [
+        Context::Editor,
+        Context::Markdown,
+        Context::Find,
+        Context::Replace,
+        Context::Panel,
+        Context::Tree,
+        Context::Other,
+        Context::Changes,
+    ];
+    for preset in Preset::ALL {
+        for (os, spec) in [
+            (Os::Mac, "cmd+r"),
+            (Os::Windows, "ctrl+r"),
+            (Os::Linux, "ctrl+r"),
+        ] {
+            let table = preset.bindings(os);
+            let (stroke, second) = parse_spec(spec).unwrap();
+            assert!(second.is_none());
+            for context in contexts {
+                let result = lookup(&table, stroke, None, context);
+                assert!(
+                    matches!(&result, Lookup::Run(actions) if actions.first() == Some(&Action::ToggleRightPanel)),
+                    "{preset:?} {os:?} {context:?}: {result:?}"
+                );
+            }
+        }
+    }
+}
+
 /// `keyboard.shortcuts` 中插件目标的三种写法：插件命令、命名片段和对话框。写法不对的目标单独报告。
 /// 插件目标的条目不进入键位表，改动其他命令时原样写回，只在设置中改动它时才重写。
 #[test]

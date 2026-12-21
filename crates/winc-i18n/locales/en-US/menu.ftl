@@ -20,6 +20,15 @@ menu-window = Window
 menu-window-enter-full-screen = Enter Full Screen
 menu-window-minimize = Minimize
 menu-window-zoom = Zoom
+menu-window-new-tab = New Window Tab
+menu-window-show-tab-bar = Show or Hide Tab Bar
+menu-window-show-all-tabs = Show All Tabs
+menu-window-previous-tab = Show Previous Tab
+menu-window-next-tab = Show Next Tab
+menu-window-close-tab = Close Tab
+menu-window-close-other-tabs = Close Other Tabs
+menu-window-move-tab = Move Tab to New Window
+menu-window-merge = Merge All Windows
 menu-window-bring-all-to-front = Bring All to Front
 
 ## Status bar menus

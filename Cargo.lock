@@ -1506,6 +1506,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "libsqlite3-sys"
+version = "0.30.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e99fb7a497b1e3339bc746195567ed8d3e24945ecd636e3619d20b9de9e9149"
+dependencies = [
+ "cc",
+ "pkg-config",
+ "vcpkg",
+]
+
+[[package]]
 name = "limn-hl"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2395,6 +2406,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ring"
+version = "0.17.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7"
+dependencies = [
+ "cc",
+ "cfg-if",
+ "getrandom 0.2.17",
+ "libc",
+ "untrusted",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
 name = "ropey"
 version = "1.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3084,6 +3109,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4ac048d71ede7ee76d585517add45da530660ef4390e49b098733c6e897f254"
 
 [[package]]
+name = "untrusted"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
+
+[[package]]
 name = "utf8_iter"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3108,6 +3139,12 @@ dependencies = [
  "serde_core",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "vcpkg"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "version_check"
@@ -3358,6 +3395,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "winc-ai"
+version = "0.0.0"
+dependencies = [
+ "cpui-render",
+ "winc-config",
+ "winc-store",
+ "winc-theme",
+ "winc-ui",
+]
+
+[[package]]
 name = "winc-app"
 version = "0.0.0"
 dependencies = [
@@ -3381,6 +3429,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
+ "winc-ai",
  "winc-backend",
  "winc-config",
  "winc-core",
@@ -3393,9 +3442,11 @@ dependencies = [
  "winc-preview",
  "winc-pty",
  "winc-search",
+ "winc-store",
  "winc-syntax",
  "winc-theme",
  "winc-typeset",
+ "winc-ui",
  "winc-version",
  "winc-vim",
  "windows",
@@ -3406,6 +3457,7 @@ dependencies = [
  "x11rb",
  "zbus",
  "zed-xim",
+ "zeroize",
 ]
 
 [[package]]
@@ -3571,6 +3623,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "winc-store"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "libsqlite3-sys",
+ "ring",
+ "zeroize",
+]
+
+[[package]]
 name = "winc-syntax"
 version = "0.0.0"
 dependencies = [
@@ -3605,6 +3667,16 @@ dependencies = [
  "winc-i18n",
  "winc-preview",
  "winc-syntax",
+]
+
+[[package]]
+name = "winc-ui"
+version = "0.0.0"
+dependencies = [
+ "cpui-render",
+ "unicode-segmentation",
+ "winc-core",
+ "winc-theme",
 ]
 
 [[package]]

@@ -8,6 +8,27 @@ impl App {
     /// 返回命令 `command` 的菜单项文字。
     pub(crate) fn menu_label(&self, command: MenuCommand) -> MenuLabel {
         match command {
+            MenuCommand::OpenWincAiConversation(index) => {
+                let Some(thread) = self.winc_ai.history.get(index) else {
+                    return MenuLabel::plain("");
+                };
+                let (year, month, day, hour, minute, _) =
+                    crate::system::local_time_at(thread.updated.min(i64::MAX as u64) as i64);
+                let date = format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}");
+                MenuLabel {
+                    title: thread.title.clone(),
+                    subtitle: Some(
+                        winc_i18n::t!(
+                            "winc-ai-history-details",
+                            model = thread.model.as_str(),
+                            date = date.as_str(),
+                            count = thread.messages
+                        )
+                        .to_owned(),
+                    ),
+                    tooltip: None,
+                }
+            }
             MenuCommand::PluginContribution(index) => {
                 MenuLabel::plain(self.plugin_menu_title(index))
             }

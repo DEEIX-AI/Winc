@@ -6,6 +6,14 @@ use super::*;
 pub(super) const AI: &[Field] = &[
     string_field!("baseUrl", ai_base_url),
     string_field!("apiKey", ai_api_key),
+    Field {
+        key: "keychainApiKey",
+        hint: Hint::Bool,
+        read: |config, value, name, problems| {
+            config.ai_keychain_api_key = read_bool(value, name, problems).unwrap_or(false);
+        },
+        write: |config| config.ai_keychain_api_key.then_some(Json::Bool(true)),
+    },
     bool_field!("verifyCertificate", ai_verify_certificate),
     Field {
         key: "protocol",
@@ -21,6 +29,44 @@ pub(super) const AI: &[Field] = &[
     },
     string_field!("model", ai_model),
     string_field!("reasoningEffort", ai_reasoning_effort),
+    Field {
+        key: "keychainHeaders",
+        hint: Hint::Array,
+        read: |config, value, name, problems| {
+            let Some(items) = value.as_array() else {
+                problems.push(t!("config-not-array", name = name));
+                return;
+            };
+            config.ai_keychain_headers.clear();
+            for (index, item) in items.iter().enumerate() {
+                if let Some(header) = item.as_str().filter(|h| Config::ai_header_valid(h, "x")) {
+                    if !config
+                        .ai_keychain_headers
+                        .iter()
+                        .any(|h| h.eq_ignore_ascii_case(header))
+                    {
+                        config.ai_keychain_headers.push(header.to_owned());
+                    }
+                } else {
+                    problems
+                        .index(index)
+                        .push(t!("config-ai-header-invalid", name = name));
+                }
+            }
+        },
+        write: |config| {
+            (!config.ai_keychain_headers.is_empty()).then(|| {
+                Json::Array(
+                    config
+                        .ai_keychain_headers
+                        .iter()
+                        .cloned()
+                        .map(Json::String)
+                        .collect(),
+                )
+            })
+        },
+    },
     Field {
         key: "timeout",
         hint: Hint::Number,
