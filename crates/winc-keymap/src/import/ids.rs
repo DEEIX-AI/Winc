@@ -360,6 +360,8 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (TransposeLetters, &[], &["editor.action.transposeLetters"]),
     (InsertLineBreak, &["EditorSplitLine"], &["lineBreakInsert"]),
     (ScrollToCenter, &["EditorScrollToCenter"], &[]),
+    (ScrollLineUp, &[], &["editor.action.scrollLineUp"]),
+    (ScrollLineDown, &[], &["editor.action.scrollLineDown"]),
     (
         IndentLines,
         &["EditorIndentSelection"],

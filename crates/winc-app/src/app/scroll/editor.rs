@@ -248,6 +248,22 @@ impl App {
         self.request_redraw();
     }
 
+    /// 按 `delta` 个显示行滚动编辑区，光标位置不变。
+    ///
+    /// 正在进行的跳转滚动先停在屏幕上的位置，再从该位置滚动；不调整光标，也不把光标拉回可见范围。
+    pub(in crate::app) fn scroll_editor_lines(&mut self, delta: f64) {
+        self.settle_editor_glide();
+        let before = self.editor.active().map(|doc| doc.scroll_line);
+        let Some(doc) = self.editor.active_mut() else {
+            return;
+        };
+        set_scroll_line(doc, doc.scroll_line + delta);
+        self.clamp_scroll();
+        if let Some(before) = before {
+            self.glide_scroll(before);
+        }
+    }
+
     /// 直接滚动到指定位置，未指定时显示选区的光标端。返回目标所在的显示行。
     pub(in crate::app) fn reveal_position(&mut self, position: Option<usize>) -> Option<f64> {
         let doc = self.editor.active_mut()?;

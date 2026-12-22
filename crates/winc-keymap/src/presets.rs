@@ -700,6 +700,8 @@ pub(super) const VSCODE: &[PresetRow] = &[
     row(OutdentLines, Editor, &["cmd+["], &["ctrl+["]),
     row(MoveLinesUp, Editor, &["alt+up"], &["alt+up"]),
     row(MoveLinesDown, Editor, &["alt+down"], &["alt+down"]),
+    row(ScrollLineUp, Editor, &[], &["ctrl+up"]),
+    row(ScrollLineDown, Editor, &[], &["ctrl+down"]),
     row(CopyLinesUp, Editor, &["shift+alt+up"], &["shift+alt+up"]),
     row(
         CopyLinesDown,

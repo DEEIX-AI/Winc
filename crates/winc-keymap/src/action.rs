@@ -231,6 +231,10 @@ pub enum Action {
     InsertLineAbove,
     /// 把光标所在行滚到编辑区中间。
     ScrollToCenter,
+    /// 向上滚动编辑区一行，光标位置不变。
+    ScrollLineUp,
+    /// 向下滚动编辑区一行，光标位置不变。
+    ScrollLineDown,
     IndentLines,
     OutdentLines,
     MoveLinesUp,
@@ -772,6 +776,8 @@ impl Action {
             | DeleteLeft
             | DeleteRight
             | ScrollToCenter
+            | ScrollLineUp
+            | ScrollLineDown
             | MarkdownBold
             | MarkdownItalic
             | MarkdownCode

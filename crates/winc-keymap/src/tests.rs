@@ -67,6 +67,34 @@ fn plugin_targets_in_shortcuts_parse_and_stay_as_written() {
 }
 
 #[test]
+fn vscode_preset_scrolls_the_editor_with_ctrl_up_and_down() {
+    let bindings_of = |preset: Preset, os: Os, action: Action| -> Vec<(Stroke, Option<Stroke>)> {
+        let table = Custom::default().apply(preset, os);
+        table
+            .iter()
+            .filter(|b| b.action == action)
+            .map(|b| (b.first, b.second))
+            .collect()
+    };
+    let ctrl_up = parse_spec("ctrl+up").unwrap();
+    let ctrl_down = parse_spec("ctrl+down").unwrap();
+    for os in [Os::Windows, Os::Linux] {
+        assert_eq!(
+            bindings_of(Preset::VsCode, os, Action::ScrollLineUp),
+            vec![ctrl_up]
+        );
+        assert_eq!(
+            bindings_of(Preset::VsCode, os, Action::ScrollLineDown),
+            vec![ctrl_down]
+        );
+    }
+    assert!(bindings_of(Preset::VsCode, Os::Mac, Action::ScrollLineUp).is_empty());
+    assert!(bindings_of(Preset::VsCode, Os::Mac, Action::ScrollLineDown).is_empty());
+    assert!(bindings_of(Preset::Idea, Os::Windows, Action::ScrollLineUp).is_empty());
+    assert!(bindings_of(Preset::Idea, Os::Windows, Action::ScrollLineDown).is_empty());
+}
+
+#[test]
 fn vscode_linux_navigation_and_f13_to_f24_parse_roundtrip() {
     let bindings_of = |all: &[Binding], action: Action| -> Vec<(Stroke, Option<Stroke>)> {
         all.iter()

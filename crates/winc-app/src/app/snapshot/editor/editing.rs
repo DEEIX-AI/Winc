@@ -319,3 +319,35 @@ fn ime_reveals_the_start_of_an_offscreen_selection() {
     let cursor = app.ime.cursor.unwrap();
     assert!(app.layout.text.contains(cursor.x, cursor.y));
 }
+
+#[test]
+fn scroll_line_actions_scroll_the_viewport_without_moving_the_cursor() {
+    let mut app = blank_app(false);
+    app.new_file();
+    app.run(Command::Insert("line\n".repeat(200)));
+    app.set_focus(Focus::Editor);
+    let doc = app.editor.active_mut().unwrap();
+    doc.selection = Selection::point(0);
+    doc.goal_cell = None;
+    app.set_active_scroll(20.0);
+
+    let selection = app.editor.active().unwrap().selection;
+    assert!(app.run_action(winc_keymap::Action::ScrollLineUp));
+    assert_eq!(app.editor.active().unwrap().scroll_line, 19.0);
+    assert_eq!(app.editor.active().unwrap().selection, selection);
+
+    assert!(app.run_action(winc_keymap::Action::ScrollLineDown));
+    assert_eq!(app.editor.active().unwrap().scroll_line, 20.0);
+    assert_eq!(app.editor.active().unwrap().selection, selection);
+
+    app.set_active_scroll(0.0);
+    assert!(app.run_action(winc_keymap::Action::ScrollLineUp));
+    assert_eq!(app.editor.active().unwrap().scroll_line, 0.0);
+    assert_eq!(app.editor.active().unwrap().selection, selection);
+
+    let max = app.max_scroll_line();
+    app.set_active_scroll(max);
+    assert!(app.run_action(winc_keymap::Action::ScrollLineDown));
+    assert_eq!(app.editor.active().unwrap().scroll_line, max);
+    assert_eq!(app.editor.active().unwrap().selection, selection);
+}
