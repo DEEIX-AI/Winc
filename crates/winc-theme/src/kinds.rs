@@ -67,7 +67,7 @@ impl FileGlyph {
     /// 全部记号（包括 `file_kind` 用到的每一个缩写）：目录菜单按它预先画好每种图标，漏掉的记号
     /// 在菜单里没有图标。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub const ALL: [FileGlyph; 38] = [
+    pub const ALL: [FileGlyph; 39] = [
         FileGlyph::Code,
         FileGlyph::Text,
         FileGlyph::Data,
@@ -97,6 +97,7 @@ impl FileGlyph {
         FileGlyph::Letters("GO"),
         FileGlyph::Letters("RS"),
         FileGlyph::Letters("C"),
+        FileGlyph::Letters("C3"),
         FileGlyph::Letters("C++"),
         FileGlyph::Letters("C#"),
         FileGlyph::Letters("KT"),
@@ -134,6 +135,8 @@ const SWIFT: [u32; 2] = [0xF0845E, 0xC4441E];
 const DART: [u32; 2] = [0x5CB8E6, 0x1A78A8];
 const JULIA: [u32; 2] = [0x7FA8D8, 0x3B6AA0];
 const C: [u32; 2] = [0x8FA6D6, 0x4A65A0];
+/// C3：官方标志从蓝到紫的渐变，取偏蓝的一段。
+const C3: [u32; 2] = [0x8F97F0, 0x4A54C8];
 const DOTNET: [u32; 2] = [0x9B8BE0, 0x5A47B0];
 /// 项目文件的颜色：Winc 的蓝色。
 const PROJECT: [u32; 2] = [0x6FA3FF, 0x1769FC];
@@ -314,6 +317,7 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         "scala" | "sc" | "groovy" | "gradle" => (Code, PURPLE),
         "swift" => (Letters("SW"), SWIFT),
         "c" | "h" => (Letters("C"), C),
+        "c3" | "c3i" => (Letters("C3"), C3),
         "cpp" | "cc" | "hpp" | "cxx" | "hh" | "hxx" | "ino" | "cu" => (Letters("C++"), C),
         "m" | "mm" => (Code, C),
         "cs" | "csx" => (Letters("C#"), DOTNET),
@@ -442,4 +446,15 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
 
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c3_files_have_their_own_icon() {
+        assert_eq!(file_kind("main.c3"), (Letters("C3"), C3));
+        assert_eq!(file_kind("std.c3i"), (Letters("C3"), C3));
+    }
 }
