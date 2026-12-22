@@ -4,6 +4,23 @@ use winc_i18n::t;
 
 use super::*;
 
+/// 文件树选中的目录是字面路径，避免把 `[id]` 等目录名解释成 glob。
+fn folder_pattern(relative: &str) -> String {
+    let mut pattern = String::from("./");
+    for c in relative.chars() {
+        match c {
+            '\\' if cfg!(windows) => pattern.push('/'),
+            '*' | '?' | '[' | ']' | '{' | '}' | '\\' | ',' => {
+                pattern.push('[');
+                pattern.push(c);
+                pattern.push(']');
+            }
+            _ => pattern.push(c),
+        }
+    }
+    pattern
+}
+
 impl App {
     /// Git 模块开着、`path` 在某个已知仓库里（见 [`App::repo_of`]），不一定是当前仓库。
     pub(super) fn in_repo(&self, path: &Path) -> bool {
@@ -120,12 +137,13 @@ impl App {
         }
         let include = self
             .relative_path(&dir)
-            .map(|relative| match cfg!(windows) {
-                true => format!("./{}", relative.replace('\\', "/")),
-                false => format!("./{relative}"),
-            })
+            .map(|relative| folder_pattern(&relative))
             .unwrap_or_default();
 
+        // 之前暂时关闭的包含规则不能让这次指定的目录失效。
+        if !include.is_empty() {
+            self.panels.global.mask_off = false;
+        }
         if include != self.panels.global.include.text() {
             self.panels.global.include.set_text(&include);
         }

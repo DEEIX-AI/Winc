@@ -293,3 +293,32 @@ fn global_search_finds_opens_and_replaces() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn find_in_folder_restricts_replacement_to_the_literal_directory() {
+    let dir = search_folder("find-in-folder-literal");
+    for name in ["[id]", "i"] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+        std::fs::write(dir.join(name).join("file.txt"), "needle").unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    app.config.find_in_files = Some(winc_config::SearchStyle::Sidebar);
+    app.set_focus(Focus::Tree);
+    app.panels.global.query.set_text("needle");
+    app.panels.global.mask_off = true;
+    app.find_in_folder(&dir.join("[id]"));
+    finish_search(&mut app);
+    assert_eq!(app.panels.global.engine.total(), 1);
+    app.panels.global.replace.set_text("changed");
+    app.ask_replace_all();
+    finish_search(&mut app);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("[id]/file.txt")).unwrap(),
+        "changed"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("i/file.txt")).unwrap(),
+        "needle"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
