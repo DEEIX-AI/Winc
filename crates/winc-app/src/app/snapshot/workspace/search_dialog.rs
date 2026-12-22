@@ -297,3 +297,36 @@ fn open_files_scope_refreshes_on_reopen_only_when_documents_change() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn reopening_from_panel_refreshes_the_same_query_in_a_new_scope() {
+    let dir = search_folder("panel-dialog-scope");
+    for name in ["alpha", "beta"] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+        std::fs::write(dir.join(name).join("file.txt"), format!("needle {name}")).unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    app.panels.global.query.set_text("needle");
+    let reopen = |app: &mut App| {
+        app.open_search_dialog_from_panel();
+        app.search_dialog.engine.wait();
+        app.poll_search_dialog(Instant::now());
+        let result = app.collect_engine_lines(&app.search_dialog.engine);
+        app.close_search_dialog();
+        result
+    };
+    for name in ["alpha", "beta"] {
+        app.panels.global.include.set_text(&format!("./{name}"));
+        assert_eq!(reopen(&mut app), format!("needle {name}"));
+    }
+    app.panels.global.include.set_text("alpha/*.txt");
+    assert_eq!(reopen(&mut app), "needle alpha");
+    app.panels.global.include.set_text("beta/*.txt");
+    assert_eq!(reopen(&mut app), "needle beta");
+    app.panels.global.mask_off = true;
+    assert_eq!(reopen(&mut app).lines().count(), 2);
+    app.open_path(&dir.join("alpha/file.txt"));
+    app.panels.global.open_only = true;
+    assert_eq!(reopen(&mut app), "needle alpha");
+    std::fs::remove_dir_all(dir).unwrap();
+}

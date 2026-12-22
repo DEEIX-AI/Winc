@@ -342,31 +342,48 @@ impl App {
     pub(in crate::app) fn open_search_dialog_from_panel(&mut self) {
         let g = &self.panels.global;
         let query = g.query.text().to_owned();
-        let include = g.include.text().trim().to_owned();
-        let (case, word, regex) = (g.case_sensitive, g.whole_word, g.regex);
-        let dir = (!include.is_empty() && !include.contains([',', '*', '?', '[', '{']))
-            .then(|| {
-                let root = self.editor.root()?;
-                let rel = include.strip_prefix("./").unwrap_or(&include);
-                let path = root.join(rel);
-                winc_backend::fs::is_dir(&path).then_some(path)
-            })
-            .flatten();
+        let include = if g.mask_applied() {
+            g.include.text().trim()
+        } else {
+            ""
+        };
+        let dir =
+            (!g.open_only && !include.is_empty() && !include.contains([',', '*', '?', '[', '{']))
+                .then(|| {
+                    let root = self.editor.root()?;
+                    let rel = include.strip_prefix("./").unwrap_or(include);
+                    let path = root.join(rel);
+                    winc_backend::fs::is_dir(&path).then_some(path)
+                })
+                .flatten();
+        let scope = if g.open_only {
+            SearchScope::Open
+        } else if dir.is_some() {
+            SearchScope::Directory
+        } else {
+            SearchScope::Project
+        };
         let d = &mut self.search_dialog;
-        let options = (d.case_sensitive, d.whole_word, d.regex);
-        (d.case_sensitive, d.whole_word, d.regex) = (case, word, regex);
-        if options != (case, word, regex) {
+        let mask = dir.is_none() && !include.is_empty();
+        let options = (g.case_sensitive, g.whole_word, g.regex);
+        // 查询文字相同时也要核对范围和掩码，避免沿用上一次打开对话框时的结果。
+        if d.scope != scope
+            || (dir.is_some() && d.dir != dir)
+            || d.mask_on != mask
+            || (mask && d.mask.text() != include)
+            || (d.case_sensitive, d.whole_word, d.regex) != options
+        {
             d.engine.clear();
         }
-        if let Some(dir) = dir {
-            d.scope = SearchScope::Directory;
-            d.dir = Some(dir);
-            d.mask_on = false;
-            return self.open_search_dialog_core((!query.is_empty()).then_some(query), true);
+        (d.case_sensitive, d.whole_word, d.regex) = options;
+        d.scope = scope;
+        d.mask_on = mask;
+        if mask {
+            d.mask.set_text(include);
         }
-        if !include.is_empty() {
-            d.mask.set_text(&include);
-            d.mask_on = true;
+        if let Some(dir) = dir {
+            d.dir = Some(dir);
+            return self.open_search_dialog_core((!query.is_empty()).then_some(query), true);
         }
         if query.is_empty() {
             return self.open_search_dialog();
