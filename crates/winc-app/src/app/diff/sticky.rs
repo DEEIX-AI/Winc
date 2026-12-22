@@ -104,6 +104,14 @@ impl App {
         own.max(deeper.min(max)) as f64
     }
 
+    /// 打开差异并排版后，按固定行的高度定位到第一处改动，保留原有的光标和选区。
+    pub(in crate::app) fn scroll_to_first_change(&mut self, index: usize) {
+        if let Some(top) = self.diff_hunk_scroll(index, 0) {
+            set_scroll_line(&mut self.editor.documents[index], top);
+        }
+        self.clamp_scroll();
+    }
+
     /// 返回标签 `index` 中的差异跳转到第 `hunk` 段改动时的滚动位置；没有这段改动时为 `None`。
     ///
     /// 该段上方通常留出三行。展开未改动的内容时，包含该段的块固定在顶部；层数多于三层时改为

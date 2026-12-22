@@ -157,6 +157,8 @@ pub(crate) struct CombinedTab {
     /// 滚动位置没变时「上一处」「下一处」从这一处算起：内容不满一屏、最后几处滚不到顶部时，
     /// 按滚动位置算会一直停在同一处。用户滚动以后改按滚动位置算。
     focus: Option<(f64, f64)>,
+    /// 按文件打开时等待比较的段编号与滚动位置，用户已滚动时不再跳转。
+    reveal: Option<(u32, f64)>,
     /// 下一段的编号（见 [`Section::id`]）。
     next_id: u32,
     /// 正换进标签的段（见 [`App::with_combined_section`]）。
@@ -488,6 +490,7 @@ impl App {
             results: channel(),
             pumping: false,
             focus: None,
+            reveal: None,
             next_id: 0,
             inside: None,
             current: None,
@@ -853,6 +856,7 @@ impl App {
             return;
         }
         let anchor = self.combined_anchor();
+        let scroll = self.combined_scroll();
         // 显示提交时按提交所在的仓库核对，其余按当前仓库。
         let root = match self.combined_commit() {
             Some(commit) => Some(commit.root.clone()),
@@ -917,6 +921,7 @@ impl App {
         if let Some(anchor) = anchor {
             self.combined_restore(anchor);
         }
+        self.finish_combined_reveal(scroll);
         self.pump_combined();
         self.request_redraw();
     }

@@ -217,6 +217,7 @@ impl App {
                         }
                         self.set_focus(Focus::Editor);
                         self.relayout();
+                        self.scroll_to_first_change(index);
                     }
                     Err(e) => self.notify(NoticeKind::Error, e),
                 },
@@ -368,7 +369,12 @@ impl App {
                         self.sync_log_files_panel();
                         self.reveal_log_files_selected();
                         self.relayout();
-                        self.clamp_scroll();
+                        // 逐行追溯和跨文件导航有自己的目标，优先于默认的第一处改动。
+                        if line.is_none() && self.diff.land.is_none() {
+                            self.scroll_to_first_change(index);
+                        } else {
+                            self.clamp_scroll();
+                        }
                         match line {
                             Some(line) => self.land_diff_line(line),
                             None => self.land_diff_file(),

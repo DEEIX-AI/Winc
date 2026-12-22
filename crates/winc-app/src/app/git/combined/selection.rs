@@ -62,7 +62,7 @@ impl App {
         Some(tab.sections.get(tab.current?)?.path.as_path())
     }
 
-    /// 滚到 `path` 那一段（比较 `kind` 的那一段，没有时取这个文件的第一段），段头在视口顶边。
+    /// 滚到 `path` 那一段（比较 `kind` 的那一段，没有时取这个文件的第一段），定位到第一处改动。
     pub(in crate::app) fn combined_reveal_file(&mut self, path: &Path, kind: DiffKind) {
         let Some(tab) = self.git.combined.as_mut() else {
             return;
@@ -74,8 +74,42 @@ impl App {
         .or_else(|| sections.iter().position(|s| s.path == path));
         if let Some(i) = found {
             tab.select_section(i);
+            let id = tab.sections[i].id;
             let head = self.combined_heads()[i];
             self.set_combined_scroll(head);
+            let scroll = self.combined_scroll();
+            if let Some(tab) = self.git.combined.as_mut() {
+                tab.reveal = Some((id, scroll));
+            }
+            self.finish_combined_reveal(scroll);
+        }
+    }
+
+    /// 其他段先到达时视口会随段头移动。只要用户没有滚动或换段，就等到目标段载入。
+    pub(super) fn finish_combined_reveal(&mut self, before: f64) {
+        let scroll = self.combined_scroll();
+        let Some(tab) = self.git.combined.as_mut() else {
+            return;
+        };
+        let Some((id, at)) = tab.reveal.take() else {
+            return;
+        };
+        let Some(i) = tab.current else { return };
+        let section = &tab.sections[i];
+        if at != before || section.id != id || section.folded {
+            return;
+        }
+        match &section.body {
+            Body::Waiting => tab.reveal = Some((id, scroll)),
+            Body::Ready(view) if !view.hunks.is_empty() => {
+                let offset = view.hunk_pos(0) - LEAD;
+                if offset > 0.0 {
+                    self.set_combined_scroll(
+                        self.combined_starts()[i] + self.combined_header_rows(i) + offset,
+                    );
+                }
+            }
+            _ => {}
         }
     }
 
