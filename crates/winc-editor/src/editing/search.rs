@@ -137,6 +137,8 @@ pub struct Search {
     error: Option<String>,
     /// 搜索未完成时的断点，下次 `update` 从这里继续；已完成时为 `None`。
     resume: Option<Resume>,
+    /// 跨行纯文本查找暂停时尚未比较完的候选。断点仍指向最早的候选，供反向跳转判断。
+    pending_pieces: Vec<pieces::Candidate>,
     /// 查询、选项或内容变化后还没有查过，下一次只用 [`FIRST_SLICE`]。
     fresh: bool,
     /// 上一帧之后已经查过一次。
@@ -426,6 +428,7 @@ impl Search {
         self.wrap_forward = None;
         self.refilling = false;
         self.checkpoints.clear();
+        self.pending_pieces = Vec::new();
         self.joined_text = None;
         self.joined_cursor = JoinedCursor::default();
         self.lines.clear();
@@ -736,6 +739,7 @@ impl Search {
         self.base = checkpoint * CHECKPOINT_INTERVAL;
         self.window_revision = self.window_revision.wrapping_add(1);
         self.matches.clear();
+        self.pending_pieces.clear();
         self.refilling = true;
         self.resume = Some(resume);
         if let Some(joined) = &self.joined_text {

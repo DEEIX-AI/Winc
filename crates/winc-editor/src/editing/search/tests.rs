@@ -103,3 +103,28 @@ fn regex_backtracking_limits_are_reported() {
     assert!(!search.gave_up());
     assert_eq!(search.matches(), &[(43, 46)]);
 }
+
+#[test]
+fn multiline_literal_progresses_when_a_match_spans_time_slices() {
+    let needle = "x\n".repeat(CLOCK_INTERVAL + 1);
+    let doc = Document::from_text(DocumentId(1), &needle);
+    let mut search = query(&needle);
+    search.case_sensitive = true;
+    search.ensure_matcher();
+    for _ in 0..3 {
+        let Some(from) = search.resume.take() else {
+            break;
+        };
+        search.scan_from(doc.text(), from, Duration::ZERO, true);
+    }
+    assert!(search.is_complete());
+    assert_eq!(search.matches(), &[(0, needle.len())]);
+
+    // 下一次暂停后更换查询，不能沿用旧候选。
+    search.restart();
+    let from = search.resume.take().unwrap();
+    search.scan_from(doc.text(), from, Duration::ZERO, true);
+    search.query = "x\ny".into();
+    search_all(&mut search, &doc);
+    assert!(search.matches().is_empty());
+}

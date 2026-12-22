@@ -14,7 +14,7 @@ use super::{Resume, Search};
 
 /// 尚未比较完的候选匹配。
 #[derive(Debug, Clone, Copy)]
-struct Candidate {
+pub(super) struct Candidate {
     /// 起点所在的行号（从 0 起）。
     line: usize,
     /// 起点在该行内的字节偏移。
@@ -28,7 +28,7 @@ struct Candidate {
 impl Search {
     /// 从断点 `from` 起逐行查找含换行符的纯文本查询，最多耗时 `slice`。
     ///
-    /// 暂停时断点退回最早的未完成候选的起点，下次从那里重新比较，候选因此不必保存。
+    /// 暂停时保留未完成的候选，下次从它们共同的下一行继续，避免反复比较同一段。
     pub(super) fn scan_pieces(&mut self, text: &impl Lines, from: Resume, slice: Duration) {
         // 记录匹配需要可变地借用 `self`，查找期间先取出匹配器。
         let Some(matcher) = self.matcher.take() else {
@@ -52,8 +52,9 @@ impl Search {
         let (mut count, mut bytes) = (0, 0);
         let mut paused = None;
         let refilling = self.refilling;
-        let mut pending: Vec<Candidate> = Vec::with_capacity(span);
-        text.visit_lines(from.line, usize::MAX, |index, start, line| {
+        let mut pending = std::mem::take(&mut self.pending_pieces);
+        let next = pending.first().map_or(from.line, |c| c.line + c.next);
+        text.visit_lines(next, usize::MAX, |index, start, line| {
             count += 1;
             if count % CLOCK_INTERVAL == 0 || bytes >= CLOCK_BYTES {
                 bytes = 0;
@@ -116,6 +117,9 @@ impl Search {
             }
             ControlFlow::Continue(())
         });
+        if paused.is_some() {
+            self.pending_pieces = pending;
+        }
         self.resume = paused;
     }
 
