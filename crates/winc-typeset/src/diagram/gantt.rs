@@ -87,22 +87,14 @@ impl Cx<'_, '_> {
 
         // 时间轴：网格竖线和底部的刻度文字。
         let step = self.axis_step(g, t0, t1, width, s, look);
-        let format = g
-            .axis
-            .clone()
-            .unwrap_or_else(|| default_format(step).to_owned());
+        let ticks = collect_ticks(t0, t1, step);
+        let labels = tick_labels(&ticks, step, g.axis.as_deref());
         let mut grid = Vec::new();
-        let mut t = first_tick(t0, step);
-        // 刻度数有上限，避免格式异常时无限循环。
-        for _ in 0..200 {
-            if t > t1 {
-                break;
-            }
+        for (&t, text) in ticks.iter().zip(&labels) {
             let x = x_of(t);
             grid.push(Stroke::Line(x, top, x, bottom + s * 0.3));
-            let label = self.label(&format_time(t, &format), s * 0.75, look.soft_text, s * 10.0);
+            let label = self.label(text, s * 0.75, look.soft_text, s * 10.0);
             self.put_label(&label, x, bottom + s * 0.5 + label.h / 2.0, out);
-            t = next_tick(t, step);
         }
         out.push(Item::path(grid, 1.0, look.group_border));
         out.push(Item::path(
@@ -167,12 +159,28 @@ impl Cx<'_, '_> {
         let span = (t1 - t0) as f32;
         for step in candidates {
             let format = g.axis.as_deref().unwrap_or(default_format(step));
-            let sample = self.label(&format_time(t0, format), s * 0.75, look.soft_text, s * 10.0);
+            let mut sample_w = self
+                .label(&format_time(t0, format), s * 0.75, look.soft_text, s * 10.0)
+                .w;
+            if g.axis.is_none()
+                && matches!(step, Step::Seconds(n) if n < DAY)
+                && t0.div_euclid(DAY) != t1.div_euclid(DAY)
+            {
+                sample_w = sample_w.max(
+                    self.label(
+                        &format_time(t0, "%m-%d"),
+                        s * 0.75,
+                        look.soft_text,
+                        s * 10.0,
+                    )
+                    .w,
+                );
+            }
             let seconds = match step {
                 Step::Seconds(n) => n as f32,
                 Step::Months(n) => n as f32 * 30.0 * DAY as f32,
             };
-            if seconds / span * width >= sample.w + s * 1.2 {
+            if seconds / span * width >= sample_w + s * 1.2 {
                 return step;
             }
         }
@@ -187,6 +195,51 @@ fn default_format(step: Step) -> &'static str {
         Step::Seconds(_) => "%m-%d",
         Step::Months(_) => "%Y-%m",
     }
+}
+
+/// 收集 `[t0, t1]` 内的可见刻度时间，数量设上限以避免格式异常时无限循环。
+fn collect_ticks(t0: i64, t1: i64, step: Step) -> Vec<i64> {
+    let mut ticks = Vec::new();
+    let mut t = first_tick(t0, step);
+    for _ in 0..200 {
+        if t > t1 {
+            break;
+        }
+        ticks.push(t);
+        t = next_tick(t, step);
+    }
+    ticks
+}
+
+/// 生成各刻度的文字。未指定 `axisFormat`、刻度小于一天且可见刻度跨日时，在首个刻度和换日处显示
+/// 月日（`%m-%d`），其余刻度仍显示时刻（`%H:%M`）。
+fn tick_labels(ticks: &[i64], step: Step, custom_format: Option<&str>) -> Vec<String> {
+    if let Some(format) = custom_format {
+        return ticks.iter().map(|&t| format_time(t, format)).collect();
+    }
+    let show_day_transitions = matches!(step, Step::Seconds(n) if n < DAY)
+        && ticks
+            .first()
+            .zip(ticks.last())
+            .is_some_and(|(&a, &b)| a.div_euclid(DAY) != b.div_euclid(DAY));
+    if !show_day_transitions {
+        let format = default_format(step);
+        return ticks.iter().map(|&t| format_time(t, format)).collect();
+    }
+    let mut prev_day = None;
+    ticks
+        .iter()
+        .map(|&t| {
+            let day = t.div_euclid(DAY);
+            let format = if prev_day != Some(day) {
+                prev_day = Some(day);
+                "%m-%d"
+            } else {
+                "%H:%M"
+            };
+            format_time(t, format)
+        })
+        .collect()
 }
 
 /// 不早于 `t` 的第一个刻度：按天及更短的间隔对齐到整点，按周的对齐到周一，按月的对齐到月初。
@@ -242,4 +295,46 @@ fn colors(task: &Task, look: Look) -> (Color, Color) {
         mix(page, hue, 0.7)
     };
     (fill, border)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multiday_subday_ticks_show_dates_at_day_changes() {
+        // 2026-01-01 00:00:00 UTC。
+        let jan1 = 1_767_225_600;
+        let ticks = collect_ticks(jan1, jan1 + 4 * DAY, Step::Seconds(12 * HOUR));
+        assert_eq!(
+            tick_labels(&ticks, Step::Seconds(12 * HOUR), None),
+            vec![
+                "01-01", "12:00", "01-02", "12:00", "01-03", "12:00", "01-04", "12:00", "01-05"
+            ]
+        );
+
+        // 单日的小时刻度保持仅显示时刻。
+        let single_day = collect_ticks(jan1 + 9 * HOUR, jan1 + 18 * HOUR, Step::Seconds(3 * HOUR));
+        assert_eq!(
+            tick_labels(&single_day, Step::Seconds(3 * HOUR), None),
+            vec!["09:00", "12:00", "15:00", "18:00"]
+        );
+
+        // 起止时间跨零点但可见刻度都在同一天时，仍仅显示时刻。
+        let same_visible_day = collect_ticks(
+            jan1 + 23 * HOUR + 1800,
+            jan1 + DAY + HOUR + 1800,
+            Step::Seconds(HOUR),
+        );
+        assert_eq!(
+            tick_labels(&same_visible_day, Step::Seconds(HOUR), None),
+            vec!["00:00", "01:00"]
+        );
+
+        // 显式指定的 axisFormat 原样保留。
+        assert_eq!(
+            tick_labels(&ticks[..3], Step::Seconds(12 * HOUR), Some("%H:%M")),
+            vec!["00:00", "12:00", "00:00"]
+        );
+    }
 }
