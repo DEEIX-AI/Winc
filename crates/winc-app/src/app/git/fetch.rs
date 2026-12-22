@@ -4,7 +4,7 @@
 //! 工作树按共同的 Git 目录去重，同时运行的获取数量由 `git.autoFetchConcurrency` 限制。
 //!
 //! 后台获取不经过输入请求（没有 askpass）：需要密码或口令的远程直接失败，不弹出询问，也不提示。
-//! 窗口完全看不见、有其他操作在进行时不获取，下一个周期再试。
+//! 已断开的远端仓库静默跳过；窗口完全看不见、有其他操作在进行时不获取，下一个周期再试。
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -80,6 +80,8 @@ impl App {
         let concurrency = self.auto_fetch_concurrency();
         self.spawn_git(UserEvent::GitStatus, move |tool| {
             if let Ok(git) = tool {
+                // 已断开的远端仓库不在后台尝试访问文件系统或运行 git，本机与仍连接的远端不受影响。
+                let targets = connected_repositories(targets, winc_backend::remote::is_connected);
                 // 同一仓库的多个工作树共用一个 Git 目录，只从第一个位置获取一次。
                 let cancel = Cancel::default();
                 let targets =
@@ -154,6 +156,22 @@ fn fetch_targets(
         }
     }
     targets
+}
+
+/// 去掉当前已断开的远端仓库，保留本机仓库和连接仍可用的远端仓库。
+///
+/// 后台任务不尝试重连已断开的远端，避免等待网络；跳过的仓库静默忽略，不弹出提示。
+fn connected_repositories(
+    repositories: Vec<PathBuf>,
+    mut is_connected: impl FnMut(&winc_backend::Target) -> bool,
+) -> Vec<PathBuf> {
+    repositories
+        .into_iter()
+        .filter(|root| match winc_backend::locate(root) {
+            Some(at) => is_connected(&at.target),
+            None => true,
+        })
+        .collect()
 }
 
 /// 按共同的 Git 目录去重 `repositories`，保留每个仓库第一次出现的位置。
@@ -248,6 +266,18 @@ mod tests {
         assert!(has_fetch_targets(Some(current), &known, true, false));
         assert!(has_fetch_targets(None, &known, true, false));
         assert!(!has_fetch_targets(None, &[], true, false));
+    }
+
+    #[test]
+    fn disconnected_remote_repositories_are_skipped() {
+        let online = winc_backend::Target::new("online").unwrap();
+        let offline = winc_backend::Target::new("offline").unwrap();
+        let local = PathBuf::from("/work/local");
+        let remote_online = winc_backend::virtual_path(&online, b"/srv/online");
+        let remote_offline = winc_backend::virtual_path(&offline, b"/srv/offline");
+        let targets = vec![local.clone(), remote_online.clone(), remote_offline.clone()];
+        let targets = connected_repositories(targets, |target| target == &online);
+        assert_eq!(targets, vec![local, remote_online]);
     }
 
     #[test]
