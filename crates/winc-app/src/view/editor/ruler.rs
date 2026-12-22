@@ -199,7 +199,7 @@ fn occurrence_lines(app: &mut App, index: usize) -> Option<Arc<[usize]>> {
     lines
 }
 
-/// 光标所在的词（或选中的一小段文字）在屏幕上其他出现位置的查找条件；这些位置铺一层淡底色，
+/// 光标所在的词（或选中的一小段文字）在屏幕上出现位置的查找条件；这些位置铺一层淡底色，
 /// 便于辨认同一标识符的使用位置。
 ///
 /// 没有选区时取光标两侧的标识符，按整词查找（`id` 不会命中 `width`）；有选区时（不跨行、
@@ -306,32 +306,5 @@ impl Occurrences {
         chars: &'a [char],
     ) -> impl Iterator<Item = (usize, usize)> + 'a {
         line_occurrences(chars, &self.needle, self.whole_word)
-    }
-
-    /// 返回 `segments` 所指的屏幕行范围内的出现次数；计数到 2 即停止，因此结果最大为 2。
-    pub(super) fn count(&self, text: &impl Lines, segments: &[Range<usize>]) -> usize {
-        let mut count = 0;
-        let mut chars = Vec::new();
-        let needle: String = self.needle.iter().collect();
-        for range in segments {
-            text.visit_lines(range.start, MAX_LINE_BYTES, |line, _, content| {
-                if line >= range.end {
-                    return ControlFlow::Break(());
-                }
-                // 不含查找内容的行无需解码为字符。
-                if !content.contains(&needle) {
-                    return ControlFlow::Continue(());
-                }
-                chars.clear();
-                chars.extend(content.chars().take(MAX_LINE_CHARS));
-                count += self.find(&chars).take(2).count();
-                if count >= 2 {
-                    ControlFlow::Break(())
-                } else {
-                    ControlFlow::Continue(())
-                }
-            });
-        }
-        count
     }
 }
