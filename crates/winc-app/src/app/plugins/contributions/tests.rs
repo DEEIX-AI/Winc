@@ -122,3 +122,43 @@ fn platform_disjoint_entries_coexist_and_only_overlapping_entries_conflict() {
     );
     assert_eq!(notes[1], [conflict("formatters", "rust")]);
 }
+
+#[test]
+fn picker_trigger_conflict_keeps_provider_without_the_prefix() {
+    let entries = r#"{
+        "pickerProviders":[{
+            "id":"items",
+            "title":"Items",
+            "trigger":"?",
+            "command":{"command":"scan"},
+            "accept":{"command":"echo"}
+        }]
+    }"#;
+    let alpha = manifest("alpha", entries);
+    let beta = manifest("beta", entries);
+    let plugins = Plugins {
+        catalog: Some(Arc::new(PluginCatalog {
+            folder: PathBuf::new(),
+            locale: crate::current_locale(),
+            plugins: vec![alpha, beta],
+            problem: None,
+        })),
+        on: vec![PluginStatus::On, PluginStatus::On],
+        ..Plugins::default()
+    };
+    let mut state = State::default();
+    for id in ["alpha", "beta"] {
+        state.approve_plugin(id, "1.0.0", &[Permission::Process]);
+    }
+    let (active, notes, _) = Contributions::collect(
+        &plugins,
+        &Config::default(),
+        &state,
+        Some(Platform::Windows),
+    );
+    assert_eq!(active.pickers.len(), 2);
+    assert_eq!(active.pickers[0].trigger.as_deref(), Some("?"));
+    assert!(active.pickers[1].trigger.is_none());
+    assert!(notes[0].is_empty());
+    assert_eq!(notes[1], [conflict("pickerProviders", "?")]);
+}

@@ -615,3 +615,9 @@ workspace-recent-remote = { $name }（{ $host }）
 workspace-picker-snippets = { $count } 个代码片段
 workspace-picker-snippets-placeholder = 搜索代码片段
 workspace-picker-no-matching-snippets = 没有匹配的代码片段
+
+workspace-picker-provider-loading = 正在加载…
+workspace-picker-provider-unavailable = 该选取器当前不可用
+workspace-picker-provider-no-matches = 没有匹配项
+workspace-picker-provider-count = { $count } 项
+workspace-picker-provider-placeholder = 在{ $title }中搜索…

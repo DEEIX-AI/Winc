@@ -337,6 +337,12 @@
           "type": "array",
           "maxItems": 16,
           "items": { "$ref": "#/$defs/dialog" }
+        },
+        "pickerProviders": {
+          "description": "Sources of candidates for the quick open panel. Each provider can be opened with a picker:<plugin>.<id> target or a trigger prefix typed in quick open.",
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/pickerProvider" }
         }
       }
     },
@@ -689,7 +695,7 @@
       ],
       "properties": {
         "command": {
-          "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name> or dialog:<plugin>.<dialog>.",
+          "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name>, dialog:<plugin>.<dialog> or picker:<plugin>.<picker>.",
           "type": "string",
           "minLength": 1
         },
@@ -924,6 +930,84 @@
       "properties": {
         "command": {
           "description": "Program and arguments. It may use non-secret settings, ${project:root}, ${plugin:dir}, ${host:os} and ${host:arch}. With \"shell\": false it is a single program. An object gives a value per system.",
+          "anyOf": [
+            { "type": "string", "minLength": 1 },
+            { "$ref": "#/$defs/platformCommand" }
+          ]
+        },
+        "args": {
+          "description": "Extra arguments passed without shell processing. An object gives a list per system.",
+          "anyOf": [
+            { "$ref": "#/$defs/stringList" },
+            { "$ref": "#/$defs/platformArgs" }
+          ]
+        },
+        "cwd": {
+          "description": "Working folder: a relative path, or a path that starts with ${project:root} or ${plugin:dir}. null uses the default. An object gives a value per system.",
+          "anyOf": [
+            { "type": ["string", "null"] },
+            { "$ref": "#/$defs/platformCwd" }
+          ]
+        },
+        "env": {
+          "description": "Environment variables for the program. Names that start with WINC_ are reserved for Winc. An object of objects keyed by system gives variables per system.",
+          "anyOf": [
+            { "$ref": "#/$defs/envVariables" },
+            { "$ref": "#/$defs/platformEnv" }
+          ]
+        },
+        "shell": {
+          "description": "false runs command as one program with args, without a shell. Defaults to true.",
+          "type": "boolean"
+        },
+        "platforms": {
+          "description": "Systems the command runs on.",
+          "$ref": "#/$defs/platforms"
+        }
+      }
+    },
+    "pickerProvider": {
+      "description": "A quick open panel provider supplied by a plugin.",
+      "type": "object",
+      "required": ["id", "title", "command", "accept"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Provider identifier within the plugin; targeted as picker:<plugin>.<id>.",
+          "$ref": "#/$defs/localIdentifier"
+        },
+        "title": {
+          "description": "Title shown in the panel when this provider is active.",
+          "$ref": "#/$defs/localized"
+        },
+        "trigger": {
+          "description": "Up to 8 characters without whitespace typed at the start of quick open to enter this provider. The first character cannot be >, @, # or :.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8,
+          "pattern": "^(?![>@#:])[^\\s\\u0000-\\u001f\\u007f-\\u009f]{1,8}$"
+        },
+        "mode": {
+          "description": "load runs command once and Winc filters locally; query runs command with ${picker:query} on every input change. Defaults to load.",
+          "enum": ["load", "query"]
+        },
+        "command": {
+          "description": "Command that prints candidates: value, a tab, an optional label, a tab and an optional detail per line.",
+          "$ref": "#/$defs/pickerCommand"
+        },
+        "accept": {
+          "description": "Command run after an item is accepted. Its args, cwd and env may use ${picker:value}, ${picker:label} and ${picker:detail}.",
+          "$ref": "#/$defs/pickerCommand"
+        }
+      }
+    },
+    "pickerCommand": {
+      "type": "object",
+      "required": ["command"],
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "description": "Program and arguments. It may use non-secret settings, ${project:root}, ${plugin:dir}, ${host:os}, ${host:arch} and, where allowed, picker:query, picker:value, picker:label or picker:detail. With \"shell\": false it is a single program. An object gives a value per system.",
           "anyOf": [
             { "type": "string", "minLength": 1 },
             { "$ref": "#/$defs/platformCommand" }
@@ -1223,7 +1307,7 @@
       "required": ["command", "where"],
       "properties": {
         "command": {
-          "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name> or dialog:<plugin>.<dialog>.",
+          "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name>, dialog:<plugin>.<dialog> or picker:<plugin>.<picker>.",
           "type": "string",
           "minLength": 1
         },
@@ -1257,7 +1341,7 @@
       "required": ["command", "where", "title"],
       "properties": {
         "command": {
-          "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name> or dialog:<plugin>.<dialog>.",
+          "description": "Command to run: a plugin command id, a Winc command, snippet:<plugin>.<name>, dialog:<plugin>.<dialog> or picker:<plugin>.<picker>.",
           "type": "string",
           "minLength": 1
         },

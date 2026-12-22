@@ -25,6 +25,7 @@ pub(super) mod loading;
 pub(super) mod outline;
 pub(crate) mod panes;
 pub(crate) mod picker;
+pub(crate) mod picker_provider;
 pub(super) mod places;
 pub(crate) mod project;
 pub(crate) mod project_icon;

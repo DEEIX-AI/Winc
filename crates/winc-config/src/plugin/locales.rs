@@ -313,6 +313,16 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: Locale)
             resolve_footer_button(button, &mut resolve, problems);
         }
     }
+    for provider in &mut plugin.picker_providers {
+        resolve(&mut provider.title, REQUIRED, problems);
+        for command in provider
+            .commands
+            .iter_mut()
+            .chain(provider.accept_commands.iter_mut())
+        {
+            resolve(&mut command.run.name, REQUIRED, problems);
+        }
+    }
 }
 
 fn resolve_footer_button(

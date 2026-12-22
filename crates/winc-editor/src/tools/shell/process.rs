@@ -546,6 +546,9 @@ pub fn capture_background(
 /// 列出选项候选值的命令的标准输出上限（256 KiB）。
 pub const LISTING_LIMIT: usize = 256 << 10;
 
+/// 快速打开选取器命令的标准输出上限（1 MiB）。
+pub const PICKER_LISTING_LIMIT: usize = 1 << 20;
+
 /// 运行列出选项候选值的命令，写入标准输入 `feed`，最多等待 `timeout`，返回收到的标准输出。
 /// 超时、取消或输出超过 [`LISTING_LIMIT`] 时终止进程组，输出超过上限时只保留其中完整的各行。
 pub fn capture_listing(
@@ -554,8 +557,19 @@ pub fn capture_listing(
     timeout: Duration,
     cancel: &Cancel,
 ) -> Vec<u8> {
+    capture_listing_with_limit(command, feed, timeout, cancel, LISTING_LIMIT)
+}
+
+/// 与 [`capture_listing`] 相同，标准输出上限为 `limit`。
+pub fn capture_listing_with_limit(
+    command: &mut Command,
+    feed: Feed,
+    timeout: Duration,
+    cancel: &Cancel,
+    limit: usize,
+) -> Vec<u8> {
     command.stderr(Stdio::null());
-    let limits = [Some(LISTING_LIMIT), Some(MAX_OUTPUT)];
+    let limits = [Some(limit), Some(MAX_OUTPUT)];
     let (status, [mut stdout, _]) = run_local(command, feed, timeout, cancel, [None, None], limits);
     match status {
         Err(RunError::Cancelled) => Vec::new(),

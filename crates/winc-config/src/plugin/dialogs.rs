@@ -382,7 +382,10 @@ fn parse_dialog_command(item: &Json) -> Result<String, Issue> {
     if has_input_reference(&command) {
         return Err(Issue::from(Reason::InputReference).at("command"));
     }
-    if command.starts_with("snippet:") || command.starts_with("dialog:") {
+    if command.starts_with("snippet:")
+        || command.starts_with("dialog:")
+        || command.starts_with("picker:")
+    {
         return Err(Issue::from(Reason::DialogTarget(command)).at("command"));
     }
     Ok(command)

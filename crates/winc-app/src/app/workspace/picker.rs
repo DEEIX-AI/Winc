@@ -261,6 +261,7 @@ impl App {
         self.overlays.picker.vim_list = None;
         self.overlays.picker.remote = None;
         self.overlays.picker.compare_file = None;
+        self.overlays.picker.provider = None;
         self.overlays.picker.open = true;
         // 上一次没能列出远端的文件：打开面板时重试。
         let index = &mut self.overlays.picker.index;
@@ -307,6 +308,7 @@ impl App {
         self.overlays.picker.vim_list = None;
         self.overlays.picker.remote = None;
         self.overlays.picker.compare_file = None;
+        self.overlays.picker.provider = None;
         self.hits.picker_parts.clear();
         self.overlays.picker.fold = None;
         self.overlays.picker.places_in = None;
@@ -515,10 +517,14 @@ impl App {
             && !picker.notices
             && picker.vim_list.is_none()
             && picker.remote.is_none()
+            && picker.provider.is_none()
     }
 
     /// 按输入框中的文字重新生成结果列表，每次键入都调用。
     pub(in crate::app) fn picker_refresh(&mut self) {
+        if self.picker_provider_refresh() {
+            return;
+        }
         if !self.picker_lists_workspace_symbols() {
             self.drop_workspace_symbols();
         }
@@ -786,7 +792,8 @@ impl App {
             && self.overlays.picker.python.is_none()
             && !self.overlays.picker.notices
             && self.overlays.picker.remote.is_none()
-            && self.overlays.picker.vim_list.is_none();
+            && self.overlays.picker.vim_list.is_none()
+            && self.overlays.picker.provider.is_none();
         if self.overlays.picker.open && files && self.overlays.picker.places.is_none() {
             let scroll = self.overlays.picker.scroll;
             self.picker_refresh();
@@ -864,6 +871,10 @@ impl App {
     /// 文件列表中打开选中的文件（已有标签则切换过去，否则新开一个）；命令面板中执行选中的命令；
     /// 符号列表和位置列表中跳转到选中的位置；最近目录列表中打开选中的目录。
     pub(in crate::app) fn picker_accept(&mut self) {
+        if self.overlays.picker.provider.is_some() {
+            self.picker_provider_accept();
+            return;
+        }
         if self.overlays.picker.places.is_some() {
             self.places_accept();
             return;
@@ -1139,6 +1150,8 @@ pub struct Picker {
     pub(crate) remote: Option<crate::app::remote::picker::RemoteList>,
     /// 面板列出 Vim 模式的寄存器、标记或文档时的各行；`Picker::hits` 是其中的下标。
     pub(crate) vim_list: Option<crate::app::vim::VimList>,
+    /// 插件选取器模式的内容；为 `None` 时不是这一模式。
+    pub(crate) provider: Option<super::picker_provider::PickerProviderState>,
     /// 分支选择器、位置选择器的展开位置。
     pub(crate) anchor: GitAnchor,
     /// 「与分支比较…」选中的仓库根目录与文件路径，选择分支后用于打开差异；两者相同时比较整个
@@ -1194,6 +1207,7 @@ impl Default for Picker {
             notices: false,
             remote: None,
             vim_list: None,
+            provider: None,
             anchor: GitAnchor::Branch,
             compare_file: None,
             height: None,

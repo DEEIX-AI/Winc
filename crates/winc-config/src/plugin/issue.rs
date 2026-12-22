@@ -76,6 +76,8 @@ pub(crate) enum Declared {
     Command,
     /// 对话框，按 `id` 引用。
     Dialog,
+    /// 插件选取器，按 `id` 引用。
+    Picker,
 }
 
 impl Declared {
@@ -86,6 +88,7 @@ impl Declared {
             "inputs" => Some((Self::Input, "key")),
             "commands" => Some((Self::Command, "id")),
             "dialogs" => Some((Self::Dialog, "id")),
+            "pickerProviders" => Some((Self::Picker, "id")),
             _ => None,
         }
     }
@@ -435,6 +438,10 @@ pub(crate) enum Reason {
     DiscoverName(String),
     /// 列出候选值的命令引用了菜单打开时无法取得的值。
     DiscoverVariable(String),
+    /// 插件选取器命令引用了该命令无法取得或不允许使用的值。
+    PickerVariable(String),
+    /// 选取器触发前缀无效。
+    BadTrigger(String),
     /// `discover` 的 `auto` 不是程序名、绝对路径或以 `~/` 开头的路径。
     DiscoverAuto(String),
     /// `gitHosts` 引用的不是字符串设置。
@@ -481,6 +488,8 @@ pub(crate) enum Reason {
     InvalidCommand(String, String),
     /// 打开的本插件对话框因无效而去掉：目标与该对话框条目的位置。
     InvalidDialog(String, String),
+    /// 打开的本插件选取器因无效而去掉：目标与该选取器条目的位置。
+    InvalidPicker(String, String),
     /// `winc:` 之后不是内置图标的名称。
     UnknownIcon(String),
     /// 菜单项的图标不是内置图标。
@@ -501,6 +510,8 @@ pub(crate) enum Reason {
     KeyTaken(String),
     /// 对话框标识已被前面的对话框使用。
     DialogTaken(String),
+    /// 选取器标识已被前面的选取器使用。
+    PickerTaken(String),
     /// 条目数超过上限，值为上限。
     Limit(usize),
     /// 扩展名含有大写字母。
@@ -523,6 +534,8 @@ pub(crate) enum Reason {
     UnknownInstall(String),
     /// 目标不是本插件的对话框。
     UnknownDialog(String),
+    /// 目标不是本插件的选取器。
+    UnknownPicker(String),
     /// 不含点号的目标既是内置命令的名称，也是本插件的命令，运行的是本插件的命令。
     ShadowsBuiltin(String),
     /// 对话框中的按钮只能运行命令。
@@ -946,6 +959,18 @@ impl Reason {
                 key = key,
                 value = name.as_str()
             ),
+            Self::PickerVariable(name) => t!(
+                "config-plugin-picker-variable",
+                key = key,
+                value = name.as_str()
+            ),
+            Self::BadTrigger(value) => {
+                t!(
+                    "config-plugin-bad-trigger",
+                    key = key,
+                    value = quoted(value)
+                )
+            }
             Self::DiscoverAuto(value) => t!(
                 "config-plugin-discover-auto",
                 key = key,
@@ -1057,6 +1082,12 @@ impl Reason {
                 value = quoted(target),
                 field = entry.as_str()
             ),
+            Self::InvalidPicker(target, entry) => t!(
+                "config-plugin-invalid-picker",
+                key = key,
+                value = quoted(target),
+                field = entry.as_str()
+            ),
             Self::NestedPattern(name) => t!(
                 "config-plugin-nested-pattern",
                 key = key,
@@ -1102,6 +1133,13 @@ impl Reason {
             Self::DialogTaken(value) => {
                 t!(
                     "config-plugin-dialog-taken",
+                    key = key,
+                    value = quoted(value)
+                )
+            }
+            Self::PickerTaken(value) => {
+                t!(
+                    "config-plugin-picker-taken",
                     key = key,
                     value = quoted(value)
                 )
@@ -1163,6 +1201,13 @@ impl Reason {
             Self::UnknownDialog(value) => {
                 t!(
                     "config-plugin-unknown-dialog",
+                    key = key,
+                    value = quoted(value)
+                )
+            }
+            Self::UnknownPicker(value) => {
+                t!(
+                    "config-plugin-unknown-picker",
                     key = key,
                     value = quoted(value)
                 )

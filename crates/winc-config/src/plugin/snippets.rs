@@ -59,6 +59,8 @@ pub enum KeybindingTarget {
     InlineSnippet(String),
     /// 带 `dialog:` 前缀的完整对话框标识。
     Dialog(String),
+    /// 带 `picker:` 前缀的完整插件选取器标识。
+    Picker(String),
     /// 按顺序执行的编辑器命令与片段，不含嵌套步骤。
     Steps(Vec<KeybindingTarget>),
 }
@@ -70,7 +72,8 @@ impl KeybindingTarget {
             Self::Command(id)
             | Self::NamedSnippet(id)
             | Self::InlineSnippet(id)
-            | Self::Dialog(id) => id,
+            | Self::Dialog(id)
+            | Self::Picker(id) => id,
             Self::Steps(_) => "",
         }
     }
@@ -89,6 +92,10 @@ impl KeybindingTarget {
             id.rsplit_once('.')
                 .is_some_and(|(plugin, dialog)| valid_id(plugin) && valid_local_id(dialog))
                 .then(|| Self::Dialog(command.clone()))
+        } else if let Some(id) = command.strip_prefix("picker:") {
+            id.rsplit_once('.')
+                .is_some_and(|(plugin, picker)| valid_id(plugin) && valid_local_id(picker))
+                .then(|| Self::Picker(command.clone()))
         } else {
             Some(Self::Command(command.clone()))
         };
@@ -118,7 +125,7 @@ impl KeybindingTarget {
         }
         match (item.get("command"), item.get("snippet")) {
             (Some(_), None) => match Self::parse_command(item)? {
-                Self::Command(id) | Self::Dialog(id) if id.contains('.') => {
+                Self::Command(id) | Self::Dialog(id) | Self::Picker(id) if id.contains('.') => {
                     Err(Issue::from(Reason::StepTarget(id)).at("command"))
                 }
                 target => Ok(target),

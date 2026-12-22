@@ -41,6 +41,14 @@ pub enum ContextVariable {
     HostArch,
     /// 插件所在的目录。
     PluginDir,
+    /// 插件选取器当前的查询文字。
+    PickerQuery,
+    /// 插件选取器选中项的值。
+    PickerValue,
+    /// 插件选取器选中项的标题。
+    PickerLabel,
+    /// 插件选取器选中项的说明。
+    PickerDetail,
 }
 
 impl ContextVariable {
@@ -54,6 +62,14 @@ impl ContextVariable {
                 | Self::SelectionStartColumn
                 | Self::SelectionEndLine
                 | Self::SelectionEndColumn
+        )
+    }
+
+    /// 是否是插件选取器命令中的变量。
+    pub fn is_picker(self) -> bool {
+        matches!(
+            self,
+            Self::PickerQuery | Self::PickerValue | Self::PickerLabel | Self::PickerDetail
         )
     }
 }
@@ -101,6 +117,10 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
                 "host:os" => ContextVariable::HostOs,
                 "host:arch" => ContextVariable::HostArch,
                 "plugin:dir" => ContextVariable::PluginDir,
+                "picker:query" => ContextVariable::PickerQuery,
+                "picker:value" => ContextVariable::PickerValue,
+                "picker:label" => ContextVariable::PickerLabel,
+                "picker:detail" => ContextVariable::PickerDetail,
                 _ => {
                     let reference = if let Some(key) = name.strip_prefix("setting:") {
                         Reference::Setting(key)
@@ -114,6 +134,7 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
                         || name.starts_with("selection:")
                         || name.starts_with("host:")
                         || name.starts_with("plugin:")
+                        || name.starts_with("picker:")
                     {
                         Reference::Unknown(name)
                     } else {
@@ -236,6 +257,10 @@ pub(super) fn variable_name(variable: ContextVariable) -> &'static str {
         ContextVariable::HostOs => "host:os",
         ContextVariable::HostArch => "host:arch",
         ContextVariable::PluginDir => "plugin:dir",
+        ContextVariable::PickerQuery => "picker:query",
+        ContextVariable::PickerValue => "picker:value",
+        ContextVariable::PickerLabel => "picker:label",
+        ContextVariable::PickerDetail => "picker:detail",
     }
 }
 

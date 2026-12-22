@@ -27,6 +27,7 @@ pub mod keys;
 mod languages;
 mod locales;
 mod permissions;
+mod picker_providers;
 mod platforms;
 mod problem_pattern;
 mod requires;
@@ -62,6 +63,7 @@ pub use permissions::{
     Permission, changes_program_lookup, permits, permits_direct, permits_tool, plain_program,
     windows_program,
 };
+pub use picker_providers::{MAX_PICKER_PROVIDERS, PickerProvider, PickerProviderMode};
 pub use platforms::{Platform, Platforms};
 pub use problem_pattern::{ProblemMatch, ProblemPattern};
 pub use requires::{
@@ -134,6 +136,8 @@ pub struct Plugin {
     pub commands: Vec<Command>,
     /// 插件声明的模态对话框。
     pub dialogs: Vec<Dialog>,
+    /// 插件声明的快速打开选取器。
+    pub picker_providers: Vec<PickerProvider>,
     /// 被忽略的清单项及其原因。
     pub problems: Vec<String>,
 }
@@ -346,6 +350,7 @@ impl Plugin {
             menus: Vec::new(),
             buttons: Vec::new(),
             dialogs: Vec::new(),
+            picker_providers: Vec::new(),
             problems: Vec::new(),
         };
         let named = problem_pattern::parse_named(root.get("problemPatterns"), report);
@@ -419,6 +424,7 @@ impl Plugin {
             settings: &[],
             inputs: &[],
             problem_patterns: named,
+            picker: scope::PickerScope::None,
         };
         discover_commands(
             (contributes, "settings", report),
@@ -463,6 +469,7 @@ impl Plugin {
             settings: &self.settings,
             inputs: &self.inputs,
             problem_patterns: named,
+            picker: scope::PickerScope::None,
         };
         let tool = |kind, fields| {
             move |item: &Json, notes: &mut Vec<Issue>| tool(item, &scope, kind, fields, notes)
@@ -500,6 +507,7 @@ impl Plugin {
         .collect();
         // 运行命令或打开对话框的条目在命令与对话框之后读取，以便识别指向无效条目的目标。
         let dialogs = dialogs::parse_all(contributes, (&scope, &self.id), report);
+        let picker_providers = picker_providers::parse_all(contributes, &scope, report);
         let invalid = report.invalid_names();
         let plugin = self.id.as_str();
         let keybindings = items(contributes, "keybindings", report, |item, notes| {
@@ -534,6 +542,7 @@ impl Plugin {
         self.menus = menus;
         self.buttons = buttons;
         self.dialogs = dialogs;
+        self.picker_providers = picker_providers;
         self.qualify_local_commands();
     }
 
@@ -604,7 +613,18 @@ impl Plugin {
         )
         .flat_map(|discover| &discover.commands);
         let mut files = BTreeSet::new();
-        for command in self.commands.iter().chain(discovered) {
+        let provider_commands = self.picker_providers.iter().flat_map(|provider| {
+            provider
+                .commands
+                .iter()
+                .chain(provider.accept_commands.iter())
+        });
+        for command in self
+            .commands
+            .iter()
+            .chain(discovered)
+            .chain(provider_commands)
+        {
             files.extend(plugin_files(&command.run.command, command.shell));
             for arg in &command.run.args {
                 files.extend(plugin_files(arg, false));
@@ -819,17 +839,22 @@ pub(crate) fn invalid_target(
     invalid: &[(Declared, String, String)],
 ) -> Option<Reason> {
     let local = |id: &str| Some(id.strip_prefix(plugin)?.strip_prefix('.')?.to_owned());
-    let (kind, id) = match target.strip_prefix("dialog:") {
-        Some(id) => (Declared::Dialog, local(id)?),
-        None if target.starts_with("snippet:") => return None,
-        None => (
+    let (kind, id) = if let Some(id) = target.strip_prefix("dialog:") {
+        (Declared::Dialog, local(id)?)
+    } else if let Some(id) = target.strip_prefix("picker:") {
+        (Declared::Picker, local(id)?)
+    } else if target.starts_with("snippet:") {
+        return None;
+    } else {
+        (
             Declared::Command,
             local(target).unwrap_or_else(|| target.to_owned()),
-        ),
+        )
     };
     let (_, _, entry) = (invalid.iter()).find(|(own, name, _)| *own == kind && *name == id)?;
     Some(match kind {
         Declared::Dialog => Reason::InvalidDialog(target.to_owned(), entry.clone()),
+        Declared::Picker => Reason::InvalidPicker(target.to_owned(), entry.clone()),
         _ => Reason::InvalidCommand(target.to_owned(), entry.clone()),
     })
 }

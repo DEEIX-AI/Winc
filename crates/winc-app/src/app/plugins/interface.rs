@@ -51,6 +51,7 @@ enum Target {
     Command(usize),
     Snippet(String),
     Dialog(usize),
+    Picker(usize),
 }
 
 impl Target {
@@ -75,6 +76,7 @@ impl Target {
                 .contains_key(id)
                 .then(|| Self::Snippet(id.clone())),
             KeybindingTarget::Dialog(id) => all.dialog_ids.get(id).copied().map(Self::Dialog),
+            KeybindingTarget::Picker(id) => all.picker_ids.get(id).copied().map(Self::Picker),
             KeybindingTarget::InlineSnippet(_) | KeybindingTarget::Steps(_) => None,
         }
     }
@@ -438,6 +440,15 @@ fn target_platforms(target: &Target, all: &Contributions) -> Vec<Platforms> {
             .map(|dialog| dialog.platforms)
             .into_iter()
             .collect(),
+        Target::Picker(index) => (all.pickers.get(index))
+            .map(|provider| {
+                provider
+                    .commands
+                    .iter()
+                    .map(|command| command.command.platforms)
+                    .collect()
+            })
+            .unwrap_or_default(),
         _ => Vec::new(),
     }
 }
@@ -591,6 +602,16 @@ impl App {
                 (!matches_platform(dialog.platforms, platform))
                     .then_some(Hidden::Platform(dialog.platforms))
             }
+            Target::Picker(index) => {
+                let Some(provider) = self.contributions().and_then(|all| all.pickers.get(index))
+                else {
+                    return Some(Hidden::Target);
+                };
+                let platform = self.plugin_command_context_at(at).platform();
+                (provider.command_for(platform).is_none()
+                    || provider.accept_for(platform).is_none())
+                .then_some(Hidden::Target)
+            }
         }
     }
 
@@ -620,6 +641,15 @@ impl App {
             }
             Target::Dialog(index) => {
                 self.open_plugin_dialog(index, at);
+            }
+            Target::Picker(index) => {
+                if let Some(full_id) = self
+                    .contributions()
+                    .and_then(|all| all.pickers.get(index))
+                    .map(|provider| provider.full_id.clone())
+                {
+                    self.open_picker_provider(&full_id);
+                }
             }
             _ => {}
         }
@@ -788,6 +818,10 @@ impl App {
                     .dialogs
                     .get(*index)
                     .map_or("", |dialog| dialog.dialog.title.as_str()),
+                Target::Picker(index) => all
+                    .pickers
+                    .get(*index)
+                    .map_or("", |provider| provider.title.as_str()),
             })
     }
 

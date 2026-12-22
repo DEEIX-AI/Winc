@@ -62,7 +62,7 @@ fn replaced_binding(binding: &plugin::Keybinding, user: &[Keys]) -> Option<(Stri
     }
     let (own, snippet) = match &binding.target {
         KeybindingTarget::Command(id) => (Action::from_id(id), false),
-        KeybindingTarget::Dialog(_) => (None, false),
+        KeybindingTarget::Dialog(_) | KeybindingTarget::Picker(_) => (None, false),
         KeybindingTarget::NamedSnippet(_)
         | KeybindingTarget::InlineSnippet(_)
         | KeybindingTarget::Steps(_) => (None, true),
@@ -160,6 +160,16 @@ impl Names<'_> {
                 self.owned(id, |plugin, _, own| {
                     let dialog = plugin.dialogs.iter().find(|dialog| dialog.id == own)?;
                     Some(dialog.title.clone())
+                })
+            }
+            KeybindingTarget::Picker(id) => {
+                let id = id.strip_prefix("picker:")?;
+                self.owned(id, |plugin, _, own| {
+                    let provider = plugin
+                        .picker_providers
+                        .iter()
+                        .find(|provider| provider.id == own)?;
+                    Some(provider.title.clone())
                 })
             }
             KeybindingTarget::Steps(steps) => Some(super::key_rows::steps_title(steps, |id| {
@@ -273,6 +283,11 @@ pub(in crate::app) fn provides(
     push(t!("settings-plugin-provides-snippets"), snippets.collect());
     let dialogs = plugin.dialogs.iter().map(|dialog| dialog.title.as_str());
     push(t!("settings-plugin-provides-dialogs"), unique(dialogs));
+    let pickers = plugin
+        .picker_providers
+        .iter()
+        .map(|provider| provider.title.as_str());
+    push(t!("settings-plugin-provides-pickers"), unique(pickers));
     let defined = (plugin.definitions.iter()).map(|spec| spec.definition.name.as_str());
     push(t!("settings-plugin-provides-languages"), unique(defined));
     let mut types = Vec::new();

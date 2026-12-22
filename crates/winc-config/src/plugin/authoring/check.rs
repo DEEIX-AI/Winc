@@ -85,8 +85,8 @@ pub fn locale_references(text: &str) -> Vec<(String, Problem)> {
 /// 字段、说明文件不存在的错误。
 ///
 /// 查看的字段为 `themes` 与 `grammarFragments` 的各项、`languages` 的 `grammar`、`snippets` 的
-/// `path`、`buttons` 中不以 `winc:` 开头的 `icon`，以及 `permissions`、`commands` 和 `discover`
-/// 命令的 `command` 与 `args` 中以 `${plugin:dir}/` 引用的路径。同一文件被多处引用时每一处各报告
+/// `path`、`buttons` 中不以 `winc:` 开头的 `icon`，以及 `permissions`、`commands`、`discover` 和
+/// `pickerProviders` 命令的 `command` 与 `args` 中以 `${plugin:dir}/` 引用的路径。同一文件被多处引用时每一处各报告
 /// 一次。
 pub fn missing_files(text: &str, missing: &dyn Fn(&str) -> bool) -> Vec<(String, Problem)> {
     let (Ok((root, _)), Some(tree)) = (crate::Json::parse_jsonc_detailed(text), tree::parse(text))
@@ -178,6 +178,20 @@ fn command_files(text: &str, tree: &Node) -> Vec<(Vec<Step>, String)> {
                 Step::Index(index),
                 key("discover"),
                 key("command"),
+            ];
+            collect_command(text, command, steps, true, &mut found);
+        }
+    }
+    for (index, item) in entries(contributes, "pickerProviders") {
+        for field in ["command", "accept"] {
+            let Some(command) = item.get(field) else {
+                continue;
+            };
+            let steps = vec![
+                key("contributes"),
+                key("pickerProviders"),
+                Step::Index(index),
+                key(field),
             ];
             collect_command(text, command, steps, true, &mut found);
         }

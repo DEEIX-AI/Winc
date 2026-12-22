@@ -35,12 +35,22 @@ pub(super) fn unknown(
         id.strip_prefix(&prefix)
             .is_none_or(|local| plugin.dialogs.iter().any(|dialog| dialog.id == local))
     };
+    let picker = |id: &str| {
+        id.strip_prefix(&prefix).is_none_or(|local| {
+            plugin
+                .picker_providers
+                .iter()
+                .any(|provider| provider.id == local)
+        })
+    };
     let mut report = Report::default();
     let mut check = |steps: Vec<Step>, target: &str| {
         let reason = if invalid_target(target, &plugin.id, invalid).is_some() {
             None
         } else if let Some(id) = target.strip_prefix("dialog:") {
             (!dialog(id)).then(|| (Reason::UnknownDialog(target.to_owned()), true))
+        } else if let Some(id) = target.strip_prefix("picker:") {
+            (!picker(id)).then(|| (Reason::UnknownPicker(target.to_owned()), true))
         } else if target.starts_with("snippet:") {
             None
         } else if known && builtin(target) && local(target) {

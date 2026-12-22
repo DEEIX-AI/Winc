@@ -724,3 +724,9 @@ workspace-recent-remote = { $name } ({ $host })
 workspace-picker-snippets = { $count } snippets
 workspace-picker-snippets-placeholder = Search snippets
 workspace-picker-no-matching-snippets = No matching snippets
+
+workspace-picker-provider-loading = Loading…
+workspace-picker-provider-unavailable = This picker provider is currently unavailable
+workspace-picker-provider-no-matches = No matching items
+workspace-picker-provider-count = { $count } items
+workspace-picker-provider-placeholder = Search { $title }…

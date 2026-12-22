@@ -1136,6 +1136,7 @@ settings-plugin-provides-keys = Shortcuts
 settings-plugin-provides-replaced = Replaced Shortcuts
 settings-plugin-provides-snippets = Snippets
 settings-plugin-provides-dialogs = Dialogs
+settings-plugin-provides-pickers = Quick open picker providers
 settings-plugin-provides-servers = Language Servers
 settings-plugin-provides-debuggers = Debuggers
 settings-plugin-provides-formatters = Formatters

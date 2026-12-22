@@ -19,6 +19,8 @@ pub(super) enum Resolved {
     Snippet,
     /// `Contributions::dialogs` 中的对话框。
     Dialog(usize),
+    /// `Contributions::pickers` 中的插件选取器。
+    Picker(usize),
 }
 
 /// 读入后起作用的用户快捷键。
@@ -63,6 +65,11 @@ impl<'c> UserKeys<'c> {
                     .get(id.as_str())
                     .copied()
                     .map(Resolved::Dialog),
+                PluginTargetKind::Picker => active
+                    .picker_ids
+                    .get(id.as_str())
+                    .copied()
+                    .map(Resolved::Picker),
             };
             if let Some(resolved) = resolved {
                 out.all.extend(keys.iter().copied());
@@ -143,7 +150,9 @@ pub(super) fn steps_title(steps: &[KeybindingTarget], snippet: impl Fn(&str) -> 
                 .map_or_else(|| id.clone(), |action| action.title().to_owned()),
             KeybindingTarget::NamedSnippet(id) => snippet(id),
             KeybindingTarget::InlineSnippet(_) => inline_title().to_owned(),
-            KeybindingTarget::Dialog(_) | KeybindingTarget::Steps(_) => step.id().to_owned(),
+            KeybindingTarget::Dialog(_)
+            | KeybindingTarget::Picker(_)
+            | KeybindingTarget::Steps(_) => step.id().to_owned(),
         })
         .collect::<Vec<_>>()
         .join(t!("settings-list-separator"))
@@ -229,6 +238,8 @@ pub(super) fn collect<'a>(
                     .map(|&index| active.commands[index].plugin_id.as_str()),
                 PluginTargetKind::Dialog => (active.dialog_ids.get(target))
                     .map(|&index| active.dialogs[index].plugin_id.as_str()),
+                PluginTargetKind::Picker => (active.picker_ids.get(target))
+                    .map(|&index| active.pickers[index].plugin_id.as_str()),
                 PluginTargetKind::Snippet => {
                     (active.snippets.scopes.get(target)).map(|(plugin, _)| plugin.as_str())
                 }
@@ -241,6 +252,8 @@ pub(super) fn collect<'a>(
             active.commands[index].command.run.name.clone()
         } else if let Some(&index) = active.dialog_ids.get(target) {
             active.dialogs[index].dialog.title.clone()
+        } else if let Some(&index) = active.picker_ids.get(target) {
+            active.pickers[index].title.clone()
         } else {
             (active.snippets.names.get(target)).map_or_else(String::new, |named| named.name.clone())
         }
@@ -267,6 +280,13 @@ pub(super) fn collect<'a>(
         for dialog in &plugin.dialogs {
             let id = format!("dialog:{}.{}", plugin.id, dialog.id);
             if active.dialog_ids.contains_key(&id) {
+                let title = row_title(name, &title_of(&id));
+                builder.target(index, title, &id, &keys_for(&id));
+            }
+        }
+        for provider in &plugin.picker_providers {
+            let id = format!("picker:{}.{}", plugin.id, provider.id);
+            if active.picker_ids.contains_key(&id) {
                 let title = row_title(name, &title_of(&id));
                 builder.target(index, title, &id, &keys_for(&id));
             }
@@ -342,12 +362,22 @@ pub(super) fn manifest_rows(index: usize, plugin: &Plugin, config: &Config) -> V
     let short = |id: &str| -> String {
         let body = id.split_once(':').map_or(id, |(_, body)| body);
         let name = (body.strip_prefix(plugin.id.as_str())).and_then(|rest| rest.strip_prefix('.'));
-        match (id.starts_with("dialog:"), name) {
-            (true, Some(name)) => (plugin.dialogs.iter())
-                .find(|dialog| dialog.id == name)
-                .map_or_else(|| name.to_owned(), |dialog| dialog.title.clone()),
-            (false, Some(name)) => name.to_owned(),
-            (_, None) => body.to_owned(),
+        if id.starts_with("dialog:") {
+            name.and_then(|name| {
+                (plugin.dialogs.iter())
+                    .find(|dialog| dialog.id == name)
+                    .map(|dialog| dialog.title.clone())
+            })
+            .unwrap_or_else(|| name.unwrap_or(body).to_owned())
+        } else if id.starts_with("picker:") {
+            name.and_then(|name| {
+                (plugin.picker_providers.iter())
+                    .find(|provider| provider.id == name)
+                    .map(|provider| provider.title.clone())
+            })
+            .unwrap_or_else(|| name.unwrap_or(body).to_owned())
+        } else {
+            name.map_or_else(|| body.to_owned(), str::to_owned)
         }
     };
     let own = |target: &str| match winc_keymap::parse_target(target) {
@@ -361,6 +391,10 @@ pub(super) fn manifest_rows(index: usize, plugin: &Plugin, config: &Config) -> V
     for command in &plugin.commands {
         let id = format!("{}.{}", plugin.id, command.id);
         builder.target(index, row_title(name, &command.run.name), &id, &[]);
+    }
+    for provider in &plugin.picker_providers {
+        let id = format!("picker:{}.{}", plugin.id, provider.id);
+        builder.target(index, row_title(name, &provider.title), &id, &[]);
     }
     for binding in &plugin.keybindings {
         let Some(keys) = (binding.platforms.contains(Platform::LOCAL))
@@ -379,7 +413,11 @@ pub(super) fn manifest_rows(index: usize, plugin: &Plugin, config: &Config) -> V
                     builder.fixed(index, title, action.unbound_scope(), &[keys], true);
                 }
             }
-            KeybindingTarget::NamedSnippet(id) | KeybindingTarget::Dialog(id) if own(id) => {
+            KeybindingTarget::NamedSnippet(id)
+            | KeybindingTarget::Dialog(id)
+            | KeybindingTarget::Picker(id)
+                if own(id) =>
+            {
                 builder.target(index, row_title(name, &short(id)), id, &[keys]);
             }
             KeybindingTarget::Steps(steps) => {

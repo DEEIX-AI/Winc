@@ -19,8 +19,8 @@ pub use lsp::{
     validate_lsp_command,
 };
 pub use process::{
-    BackgroundExit, BackgroundOutput, Cancel, Feed, Kept, LISTING_LIMIT, PLUGIN_TEXT_LIMIT,
-    capture_background, capture_listing,
+    BackgroundExit, BackgroundOutput, Cancel, Feed, Kept, LISTING_LIMIT, PICKER_LISTING_LIMIT,
+    PLUGIN_TEXT_LIMIT, capture_background, capture_listing, capture_listing_with_limit,
 };
 
 use std::ffi::{OsStr, OsString};

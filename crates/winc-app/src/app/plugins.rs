@@ -34,6 +34,7 @@ mod key_rows;
 mod locales;
 pub(crate) mod logs;
 pub(crate) mod nearest;
+pub(crate) mod picker_providers;
 mod platforms;
 pub(in crate::app) mod problems;
 mod provides;

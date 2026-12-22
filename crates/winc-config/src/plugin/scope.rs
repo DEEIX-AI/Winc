@@ -4,8 +4,8 @@ use super::issue::{Issue, Reason};
 use super::permissions::invocations;
 use super::variables::{shell_words, written};
 use super::{
-    Input, Permission, Platform, Platforms, ProblemPattern, Reference, Setting, permits,
-    permits_direct, permits_tool, plain_program, references, relative_path,
+    ContextVariable, Input, Permission, Platform, Platforms, ProblemPattern, Reference, Setting,
+    permits, permits_direct, permits_tool, plain_program, references, relative_path,
 };
 
 /// 解析条目时可用的清单信息。设置与输入在其他贡献之前解析。
@@ -21,6 +21,36 @@ pub(super) struct Scope<'a> {
     pub inputs: &'a [Input],
     /// 清单顶层命名的问题模式。
     pub problem_patterns: &'a [(String, Option<Vec<ProblemPattern>>)],
+    /// 此类命令可以使用的插件选取器变量。
+    pub picker: PickerScope,
+}
+
+/// 命令中允许使用的插件选取器变量。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum PickerScope {
+    /// 不允许使用选取器变量。
+    #[default]
+    None,
+    /// 查询命令可以使用 `${picker:query}`。
+    Query,
+    /// 接受命令可以使用 `${picker:value}`、`${picker:label}` 与 `${picker:detail}`。
+    Accept,
+}
+
+impl PickerScope {
+    /// 返回该范围是否允许变量 `variable`。
+    fn allows(self, variable: ContextVariable) -> bool {
+        match self {
+            Self::None => false,
+            Self::Query => variable == ContextVariable::PickerQuery,
+            Self::Accept => matches!(
+                variable,
+                ContextVariable::PickerValue
+                    | ContextVariable::PickerLabel
+                    | ContextVariable::PickerDetail
+            ),
+        }
+    }
 }
 
 /// 工具命令的种类，决定可以使用的占位符。
@@ -74,7 +104,12 @@ impl Scope<'_> {
                     Some(input) => input.is_secret(),
                     None => return Err(mark(Reason::UnknownInput(key.to_owned()))),
                 },
-                Reference::Context(_) => false,
+                Reference::Context(variable) => {
+                    if variable.is_picker() && !self.picker.allows(variable) {
+                        return Err(mark(Reason::PickerVariable(written(reference))));
+                    }
+                    false
+                }
                 Reference::Nearest(name) => {
                     if !valid_marker(name) {
                         return Err(mark(Reason::BadNearest(name.to_owned())));

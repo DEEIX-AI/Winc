@@ -5,6 +5,7 @@ pub(crate) mod expect;
 mod flags;
 mod formats;
 mod manifest;
+mod picker_providers;
 
 #[test]
 fn manifest_validation() {

@@ -8,6 +8,8 @@ use winc_editor::goto::TargetPos;
 use winc_i18n::t;
 
 use super::*;
+use crate::app::plugins::picker_providers::ProviderFailure;
+use crate::app::workspace::picker_provider::ProviderPhase;
 use crate::app::{
     ConflictAction, Focus, Notice, NoticeAction, NoticeHit, NoticeKind, PICKER_ICON_X, PICKER_ROW,
     PICKER_TEXT_X, PickerPart, Recent,
@@ -164,7 +166,20 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         let cy = bar.y + bar.h / 2.0;
         icons::magnifier(frame, (x, cy), p.text_dim, bar);
 
-        let total = if app_mut.overlays.picker.folders {
+        let total = if app_mut.overlays.picker.provider.is_some() {
+            let picker = &app_mut.overlays.picker;
+            let state = picker.provider.as_ref().expect("checked");
+            match &state.phase {
+                ProviderPhase::Loading => t!("workspace-picker-provider-loading").to_owned(),
+                ProviderPhase::Failed(ProviderFailure::Unavailable) => {
+                    t!("workspace-picker-provider-unavailable").to_owned()
+                }
+                ProviderPhase::Failed(ProviderFailure::Failed(_)) => String::new(),
+                ProviderPhase::Ready => {
+                    t!("workspace-picker-provider-count", count = picker.hits.len()).to_owned()
+                }
+            }
+        } else if app_mut.overlays.picker.folders {
             t!("workspace-picker-folders-new-window").to_owned()
         } else if app_mut.overlays.picker.recent_files {
             t!(
@@ -228,7 +243,15 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     let text_w = (hint_x - 12.0 - text_x).min(bar.w - PICKER_TEXT_X - 100.0);
     let text_area = Rect::new(text_x, bar.y, text_w.max(0.0), bar.h);
 
-    let placeholder = if app.overlays.picker.folders {
+    let provider_placeholder = app.overlays.picker.provider.as_ref().map(|state| {
+        t!(
+            "workspace-picker-provider-placeholder",
+            title = state.title.as_str()
+        )
+    });
+    let placeholder = if let Some(placeholder) = provider_placeholder.as_deref() {
+        placeholder
+    } else if app.overlays.picker.folders {
         t!("workspace-picker-folders-placeholder")
     } else if app.overlays.picker.recent_files {
         t!("workspace-picker-recent-files-placeholder")
@@ -290,6 +313,10 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         rect,
     );
 
+    if app.overlays.picker.provider.is_some() {
+        draw_provider_rows(app, frame, &parts);
+        return;
+    }
     if app.overlays.picker.folders {
         app.hits.picker_parts = draw_folder_rows(app, frame, &parts);
         return;
@@ -548,6 +575,69 @@ fn draw_remote_rows(
         }
     }
     hits
+}
+
+/// 绘制插件选取器的结果列表：每条是标题与其后的淡色说明，标题中命中查询的字标出。
+fn draw_provider_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let p = &*app.palette;
+    let list = parts.list;
+    let Some(state) = &app.overlays.picker.provider else {
+        return;
+    };
+    if app.overlays.picker.hits.is_empty() {
+        let message = match &state.phase {
+            ProviderPhase::Loading => t!("workspace-picker-provider-loading").to_owned(),
+            ProviderPhase::Failed(ProviderFailure::Unavailable) => {
+                t!("workspace-picker-provider-unavailable").to_owned()
+            }
+            ProviderPhase::Failed(ProviderFailure::Failed(message)) => message.clone(),
+            ProviderPhase::Ready => t!("workspace-picker-provider-no-matches").to_owned(),
+        };
+        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
+        let message = truncate_end(
+            frame,
+            &message,
+            app.fonts.ui,
+            (list.w - PICKER_TEXT_X).max(0.0),
+        );
+        ui_text(
+            frame,
+            app,
+            list.x + PICKER_TEXT_X,
+            row,
+            &message,
+            p.text_dim,
+            list,
+        );
+        return;
+    }
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+        let index = app.overlays.picker.hits[i];
+        let Some(item) = state.items.get(index) else {
+            continue;
+        };
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+        let marked = app.picker_provider_matched(i);
+        let at = (row.x + PICKER_TEXT_X, row);
+        let x = marked_label(
+            frame,
+            app,
+            app.fonts.ui,
+            at,
+            &item.label,
+            &marked,
+            p.text,
+            clip,
+        );
+        let room = (row.right() - 14.0 - x - 12.0).max(0.0);
+        if room > 20.0 && !item.detail.is_empty() {
+            let text = ellipsize(frame, &item.detail, app.fonts.ui_small, room);
+            ui_text_small(frame, app, x + 12.0, row, &text, p.text_dim, clip);
+        }
+    }
 }
 
 /// 绘制窗口名称或 Vim 列表，后者在名称后显示淡色的内容预览。

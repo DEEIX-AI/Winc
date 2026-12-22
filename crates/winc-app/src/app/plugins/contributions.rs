@@ -59,6 +59,8 @@ pub(in crate::app) struct Contributions {
     pub(super) skipped_commands: BTreeMap<(usize, usize), (String, hidden::Hidden)>,
     pub(super) dialogs: Vec<PluginDialog>,
     pub(super) dialog_ids: BTreeMap<String, usize>,
+    pub(in crate::app) pickers: Vec<super::picker_providers::PluginPickerProvider>,
+    pub(in crate::app) picker_ids: BTreeMap<String, usize>,
     pub(super) input_plugins: Vec<PluginInputGroup>,
     pub(super) snippets: SnippetIndex,
     pub(super) reads_selection: bool,
@@ -121,6 +123,8 @@ pub(crate) struct PluginCommand {
     pub(in crate::app) plugin_dir: Option<PathBuf>,
     /// 输入对话框的预览代入的当前文件与项目变量，打开对话框时取得。
     pub(in crate::app) context: Vec<(ContextVariable, String)>,
+    /// 运行时额外提供的上下文变量值，目前用于快速打开选取器的选中项与查询。
+    pub(in crate::app) runtime_context: Vec<(ContextVariable, String)>,
     /// `${file:nearest:<name>}` 引用的名称，运行前在后台查找。
     pub(in crate::app) nearest: Vec<String>,
     /// 插件和命令需要的程序及引用的设置的当前值，运行前在后台查找。
@@ -474,6 +478,7 @@ impl CommandFrom<'_> {
                 .any(|reference| reference == Reference::Context(ContextVariable::PluginDir))
                 .then(|| self.installed.folder.clone()),
             context: Vec::new(),
+            runtime_context: Vec::new(),
             nearest: command_references(command)
                 .filter_map(|reference| match reference {
                     Reference::Nearest(name) => Some(name.to_owned()),
@@ -565,6 +570,7 @@ impl Contributions {
         );
         let lookup = |id: &str| winc_syntax::by_id(id).or_else(|| languages.get(id).copied());
         let home = std::env::home_dir().and_then(|home| home.to_str().map(str::to_owned));
+        let mut picker_triggers = std::collections::BTreeSet::new();
         for (index, installed, plugin, grants) in source_plugins.clone() {
             let problems = &mut notes[index];
             let source = Arc::<str>::from(plugin.name.as_str());
@@ -675,6 +681,67 @@ impl Contributions {
                     entry.row = row;
                     out.commands.push(entry);
                 }
+            }
+            for provider in &plugin.picker_providers {
+                let mut commands = Vec::new();
+                let mut accept_commands = Vec::new();
+                let mut covered = true;
+                let id = format!("{}.picker.{}", plugin.id, provider.id);
+                for command in &provider.commands {
+                    if !from.covers(command) {
+                        problems.push(uncovered("pickerProviders", &command.run.command));
+                        covered = false;
+                        continue;
+                    }
+                    commands.push(from.command(
+                        command,
+                        id.clone(),
+                        command.platforms,
+                        Vec::new(),
+                        None,
+                        config,
+                    ));
+                }
+                for command in &provider.accept_commands {
+                    if !from.covers(command) {
+                        problems.push(uncovered("pickerProviders", &command.run.command));
+                        covered = false;
+                        continue;
+                    }
+                    accept_commands.push(from.command(
+                        command,
+                        id.clone(),
+                        command.platforms,
+                        Vec::new(),
+                        None,
+                        config,
+                    ));
+                }
+                if !covered || commands.is_empty() || accept_commands.is_empty() {
+                    continue;
+                }
+                // 触发前缀以先声明的插件为准；冲突的提供者仍可通过 picker: 目标打开，只是不再占用该前缀。
+                let mut trigger = provider.trigger.clone();
+                if let Some(claimed) = &provider.trigger
+                    && !picker_triggers.insert(claimed.clone())
+                {
+                    problems.push(conflict("pickerProviders", claimed));
+                    trigger = None;
+                }
+                let full_id = format!("picker:{}.{}", plugin.id, provider.id);
+                out.picker_ids.insert(full_id.clone(), out.pickers.len());
+                out.pickers
+                    .push(super::picker_providers::PluginPickerProvider {
+                        plugin_id: plugin.id.clone(),
+                        source: Arc::clone(&source),
+                        id: provider.id.clone(),
+                        title: provider.title.clone(),
+                        trigger,
+                        mode: provider.mode,
+                        full_id,
+                        commands,
+                        accept_commands,
+                    });
             }
             for theme in &installed.assets.themes {
                 if out.themes.iter().any(|entry| entry.id == theme.id) {

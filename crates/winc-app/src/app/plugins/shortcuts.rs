@@ -20,6 +20,7 @@ pub(in crate::app) enum PluginKey {
     Command(usize),
     Steps(usize),
     Dialog(usize),
+    Picker(usize),
     Chord,
 }
 
@@ -202,7 +203,9 @@ impl Shortcuts {
                                     };
                                     Some(EditorStep::Inline(body.clone()))
                                 }
-                                KeybindingTarget::Dialog(_) | KeybindingTarget::Steps(_) => None,
+                                KeybindingTarget::Dialog(_)
+                                | KeybindingTarget::Picker(_)
+                                | KeybindingTarget::Steps(_) => None,
                             };
                             let Some(value) = value else {
                                 if local {
@@ -220,6 +223,10 @@ impl Shortcuts {
                     }
                     KeybindingTarget::Dialog(id) => {
                         let target = active.dialog_ids.get(id).copied().map(PluginKey::Dialog);
+                        (target, id.as_str())
+                    }
+                    KeybindingTarget::Picker(id) => {
+                        let target = active.picker_ids.get(id).copied().map(PluginKey::Picker);
                         (target, id.as_str())
                     }
                 };
@@ -353,6 +360,7 @@ impl Shortcuts {
             let target = match *resolved {
                 Resolved::Command(index) => PluginKey::Command(index),
                 Resolved::Dialog(index) => PluginKey::Dialog(index),
+                Resolved::Picker(index) => PluginKey::Picker(index),
                 Resolved::Snippet => {
                     if !active.snippets.names.contains_key(*id) {
                         continue;
@@ -488,6 +496,19 @@ impl App {
                     continue;
                 }
             }
+            if let PluginKey::Picker(index) = target {
+                let platform = self.plugin_command_context().platform();
+                let available = self
+                    .contributions()
+                    .and_then(|active| active.pickers.get(index))
+                    .is_some_and(|provider| {
+                        provider.command_for(platform).is_some()
+                            && provider.accept_for(platform).is_some()
+                    });
+                if !available {
+                    continue;
+                }
+            }
             match (pending, second) {
                 (None, None) => return Some(target),
                 (None, Some(_)) => return Some(PluginKey::Chord),
@@ -531,6 +552,13 @@ impl App {
             PluginKey::Command(index) => Some(self.run_plugin_command(index)),
             PluginKey::Steps(index) => Some(self.run_plugin_steps(index)),
             PluginKey::Dialog(index) => Some(self.open_plugin_dialog(index, PluginTarget::Active)),
+            PluginKey::Picker(index) => {
+                let full_id = self
+                    .contributions()
+                    .and_then(|active| active.pickers.get(index))
+                    .map(|provider| provider.full_id.clone());
+                Some(full_id.is_some_and(|full_id| self.open_picker_provider(&full_id)))
+            }
             PluginKey::Chord => None,
         }
     }

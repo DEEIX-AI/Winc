@@ -848,6 +848,9 @@ impl App {
             UserEvent::PluginRequires(done) => {
                 self.receive_plugin_requires(*done);
             }
+            UserEvent::PickerProviderFound(found) => {
+                self.receive_picker_provider(*found);
+            }
             #[cfg(windows)]
             UserEvent::FileDrag(drag) => match drag {
                 crate::windows::FileDrag::Hovered => self.hover_file(),

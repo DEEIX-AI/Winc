@@ -47,6 +47,7 @@ pub const CONTRIBUTION_FIELDS: &[&str] = &[
     "menus",
     "buttons",
     "dialogs",
+    "pickerProviders",
 ];
 
 /// 界面语言包条目的键。
@@ -269,6 +270,13 @@ pub const DISCOVER_COMMAND_FIELDS: &[&str] =
 
 /// `discover` 中 `browse` 的取值。
 pub const DISCOVER_BROWSE: &[&str] = &["file", "folder"];
+
+/// 插件选取器条目的键，出现其他键时该项无效。
+pub const PICKER_PROVIDER_FIELDS: &[&str] =
+    &["id", "title", "trigger", "mode", "command", "accept"];
+
+/// 插件选取器的候选来源模式。
+pub const PICKER_PROVIDER_MODES: &[&str] = &["load", "query"];
 
 /// 设置 `type` 的取值。
 pub const SETTING_TYPES: &[&str] = &[

@@ -205,7 +205,12 @@ impl App {
                 .as_deref()
                 .and_then(Path::to_str)
                 .map(str::to_owned),
-            Reference::Context(variable) => at.value(variable),
+            Reference::Context(variable) => command
+                .runtime_context
+                .iter()
+                .find(|(seen, _)| *seen == variable)
+                .map(|(_, value)| value.clone())
+                .or_else(|| at.value(variable)),
             Reference::Nearest(name) => nearest
                 .iter()
                 .find(|(marker, _)| marker == name)
@@ -686,6 +691,10 @@ impl<'a> PluginCommandContext<'a> {
             ContextVariable::HostOs => Some(self.platform?.key().to_owned()),
             ContextVariable::HostArch => program_arch(self.folder).map(str::to_owned),
             ContextVariable::PluginDir => None,
+            ContextVariable::PickerQuery
+            | ContextVariable::PickerValue
+            | ContextVariable::PickerLabel
+            | ContextVariable::PickerDetail => None,
         }
     }
 }
