@@ -139,10 +139,19 @@ impl App {
         self.compare_in_background(Origin::Tree, vec![pair]);
     }
 
-    /// 标签 `id` 的菜单中比较的几项：与当前标签比较（只有一个标签时没有；`id` 就是当前标签时不可用），
-    /// 以及「与其他标签比较」子菜单，列出 `id` 和当前标签以外能比较的标签（没有时不出现）。
-    pub(in crate::app) fn compare_tab_entries(&self, id: DocumentId) -> Vec<MenuEntry> {
+    /// 正好选中两个可比较的标签时直接比较它们；否则列出与当前标签比较和与其他标签比较的选项。
+    pub(in crate::app) fn compare_tab_entries(
+        &self,
+        id: DocumentId,
+        targets: &[usize],
+    ) -> Vec<MenuEntry> {
         let docs = self.editor.tabs();
+        if targets.len() == 2 && targets.iter().all(|&i| comparable(&docs[i])) {
+            return vec![
+                MenuEntry::Separator,
+                MenuEntry::Item(MenuCommand::CompareFiles, true),
+            ];
+        }
         let active = self
             .editor
             .active()
@@ -188,7 +197,7 @@ impl App {
     ///
     /// 都有路径时同 [`App::compare_files`]：已打开的文档用其内容，随编辑重新比较。有一侧未命名
     /// 时比较发起时的两份快照，与同剪贴板比较未命名的文档相同。
-    fn compare_tabs(&mut self, base: DocumentId, id: DocumentId) {
+    pub(in crate::app) fn compare_tabs(&mut self, base: DocumentId, id: DocumentId) {
         let [Some(left), Some(right)] = [base, id].map(|id| self.editor.document(id)) else {
             return;
         };
