@@ -712,8 +712,9 @@ impl App {
                 self.request_redraw();
                 return;
             }
-            if let Some(doc) = self.editor.document_mut(id) {
-                doc.title = Some(name);
+            // 名字没有改动时不重新识别语言，保留手动选择的语言。
+            if name != doc.name() {
+                self.editor.rename_untitled(id, name);
             }
             self.update_window_title();
             self.relayout();
@@ -877,7 +878,7 @@ impl App {
 
     /// 返回另存文档 `id` 时默认的文件名：已有文件名的沿用；未命名的用 `untitled_name`（或
     /// `untitled`）加所用语言的扩展名（见 [`winc_syntax::Language::file_name`]），保存后仍是这种
-    /// 语言，纯文本加 `.txt`。
+    /// 语言，纯文本加 `.txt`。用户改过的名字带有扩展名或能识别出语言时原样使用。
     pub(in crate::app) fn save_name(&self, id: DocumentId) -> String {
         let Some(doc) = self.editor.document(id) else {
             return "untitled.txt".to_owned();
@@ -886,6 +887,12 @@ impl App {
             return doc.name().into_owned();
         }
         let stem = doc.untitled_name.as_deref().unwrap_or("untitled");
+        if doc.renamed
+            && (Path::new(stem).extension().is_some()
+                || self.editor.detect_language(stem).id != "text")
+        {
+            return stem.to_owned();
+        }
         let language = doc.highlighter.language();
         (language.file_name(stem)).unwrap_or_else(|| format!("{stem}.txt"))
     }

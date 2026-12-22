@@ -542,6 +542,8 @@ pub struct Document {
     /// 未命名文档在标签上显示的名字（见 [`Document::make_untitled`]）；为 `None` 时显示
     /// `untitled`。有路径时不使用。
     pub untitled_name: Option<String>,
+    /// `untitled_name` 是否由用户在标签上改名得到（见 `Editor::rename_untitled`）。
+    pub renamed: bool,
     /// 未命名文档的初始文本是否为空。
     empty_origin: bool,
     /// 阅读标签的内容：编辑区显示排版后的 Markdown，没有可切换的源代码，文本为空。
@@ -705,6 +707,7 @@ impl Document {
             rendered: false,
             title: None,
             untitled_name: None,
+            renamed: false,
             empty_origin: text.rope().is_some_and(|rope| rope.len_chars() == 0),
             reading: None,
             revision: 0,

@@ -832,6 +832,21 @@ impl Editor {
         }
     }
 
+    /// 将未命名文档 `id` 改名为 `name`，并改用按该名字识别出的语言；识别不出时保留原来的语言。
+    ///
+    /// 识别出的语言视同手动选择：备份只记录手动选择的语言，恢复后仍是这种语言。
+    pub fn rename_untitled(&mut self, id: DocumentId, name: String) {
+        let language = self.detect_language(&name);
+        let types = self.file_associations.as_deref();
+        if let Some(doc) = self.documents.iter_mut().find(|doc| doc.id == id) {
+            if language.id != "text" {
+                doc.choose_window_language(language, types);
+            }
+            doc.untitled_name = Some(name);
+            doc.renamed = true;
+        }
+    }
+
     /// 取消当前文档手选的语言，再按文件名和首行识别。
     pub fn redetect_active_language(&mut self) -> bool {
         let Some(doc) = self.active.and_then(|index| self.documents.get_mut(index)) else {

@@ -643,3 +643,36 @@ fn keeping_untitled_documents_on_closing_a_folder_moves_their_backups_out_with_t
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 未命名文档在标签上改名后，未保存的内容仍然备份，下次启动时恢复。
+#[test]
+fn renaming_an_untitled_tab_keeps_its_unsaved_text_backed_up() {
+    let dir = search_folder("untitled-rename");
+    let root = backup_root("untitled-rename");
+    let mut app = app_with(&dir, false);
+    app.backup.root = Some(root.clone());
+    app.new_file();
+    app.run(Command::Insert("int main(void) {}".into()));
+    let id = app.editor.active().unwrap().id;
+    app.open_tab_rename(id);
+    app.tabs.rename.as_mut().unwrap().1.set_text("probe.c");
+    app.finish_tab_rename(true);
+    assert_eq!(app.save_name(id), "probe.c");
+
+    back_up_now(&mut app);
+    app.save_session();
+    let session = app.state.last_session().cloned().unwrap();
+    drop(app);
+    let mut editor = Editor::default();
+    assert!(crate::open_session_folder(&mut editor, &session));
+    crate::app::restore_at_launch(&mut editor, Some(&session), Some(&root));
+    let [doc] = editor.documents.as_slice() else {
+        panic!("只恢复这一个未命名文档");
+    };
+    assert_eq!(doc.text().rope().unwrap().to_string(), "int main(void) {}");
+    assert_eq!(doc.highlighter.language().id, "c");
+    assert!(doc.is_dirty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&root);
+}
