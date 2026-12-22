@@ -104,6 +104,39 @@ impl Filter {
     }
 }
 
+/// 保留 `*.{js,ts}`、`[,]` 和转义的逗号，只在最外层分隔模式。语法错误仍由 glob 解析器报告。
+fn patterns(text: &str) -> impl Iterator<Item = &str> {
+    let mut chars = text.char_indices().peekable();
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        let mut depth = 0_usize;
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '\\' if !cfg!(windows) => {
+                    chars.next();
+                }
+                '[' => {
+                    // 字符组开头（可带否定符）的第一个 `]` 是字面量。
+                    chars.next_if(|&(_, c)| matches!(c, '!' | '^'));
+                    chars.next_if(|&(_, c)| c == ']');
+                    chars.find(|&(_, c)| c == ']');
+                }
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    let pattern = &text[start..i];
+                    start = i + 1;
+                    return Some(pattern);
+                }
+                _ => {}
+            }
+        }
+        let tail = text.get(start..)?;
+        start = text.len() + 1;
+        Some(tail)
+    })
+}
+
 /// 把一组逗号分隔的 glob 编译为规则；`exclude` 为真时匹配的路径被排除，否则只留下匹配的路径。
 ///
 /// # Errors
@@ -116,7 +149,7 @@ fn globs(root: &Path, text: &str, exclude: bool) -> Result<Override, GlobError> 
     };
     let prefix = if exclude { "!" } else { "" };
     let mut builder = OverrideBuilder::new(root);
-    for pattern in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+    for pattern in patterns(text).map(str::trim).filter(|p| !p.is_empty()) {
         let pattern = separators(pattern);
         let pattern = pattern.trim_end_matches('/');
         let anchored = pattern.starts_with("./") || pattern.starts_with('/');
@@ -139,5 +172,30 @@ fn separators(pattern: &str) -> std::borrow::Cow<'_, str> {
         pattern.replace('\\', "/").into()
     } else {
         pattern.into()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn commas_inside_globs_do_not_split_path_filters() {
+    let root = Path::new("project");
+    let filter = Filter::new(
+        root,
+        "src/**/*.{js,ts}, docs, file[,].txt, name[],].md",
+        "**/{vendor,dist}, *.test.{js,ts}",
+    )
+    .unwrap();
+    for (path, expected) in [
+        ("src/a.js", true),
+        ("src/lib/b.ts", true),
+        ("src/lib/b.rs", false),
+        ("src/dist/b.js", false),
+        ("src/vendor/a.ts", false),
+        ("src/a.test.js", false),
+        ("docs/readme.md", true),
+        ("file,.txt", true),
+        ("name,.md", true),
+    ] {
+        assert_eq!(filter.admits(&root.join(path)), expected, "{path}");
     }
 }
