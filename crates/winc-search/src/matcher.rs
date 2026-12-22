@@ -578,14 +578,15 @@ pub fn relaxed(pattern: &str) -> Option<String> {
     Some(out)
 }
 
-/// 是否需要跨行查找：查询含换行符，或正则模式下含 `\n`、`\r`、`\W`（`\W` 也能匹配换行符）。
+/// 是否需要按整篇文本查找：查询含换行符，正则含可匹配换行的 `\n`、`\r`、`\W`，
+/// 或含断言文本开头、结尾的 `\A`、`\z`。逐行匹配会把每一行都当作独立文本。
 pub fn is_multiline(query: &str, regex: bool) -> bool {
     if query.contains('\n') {
         return true;
     }
     let mut chars = query.chars();
     while let Some(c) = chars.next() {
-        if regex && c == '\\' && matches!(chars.next(), Some('n' | 'r' | 'W')) {
+        if regex && c == '\\' && matches!(chars.next(), Some('n' | 'r' | 'W' | 'A' | 'z')) {
             return true;
         }
     }

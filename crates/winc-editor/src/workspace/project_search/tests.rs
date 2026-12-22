@@ -550,3 +550,18 @@ fn open_files_and_untitled_documents_are_searched_alone() {
     assert_eq!(files(&alone), [label("src/lib.rs"), label("src/main.rs")]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn absolute_anchors_only_replace_at_file_boundaries() {
+    let dir = scratch("absolute-anchors");
+    let path = dir.join("anchors.txt");
+    write(&dir, "anchors.txt", b"tag\r\ntag\r\ntag");
+    let mut q = query(r"\Atag|tag\z");
+    q.regex = true;
+    let found = search(&dir, &q);
+    assert_eq!(found.total(), 2);
+    let hits = &found.results[0].matches;
+    assert_eq!(replace_in_file(&path, &q, "end", hits).unwrap(), 2);
+    assert_eq!(fs::read(&path).unwrap(), b"end\r\ntag\r\nend");
+    fs::remove_dir_all(dir).unwrap();
+}
