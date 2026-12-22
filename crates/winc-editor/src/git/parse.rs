@@ -381,7 +381,8 @@ fn object_id(text: &str) -> bool {
 pub(super) fn parse_log(text: &str) -> Vec<Commit> {
     text.split('\u{1e}')
         .filter_map(|record| {
-            let mut fields = record.trim_start_matches('\n').split('\u{1f}');
+            // 说明放在末尾，内含的字段分隔符不影响日期。
+            let mut fields = record.trim_start_matches('\n').splitn(10, '\u{1f}');
             let oid = fields.next()?;
             if !object_id(oid) {
                 return None;
@@ -400,10 +401,12 @@ pub(super) fn parse_log(text: &str) -> Vec<Commit> {
             let time = fields.next()?.parse().unwrap_or(0);
             let local = fields.next()?.to_owned();
             let refs = parse_refs(fields.next()?);
-            let subject = fields.next().unwrap_or("").to_owned();
             let committed = fields.next().and_then(|s| s.parse().ok()).unwrap_or(time);
+            let committed_local = fields.next().filter(|&date| date != local).map(Box::from);
+            let subject = fields.next().unwrap_or("").to_owned();
             Some(Commit {
                 committed,
+                committed_local,
                 repository: None,
                 oid,
                 parents,

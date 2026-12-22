@@ -11,6 +11,7 @@ fn commit(oid: &str, parents: &[&str]) -> Commit {
         email: String::new(),
         time: 0,
         committed: 0,
+        committed_local: None,
         repository: None,
         local: String::new(),
         refs: Vec::new(),

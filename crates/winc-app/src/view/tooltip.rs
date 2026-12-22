@@ -512,7 +512,7 @@ fn log_tip(app: &App) -> Option<(Rect, String)> {
             let hit = app.hits.log.iter().find(|(_, t)| *t == target)?;
             (hit.0, fold_all_tip(&app.log_file_layout()))
         }
-        // 日志列表中延伸到右端仍放不下的提交说明：提示整句。
+        // 日志列表中提示完整的提交说明、来源仓库和不同的作者与提交者时间。
         Hover::Log(crate::app::git::log::LogTarget::Row(i)) => {
             let hit = app
                 .hits
@@ -522,11 +522,21 @@ fn log_tip(app: &App) -> Option<(Rect, String)> {
             let commit = app.log_view().and_then(|v| v.commits.get(i));
             match (hit, commit) {
                 (Some(&(rect, _)), Some(c)) => {
-                    let label = match &c.repository {
+                    let mut label = match &c.repository {
                         Some(root) => format!("{}\n{}", c.subject, root.display()),
-                        None if app.git.log.clipped == Some(i) => c.subject.clone(),
+                        None if app.git.log.clipped == Some(i) || c.committed_local.is_some() => {
+                            c.subject.clone()
+                        }
                         None => return None,
                     };
+                    if let Some(committed) = &c.committed_local {
+                        label.push('\n');
+                        label.push_str(&t!(
+                            "git-log-dates",
+                            authored = c.local.as_str(),
+                            committed = committed.as_ref()
+                        ));
+                    }
                     (rect, label)
                 }
                 _ => return None,

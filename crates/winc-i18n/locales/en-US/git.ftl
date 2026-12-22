@@ -371,6 +371,9 @@ git-log-hint-go-back = Back
 
 ## Commit times
 
+git-log-dates =
+    Author date: { $authored }
+    Committer date: { $committed }
 git-time-just-now = Just now
 git-time-minutes-ago = { $count ->
     [one] { $count } minute ago

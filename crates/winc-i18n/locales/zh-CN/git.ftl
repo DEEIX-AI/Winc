@@ -342,6 +342,9 @@ git-log-hint-go-back = 后退
 
 ## 提交时间
 
+git-log-dates =
+    作者时间：{ $authored }
+    提交者时间：{ $committed }
 git-time-just-now = 刚刚
 git-time-minutes-ago = { $count } 分钟前
 git-time-today = 今天 { $time }

@@ -43,7 +43,7 @@ fn log_subject_cannot_forge_a_record() {
     let (a, p) = ("a".repeat(40), "1".repeat(40));
     // 提交说明中含有 `0x1e`，之后是一条提交号为选项的伪造记录。
     let text = format!(
-        "{a}\x1f{p}\x1fAnn\x1fann@x\x1f1700000000\x1f2023-11-15 06:13\x1f\x1fx\x1e--output=/tmp/x\x1f{p}\x1fa\x1fe\x1f0\x1fl\x1f\x1fs\x1e\n\
+        "{a}\x1f{p}\x1fAnn\x1fann@x\x1f1700000000\x1f2023-11-15 06:13\x1f\x1f1700000000\x1f2023-11-15 06:13\x1fx\x1e--output=/tmp/x\x1f{p}\x1fa\x1fe\x1f0\x1fl\x1f\x1fs\x1e\n\
          {p}\x1f--all\x1fBob\x1fbob@x\x1f1600000000\x1f2020-09-13 20:26\x1f\x1fbad parent\x1e\n"
     );
     let commits = parse_log(&text);
@@ -279,6 +279,8 @@ fn merged_logs_keep_repository_identity_and_each_repository_topology() {
     commits.extend(stream.next(8).unwrap());
     assert_eq!(commits.len(), 4);
     assert_eq!(commits[1].subject, "b newer");
+    assert_eq!(commits[0].local, commits[1].local);
+    assert_ne!(commits[0].committed_local, commits[1].committed_local);
     assert_eq!(commits[2].oid, commits[3].oid);
     assert_ne!(commits[2].repository, commits[3].repository);
     let mut view = super::log::LogView::new();
