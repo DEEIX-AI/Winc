@@ -414,8 +414,8 @@ pub const GIT_LANE: (f32, f32) = (11.0, 3.0);
 
 /// 差异视图概览标尺中旧行（左）和新行（右）两列标记的参数，含义同 [`GIT_LANE`]。
 ///
-/// 两列并排占满滑块左侧到可点击区域左缘（[`SCROLLBAR_HIT`]）的空间，与滑块仍相隔 1 逻辑像素。
-pub const DIFF_LANES: [(f32, f32); 2] = [(12.0, 2.0), (10.0, 2.0)];
+/// 两列并排，右列与常态滑块相隔 1 逻辑像素。左列向正文一侧加宽，不改变滑块的热区。
+pub const DIFF_LANES: [(f32, f32); 2] = [(16.0, 4.0), (12.0, 4.0)];
 
 /// 概览标尺中诊断、查找结果、选中文字出现位置与书签一列标记的参数（离轨道右边的距离，宽度），
 /// 逻辑像素。
@@ -480,6 +480,20 @@ impl Ruler {
         color: Color,
     ) {
         frame.rect_clipped(self.rect(lane, rows), 0.0, color, self.clip);
+    }
+
+    /// 在差异概览上绘制一侧的改动。短标记至少高 6 逻辑像素，接近底端时向上移入轨道。
+    pub fn diff_mark(
+        &self,
+        frame: &mut Frame<'_>,
+        lane: (f32, f32),
+        rows: std::ops::Range<usize>,
+        color: Color,
+    ) {
+        let mut rect = self.rect(lane, rows);
+        rect.h = rect.h.max(6.0);
+        rect.y = rect.y.min(self.clip.bottom() - rect.h);
+        frame.rect_clipped(rect, 0.0, color, self.clip);
     }
 
     /// 在第 `row` 个显示行的中间绘制横跨两列标记、高 2 逻辑像素的细线，标出光标所在行。
