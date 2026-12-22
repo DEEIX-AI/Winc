@@ -72,3 +72,35 @@ fn status_bar_and_popup_items_activate_on_release() {
     app.on_mouse_up(MouseButton::Left);
     assert!(app.popup().is_none());
 }
+
+#[test]
+fn path_shortcuts_copy_the_tree_selection_in_display_order() {
+    use winc_keymap::Action;
+
+    let dir = sample_folder("tree-path-shortcuts");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let ws = app.editor.workspace.as_mut().unwrap();
+    ws.select_paths(&[dir.join("Dockerfile"), dir.join("a.txt")]);
+    app.set_focus(Focus::Tree);
+    for action in [
+        Action::CopyPath,
+        Action::CopyRelativePath,
+        Action::CopyFileName,
+    ] {
+        app.run_action(action);
+        let copied = app.clipboard.copied.as_deref().unwrap();
+        let lines: Vec<_> = copied.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].ends_with("a.txt"));
+        assert!(lines[1].ends_with("Dockerfile"));
+    }
+    app.run_action(Action::CopyActivePath);
+    assert!(
+        app.clipboard
+            .copied
+            .as_deref()
+            .unwrap()
+            .ends_with("short.rs")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -824,6 +824,11 @@ impl App {
                 .collect()
         } else if self.focus == Focus::CommitList {
             self.commit_selection()
+        } else if self.focus == Focus::Tree {
+            self.editor
+                .workspace
+                .as_ref()
+                .map_or_else(Vec::new, winc_editor::Workspace::selection)
         } else {
             self.shortcut_target().into_iter().collect()
         };
