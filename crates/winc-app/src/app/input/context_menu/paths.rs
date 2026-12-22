@@ -450,7 +450,8 @@ impl App {
             .unwrap_or_default()
     }
 
-    /// 返回快捷键作用的目标路径：焦点在文件树时为选中的条目，否则为当前文档的文件。
+    /// 返回快捷键作用的单个目标路径：焦点在文件树时为当前行（多选时也只取这一行），在搜索
+    /// 结果面板时为选中的结果，否则为当前文档的文件。
     ///
     /// 没有目标时返回 `None`。
     pub(in crate::app) fn shortcut_target(&self) -> Option<PathBuf> {

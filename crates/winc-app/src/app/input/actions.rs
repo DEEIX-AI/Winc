@@ -809,8 +809,8 @@ impl App {
         true
     }
 
-    /// 复制路径、相对路径或文件名：文件树、搜索结果和更改列表有焦点时取其中选中的各项，
-    /// 否则（以及「复制当前文件路径」）取当前标签所代表的文件。
+    /// 复制路径、相对路径或文件名：文件树和更改列表有焦点时取其中选中的各项，搜索结果有焦点
+    /// 时取选中的一项，否则（以及「复制当前文件路径」）取当前标签所代表的文件。
     fn copy_path_action(&mut self, action: Action) {
         let active_only = action == Action::CopyActivePath;
         let from_editor =
@@ -822,6 +822,11 @@ impl App {
                 .map(Path::to_owned)
                 .into_iter()
                 .collect()
+        } else if self.focus == Focus::Tree {
+            self.editor
+                .workspace
+                .as_ref()
+                .map_or_else(Vec::new, winc_editor::Workspace::selection)
         } else if self.focus == Focus::CommitList {
             self.commit_selection()
         } else {

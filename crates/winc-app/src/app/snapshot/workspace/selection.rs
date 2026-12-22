@@ -137,3 +137,64 @@ fn cut_and_paste_in_the_tree_moves_the_selection_once() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn path_shortcuts_copy_the_whole_tree_selection() {
+    let dir = sample_folder("tree-multi-copy-path");
+    let mut app = app_with(&dir, false);
+    paint(&mut app);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+
+    // 单选时仍复制当前行。
+    let a = row_of(&app, "a.txt");
+    click_row_with(&mut app, a, ModifiersState::empty());
+    app.clipboard.copied = None;
+    app.run_action(winc_keymap::Action::CopyPath);
+    let single = root.join("a.txt").display().to_string();
+    assert_eq!(app.clipboard.copied.as_deref(), Some(single.as_str()));
+
+    // 展开 src，选中其中的 main.rs，去掉目录本身，再加入 short.rs 和 a.txt。
+    // 加入选区的顺序是 main.rs、short.rs、a.txt，结果按文件树的显示顺序排列。
+    let src = row_of(&app, "src");
+    click_row_with(&mut app, src, ModifiersState::empty());
+    let main = row_of(&app, "main.rs");
+    click_row_with(&mut app, main, command_modifiers());
+    let src = row_of(&app, "src");
+    click_row_with(&mut app, src, command_modifiers());
+    let short = row_of(&app, "short.rs");
+    click_row_with(&mut app, short, command_modifiers());
+    let a = row_of(&app, "a.txt");
+    click_row_with(&mut app, a, command_modifiers());
+    assert_eq!(selected_names(&app), ["main.rs", "a.txt", "short.rs"]);
+
+    app.clipboard.copied = None;
+    app.run_action(winc_keymap::Action::CopyPath);
+    let expected = format!(
+        "{}\n{}\n{}",
+        root.join("src").join("main.rs").display(),
+        root.join("a.txt").display(),
+        root.join("short.rs").display()
+    );
+    assert_eq!(app.clipboard.copied.as_deref(), Some(expected.as_str()));
+
+    app.clipboard.copied = None;
+    app.run_action(winc_keymap::Action::CopyRelativePath);
+    let relative_main = std::path::Path::new("src").join("main.rs");
+    let expected = format!("{}\na.txt\nshort.rs", relative_main.display());
+    assert_eq!(app.clipboard.copied.as_deref(), Some(expected.as_str()));
+
+    app.clipboard.copied = None;
+    app.run_action(winc_keymap::Action::CopyFileName);
+    assert_eq!(
+        app.clipboard.copied.as_deref(),
+        Some("main.rs\na.txt\nshort.rs")
+    );
+
+    // 文件树有焦点时，「复制当前文件路径」仍取活动标签的文件（单击 a.txt 后它是活动标签）。
+    app.clipboard.copied = None;
+    app.run_action(winc_keymap::Action::CopyActivePath);
+    let active = root.join("a.txt").display().to_string();
+    assert_eq!(app.clipboard.copied.as_deref(), Some(active.as_str()));
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
