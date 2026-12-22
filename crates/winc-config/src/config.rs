@@ -490,6 +490,12 @@ pub struct Config {
     /// 是否定时在后台获取远程仓库的更新，默认为否：获取会连接远程，需要认证的远程可能每次都
     /// 要求操作。
     pub git_auto_fetch: Option<bool>,
+    /// 是否在多仓库工作区中同时获取其他已知仓库，默认为否；只在 [`Config::git_auto_fetch`] 打开时
+    /// 生效。同一仓库的多个工作树按共同的 Git 目录去重，只获取一次。
+    pub git_auto_fetch_all_repositories: Option<bool>,
+    /// 同时运行的定时获取数量，默认见 [`Config::AUTO_FETCH_CONCURRENCY`]，可用范围见
+    /// [`Config::AUTO_FETCH_CONCURRENCY_RANGE`]。
+    pub git_auto_fetch_concurrency: Option<usize>,
     /// 打开 Git 日志时是否默认显示全部分支并自动定位到当前分支 HEAD，默认为是。
     pub git_log_all_branches: Option<bool>,
     /// 自建平台的域名（小写）→ 平台（`github`、`gitlab`、`bitbucket`、`gitea`），决定提交、分支的
@@ -1051,6 +1057,14 @@ impl Config {
     ///
     /// 超出范围的值在读入时忽略并报告。
     pub const REPOSITORY_SCAN_DEPTH_RANGE: std::ops::RangeInclusive<f32> = 1.0..=8.0;
+    /// 多仓库工作区中同时获取的仓库数量默认值。
+    ///
+    /// 取自调参：同时获取两个仓库的耗时可接受，又不会让并行运行多个 `git fetch` 明显拖慢系统。
+    pub const AUTO_FETCH_CONCURRENCY: usize = 2;
+    /// 同时获取仓库数量的合法范围。
+    ///
+    /// 超出范围的值在读入时忽略并报告；上限限制并行运行的 `git fetch` 占用的网络和系统资源。
+    pub const AUTO_FETCH_CONCURRENCY_RANGE: std::ops::RangeInclusive<f32> = 1.0..=8.0;
     /// 终端回滚缓冲行数的合法范围。
     ///
     /// 超出范围的值在读入时忽略并报告；上限 1000000 行取自调参，限制回滚缓冲占用的内存。

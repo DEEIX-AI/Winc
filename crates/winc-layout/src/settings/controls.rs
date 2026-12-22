@@ -118,6 +118,7 @@ impl Setting {
             | Setting::TabWidth
             | Setting::MaxTabs
             | Setting::GitScanDepth
+            | Setting::GitAutoFetchConcurrency
             | Setting::LspInitializeTimeout
             | Setting::AiTimeout => SettingControl::Stepper,
             Setting::Theme => SettingControl::Themes,
@@ -212,6 +213,7 @@ impl Setting {
             | Setting::GitCommitHistory
             | Setting::GitLineCounts
             | Setting::GitAutoFetch
+            | Setting::GitAutoFetchAllRepositories
             | Setting::GitLogAllBranches
             | Setting::GitTree
             | Setting::GitStagingArea

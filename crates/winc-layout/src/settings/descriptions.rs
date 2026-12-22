@@ -172,6 +172,10 @@ impl Setting {
             Setting::GitCommitHistory => Some(t!("settings-git-commit-history-desc")),
             Setting::GitLineCounts => Some(t!("settings-git-line-counts-desc")),
             Setting::GitAutoFetch => Some(t!("settings-git-auto-fetch-desc")),
+            Setting::GitAutoFetchAllRepositories => Some(t!("settings-git-auto-fetch-all-desc")),
+            Setting::GitAutoFetchConcurrency => {
+                Some(t!("settings-git-auto-fetch-concurrency-desc"))
+            }
             Setting::GitLogAllBranches => Some(t!("settings-git-log-all-branches-desc")),
             Setting::GitTree => Some(t!("settings-git-tree-desc")),
             Setting::GitStagingArea => Some(t!("settings-git-staging-area-desc")),

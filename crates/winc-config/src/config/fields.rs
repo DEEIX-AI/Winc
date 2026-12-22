@@ -809,6 +809,30 @@ const GIT: &[Field] = &[
     bool_field!("commitHistory", git_commit_history),
     bool_field!("lineCounts", git_line_counts),
     bool_field!("autoFetch", git_auto_fetch),
+    bool_field!("autoFetchAllRepositories", git_auto_fetch_all_repositories),
+    Field {
+        key: "autoFetchConcurrency",
+        hint: Hint::Number,
+        read: |config, value, name, problems| {
+            let label = t!("config-label-auto-fetch-concurrency");
+            let range = Config::AUTO_FETCH_CONCURRENCY_RANGE;
+            config.git_auto_fetch_concurrency = read_number(value, name, range, label, problems)
+                .filter(|v| {
+                    let whole = v.fract() == 0.0;
+                    if !whole {
+                        let value = v.to_string();
+                        problems.with_value(t!("config-not-integer", name = name, value = value));
+                    }
+                    whole
+                })
+                .map(|v| v as usize)
+        },
+        write: |config| {
+            config
+                .git_auto_fetch_concurrency
+                .map(|concurrency| Json::Number(concurrency as f64))
+        },
+    },
     bool_field!("logAllBranches", git_log_all_branches),
     Field {
         key: "forges",

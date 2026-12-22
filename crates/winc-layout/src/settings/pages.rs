@@ -480,6 +480,8 @@ impl SettingsPage {
                             S::GitConfirmPush,
                             S::GitRememberCredentials,
                             S::GitAutoFetch,
+                            S::GitAutoFetchAllRepositories,
+                            S::GitAutoFetchConcurrency,
                         ],
                     ),
                 ];
@@ -800,6 +802,8 @@ impl Setting {
             | S::GitPullMode
             | S::GitConfirmPush
             | S::GitAutoFetch
+            | S::GitAutoFetchAllRepositories
+            | S::GitAutoFetchConcurrency
             | S::GitLogAllBranches => SettingsPage::Git,
             S::GitCommitHistory | S::GitLineCounts => SettingsPage::Git,
             S::GitRememberCredentials

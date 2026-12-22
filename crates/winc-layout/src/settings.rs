@@ -410,6 +410,10 @@ pub enum Setting {
     GitLineCounts,
     /// 定时在后台获取（`git.autoFetch`）。
     GitAutoFetch,
+    /// 多仓库工作区中同时获取已知仓库（`git.autoFetchAllRepositories`）。
+    GitAutoFetchAllRepositories,
+    /// 同时运行的定时获取数量（`git.autoFetchConcurrency`）。
+    GitAutoFetchConcurrency,
     /// Git 历史默认列出全部分支。
     GitLogAllBranches,
     /// 提交视图的更改列表按目录排成树；记在状态文件里，与「⋯」菜单中的是同一个开关。

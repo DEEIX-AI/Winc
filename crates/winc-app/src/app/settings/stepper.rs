@@ -1,5 +1,5 @@
-//! 设置页中的数值设置：字号、行高、字重、不透明度、制表符长度、查找仓库的层数、等待模型响应的
-//! 时间的显示值和逐档调整。
+//! 设置页中的数值设置：字号、行高、字重、不透明度、制表符长度、查找仓库的层数、定时获取的并发数、
+//! 等待模型响应的时间的显示值和逐档调整。
 
 use std::ops::RangeInclusive;
 
@@ -119,6 +119,10 @@ impl App {
                 self.repository_scan_depth() as f32,
                 Config::REPOSITORY_SCAN_DEPTH_RANGE,
             ),
+            Setting::GitAutoFetchConcurrency => (
+                self.auto_fetch_concurrency() as f32,
+                Config::AUTO_FETCH_CONCURRENCY_RANGE,
+            ),
             Setting::LspInitializeTimeout => (
                 self.config
                     .lsp_initialize_timeout
@@ -227,6 +231,11 @@ impl App {
                 let next = step(current, up, Config::REPOSITORY_SCAN_DEPTH_RANGE) as usize;
                 self.config.repository_scan_depth = Some(next);
                 self.git_scan_repositories();
+            }
+            Setting::GitAutoFetchConcurrency => {
+                let current = self.auto_fetch_concurrency() as f32;
+                let next = step(current, up, Config::AUTO_FETCH_CONCURRENCY_RANGE) as usize;
+                self.config.git_auto_fetch_concurrency = Some(next);
             }
             Setting::LspInitializeTimeout => {
                 self.config.lsp_initialize_timeout = Some(step_u64(

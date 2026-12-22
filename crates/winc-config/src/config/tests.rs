@@ -730,3 +730,44 @@ fn remote_default_server_dir_and_env_round_trip() {
     assert_eq!(reparsed.remote_server_dir, config.remote_server_dir);
     assert_eq!(reparsed.remote_env, config.remote_env);
 }
+
+/// `git.autoFetchAllRepositories` 与 `git.autoFetchConcurrency`：开关和并发数正常读写，并发数
+/// 超出范围或不是整数时忽略并报告。
+#[test]
+fn auto_fetch_all_repositories_and_concurrency_are_validated() {
+    let text = r#"{"git": {"autoFetch": true, "autoFetchAllRepositories": true, "autoFetchConcurrency": 4}}"#;
+    let (config, problems) = Config::parse(text);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(config.git_auto_fetch, Some(true));
+    assert_eq!(config.git_auto_fetch_all_repositories, Some(true));
+    assert_eq!(config.git_auto_fetch_concurrency, Some(4));
+
+    let (reparsed, problems) = Config::parse(&config.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed.git_auto_fetch_all_repositories, Some(true));
+    assert_eq!(reparsed.git_auto_fetch_concurrency, Some(4));
+
+    for (value, expected) in [
+        (
+            "0",
+            "git.autoFetchConcurrency 0 超出自动获取并发数范围（1–8），已忽略",
+        ),
+        (
+            "9",
+            "git.autoFetchConcurrency 9 超出自动获取并发数范围（1–8），已忽略",
+        ),
+        (
+            "2.5",
+            "git.autoFetchConcurrency 应为整数（当前为 2.5），已忽略",
+        ),
+    ] {
+        let (config, problems) = Config::parse(&format!(
+            r#"{{"git": {{"autoFetchConcurrency": {value}}}}}"#
+        ));
+        assert_eq!(config.git_auto_fetch_concurrency, None, "{value}");
+        assert!(
+            problems.iter().any(|problem| problem.contains(expected)),
+            "{value}：{problems:?}"
+        );
+    }
+}
