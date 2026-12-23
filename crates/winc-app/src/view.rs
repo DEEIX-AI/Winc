@@ -50,7 +50,7 @@ mod tooltip;
 mod workspace;
 
 use card::{blend_card, draw_card_ghost, draw_moving_card, draw_pop_in};
-pub(crate) use editor::{MinimapCache, RulerCache};
+pub(crate) use editor::{MinimapCache, RulerCache, WordCache};
 use fields::*;
 use find_bar::draw_search;
 use overlays::{draw_conflict, draw_goto, draw_notice_stack, draw_picker};
@@ -380,6 +380,11 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.overlays.plugin_input.is_some() {
         plugin_input::draw(app, frame);
+        draw_modal(app, frame);
+        return;
+    }
+    if app.overlays.project_icon_dialog.is_some() {
+        overlays::draw_project_icon_dialog(app, frame);
         draw_modal(app, frame);
         return;
     }

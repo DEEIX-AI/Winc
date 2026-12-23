@@ -91,8 +91,11 @@ pub(super) fn install_plugin_menu_entries() -> Vec<MenuEntry> {
     ]
 }
 
-/// 返回预览菜单顶部的链接复制项及分隔线。
-pub(super) fn markdown_link_menu(link: Option<&MarkdownMenuLink>) -> Vec<MenuEntry> {
+/// 返回预览菜单顶部的链接复制项、本地文件快捷项及分隔线。
+pub(super) fn markdown_link_menu(
+    link: Option<&MarkdownMenuLink>,
+    file_entries: Vec<MenuEntry>,
+) -> Vec<MenuEntry> {
     use MenuCommand::{CopyLinkText, CopyLinkUrl};
     use MenuEntry::{Item, Separator};
 
@@ -103,7 +106,34 @@ pub(super) fn markdown_link_menu(link: Option<&MarkdownMenuLink>) -> Vec<MenuEnt
     if link.url.is_some() {
         entries.push(Item(CopyLinkUrl, true));
     }
+    if !file_entries.is_empty() {
+        entries.push(Separator);
+        entries.extend(file_entries);
+    }
     entries.push(Separator);
+    entries
+}
+
+/// 返回指向本地/工作区文件的链接右键菜单项（复制路径、默认应用打开、文件管理器显示、文件树显示）。
+pub(super) fn local_file_link_entries(
+    exists: bool,
+    remote: bool,
+    in_workspace: bool,
+) -> Vec<MenuEntry> {
+    use MenuCommand::{CopyPath, CopyRelativePath, OpenWithDefaultApp, Reveal, RevealInTree};
+    use MenuEntry::Item;
+
+    let mut entries = vec![Item(CopyPath, true)];
+    if in_workspace {
+        entries.push(Item(CopyRelativePath, true));
+    }
+    if !remote {
+        entries.push(Item(OpenWithDefaultApp, exists));
+        entries.push(Item(Reveal, exists));
+    }
+    if in_workspace {
+        entries.push(Item(RevealInTree, exists));
+    }
     entries
 }
 
@@ -217,8 +247,7 @@ pub fn document_language_menu(
 ) -> Vec<MenuEntry> {
     use MenuEntry::{Item, Separator};
 
-    let mut languages: Vec<_> = all.iter().enumerate().collect();
-    languages.sort_by_key(|(_, l)| l.name.to_lowercase());
+    let mut languages = by_name(all);
     let mut menu = Vec::new();
     if searchable {
         menu.push(Item(MenuCommand::SearchLanguage, true));
@@ -1027,8 +1056,15 @@ pub fn language_menu(
     })
 }
 
+/// 返回 `all` 中各语言的下标和语言，按名称排列，不分大小写。
+fn by_name<'a>(all: &[&'a winc_syntax::Language]) -> Vec<(usize, &'a winc_syntax::Language)> {
+    let mut languages: Vec<_> = all.iter().copied().enumerate().collect();
+    languages.sort_by_key(|(_, l)| l.name.to_lowercase());
+    languages
+}
+
 /// 返回「添加语言…」菜单的菜单项：`listed` 以外的语言，`preferred` 为真的（有预设工具或内置
-/// 服务器的）排在前面，与其余语言之间用分隔线隔开。
+/// 服务器的）排在前面，与其余语言之间用分隔线隔开，两组各按名称排列。
 pub fn add_language_menu(
     all: &[&winc_syntax::Language],
     listed: &[&str],
@@ -1036,9 +1072,8 @@ pub fn add_language_menu(
 ) -> Vec<MenuEntry> {
     use MenuEntry::{Item, Separator};
 
-    let (first, others): (Vec<_>, Vec<_>) = all
-        .iter()
-        .enumerate()
+    let (first, others): (Vec<_>, Vec<_>) = by_name(all)
+        .into_iter()
         .filter(|(_, l)| !listed.contains(&l.id))
         .partition(|(_, l)| preferred(l.id));
     let item = |(i, _)| Item(MenuCommand::Language(i), true);
@@ -1300,12 +1335,12 @@ pub fn fallback_font_menu(current: Option<&str>) -> Vec<MenuEntry> {
     menu
 }
 
-/// 返回「排除的语言」菜单的菜单项：格式化页列出的语言，被排除的打勾。
+/// 返回「排除的语言」菜单的菜单项：格式化页列出的语言，按名称排列，被排除的打勾。
 ///
 /// 点击一项即切换该语言是否被排除，菜单随即关闭。
 pub fn skip_menu(all: &[&winc_syntax::Language], listed: &[&str]) -> Vec<MenuEntry> {
-    all.iter()
-        .enumerate()
+    by_name(all)
+        .into_iter()
         .filter(|(_, l)| listed.contains(&l.id))
         .map(|(i, _)| MenuEntry::Item(MenuCommand::SkipOnSave(i), true))
         .collect()

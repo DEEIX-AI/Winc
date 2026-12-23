@@ -72,6 +72,8 @@ pub struct TabHit {
 pub struct TabBar {
     /// 当前窗格的预览标签，见 [`App::preview_index`]。
     pub(in crate::app) preview: Option<DocumentId>,
+    /// 标签栏最左端的「后退」「前进」按钮；在设置中关闭或标签栏过窄时为 `None`。
+    pub nav: Option<[Rect; 2]>,
     /// 标签的可见范围；放不下全部标签时，右侧为新建按钮和「⌄」留出位置。
     pub view: Rect,
     /// 新建按钮的矩形。
@@ -1397,24 +1399,15 @@ impl App {
         self.git_rediscover();
         self.restart_exited_watcher();
         self.check_user_snippets();
-        // `.git` 在监视范围内时分支、储藏的变化已由监视报告，只补查一次工作区状态；否则（打开的
-        // 是仓库中的子目录、工作树或子模块，或没有监视）连同分支、储藏一起重读。
-        if self.git_watched() {
-            self.git.others_wanted = true;
-            self.git_refresh_status();
-        } else {
-            self.git_refresh();
-        }
+        // `.git` 在可靠监视范围内时，获焦期间的变化已由监视实时报告，只补查未被监视的仓库。
+        self.git_recheck_unwatched();
         let live = self
             .disk
             .watcher
             .as_ref()
             .is_some_and(winc_editor::Watcher::reliable);
         if !live {
-            // 发行版无法访问时目录都读不到，保留现有的文件树。
-            if self.editor.root().is_none_or(winc_editor::wsl::reachable) {
-                self.rescan_tree(|_| {});
-            }
+            self.rescan_tree(|_| {});
             self.overlays.picker.stale = true;
         }
 

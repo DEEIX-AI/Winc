@@ -300,7 +300,7 @@ impl App {
             MenuTarget::SmoothCaret => (0..winc_config::SmoothCaret::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::SmoothCaret(i), true))
                 .collect(),
-            MenuTarget::DefaultShell => default_shell_menu(self.terminal.shells.len()),
+            MenuTarget::DefaultShell => default_shell_menu(self.local_shells().len()),
             MenuTarget::HostShell => default_shell_menu(self.host_shells().len()),
             MenuTarget::Proxy => ProxyMode::LISTED
                 .iter()
@@ -478,6 +478,29 @@ impl App {
                 if let Some(view) = doc.hex.as_deref() {
                     break 'editor hex_menu(view.size() > 0);
                 }
+                // 三栏合并/审阅的左右只读栏：只给「复制」和该栏的「逐行追溯」，不混入编辑区命令。
+                if let Some(part) = self
+                    .git
+                    .merge
+                    .menu_part
+                    .filter(|&p| p != 1 && self.merge_panes_for(*id).is_some())
+                {
+                    let mut menu = vec![MenuEntry::Item(
+                        MenuCommand::Copy,
+                        self.merge_side_has_selection(part / 2),
+                    )];
+                    let can_blame = self.merge_panes_for(*id).is_some_and(|panes| {
+                        panes.kind == crate::app::git::merge::PanesKind::Review
+                            || panes.sides[part / 2].blame.is_some()
+                    });
+                    if can_blame {
+                        menu.extend([
+                            MenuEntry::Separator,
+                            MenuEntry::Item(MenuCommand::MergeBlame(part), true),
+                        ]);
+                    }
+                    break 'editor menu;
+                }
                 let bookmarked = doc
                     .bookmarks()
                     .lines()
@@ -511,9 +534,18 @@ impl App {
                     let toggle = MenuEntry::Item(MenuCommand::ToggleBreakpoint, true);
                     menu.insert(at + 1, toggle);
                 }
-                // 光标在链接上时第一项是「打开链接」。
-                if self.link_at_caret().is_some() {
-                    menu.insert(0, MenuEntry::Item(MenuCommand::OpenLink, true));
+                // 光标在链接上时第一项是「打开链接」；指向本地文件时附带路径复制、默认应用打开和定位项。
+                if let Some(link) = self.link_at_caret() {
+                    let mut top = vec![MenuEntry::Item(MenuCommand::OpenLink, true)];
+                    if let Some(path) = link
+                        .url
+                        .as_deref()
+                        .and_then(|url| self.resolve_link_path(url))
+                    {
+                        top.extend(self.local_file_link_menu(&path));
+                    }
+                    top.push(MenuEntry::Separator);
+                    menu.splice(0..0, top);
                 }
                 let lsp = self.lsp_menu(*id, false);
                 if !lsp.is_empty() {
@@ -521,13 +553,13 @@ impl App {
                     menu.extend(lsp);
                     menu.extend(self.lsp_editor_commands(*id));
                 }
-                // 三栏审阅：右键在哪一栏就只给那一栏的「逐行追溯」，与并排差异同一个入口。
-                if let Some(part) = self
+                // 三栏合并/审阅：右键落在支持独立追溯的栏时，给出该栏的「逐行追溯」开关。
+                let merge_blame = self
                     .git
                     .merge
                     .menu_part
-                    .filter(|_| self.review_panes(*id).is_some())
-                {
+                    .filter(|_| self.merge_panes_for(*id).is_some());
+                if let Some(part) = merge_blame {
                     menu.extend([
                         MenuEntry::Separator,
                         MenuEntry::Item(MenuCommand::MergeBlame(part), true),
@@ -540,8 +572,10 @@ impl App {
                         MenuEntry::Separator,
                         MenuEntry::Item(MenuCommand::GitAction(Action::GitFileHistory), true),
                         MenuEntry::Item(MenuCommand::GitAction(history), true),
-                        MenuEntry::Item(MenuCommand::ToggleBlame, true),
                     ]);
+                    if merge_blame.is_none() {
+                        menu.push(MenuEntry::Item(MenuCommand::ToggleBlame, true));
+                    }
                 }
                 menu
             }
@@ -551,7 +585,7 @@ impl App {
                     .editor
                     .active()
                     .is_some_and(|d| !d.selection.is_empty());
-                let mut menu = markdown_link_menu(link.as_ref());
+                let mut menu = self.markdown_link_menu_for(link.as_ref());
                 menu.extend([
                     MenuEntry::Item(MenuCommand::Cut, selected),
                     MenuEntry::Item(MenuCommand::Copy, selected),
@@ -606,7 +640,7 @@ impl App {
                 menu
             }
             MenuTarget::Markdown(link) => {
-                let mut menu = markdown_link_menu(link.as_ref());
+                let mut menu = self.markdown_link_menu_for(link.as_ref());
                 let has_selection = self.markdown_selected_text().is_some();
                 menu.push(MenuEntry::Item(MenuCommand::Copy, has_selection));
                 if self.markdown_selected_source().is_some() {
@@ -1161,11 +1195,12 @@ impl App {
                 )
             }
             MenuTarget::LogCommits(oids) => {
-                let enabled = self.log_commits_squashable(oids);
+                let enabled = self.log_commits_rewritable(oids);
                 let pickable = self.log_commits_pickable(oids);
                 let mut menu = vec![
                     MenuEntry::Item(MenuCommand::LogCherryPick, pickable),
                     MenuEntry::Item(MenuCommand::LogSquashCommits, enabled),
+                    MenuEntry::Item(MenuCommand::LogDropCommit, enabled),
                 ];
                 if oids.len() == 2 {
                     menu.extend([
@@ -1514,5 +1549,30 @@ impl App {
             self.overlays.menu_button = None;
         }
         self.request_redraw();
+    }
+
+    /// 返回预览/所见即所得 Markdown 菜单顶部的链接复制项与本地文件快捷项。
+    fn markdown_link_menu_for(&self, link: Option<&MarkdownMenuLink>) -> Vec<MenuEntry> {
+        let file_entries = link
+            .and_then(|l| l.path.as_deref())
+            .map(|path| self.local_file_link_menu(path))
+            .unwrap_or_default();
+        markdown_link_menu(link, file_entries)
+    }
+
+    /// 返回指向本地/工作区文件的链接右键菜单项。
+    fn local_file_link_menu(&self, path: &Path) -> Vec<MenuEntry> {
+        let remote = winc_backend::is_remote(path);
+        let exists = if remote {
+            self.known_folder(path).is_some()
+        } else {
+            winc_backend::fs::metadata(path).is_ok()
+        };
+        let in_workspace = self
+            .editor
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.folder_of(path).is_some());
+        local_file_link_entries(exists, remote, in_workspace)
     }
 }

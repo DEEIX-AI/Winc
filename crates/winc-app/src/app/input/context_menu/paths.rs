@@ -34,18 +34,12 @@ impl App {
             Setting::CopyPathSeparator
         });
         let lines: Vec<String> = if relative {
+            paths.iter().filter_map(|p| self.relative_path(p)).collect()
+        } else {
             paths
                 .iter()
-                .filter_map(|p| {
-                    let path = self.relative_path(p)?;
-                    // 默认的分隔符下，WSL 发行版中的路径与发行版内的写法一致，用 `/`。
-                    let wsl = separator == winc_config::PathSeparator::Auto
-                        && winc_editor::wsl::locate_here(p).is_some();
-                    Some(if wsl { path.replace('\\', "/") } else { path })
-                })
+                .map(|p| winc_backend::native_lossy(p).into_owned())
                 .collect()
-        } else {
-            paths.iter().map(|p| path_to_copy(p)).collect()
         };
         let lines = lines.iter().map(|line| separator.apply(line)).collect();
         let notice = if relative {
@@ -98,7 +92,7 @@ impl App {
         let path = (!absolute)
             .then(|| self.relative_path(&path))
             .flatten()
-            .unwrap_or_else(|| path_to_copy(&path));
+            .unwrap_or_else(|| winc_backend::native_lossy(&path).into_owned());
         let reference = if last > first {
             format!("{path}:{}-{}", first + 1, last + 1)
         } else {
@@ -110,8 +104,8 @@ impl App {
 
     /// 让全局搜索只搜索 `path` 所在的目录（`path` 是文件时取该文件所在的目录）。
     ///
-    /// 把「包含」填成 `./相对路径`，并展开过滤条件。Windows 上路径中的 `\` 换成 `/`：规则按 glob
-    /// 解析，各系统上填入的写法相同。
+    /// 把「包含」填成 `./相对路径`，应用并展开过滤条件。规则按 glob 解析：路径中的特殊字符写成
+    /// 字符组，Windows 上的 `\` 换成 `/`。
     pub(in crate::app) fn find_in_folder(&mut self, path: &Path) {
         let dir = self.folder_of(path);
         if self.search_style() == winc_config::SearchStyle::Dialog {
@@ -120,15 +114,25 @@ impl App {
         }
         let include = self
             .relative_path(&dir)
-            .map(|relative| match cfg!(windows) {
-                true => format!("./{}", relative.replace('\\', "/")),
-                false => format!("./{relative}"),
+            .map(|relative| {
+                let mut pattern = String::from("./");
+                for c in relative.chars() {
+                    match c {
+                        '\\' if cfg!(windows) => pattern.push('/'),
+                        '*' | '?' | '[' | ']' | '{' | '}' | ',' | '\\' => {
+                            pattern.extend(['[', c, ']']);
+                        }
+                        _ => pattern.push(c),
+                    }
+                }
+                pattern
             })
             .unwrap_or_default();
 
         if include != self.panels.global.include.text() {
             self.panels.global.include.set_text(&include);
         }
+        self.panels.global.mask_off &= include.is_empty();
         self.panels.global.details_open |= !include.is_empty();
         self.open_global_search(false);
 
@@ -471,14 +475,5 @@ impl App {
                 .map(Path::to_path_buf);
         }
         self.editor.active().and_then(|d| d.path.clone())
-    }
-}
-
-/// 返回复制路径时给出的文字：WSL 发行版中的路径给出发行版内的写法（`/home/…`），拿到那个
-/// 发行版的终端里可以直接使用；其余路径照所在系统的写法。
-fn path_to_copy(path: &Path) -> String {
-    match winc_editor::wsl::locate_here(path) {
-        Some(place) => place.path,
-        None => winc_backend::native_lossy(path).into_owned(),
     }
 }
