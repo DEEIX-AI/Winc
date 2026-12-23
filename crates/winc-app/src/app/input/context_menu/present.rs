@@ -1489,6 +1489,7 @@ impl App {
             });
             if !shown && self.overlays.native_menu == Some(id) {
                 self.overlays.native_menu = None;
+                self.overlays.context_menu = None;
                 self.end_pane_hold_after_press();
             }
         }
