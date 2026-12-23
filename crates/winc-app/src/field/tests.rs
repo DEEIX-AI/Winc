@@ -83,3 +83,17 @@ fn stale_positions_land_on_a_character_boundary() {
     assert!(f.insert("x"));
     assert_eq!(f.text(), "中x文");
 }
+
+#[test]
+fn multiline_set_text_normalizes_crlf_and_bare_cr() {
+    let mut f = TextField::multiline();
+    f.set_text("line 1\r\nline 2\rline 3\nline 4");
+    assert_eq!(f.text(), "line 1\nline 2\nline 3\nline 4");
+    assert_eq!(f.caret(), f.text().len());
+
+    // Passing equivalent CRLF text is treated as unchanged (no extra undo step).
+    f.set_text("line 1\r\nline 2\r\nline 3\r\nline 4");
+    assert!(f.undo());
+    assert_eq!(f.text(), "");
+    assert!(!f.undo());
+}
