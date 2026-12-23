@@ -122,6 +122,8 @@ cargo build 2>&1 | winc -   # read standard input
 
 Homebrew, the Windows installers, winget, Scoop, and the deb, rpm, and Arch packages put `winc` on `PATH`; the portable ZIP does not. On macOS, choose **Winc → Install winc Command…** in the menu bar or run **Shell Command: Install winc Command** from the command palette; for the AppImage, use the command palette.
 
+In Winc's integrated terminal for a Unix SSH host, WSL distribution, or Docker container, run `winc file.rs:12:5` to open the remote file in the same window. With `terminal.shellIntegration` enabled, Winc provides this command as a shell function in Bash, Zsh, and fish 3.5 or later. Use `type winc` to check for it.
+
 On macOS the app is launched by the system and does not inherit the environment of your shell. Run `winc --new-instance` to keep it.
 
 ## Building from Source

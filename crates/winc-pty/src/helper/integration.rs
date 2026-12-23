@@ -108,7 +108,7 @@ pub fn inject(
     Some(nonce)
 }
 
-/// 为经 `ssh` 在远端主机上启动的 shell 准备注入：`args` 的最后一项（在远端运行的命令）里有
+/// 为经 SSH、WSL 或 Docker 启动的远端 shell 准备注入：`args` 的最后一项（在远端运行的命令）里有
 /// [`winc_pty::scripts::REMOTE_NONCE`] 时，把最后一处换成新生成的随机数并返回它。
 ///
 /// 脚本已由 winc 经它自己的连接写到远端；命令里没有该记号（没有启用集成、脚本没有写好）时
@@ -118,10 +118,25 @@ pub fn inject_remote(program: &[u8], args: &mut [Vec<u8>]) -> Option<String> {
         .rsplit(|&b| b == b'/' || b == b'\\')
         .next()
         .unwrap_or(program);
-    if !name.eq_ignore_ascii_case(b"ssh") && !name.eq_ignore_ascii_case(b"ssh.exe") {
-        return None;
+    if name.eq_ignore_ascii_case(b"ssh") || name.eq_ignore_ascii_case(b"ssh.exe") {
+        return set_remote_nonce(args.last_mut()?);
     }
-    set_remote_nonce(args.last_mut()?)
+    // 本机直连的 WSL 和容器由 sh -c 执行集成启动命令。只替换启动命令末尾的记号，
+    // 不改写默认 shell、非交互任务或目录名中恰好出现的同名记号。
+    let [prefix @ .., sh, flag, command] = args else {
+        return None;
+    };
+    let wsl = is_wsl(program) && prefix.last().is_some_and(|arg| arg == b"--exec");
+    let docker = (name.eq_ignore_ascii_case(b"docker") || name.eq_ignore_ascii_case(b"docker.exe"))
+        && matches!(prefix, [exec, tty, _] if exec == b"exec" && tty == b"-it");
+    if (wsl || docker)
+        && sh == b"sh"
+        && flag == b"-c"
+        && command.ends_with(winc_pty::scripts::REMOTE_NONCE.as_bytes())
+    {
+        return set_remote_nonce(command);
+    }
+    None
 }
 
 /// 把在远端运行的命令 `command` 中的随机数换成新生成的并返回它，见 [`inject_remote`]。
@@ -191,7 +206,6 @@ fn opens_default_wsl_shell(program: &[u8], args: &[Vec<u8>]) -> bool {
 }
 
 /// `program` 是否是 `wsl.exe`。
-#[cfg(any(windows, test))]
 pub fn is_wsl(program: &[u8]) -> bool {
     let name = program
         .rsplit(|&b| b == b'/' || b == b'\\')

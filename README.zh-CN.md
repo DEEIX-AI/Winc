@@ -122,6 +122,8 @@ cargo build 2>&1 | winc -   # 读取标准输入
 
 Homebrew、Windows 安装包、winget、Scoop，以及 deb、rpm 和 Arch 包会把 `winc` 加入 `PATH`，便携 ZIP 不会。macOS 上在菜单栏选择「Winc → 安装 winc 命令…」，或在命令面板中运行「Shell 命令：安装 winc 命令」；AppImage 请使用命令面板。
 
+在 Winc 连接到 Unix SSH 主机、WSL 发行版或 Docker 容器的内置终端里，运行 `winc file.rs:12:5` 就能在当前窗口打开远端文件。启用 `terminal.shellIntegration` 后，Winc 会在 Bash、Zsh 和 fish 3.5 及以上版本中提供同名的 shell 函数，可用 `type winc` 查看。
+
 macOS 上的应用由系统启动，不继承 shell 的环境变量；需要保留时使用 `winc --new-instance`。
 
 ## 从源代码构建
