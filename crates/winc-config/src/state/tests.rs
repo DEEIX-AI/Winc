@@ -33,6 +33,29 @@ fn several_windows_keep_each_others_changes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn recent_projects_and_files_keep_separate_limits_after_reload() {
+    let mut state = State::default();
+    let project = |i| PathBuf::from(format!("/work/p{i}"));
+    for i in 0..150 {
+        state.remember(&project(i));
+    }
+    state.set_recent_pinned(&project(0), true);
+    state.remember(&project(1));
+    state.remember(&project(150));
+    for i in 0..=50 {
+        state.remember_file(&PathBuf::from(format!("/files/{i}")), i);
+    }
+
+    let saved = State::parse(&state.to_json());
+    assert_eq!(saved.recent.len(), 150);
+    assert!(saved.recent_pinned(&project(0)));
+    assert_eq!(&saved.recent[..3], [project(0), project(150), project(1)]);
+    assert!(!saved.recent.contains(&project(2)));
+    assert_eq!(saved.recent_files.len(), 50);
+    assert_eq!(saved.recent_files.last().unwrap(), Path::new("/files/1"));
+}
+
 /// 状态文件读不出来时不写回空状态；内容损坏时留一份副本，在内存中的状态上重建。
 #[test]
 fn an_unreadable_or_damaged_file_is_not_overwritten_with_an_empty_state() {
