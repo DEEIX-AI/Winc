@@ -510,3 +510,27 @@ fn markdown_selection_uses_fragment_instead_of_prettier_range_args() {
     assert!(!out.changes.is_empty());
     assert_eq!(out.changes[0].inserted, "| a | b |\n");
 }
+
+#[test]
+fn portable_tools_resolve_beside_winc_only_for_local_files() {
+    let root = scratch("portable tools");
+    let file = root.join("style sheet.css");
+    let command = "{winc-dir}/tools/prettier.exe --config {winc-dir} --stdin-filepath {file}";
+    let plan = Plan::new(language("css"), &file, Some(&root), Some(command)).unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap();
+    let program = dir.join("tools/prettier.exe");
+    assert_eq!(plan.program, Program::Path(program.clone()));
+
+    let (_, args) = formatter(&root).build_command(&plan, &program, &file, None, &[]);
+    assert_eq!(args[1], dir);
+    assert_eq!(args[3], file);
+
+    let target = winc_backend::Target::new("example.org").unwrap();
+    let remote = winc_backend::virtual_path(&target, b"/project/app.css");
+    let command = "prettier --config={winc-dir}/config.json";
+    assert!(matches!(
+        Plan::new(language("css"), &remote, None, Some(command)),
+        Err(FormatError::Failed(_))
+    ));
+}

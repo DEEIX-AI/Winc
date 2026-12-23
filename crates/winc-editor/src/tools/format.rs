@@ -195,6 +195,8 @@ pub struct Plan {
     exact_program: bool,
     /// 拆分后的命令参数，占位符尚未替换；第一个是程序。
     args: Vec<String>,
+    /// 命令用到的本机安装目录，程序路径和参数共用。
+    winc_dir: Option<PathBuf>,
     /// 只格式化这一区段；为 `None` 时处理整个文件。
     range: Option<FormatRange>,
     /// 要运行的程序。
@@ -220,6 +222,8 @@ impl Plan {
     /// 为格式化 `file` 创建计划：使用 `configured`（设置里写的命令），没有写则自动选择工具。
     ///
     /// `root` 是打开的目录，命令中的相对路径从该目录起算。
+    /// 本机命令可以用 `{winc-dir}/tools/prettier.exe` 指定相对于 winc 可执行文件的程序路径，
+    /// 参数中的 `{winc-dir}` 也展开为该目录。
     /// 逐级检查项目中的文件，应在后台线程调用。
     ///
     /// # Errors
@@ -290,15 +294,20 @@ impl Plan {
         let dir = file.parent().unwrap_or(Path::new("/"));
         let home = command_home(command, file);
         let mut args = command::split(command, home.as_deref()).map_err(FormatError::Failed)?;
+        let place = ToolPlace::of(file);
+        let winc_dir = command::winc_dir(&args, &place)?;
         let Some(name) = args.first_mut().filter(|name| !name.is_empty()) else {
             return Err(FormatError::Failed(t!("format-command-empty").to_owned()));
         };
-        let place = ToolPlace::of(file);
         let exact_program = plugin && place.windows_programs();
         if exact_program {
             *name = winc_config::plugin::windows_program(name).into_owned();
         }
-        let program = if name.contains(['/', '\\']) {
+        let program = if let Some(dir) = &winc_dir
+            && let Ok(relative) = Path::new(name).strip_prefix(command::WINC_DIR)
+        {
+            Some(Program::Path(dir.join(relative)))
+        } else if name.contains(['/', '\\']) {
             place.command_path(name, root.unwrap_or(dir), exact_program)
         } else {
             None
@@ -319,6 +328,7 @@ impl Plan {
         Ok(Plan {
             exact_program,
             args,
+            winc_dir,
             range: None,
             program,
             auto,
@@ -931,10 +941,11 @@ impl Formatter {
             .any(|arg| arg.contains(command::RUST_EDITION))
             .then(|| tools::rust_edition(dir))
             .flatten();
+        let winc_dir = plan.winc_dir.as_deref();
         let args: Vec<_> = plan.args[1..]
             .iter()
             .chain(range_args)
-            .map(|arg| command::expand(arg, file, temp, edition.as_deref()))
+            .map(|arg| command::expand(arg, file, temp, edition.as_deref(), winc_dir))
             .collect();
         let cwd = dir
             .ancestors()

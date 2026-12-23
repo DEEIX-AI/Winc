@@ -6,20 +6,28 @@ use super::*;
 fn placeholders_stay_one_argument() {
     let file = Path::new("/tmp/有 空格/it's $(x).rs");
     assert_eq!(
-        expand("--stdin-filepath={file}", file, None, None),
+        expand("--stdin-filepath={file}", file, None, None, None),
         OsString::from("--stdin-filepath=/tmp/有 空格/it's $(x).rs")
     );
-    assert_eq!(expand("{rust-edition}", file, None, Some("2024")), "2024");
-    assert_eq!(expand("{rust-edition}", file, None, None), "2021");
-    assert_eq!(expand("{a: .b}", file, None, None), "{a: .b}");
     assert_eq!(
-        expand("{file}:{file}", Path::new("a"), None, None),
+        expand("{rust-edition}", file, None, Some("2024"), None),
+        "2024"
+    );
+    assert_eq!(expand("{rust-edition}", file, None, None, None), "2021");
+    assert_eq!(expand("{a: .b}", file, None, None, None), "{a: .b}");
+    assert_eq!(
+        expand("{file}:{file}", Path::new("a"), None, None, None),
         OsString::from("a:a")
+    );
+    let dir = Path::new("/opt/Winc {file}");
+    assert_eq!(
+        expand("--config={winc-dir}/tool.json", file, None, None, Some(dir)),
+        OsString::from("--config=/opt/Winc {file}/tool.json")
     );
     let temp = Path::new("/tmp/.winc 1.fs");
     assert_eq!(
-        expand("--out={temp-file}", file, Some(temp), None),
+        expand("--out={temp-file}", file, Some(temp), None, None),
         OsString::from("--out=/tmp/.winc 1.fs")
     );
-    assert_eq!(expand("{temp-file}", file, None, None), "{temp-file}");
+    assert_eq!(expand("{temp-file}", file, None, None, None), "{temp-file}");
 }
