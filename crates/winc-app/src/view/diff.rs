@@ -32,7 +32,7 @@ use winc_editor::diff_view::{DiffSide, DiffView, LEFT, RIGHT, SideRow};
 use winc_i18n::t;
 
 use super::editor::{
-    caret_bar, draw_extra_caret, draw_glyphs, draw_modal_caret, draw_text_caret,
+    Occurrences, caret_bar, draw_extra_caret, draw_glyphs, draw_modal_caret, draw_text_caret,
     draw_whitespace_mark, whitespace_boundary, whitespace_shown,
 };
 use super::*;
@@ -265,6 +265,8 @@ struct EditState {
     carets: Vec<(usize, usize)>,
     /// 与可见行相交的非空选区，按位置排序。
     selections: Vec<Span>,
+    /// 主选区的所在侧和待高亮的文字。
+    occurrences: Option<(usize, Occurrences)>,
     /// 只读一侧的选区：（所在侧，选区）；没有选中内容时为 `None`。
     read: Option<(usize, Span)>,
     /// 只读一侧的光标：（所在侧，（行，列））。
@@ -301,7 +303,12 @@ fn edit_state(app: &App, view: &DiffView, scroll: Scroll, height: f32) -> EditSt
     let read_caret = view.read_caret().map(|(side, pos)| (side, at(side, pos)));
     let modal = app.vim_diff_caret(view);
     let Some((side, source)) = view.editing.zip(app.diff_editing_doc(view)) else {
+        let occurrences = view.read_selection.and_then(|s| {
+            let selection = Selection::new(s.range.0, s.range.1);
+            Occurrences::selected(&view.side(s.side).text, selection).map(|o| (s.side, o))
+        });
         return EditState {
+            occurrences,
             read,
             read_caret,
             modal: modal.map(|(side, pos, shape)| (side, at(side, pos), shape)),
@@ -336,6 +343,7 @@ fn edit_state(app: &App, view: &DiffView, scroll: Scroll, height: f32) -> EditSt
     }
     EditState {
         editing: Some(side),
+        occurrences: Occurrences::selected(text, primary).map(|o| (side, o)),
         caret: text.pos_to_line_col(primary.head),
         carets: extra
             .filter(|s| (from..=to).contains(&s.head))
@@ -526,6 +534,11 @@ fn draw_body(
         })
     });
     let brace = code_fold::matching_brace(view, edit);
+    // 查找结果优先于选区的临时高亮。
+    let occurrences = edit
+        .occurrences
+        .as_ref()
+        .filter(|_| edit.searched.is_none());
     let hover_link = app.editor.active().and_then(|doc| {
         app.pointer
             .link
@@ -836,12 +849,15 @@ fn draw_body(
         }
 
         // 单栏布局中未改动的行只按右侧绘制一次；查找左侧时按左侧行号换算字符偏移。
-        let search_start = match edit.searched {
-            Some((searched, base)) if searched == side => Some(base + line_start),
-            Some((LEFT, base)) => old_line.map(|line| base + view.old.text.line_to_char(line)),
+        let start_on = |target| match target {
+            s if s == side => Some(line_start),
+            LEFT => old_line.map(|line| view.old.text.line_to_char(line)),
             _ => None,
         };
-        if let Some(start) = search_start {
+        if let Some((searched, base)) = edit.searched
+            && let Some(offset) = start_on(searched)
+        {
+            let start = base + offset;
             let end = start + chars.len();
             for &(from, to) in app.bars.search.matches_in(start, end) {
                 let (a, b) = (from.max(start) - start, to.min(end) - start);
@@ -897,14 +913,24 @@ fn draw_body(
             }
         }
 
-        // 固定高亮画在选区底色上方，选中的文字仍能看到颜色。不折行时 `range` 是整行，只取
-        // 窗口中可见的列：超长的行不必逐帧整行查找。
-        let shown = if app.word_highlights.is_empty() {
+        // 超长行只在可见列附近匹配，避免每帧扫描整行。
+        let selected = occurrences
+            .and_then(|(side, occurrences)| start_on(*side).map(|start| (occurrences, start)));
+        let shown = if selected.is_none() && app.word_highlights.is_empty() {
             0..0
         } else {
             let under = |x| range.start + row_x.col_under(axis.units(x));
             under(pane.text.x)..(under(pane.text.right()) + 1).min(range.end)
         };
+        if let Some((occurrences, start)) = selected {
+            for (from, to) in occurrences.visible(&chars, start, &shown) {
+                let x0 = at(from.max(range.start));
+                let x1 = at(to.min(range.end));
+                let rect = Rect::new(x0, y + 1.0, x1 - x0, lh - 2.0);
+                frame.rect_clipped(rect, 3.0, p.occurrence, pane.text);
+            }
+        }
+        // 固定高亮画在选区和临时高亮上方。
         for (from, to, color) in marked_occurrences(app, &chars, shown) {
             let x0 = at(from);
             let x1 = at(to);

@@ -241,19 +241,25 @@ pub(super) fn screen_occurrences(
 /// 没有选区时取光标两侧的标识符，按整词查找（`id` 不会命中 `width`）；有选区时（不跨行、
 /// 不超过 `OCCURRENCE_MAX`、不全是空白）查找完全相同的文字，选区本身不再标注。纯数字不标注，
 /// 避免大量 `0`、`1` 的标记造成干扰。
-pub(super) struct Occurrences {
+pub(in crate::view) struct Occurrences {
     /// 要查找的字符序列。
     needle: Vec<char>,
     /// 是否按整词匹配（匹配处前后不能紧邻词内字符）。
     whole_word: bool,
     /// 选区本身的范围（字符偏移，起止）；该处已有选区底色，不再标注。
-    pub(super) skip: Option<(usize, usize)>,
+    skip: Option<(usize, usize)>,
 }
 
 /// 查找其他出现时选中文字或光标所在词的最大长度（字符）。
 ///
 /// 超过该长度时不再查找，限定每个可见行逐处比较的开销。
 const OCCURRENCE_MAX: usize = 200;
+
+/// 查找光标所在词的其他出现时，在可见列两侧额外检查的字符数（字符）。
+///
+/// 只需覆盖跨越屏幕边缘的一个词；更长的标识符在边缘处可能被当作不完整的词，
+/// 仅影响边缘处的标记。
+const OCCURRENCE_MARGIN: usize = 256;
 
 /// 在滚动条上标注选中文字的其他出现时的文件大小上限（字节，512 KiB）。
 ///
@@ -262,26 +268,48 @@ const OCCURRENCE_MAX: usize = 200;
 const RULER_SCAN_MAX: usize = 512 << 10;
 
 impl Occurrences {
+    /// 在编辑区和差异视图中，用同一套规则筛选可高亮的选区。
+    pub(in crate::view) fn selected(text: &impl Lines, selection: Selection) -> Option<Self> {
+        let (from, to) = (selection.from(), selection.to());
+        if from == to || to - from > OCCURRENCE_MAX || text.line_of(from) != text.line_of(to) {
+            return None;
+        }
+        let needle: Vec<char> = text.substring(from, to).chars().collect();
+        // 单个字符的出现过于普遍，标注不提供有效信息。
+        if needle.len() < 2 || needle.iter().all(|c| c.is_whitespace()) {
+            return None;
+        }
+        Some(Self {
+            needle,
+            whole_word: false,
+            skip: Some((from, to)),
+        })
+    }
+
+    /// 返回与可见列相交的匹配，跳过已选中的那一处。前后各多检查一段，保留跨越屏幕边缘的词。
+    pub(in crate::view) fn visible<'a>(
+        &'a self,
+        chars: &'a [char],
+        line_start: usize,
+        shown: &Range<usize>,
+    ) -> impl Iterator<Item = (usize, usize)> + 'a {
+        let (start, end) = (shown.start, shown.end);
+        let from = start.saturating_sub(OCCURRENCE_MARGIN);
+        let to = (end + OCCURRENCE_MARGIN).min(chars.len());
+        self.find(&chars[from..to])
+            .map(move |(a, b)| (from + a, from + b))
+            .filter(move |&(a, b)| {
+                a <= end && b >= start && self.skip != Some((line_start + a, line_start + b))
+            })
+    }
+
     /// 按当前选区或光标位置确定要标注的内容；无需标注时返回 `None`。
     pub(super) fn of(doc: &winc_editor::Document) -> Option<Occurrences> {
         let text = doc.text();
         let selection = doc.selection;
 
         if !selection.is_empty() {
-            let (from, to) = (selection.from(), selection.to());
-            if to - from > OCCURRENCE_MAX || text.line_of(from) != text.line_of(to) {
-                return None;
-            }
-            let needle: Vec<char> = text.substring(from, to).chars().collect();
-            // 单个字符的出现过于普遍，标注不提供有效信息。
-            if needle.len() < 2 || needle.iter().all(|c| c.is_whitespace()) {
-                return None;
-            }
-            return Some(Occurrences {
-                needle,
-                whole_word: false,
-                skip: Some((from, to)),
-            });
+            return Self::selected(text, selection);
         }
 
         // 只读取光标两侧的标识符，不读取整行（行可能很长）：该逻辑每帧执行。
@@ -337,10 +365,7 @@ impl Occurrences {
     }
 
     /// 返回 `chars`（一行）中每一处出现的列范围（字符偏移，从 0 起，左闭右开）。
-    pub(super) fn find<'a>(
-        &'a self,
-        chars: &'a [char],
-    ) -> impl Iterator<Item = (usize, usize)> + 'a {
+    fn find<'a>(&'a self, chars: &'a [char]) -> impl Iterator<Item = (usize, usize)> + 'a {
         line_occurrences(chars, &self.needle, self.whole_word)
     }
 

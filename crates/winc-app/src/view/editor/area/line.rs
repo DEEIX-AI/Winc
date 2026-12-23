@@ -12,12 +12,6 @@ use crate::app::vim::CaretShape;
 use inline_diagnostics::Worst;
 use winc_lsp::Severity;
 
-/// 查找光标所在词的其他出现时，在可见列两侧额外检查的字符数（字符）。
-///
-/// 只需覆盖跨越屏幕边缘的一个词；更长的标识符在边缘处可能被当作不完整的词，
-/// 仅影响边缘处的标记。
-const OCCURRENCE_MARGIN: usize = 256;
-
 /// 内联提示的字号与代码字号之比（取自调参）：小一号以区别于代码，文字仍在提示的宽度之内，
 /// 两侧留出底色的边距。
 const INLAY_SCALE: f32 = 0.86;
@@ -712,18 +706,8 @@ impl Screen<'_> {
         }
 
         if let Some(occurrences) = &self.occurrences {
-            // 前后各多检查 `OCCURRENCE_MARGIN` 个字符，使跨越屏幕边缘的词按完整的词判断。
-            let from = shown.start.saturating_sub(OCCURRENCE_MARGIN);
-            let to = (shown.end + OCCURRENCE_MARGIN).min(row.chars.len());
-            for (start, end) in occurrences.find(&row.chars[from..to]) {
-                let (start, end) = (from + start, from + end);
-                if end < shown.start || start > shown.end {
-                    continue;
-                }
-                let (start, end) = (line_start + start, line_start + end);
-                if occurrences.skip == Some((start, end)) {
-                    continue;
-                }
+            for (a, b) in occurrences.visible(row.chars, line_start, &shown) {
+                let (start, end) = (line_start + a, line_start + b);
                 self.spans(row, start, end, &mut |top, x0, x1| {
                     let rect = Rect::new(x0, top + 1.0, x1 - x0, lh - 2.0);
                     frame.rect_clipped(rect, 3.0, p.occurrence, text_rect);
