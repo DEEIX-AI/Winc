@@ -241,3 +241,18 @@ fn unicode_escape_text_keeps_properties_values() {
         }
     }
 }
+
+#[test]
+fn expand_selection_skips_unmatched_inner_opener() {
+    let text = ropey::Rope::from_str("outer(a + [b)");
+    let selected = |t: &ropey::Rope, s: Selection| t.slice(s.from()..s.to()).to_string();
+
+    let word = expand_selection(&text, Selection::point(11)).unwrap();
+    assert_eq!(selected(&text, word), "b");
+
+    let inner = expand_selection(&text, word).unwrap();
+    assert_eq!(selected(&text, inner), "a + [b");
+
+    let outer = expand_selection(&text, inner).unwrap();
+    assert_eq!(selected(&text, outer), "(a + [b)");
+}
