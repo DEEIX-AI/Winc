@@ -73,7 +73,7 @@ fn literal(choice: &str) -> CompletionItem {
 
 fn command_hint(name: &str) -> Hint {
     match name {
-        "args" => Hint::Array,
+        "args" | "dependsOn" => Hint::Array,
         "env" => Hint::Object,
         _ => Hint::String,
     }
@@ -210,10 +210,13 @@ impl ConfigFile {
         let choices: &[&str] = match path {
             [run::CONFIGURATIONS] if run => Hint::Array.choices(),
             [run::CONFIGURATIONS, "[]"] if run => Hint::Object.choices(),
+            [run::CONFIGURATIONS, "[]", "dependsOrder"] if run => &["\"parallel\"", "\"sequence\""],
             [run::CONFIGURATIONS, "[]", name] if run && run::FIELDS.contains(name) => {
                 command_hint(name).choices()
             }
-            [run::CONFIGURATIONS, "[]", "args" | "env", _] if run => Hint::String.choices(),
+            [run::CONFIGURATIONS, "[]", "args" | "env" | "dependsOn", _] if run => {
+                Hint::String.choices()
+            }
             _ if run => return None,
             [s] if section(s).is_some() => Hint::Object.choices(),
             [name] => fields::find(top, name)?.hint.choices(),

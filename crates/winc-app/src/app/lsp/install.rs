@@ -277,6 +277,7 @@ impl App {
             return;
         };
         self.start_run(RunEntry {
+            compound: None,
             folder: install.dir,
             config,
             detected: false,

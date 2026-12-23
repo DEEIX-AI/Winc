@@ -17,6 +17,7 @@ fn valid_env_name(name: &str) -> bool {
 /// 返回在目录 `folder` 中运行 `config` 的临时配置，不写入配置文件。
 fn entry(folder: &Path, config: RunConfig) -> RunEntry {
     RunEntry {
+        compound: None,
         folder: folder.to_path_buf(),
         config,
         detected: false,

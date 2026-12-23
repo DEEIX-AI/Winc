@@ -13,6 +13,8 @@ use crate::{
     problem::{self, Problems},
 };
 
+mod compound;
+pub use compound::RunTask;
 mod debug;
 mod detect;
 mod draft;
@@ -69,7 +71,7 @@ pub fn run_configs_path(root: &Path) -> PathBuf {
 }
 
 /// 一个运行配置文件中可用的运行配置、调试配置和遇到的问题。
-pub type LoadedConfigs = (Vec<RunConfig>, Vec<DebugConfig>, Vec<ConfigProblem>);
+pub type LoadedConfigs = (Vec<RunTask>, Vec<DebugConfig>, Vec<ConfigProblem>);
 
 /// 读取 `root` 的运行配置和调试配置，返回可用的配置和遇到的问题。
 ///
@@ -190,7 +192,7 @@ pub fn parse_run_configs(path: &Path, source: &str) -> LoadedConfigs {
     };
     let mut pending = problem::Pending::default();
     let mut problems = pending.root();
-    let mut configs: Vec<RunConfig> = Vec::new();
+    let mut configs: Vec<RunTask> = Vec::new();
     let mut debug: Vec<DebugConfig> = Vec::new();
     for (key, value) in root.as_object().into_iter().flatten() {
         let problems = &mut problems.key(key);
@@ -206,6 +208,7 @@ pub fn parse_run_configs(path: &Path, source: &str) -> LoadedConfigs {
             problems.push(t!("config-not-array", name = key.as_str()));
             continue;
         };
+        let mut positions = Vec::new();
         for (index, item) in items.iter().enumerate() {
             let problems = &mut problems.index(index);
             let duplicate = if key == DEBUG {
@@ -219,9 +222,10 @@ pub fn parse_run_configs(path: &Path, source: &str) -> LoadedConfigs {
                 })
             } else {
                 config(item, problems).and_then(|config| {
-                    let same = configs.iter().any(|c| c.name == config.name);
-                    let name = same.then(|| config.name.clone());
+                    let same = configs.iter().any(|c| c.config.name == config.config.name);
+                    let name = same.then(|| config.config.name.clone());
                     if !same {
+                        positions.push(index);
                         configs.push(config);
                     }
                     name
@@ -232,6 +236,9 @@ pub fn parse_run_configs(path: &Path, source: &str) -> LoadedConfigs {
                     .key("name")
                     .with_value(t!("config-run-duplicate-name", name = name));
             }
+        }
+        if key == CONFIGURATIONS {
+            compound::validate(&mut configs, &positions, items, problems);
         }
     }
     (configs, debug, pending.finish(path, source))
@@ -250,13 +257,19 @@ fn required(item: &Json, key: &str, problems: &mut Problems) -> Option<String> {
     result
 }
 
-fn config(item: &Json, problems: &mut Problems) -> Option<RunConfig> {
+fn config(item: &Json, problems: &mut Problems) -> Option<RunTask> {
     if item.as_object().is_none() {
         problems.push(t!("config-not-object", name = "configurations[]"));
         return None;
     }
     let name = required(item, "name", problems);
-    let command = command_fields(item, FIELDS, problems);
+    let (depends_on, sequence) = compound::dependencies(item, problems)?;
+    let command = if !depends_on.is_empty() && item.get("command").is_none() {
+        Some(String::new())
+    } else {
+        required(item, "command", problems)
+    };
+    let fields = parse_fields(item, FIELDS, command, problems);
     let cwd = if let Some(value) = item.get("cwd") {
         let cwd = text(value);
         if cwd.is_none() {
@@ -269,18 +282,30 @@ fn config(item: &Json, problems: &mut Problems) -> Option<RunConfig> {
     } else {
         None
     };
-    let (command, args, env) = command?;
-    Some(RunConfig {
-        name: name?,
-        command,
-        args,
-        cwd,
-        env,
+    let (command, args, env) = fields?;
+    Some(RunTask {
+        depends_on,
+        sequence,
+        config: RunConfig {
+            name: name?,
+            command,
+            args,
+            cwd,
+            env,
+        },
     })
 }
 
 pub(crate) const CONFIGURATIONS: &str = "configurations";
-pub(crate) const FIELDS: &[&str] = &["name", "command", "args", "cwd", "env"];
+pub(crate) const FIELDS: &[&str] = &[
+    "name",
+    "command",
+    "args",
+    "cwd",
+    "env",
+    "dependsOn",
+    "dependsOrder",
+];
 pub(crate) const SERVER_FIELDS: &[&str] = &["command", "args", "env"];
 type CommandFields = (String, Vec<String>, Vec<(String, String)>);
 
@@ -290,8 +315,18 @@ pub(crate) fn command_fields(
     fields: &'static [&'static str],
     problems: &mut Problems,
 ) -> Option<CommandFields> {
-    let object = item.as_object()?;
+    item.as_object()?;
     let command = required(item, "command", problems);
+    parse_fields(item, fields, command, problems)
+}
+
+fn parse_fields(
+    item: &Json,
+    fields: &'static [&'static str],
+    command: Option<String>,
+    problems: &mut Problems,
+) -> Option<CommandFields> {
+    let object = item.as_object()?;
     let mut args = Vec::new();
     let mut env = Vec::new();
     let mut valid = true;

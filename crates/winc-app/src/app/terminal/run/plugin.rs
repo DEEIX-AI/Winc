@@ -315,6 +315,7 @@ impl App {
             .transpose()
             .map_err(|message| Halt::Failed(message.to_owned()))?;
         let entry = RunEntry {
+            compound: None,
             folder,
             config,
             detected: false,

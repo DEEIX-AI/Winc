@@ -612,6 +612,7 @@ impl App {
     /// 调用方须先确认运行中的程序（[`Self::confirm_terminal_quit`]），并把标签记入原目录的
     /// 现场。
     pub(super) fn close_all_terminal_tabs(&mut self) {
+        self.cancel_compounds();
         let t = &mut self.terminal;
         let documents: Vec<_> = t.groups.iter().filter_map(|group| group.editor).collect();
         let all: Vec<(u16, bool)> = (t.all_tabs().flat_map(TermTab::panes))
@@ -992,6 +993,7 @@ impl App {
     /// 清理已删除标签的相关状态：还没回来的取行请求（辅助进程不会再答）、查找、F8、报错变成的
     /// 诊断、链接、改名字的输入框。焦点在它的输入框里时回到终端。
     pub(in crate::app::terminal) fn forget_terminal_tab(&mut self, id: u16) {
+        self.task_finished(id, false);
         let t = &mut self.terminal;
         t.requests.retain(|&(_, tab, _)| tab != id);
         if t.find.as_ref().is_some_and(|f| f.tab == id) {

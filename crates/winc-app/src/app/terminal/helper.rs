@@ -235,6 +235,7 @@ impl App {
     /// 辅助进程意外退出了：标签和主程序这边的最后一屏留着，标签栏上写「终端组件已退出」，按 ↩
     /// 或点「重新启动」重来（[`App::restart_terminal_tab`]）。
     pub(in crate::app) fn terminal_helper_gone(&mut self) {
+        self.cancel_compounds();
         let t = &mut self.terminal;
         t.client = None;
         t.ready = false;
@@ -356,7 +357,11 @@ impl App {
             return;
         };
         if let Some(config) = tab.run.clone() {
-            self.start_run(config);
+            if config.compound.is_some() {
+                self.start_project_run(config);
+            } else {
+                self.start_run(config);
+            }
             return;
         }
         let (cwd, name, old, shell) =
@@ -386,6 +391,7 @@ impl App {
     ///
     /// 保留面板高度和检测到的 shell；后者与面板无关，设置中的「默认 Shell」菜单仍需列出。
     pub(crate) fn stop_terminal(&mut self) {
+        self.cancel_compounds();
         self.clear_run_problems();
         let documents: Vec<_> = self
             .terminal
@@ -779,6 +785,7 @@ impl App {
                 let mut tab = TermTab::new(id, size);
                 tab.slack = slack;
                 tab.name = start.label;
+                self.run.task_started(&start.entry, id);
                 tab.run = Some(start.entry);
                 t.place_tab(group, tab, None);
                 t.focus_sent = false;
@@ -867,6 +874,7 @@ impl App {
                 } else {
                     t.client = None;
                     t.error = Some(winc_i18n::t!("terminal-helper-version-mismatch").into());
+                    self.cancel_compounds();
                 }
             }
             FromHelper::Frame { tab: id, frame } => {
@@ -1018,6 +1026,8 @@ impl App {
             }
             FromHelper::Exited { tab: id, code } => {
                 let mut again = None;
+                let success =
+                    code == 0 && t.by_id(id).is_some_and(|tab| !tab.stopped && !tab.rerun);
                 self.run_tab_exited(id, code);
                 let t = &mut self.terminal;
                 if let Some(tab) = t.by_id(id) {
@@ -1030,6 +1040,7 @@ impl App {
                     self.start_run(config);
                     return;
                 }
+                self.task_finished(id, success);
                 // shell 正常退出（`exit`、⌃D）时关掉标签，不留一个等回车的空标签：POSIX shell
                 // 在无参 `exit` 或 ⌃D（EOF）时会沿用上一条命令（或启动脚本）的退出码，因此用户
                 // 已交互过的普通 shell 标签无论退出码如何都关闭；尚未输入就非零退出的（启动崩溃、
@@ -1046,10 +1057,18 @@ impl App {
                 let seen = t.group_shown(t.group_at) && t.index_of(id) == Some(t.active);
                 if let Some(tab) = t.by_id(id) {
                     tab.ended = Some(TabEnd::Disconnected);
+                    if tab
+                        .run
+                        .as_ref()
+                        .is_some_and(|entry| entry.compound.is_some())
+                    {
+                        tab.rerun = false;
+                    }
                     if !seen {
                         tab.unseen = Some(true);
                     }
                 }
+                self.task_finished(id, false);
                 let message = (!seen).then(|| winc_i18n::t!("terminal-disconnected").to_string());
                 self.terminal_alert(id, message);
             }

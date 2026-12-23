@@ -27,6 +27,7 @@ use crate::app::input::context_menu::{MenuButton, MenuTarget};
 use crate::app::lifecycle::alert::AlertButton;
 use crate::app::{App, UserEvent};
 
+mod compound;
 mod plugin;
 
 #[cfg(all(test, unix))]
@@ -54,6 +55,8 @@ pub(crate) struct RunEntry {
     /// 也按它区分。
     pub folder: PathBuf,
     pub config: RunConfig,
+    /// 组合任务及其启动时的配置快照。
+    pub compound: Option<compound::Compound>,
     /// 配置是从项目文件识别出来的，不是写在配置文件里的。
     pub detected: bool,
     /// 安装任务在内置服务器表中的下标，与同名项目命令区分。
@@ -96,6 +99,8 @@ pub(crate) struct RunConfigs {
     pub selected: Option<(PathBuf, String)>,
     /// 上一次同步运行配置时的活动终端标签 ID，只在切换到不同标签时跟随同步。
     synced_tab: Option<u16>,
+    /// 正在执行的组合任务，不随配置文件重读而改变。
+    active: Vec<compound::Batch>,
     /// 向后台发出过几次读取；只采用最后一次的结果。
     loads: u64,
     /// 后台读好的配置的通道：发送端交给工作线程，接收端由界面线程轮询。
@@ -110,6 +115,7 @@ impl Default for RunConfigs {
             list: Vec::new(),
             selected: None,
             synced_tab: None,
+            active: Vec::new(),
             loads: 0,
             results: mpsc::channel(),
             after: Vec::new(),
@@ -160,20 +166,27 @@ fn load_folders(folders: &[PathBuf]) -> (Vec<RunEntry>, Vec<DebugEntry>, Vec<Con
     let mut debug = Vec::new();
     let mut messages = Vec::new();
     for folder in folders {
-        let (mut list, debugs, problems) = load_run_configs(folder);
+        let (list, debugs, problems) = load_run_configs(folder);
         // 配置文件优先；没有文件时列出识别到的命令。文件存在但为空时尊重用户的选择。
         let detected = !winc_backend::fs::exists(run_configs_path(folder));
+        let mut add = |config, compound| {
+            entries.push(RunEntry {
+                folder: folder.clone(),
+                config,
+                compound,
+                detected,
+                install: None,
+                plugin: None,
+                debug: false,
+            })
+        };
         if detected {
-            list = detected_run_configs(folder);
+            for config in detected_run_configs(folder) {
+                add(config, None);
+            }
+        } else {
+            compound::entries(list, add);
         }
-        entries.extend(list.into_iter().map(|config| RunEntry {
-            folder: folder.clone(),
-            config,
-            detected,
-            install: None,
-            plugin: None,
-            debug: false,
-        }));
         debug.extend(debugs.into_iter().map(|config| DebugEntry {
             folder: folder.clone(),
             config,
@@ -657,12 +670,26 @@ impl App {
 
     /// 当前选中的配置是否正在运行。
     pub(crate) fn run_config_running(&self) -> bool {
-        (self.run.current()).is_some_and(|entry| self.running_config(entry).is_some())
+        self.run
+            .current()
+            .is_some_and(|entry| self.config_running(entry))
     }
 
     /// 运行当前选中的配置，已在运行时结束后重新运行；还没有配置时打开配置文件。
     pub(in crate::app) fn run_current_config(&mut self) {
-        self.reload_run_configs_then(Self::run_loaded_config);
+        // 如果重读时发现所选项无效，不运行菜单中递补到第一位的其他命令。
+        let selected = self
+            .run
+            .current()
+            .map(|e| (e.folder.clone(), e.config.name.clone()));
+        self.reload_run_configs_then(move |app| {
+            if let Some((folder, name)) = selected
+                && !app.run.current().is_some_and(|e| e.same(&folder, &name))
+            {
+                return;
+            }
+            app.run_loaded_config();
+        });
     }
 
     /// 运行刚读好的配置里当前选中的一个：第一次运行或内容变了时先询问。
@@ -673,10 +700,10 @@ impl App {
         };
         let config = &entry.config;
         let key = trust_key(&entry.folder, config);
-        let trusted = self.state.command_approved(&key, &config.approval());
+        let trusted = self.state.command_approved(&key, &entry.approval());
         // 没有窗口（测试）时无法询问，也不会有用户的操作触发运行。
         if trusted || self.window.handle.is_none() {
-            self.start_run(entry);
+            self.start_project_run(entry);
             return;
         }
         let label = self.run.label(&entry);
@@ -686,18 +713,7 @@ impl App {
         } else {
             t!("terminal-run-confirm-detail").to_owned()
         };
-        let command = command_line(config, ShellKind::Posix);
-        detail.push_str("\n\n");
-        detail.push_str(&t!("terminal-run-confirm-command", command = command));
-        if let Some(cwd) = config.cwd.as_deref().filter(|cwd| *cwd != ".") {
-            detail.push('\n');
-            detail.push_str(&t!("terminal-run-confirm-cwd", cwd = cwd));
-        }
-        for (key, value) in &config.env {
-            detail.push('\n');
-            let variable = format!("{key}={value}");
-            detail.push_str(&t!("terminal-run-confirm-env", variable = variable));
-        }
+        entry.describe_commands(&mut detail);
         // 运行不是破坏性操作，按钮用普通样式。
         let buttons = vec![
             AlertButton::new(t!("terminal-run-confirm-action")),
@@ -711,9 +727,9 @@ impl App {
     /// 确认框上同意运行 `entry`：记下来，内容不变时不再询问。
     pub(crate) fn approved_run(&mut self, entry: RunEntry) {
         let key = trust_key(&entry.folder, &entry.config);
-        let approval = entry.config.approval();
+        let approval = entry.approval();
         self.update_state(move |state| state.approve_command_only(&key, &approval));
-        self.start_run(entry);
+        self.start_project_run(entry);
     }
 
     /// 启动 `entry`：还在运行时先停止，退出后再启动；已退出的标签被新标签替换。
@@ -725,6 +741,12 @@ impl App {
             && !self.plugin_run_available(command, &entry.folder)
         {
             return;
+        }
+        // 辅助进程握手前尚没有标签，后一次启动也要替换队列里的同名配置。
+        if entry.compound.is_some() {
+            self.terminal
+                .run_queue
+                .retain(|start| !start.entry.matches(&entry));
         }
         // 辅助进程退出了：先恢复其他标签，运行配置的旧标签随之消失。
         if self.terminal.crashed {
@@ -759,6 +781,7 @@ impl App {
                 self.reveal_run_panel();
                 return;
             }
+            self.run.task_started(&entry, id);
             t.tabs[index].rerun = true;
             // 退出后按这一次的配置启动：配置文件在运行期间可能已修改。
             t.tabs[index].run = Some(entry);
@@ -843,7 +866,7 @@ impl App {
     /// 停止当前选中的配置，标签保留。
     pub(in crate::app) fn stop_current_config(&mut self) {
         if let Some(entry) = self.run.current().cloned() {
-            self.stop_config(&entry);
+            self.stop_project_run(&entry);
         }
     }
 
@@ -852,14 +875,20 @@ impl App {
         let Some((at, index)) = self.running_config(entry) else {
             return;
         };
+        self.stop_run_id(self.terminal.group_tabs(at)[index].id);
+    }
+
+    fn stop_run_id(&mut self, id: u16) {
+        let Some(at) = self.terminal.group_of(id) else {
+            return;
+        };
         self.with_terminal_group(at, |app| {
             let t = &mut app.terminal;
-            t.tabs[index].rerun = false;
-            t.tabs[index].stopped = true;
+            let Some(tab) = t.by_id(id) else { return };
+            tab.rerun = false;
+            tab.stopped = true;
             if let Some(client) = &t.client {
-                client.send(&ToHelper::Stop {
-                    tab: t.tabs[index].id,
-                });
+                client.send(&ToHelper::Stop { tab: id });
             }
         });
     }
@@ -912,6 +941,7 @@ impl App {
         let Some(run) = active.and_then(|tab| tab.run.as_ref()) else {
             return;
         };
+        let name = run.root_name();
         if run.install.is_some()
             || run.plugin.is_some()
             || run.debug
@@ -919,11 +949,11 @@ impl App {
                 .run
                 .list
                 .iter()
-                .any(|entry| entry.same(&run.folder, &run.config.name))
+                .any(|entry| entry.same(&run.folder, name))
         {
             return;
         }
-        let target = (run.folder.clone(), run.config.name.clone());
+        let target = (run.folder.clone(), name.to_owned());
         if self.run.selected.as_ref() != Some(&target) {
             self.run.selected = Some(target);
             self.remember_session();
@@ -981,7 +1011,7 @@ impl App {
     fn trust_run_configs(&mut self, folder: &Path) {
         let trusted: Vec<(PathBuf, String)> = (self.run.list.iter())
             .filter(|entry| entry.folder == folder)
-            .map(|entry| (trust_key(folder, &entry.config), entry.config.approval()))
+            .map(|entry| (trust_key(folder, &entry.config), entry.approval()))
             .collect();
         self.update_state(move |state| {
             for (key, approval) in &trusted {
@@ -993,6 +1023,11 @@ impl App {
     /// 配置 `entry` 的程序是否正在运行。
     pub(in crate::app) fn config_running(&self, entry: &RunEntry) -> bool {
         self.running_config(entry).is_some()
+            || self
+                .run
+                .active
+                .iter()
+                .any(|batch| batch.root.matches(entry))
     }
 
     pub(in crate::app) fn discard_lsp_installs(&mut self) {

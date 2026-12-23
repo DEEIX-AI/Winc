@@ -145,6 +145,7 @@ impl App {
         let folder = ws.and_then(|ws| ws.folder_of(path)).unwrap_or(root);
         let config = script_config(path, folder, kind, (windows, direct))?;
         Some(RunEntry {
+            compound: None,
             folder: folder.to_path_buf(),
             config,
             plugin: None,
