@@ -668,10 +668,12 @@ impl Action {
             Self::DiffCopyToLeft
             | Self::DiffCopyToRight
             | Self::DiffOpenSource
+            | Self::GoToDefinitionBeside
             | Self::GoToSupertypes
             | Self::GoToDeclaration
             | Self::GoToTypeDefinition
             | Self::SwitchHeaderSource
+            | Self::OpenLink
             | Self::SendToTerminal => super::When::Editor,
             Self::RenameTerminal
             | Self::SplitTerminal
