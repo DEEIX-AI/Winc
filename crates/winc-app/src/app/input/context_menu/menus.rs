@@ -970,10 +970,12 @@ pub fn diff_menu(right: bool, on_hunk: bool, blame: bool) -> Vec<MenuEntry> {
             Item(Copy, true),
             Item(Paste, true),
             Separator,
+            Item(CopyReference, true),
+            Separator,
             Item(GitRevertHunk, on_hunk),
         ]
     } else {
-        vec![Item(Copy, true)]
+        vec![Item(Copy, true), Separator, Item(CopyReference, true)]
     };
     if blame {
         menu.extend([Separator, Item(ToggleBlame, true)]);

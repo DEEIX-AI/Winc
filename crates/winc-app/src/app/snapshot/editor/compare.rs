@@ -212,3 +212,56 @@ fn a_file_comparison_edits_and_saves_each_side_without_opening_tabs() {
     assert_eq!(app.editor.active().unwrap().id, source);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn diff_context_menu_offers_copy_reference_and_formats_selected_lines() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
+    use winc_editor::diff_view::{LEFT, RIGHT};
+
+    let dir = sample_folder("compare-copy-ref");
+    let right = dir.join("note.txt");
+    std::fs::write(&right, "line1\nline2\nline3\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&right);
+    app.run(Command::Insert("edited\n".into()));
+    assert!(app.run_action(Action::CompareWithSaved));
+    let id = app.editor.active().unwrap().id;
+
+    app.open_context_menu(MenuTarget::Diff(id, true), (0.0, 0.0));
+    let entries = &app.overlays.context_menu.as_ref().unwrap().entries;
+    assert!(
+        entries
+            .iter()
+            .any(|e| matches!(e, MenuEntry::Item(MenuCommand::CopyReference, true)))
+    );
+
+    // Read-only selection on lines 2..=3 copies a range reference.
+    app.editor
+        .active_mut()
+        .unwrap()
+        .diff
+        .as_deref_mut()
+        .unwrap()
+        .editing = None;
+    app.diff_select(LEFT, (1, 0), 9);
+    app.copy_reference(false);
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .diff
+            .as_deref()
+            .unwrap()
+            .read_selection
+            .map(|r| r.side),
+        Some(LEFT)
+    );
+    assert!(
+        app.status
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("note.txt:2-3"))
+    );
+    let _ = RIGHT;
+    std::fs::remove_dir_all(dir).unwrap();
+}

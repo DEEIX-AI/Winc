@@ -77,18 +77,62 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        let Some(path) = doc.path.clone() else {
+        let selected_lines = |doc: &winc_editor::Document| {
+            let text = doc.text();
+            let s = doc.selection;
+            let (start, end) = (s.anchor.min(s.head), s.anchor.max(s.head));
+            let first = text.line_of(start);
+            let mut last = text.line_of(end);
+            if last > first && text.line_start(last) == end {
+                last -= 1;
+            }
+            (first, last)
+        };
+        let target = if let Some(view) = doc.diff.as_deref() {
+            if let Some(side) = view.editing
+                && let Some(path) = view.editable_path(side).map(Path::to_path_buf)
+                && let Some(src) = self
+                    .editor
+                    .documents
+                    .iter()
+                    .find(|d| d.path.as_deref() == Some(path.as_path()) && d.diff.is_none())
+            {
+                let (first, last) = selected_lines(src);
+                Some((path, first, last))
+            } else if let Some(read) = view.read_selection {
+                let path = view
+                    .editable_path(read.side)
+                    .or_else(|| view.editable_path(winc_editor::diff_view::RIGHT))
+                    .or(doc.path.as_deref())
+                    .map(Path::to_path_buf);
+                path.map(|path| {
+                    let rope = &view.side(read.side).text;
+                    let (start, end) = (
+                        read.range.0.min(read.range.1),
+                        read.range.0.max(read.range.1),
+                    );
+                    let first = rope.char_to_line(start.min(rope.len_chars()));
+                    let mut last = rope.char_to_line(end.min(rope.len_chars()));
+                    if last > first && rope.line_to_char(last) == end {
+                        last -= 1;
+                    }
+                    (path, first, last)
+                })
+            } else {
+                view.editable_path(winc_editor::diff_view::RIGHT)
+                    .or(doc.path.as_deref())
+                    .map(|path| (path.to_path_buf(), 0, 0))
+            }
+        } else {
+            doc.path.clone().map(|path| {
+                let (first, last) = selected_lines(doc);
+                (path, first, last)
+            })
+        };
+        let Some((path, first, last)) = target else {
             self.flash(t!("menu-copy-reference-unsaved"));
             return;
         };
-        let text = doc.text();
-        let s = doc.selection;
-        let (start, end) = (s.anchor.min(s.head), s.anchor.max(s.head));
-        let first = text.line_of(start);
-        let mut last = text.line_of(end);
-        if last > first && text.line_start(last) == end {
-            last -= 1;
-        }
         let path = (!absolute)
             .then(|| self.relative_path(&path))
             .flatten()
