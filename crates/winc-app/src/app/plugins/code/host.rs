@@ -401,7 +401,7 @@ pub(super) fn write_file(params: &Json) -> Result<Request, Reason> {
 }
 
 /// `winc/run` 运行程序的位置。
-enum Place {
+pub(super) enum Place {
     /// 本机，值为工作目录，没有时沿用 Winc 的。
     Local(Option<PathBuf>),
     /// 远端主机，值为工作目录的虚拟路径。
@@ -1197,7 +1197,7 @@ impl App {
 
     /// `winc/run` 运行程序的位置：给出 `cwd` 时为它所在的机器，否则为工作区所在的机器。没有
     /// 工作区时在本机的主目录运行。
-    fn code_run_place(&self, cwd: Option<&FileRef>) -> Result<Place, Failure> {
+    pub(super) fn code_run_place(&self, cwd: Option<&FileRef>) -> Result<Place, Failure> {
         let unreachable = |error: place::Unreachable| (UNREACHABLE, error.text());
         if let Some(cwd) = cwd {
             let dir = self.code_reach(cwd).map_err(unreachable)?;

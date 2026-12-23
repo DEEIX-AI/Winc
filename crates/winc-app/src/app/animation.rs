@@ -498,7 +498,7 @@ impl App {
         settle(&mut self.settings.plugin_subtab_slide, |s| s.1);
         settle(&mut self.settings.plugin_detail_fade, |c| *c);
         settle(&mut self.settings.plugin_body_fade, |c| *c);
-        settle(&mut self.overlays.tooltip.leaving, |l| l.3);
+        settle(&mut self.overlays.tooltip.leaving, |l| l.1);
         if let Some(bar) = &mut self.disk.loads.bar {
             bar.settle();
         }
@@ -695,6 +695,20 @@ pub(crate) enum TipPlace {
     Pointer,
 }
 
+/// 悬停提示左侧可选的图标及着色。
+pub(crate) type TipIcon = (
+    crate::app::plugins::code::gutter::GutterArt,
+    crate::app::plugins::code::gutter::GutterColor,
+);
+
+/// 最近一次绘制的悬停提示快照，供淡出动画复用。
+pub(crate) struct TipSnapshot {
+    pub(crate) button: Rect,
+    pub(crate) label: String,
+    pub(crate) icon: Option<TipIcon>,
+    pub(crate) place: TipPlace,
+}
+
 /// 工具栏按钮悬停提示的计时状态。
 #[derive(Default)]
 pub struct Tooltip {
@@ -704,10 +718,10 @@ pub struct Tooltip {
     pub(crate) shown: bool,
     /// 开始悬停时鼠标的横坐标：对着列表一行的提示从这里开始（见 [`TipPlace::Pointer`]）。
     pub(crate) pointer_x: f32,
-    /// 最近一次画出的提示：对着的范围、文字和位置（见 `view::draw_tip`）。
-    pub(crate) last: std::cell::RefCell<Option<(Rect, String, TipPlace)>>,
+    /// 最近一次画出的提示：对着的范围、文字、可选图标和位置（见 `view::draw_tip`）。
+    pub(crate) last: std::cell::RefCell<Option<TipSnapshot>>,
     /// 鼠标离开后正在淡出的提示和淡出的时钟。
-    pub(crate) leaving: Option<(Rect, String, TipPlace, Clock)>,
+    pub(crate) leaving: Option<(TipSnapshot, Clock)>,
     /// 输入后暂停诊断提示，直到鼠标再次移动。
     pub(in crate::app) lsp_dismissed: bool,
     /// 行尾追溯刚进入或刚被关闭时的鼠标位置：过滤点击/切行后的微小抖动，位移达阈值才开始计时。
@@ -770,9 +784,9 @@ impl App {
         ) {
             return;
         }
-        if let (true, Some((rect, label, place))) = (self.overlays.tooltip.shown, last) {
+        if let (true, Some(snapshot)) = (self.overlays.tooltip.shown, last) {
             let clock = self.clock(TOOLTIP_FADE);
-            self.overlays.tooltip.leaving = clock.map(|c| (rect, label, place, c));
+            self.overlays.tooltip.leaving = clock.map(|c| (snapshot, c));
         }
     }
 }

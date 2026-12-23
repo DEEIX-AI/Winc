@@ -7,6 +7,7 @@ use winc_lsp::{Change, DocumentChanges};
 use super::colors::forget_colors;
 use super::decorations::Refresh;
 use super::editor::{describe, text_document};
+use super::gutter::forget_gutter_icons;
 use super::marks::forget_line_marks;
 use super::*;
 
@@ -346,7 +347,7 @@ impl App {
         let subscriptions = &mut code.documents;
         subscriptions.plugins.clear();
         for (id, spec) in &plugins.active.code {
-            if !spec.documents.is_empty() || subscriptions.previews.contains_key(id) {
+            if spec.subscribes_documents() || subscriptions.previews.contains_key(id) {
                 subscriptions.plugins.push(Arc::from(id.as_str()));
             }
         }
@@ -358,7 +359,7 @@ impl App {
                     .active
                     .code
                     .get(id)
-                    .is_some_and(|c| c.documents.is_empty())
+                    .is_some_and(|c| !c.subscribes_documents())
             {
                 subscriptions.plugins.push(Arc::from(id.as_str()));
             }
@@ -394,6 +395,7 @@ impl App {
             {
                 forget_colors(&mut code.colors, id, plugin);
                 forget_line_marks(&mut code.line_marks, id, plugin);
+                forget_gutter_icons(&mut code.gutter_icons, id, plugin);
                 code.charge(id);
             }
         }
@@ -563,11 +565,9 @@ impl App {
                     .is_some_and(|d| {
                         d.id == id
                             && eligible(d)
-                            && plugins
-                                .active
-                                .code
-                                .get(&*plugin)
-                                .is_some_and(|c| c.follows(d.highlighter.language().id))
+                            && plugins.active.code.get(&*plugin).is_some_and(|c| {
+                                c.follows_document(d.highlighter.language().id, d.path.as_deref())
+                            })
                     })
             {
                 if let Some(at) = plugins
@@ -678,7 +678,7 @@ impl App {
         let mut wanted = doc.is_some_and(|doc| {
             eligible(doc)
                 && plugins.active.code.get(plugin).is_some_and(|c| {
-                    c.follows(doc.highlighter.language().id)
+                    c.follows_document(doc.highlighter.language().id, doc.path.as_deref())
                         || plugins
                             .code
                             .documents
@@ -895,6 +895,7 @@ impl CodeProcesses {
             process.followed.remove(&id);
             forget_colors(&mut self.colors, id, plugin);
             forget_line_marks(&mut self.line_marks, id, plugin);
+            forget_gutter_icons(&mut self.gutter_icons, id, plugin);
         }
         let Some(doc) = doc.filter(|_| wanted) else {
             return Delivery::Accepted(0);
@@ -924,6 +925,7 @@ impl CodeProcesses {
             doc.follow_plugin(link, &process.owner);
             forget_colors(&mut self.colors, id, plugin);
             forget_line_marks(&mut self.line_marks, id, plugin);
+            forget_gutter_icons(&mut self.gutter_icons, id, plugin);
             process.followed.insert(
                 id,
                 Followed {
@@ -934,6 +936,7 @@ impl CodeProcesses {
                     source: work.check.as_deref().and_then(scope::Check::identity),
                     sent: VecDeque::from([sent]),
                     marked: None,
+                    gutter_marked: None,
                     refresh: Refresh::Current,
                 },
             );

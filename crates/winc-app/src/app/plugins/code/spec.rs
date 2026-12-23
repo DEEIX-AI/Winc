@@ -64,14 +64,48 @@ pub(in crate::app) struct CodePlugin {
     pub(in crate::app) settings: Json,
     /// 主进程跟踪的文本文档的语言标识，`*` 表示所有语言。
     pub(in crate::app) documents: Vec<String>,
+    /// 主进程跟踪的文本文档的文件名模式，为空时不按文件名过滤。
+    pub(in crate::app) document_patterns: Vec<String>,
     /// 主进程参与补全列表的声明。
     pub(in crate::app) completion: Option<CompletionSpec>,
 }
 
 impl CodePlugin {
-    /// 主进程是否跟踪语言为 `language` 的文本文档。
+    /// 主进程是否声明了文档订阅（语言或文件名模式至少有一项）。
+    pub(in crate::app) fn subscribes_documents(&self) -> bool {
+        !self.documents.is_empty() || !self.document_patterns.is_empty()
+    }
+
+    /// 主进程是否跟踪语言为 `language` 的文本文档（不检查文件名模式）。
     pub(in crate::app) fn follows(&self, language: &str) -> bool {
         (self.documents.iter()).any(|each| each == "*" || each == language)
+    }
+
+    /// 主进程是否跟踪语言为 `language`、路径为 `path` 的文本文档。
+    pub(in crate::app) fn follows_document(
+        &self,
+        language: &str,
+        path: Option<&std::path::Path>,
+    ) -> bool {
+        if !self.subscribes_documents() {
+            return false;
+        }
+        if !self.documents.is_empty() && !self.follows(language) {
+            return false;
+        }
+        if self.document_patterns.is_empty() {
+            return true;
+        }
+        let Some(name) = path
+            .and_then(std::path::Path::file_name)
+            .and_then(|name| name.to_str())
+        else {
+            return false;
+        };
+        let ignore_case = cfg!(windows);
+        self.document_patterns
+            .iter()
+            .any(|pattern| winc_config::plugin::glob_matches(pattern, name, ignore_case))
     }
 
     /// 返回主进程对语言为 `language` 的文本文档参与补全的声明，进程须同时跟踪这些文档。
@@ -148,6 +182,7 @@ pub(in crate::app) fn resolve(
             .collect(),
         settings: Json::object(settings),
         documents: main.documents.clone(),
+        document_patterns: main.document_patterns.clone(),
         completion: main.completion.clone(),
     })
 }

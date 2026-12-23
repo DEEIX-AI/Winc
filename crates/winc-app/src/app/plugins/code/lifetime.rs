@@ -328,6 +328,7 @@ impl App {
         if !code.running.is_empty()
             || !code.colors.is_empty()
             || !code.line_marks.is_empty()
+            || !code.gutter_icons.is_empty()
             || !code.documents.retired.is_empty()
         {
             winc_editor::background::spawn(move || drop((code, usage)));

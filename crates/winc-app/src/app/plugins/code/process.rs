@@ -859,6 +859,7 @@ impl App {
             Inbound::SetStatus(update) => self.code_set_status(plugin, update),
             Inbound::SetFileMarks(update) => self.code_set_file_marks(plugin, update),
             Inbound::SetLineMarks(update) => self.code_set_line_marks(plugin, update),
+            Inbound::SetGutterIcons(update) => self.code_set_gutter_icons(plugin, update),
             Inbound::SetColors {
                 document,
                 revision,

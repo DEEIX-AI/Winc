@@ -107,6 +107,7 @@ impl Screen<'_> {
             long_hits,
             inline_blame_hit,
             http_hits,
+            plugin_gutter_hits,
             lsp_hits,
             inlay_hits,
             faded,
@@ -283,7 +284,12 @@ impl Screen<'_> {
             prefix: std::cell::OnceCell::new(),
         };
 
-        self.draw_gutter(frame, &row, number, (lsp_actions, http_hits));
+        self.draw_gutter(
+            frame,
+            &row,
+            number,
+            (lsp_actions, http_hits, plugin_gutter_hits),
+        );
         self.draw_guides(
             frame,
             &row,
@@ -338,14 +344,18 @@ impl Screen<'_> {
         self.draw_carets(frame, &row, ime_cursor, caret);
     }
 
-    /// 在行号栏中绘制行 `row` 的行号、改动标记、作者、书签或快速修复灯泡、HTTP 请求按钮和折叠
-    /// 箭头；`number` 是复用的行号文字缓冲。
+    /// 在行号栏中绘制行 `row` 的行号、改动标记、作者、书签或快速修复灯泡、HTTP 请求按钮、
+    /// 插件行号栏图标和折叠箭头；`number` 是复用的行号文字缓冲。
     fn draw_gutter(
         &self,
         frame: &mut Frame<'_>,
         row: &Row<'_>,
         number: &mut String,
-        (lsp_actions, http_hits): (&mut Option<Rect>, &mut LineHits),
+        (lsp_actions, http_hits, plugin_gutter_hits): (
+            &mut Option<Rect>,
+            &mut LineHits,
+            &mut LineHits,
+        ),
     ) {
         let line_numbers = self.app.line_numbers_shown();
         if line_numbers {
@@ -354,15 +364,18 @@ impl Screen<'_> {
         self.draw_change_marks(frame, row);
         self.draw_blame(frame, row);
         if line_numbers {
-            if self.doc.lsp_attached()
+            let quick_fix = self.doc.lsp_attached()
                 && self.lsp_action == Some(row.line)
-                && !self.has_breakpoint(row.line)
-            {
+                && !self.has_breakpoint(row.line);
+            if quick_fix {
                 *lsp_actions = Some(self.draw_quick_fix(frame, row));
             } else {
                 self.draw_bookmark(frame, row);
             }
-            self.draw_http_run(frame, row, http_hits);
+            let http_drawn = self.draw_http_run(frame, row, http_hits);
+            if !quick_fix && !http_drawn {
+                self.draw_plugin_gutter_icons(frame, row, plugin_gutter_hits);
+            }
             self.draw_fold_arrow(frame, row);
         }
     }

@@ -255,6 +255,8 @@ pub struct Hits {
     pub(crate) tab_switch: Vec<(Rect, usize)>,
     /// `.http` 文件行号栏中发送请求的按钮的位置和请求行的行号（从 0 起）。
     pub(crate) http_runs: Vec<(Rect, usize)>,
+    /// 插件注册的行号栏图标的位置和行号（从 0 起）。
+    pub(crate) plugin_gutter_icons: Vec<(Rect, usize)>,
 }
 
 impl Hits {
@@ -343,6 +345,7 @@ impl Hits {
             keys_parts,
             tab_switch,
             http_runs,
+            plugin_gutter_icons,
         } = self;
         lsp_diagnostics.clear();
         inlays.clear();
@@ -426,5 +429,6 @@ impl Hits {
         keys_parts.clear();
         tab_switch.clear();
         http_runs.clear();
+        plugin_gutter_icons.clear();
     }
 }

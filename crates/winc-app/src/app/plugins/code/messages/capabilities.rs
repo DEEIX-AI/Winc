@@ -38,6 +38,10 @@ fn limits() -> Json {
             "documentLanguages",
             number(winc_config::plugin::MAX_DOCUMENT_LANGUAGES),
         ),
+        (
+            "documentPatterns",
+            number(winc_config::plugin::MAX_PAGE_OPENS),
+        ),
         ("retryMs", number(documents::RETRY.as_millis() as usize)),
         ("messageOther", number(MAX_OTHER)),
         ("oversizedIdBytes", number(MAX_REQUEST_ID)),
@@ -122,6 +126,9 @@ fn limits() -> Json {
         ("promptLabel", number(asks::MAX_LABEL)),
         ("prompts", number(1)),
         ("marks", number(marks::MAX_PER_MESSAGE)),
+        ("gutterIcons", number(gutter::MAX_ICONS)),
+        ("gutterMenuItems", number(gutter::MAX_MENU_ITEMS)),
+        ("gutterMenuTitle", number(gutter::MAX_MENU_TITLE)),
         ("fileMarks", number(marks::MAX_FILE_MARKS)),
         ("markPathBytes", number(marks::MAX_PATH)),
         ("markDepth", number(marks::MAX_COMPONENTS)),
@@ -203,7 +210,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(37.0)),
+        ("revision", Json::Number(38.0)),
         ("documentView", code::views::capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
@@ -247,6 +254,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/documentSaved",
                 "winc/activeEditorChanged",
                 "winc/statusClicked",
+                "winc/gutterClicked",
                 "winc/diffClosed",
                 "$/cancelRequest",
                 "winc/saveFinished",
@@ -387,6 +395,12 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/showPick", "items.detail placeholder selected"),
                 ("winc/showInput", "value placeholder password"),
                 ("winc/run", "cwd stdin timeout"),
+                ("winc/runInTerminal", "argv cwd name save"),
+                (
+                    "winc/setGutterIcons",
+                    "document revision icons icons.id icons.line icons.icon icons.color icons.tooltip icons.tooltipIcon icons.tooltipIconColor icons.menu icons.menu.id icons.menu.title icons.menu.icon icons.menu.disabled",
+                ),
+                ("winc/gutterClicked", "document revision line id item"),
                 ("winc/setDirty", "page tab dirty version edits checkpoint"),
                 ("winc/setFileMarks", "replace"),
                 (

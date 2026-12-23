@@ -10,12 +10,14 @@ use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 use super::asks::{self, Ask};
 use super::assets::{self, MAX_ASSETS};
 use super::diffs;
+use super::gutter;
 use super::host::{self, HostRequest};
 use super::language::{self, LanguageRequest};
 use super::marks;
 use super::nodes::{MAX_ID, PageIcons, Reader};
 use super::place::{FileRef, read_file_ref};
 use super::status::{self, StatusUpdate};
+use super::terminal;
 use crate::app::lsp::{LineToken, token_kind};
 use crate::app::plugins::pages::{
     Blob, MAX_BOX, MAX_CELL_TEXT, MAX_DEPTH, MAX_FIELD_TEXT, MAX_FRAMES, MAX_HOTSPOTS, MAX_IMAGE,
@@ -89,8 +91,11 @@ type Handler = fn(&Json) -> Result<Inbound, Reason>;
 
 /// 插件发给 Winc 的通知：方法名与解析函数，在 `winc/initialize` 中告知插件。
 type PageHandler = fn(&Json, &PageIcons) -> Result<Inbound, Reason>;
-const PAGE_NOTIFICATIONS: &[(&str, PageHandler)] =
-    &[("winc/render", render), ("winc/update", update)];
+const PAGE_NOTIFICATIONS: &[(&str, PageHandler)] = &[
+    ("winc/render", render),
+    ("winc/update", update),
+    ("winc/setGutterIcons", gutter::set_gutter_icons),
+];
 const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("$/cancelRequest", |params| {
         params
@@ -123,6 +128,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/getEditor", get_editor),
     ("winc/applyEdit", apply_edit),
     ("winc/run", host::run),
+    ("winc/runInTerminal", terminal::run_in_terminal),
     ("winc/readFile", host::read_file),
     ("winc/writeFile", host::write_file),
     ("winc/getBaseline", super::buffers::get_baseline),
@@ -342,6 +348,8 @@ pub(super) enum Inbound {
     SetFileMarks(marks::FileMarksUpdate),
     /// 文档中各行的改动标记。
     SetLineMarks(marks::LineMarksUpdate),
+    /// 文档中各行的行号栏图标。
+    SetGutterIcons(gutter::GutterIconsUpdate),
     /// 方法不在 [`REQUESTS`] 中的请求。
     Request {
         /// 请求的标识。
@@ -849,6 +857,8 @@ pub(super) enum Request {
     Language(LanguageRequest),
     /// 经编辑器缓冲区读写文件。
     Buffers(super::buffers::BufferRequest),
+    /// 在内置终端中启动程序。
+    RunInTerminal(terminal::RunInTerminalRequest),
 }
 
 /// `winc/applyEdit` 的参数。

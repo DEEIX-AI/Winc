@@ -148,6 +148,7 @@ impl App {
             folder: folder.to_path_buf(),
             config,
             plugin: None,
+            code_plugin: None,
             debug: false,
             detected: false,
             install: None,

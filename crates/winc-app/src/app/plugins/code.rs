@@ -14,6 +14,7 @@ mod diffs;
 mod documents;
 mod editor;
 mod events;
+pub(crate) mod gutter;
 mod host;
 mod language;
 mod lifetime;
@@ -28,6 +29,7 @@ pub(super) mod scope;
 mod spec;
 mod status;
 mod targets;
+mod terminal;
 pub(in crate::app::plugins) mod user_files;
 pub(crate) mod views;
 mod workspace;
@@ -104,6 +106,8 @@ struct Followed {
     sent: VecDeque<(u64, usize)>,
     /// 清空行标记后仍保留已接收的版本。
     marked: Option<u64>,
+    /// 清空行号栏图标后仍保留已接收的版本。
+    gutter_marked: Option<u64>,
     /// 缓存被回收后，在文档再次显示时发送完整快照。
     refresh: decorations::Refresh,
 }
@@ -508,6 +512,10 @@ pub(crate) struct CodeProcesses {
     colors: HashMap<DocumentId, Vec<colors::Colors>>,
     /// 插件为跟踪的文档给出的行标记，每个插件各自更新。
     line_marks: HashMap<DocumentId, marks::LineMarks>,
+    /// 插件为跟踪的文档给出的行号栏图标，按文档与插件分开保存。
+    gutter_icons: HashMap<DocumentId, gutter::GutterIcons>,
+    /// 当前弹出的行号栏图标菜单中的条目。
+    gutter_menu: Vec<gutter::GutterMenuEntry>,
     /// 进程退出后使已合并的行标记失效。
     mark_epoch: u64,
     decorations: decorations::Budget,
@@ -841,6 +849,7 @@ impl App {
                     pages: Vec::new(),
                     settings: Json::Object(BTreeMap::new()),
                     documents: Vec::new(),
+                    document_patterns: Vec::new(),
                     completion: None,
                 }),
         )
@@ -850,6 +859,14 @@ impl App {
     pub(in crate::app) fn code_fake_documents(&mut self, plugin: &str, documents: &[&str]) {
         if let Some(code) = self.code_fake_plugin(plugin) {
             code.documents = documents.iter().map(|&each| each.to_owned()).collect();
+            self.code_subscriptions();
+        }
+    }
+
+    /// 测试用：登记插件 `plugin` 可用，它的主进程跟踪符合 `patterns` 文件名模式的文本文档。
+    pub(in crate::app) fn code_fake_document_patterns(&mut self, plugin: &str, patterns: &[&str]) {
+        if let Some(code) = self.code_fake_plugin(plugin) {
+            code.document_patterns = patterns.iter().map(|&each| each.to_owned()).collect();
             self.code_subscriptions();
         }
     }

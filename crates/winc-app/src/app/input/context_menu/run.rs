@@ -805,6 +805,11 @@ impl App {
                 MenuCommand::RunEdit => self.edit_run_configs(),
                 _ => {}
             },
+            MenuTarget::PluginGutter => {
+                if let MenuCommand::PluginGutterItem(index) = command {
+                    self.run_plugin_gutter_menu_item(index);
+                }
+            }
             MenuTarget::SearchHistory(global) => match command {
                 MenuCommand::PickSearchHistory(i) => self.pick_search_history(global, i),
                 MenuCommand::ClearSearchHistory => self.clear_search_history(),

@@ -60,7 +60,7 @@ impl PageIcons {
         }
     }
 
-    fn get(&self, value: &Json) -> Option<ButtonImage> {
+    pub(super) fn get(&self, value: &Json) -> Option<ButtonImage> {
         let name = value.as_str().filter(|s| s.len() <= 1024)?;
         let mut current = self.current.borrow_mut();
         if let Some(icon) = current.get(name) {
@@ -669,7 +669,7 @@ fn span_style(span: &Json) -> SpanStyle {
 }
 
 /// 读取颜色：`ansi:` 加终端颜色名，或 `#rrggbb`。无法识别时为 `None`。
-fn color(value: Option<&Json>) -> Option<SpanColor> {
+pub(super) fn color(value: Option<&Json>) -> Option<SpanColor> {
     let text = value?.as_str()?;
     if let Some(name) = text.strip_prefix("ansi:") {
         let at = ANSI_KEYS.iter().position(|key| *key == name)?;

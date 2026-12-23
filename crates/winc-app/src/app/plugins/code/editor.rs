@@ -252,6 +252,9 @@ impl App {
             Ok(Request::Buffers(request)) => {
                 return self.code_buffers(plugin, id, method, request, received, receipt);
             }
+            Ok(Request::RunInTerminal(request)) => {
+                return self.code_run_in_terminal(plugin, id, method, request, received, receipt);
+            }
             Ok(Request::Language(request)) => {
                 match self.code_language(plugin, &id, method, request, (received, receipt)) {
                     Ok(()) => return,

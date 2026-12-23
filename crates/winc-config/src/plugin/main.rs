@@ -47,6 +47,8 @@ pub struct MainProcess {
     pub platforms: Platforms,
     /// 进程跟踪的文本文档的语言标识，`*` 表示所有语言。为空时不跟踪文档。
     pub documents: Vec<String>,
+    /// 进程跟踪的文本文档的文件名模式，`*` 匹配任意多个字符，`?` 匹配一个字符。为空时不按文件名过滤。
+    pub document_patterns: Vec<String>,
     /// 按系统与架构声明的预编译程序，没有声明时为空。
     pub binaries: Vec<BinaryEntry>,
     /// 进程参与补全列表的声明，没有声明时为 `None`。
@@ -159,6 +161,9 @@ impl MainProcess {
             ("commands", Json::object(commands)),
             ("documents", patterns(&self.documents)),
         ];
+        if !self.document_patterns.is_empty() {
+            fields.push(("documentPatterns", patterns(&self.document_patterns)));
+        }
         if let Some(completion) = &self.completion {
             fields.push((
                 "completion",
@@ -230,6 +235,8 @@ impl MainProcess {
             line
         };
         let documents = read_documents(item).map_err(|issue| issue.at("documents"))?;
+        let document_patterns = read_patterns(item, "documentPatterns")
+            .map_err(|issue| issue.at("documentPatterns"))?;
         let binaries = binaries::read(item, platforms, notes).map_err(|i| i.at("binaries"))?;
         let completion = read_completion(item, notes).map_err(|i| i.at("completion"))?;
         if let Some(spec) = &completion
@@ -251,6 +258,7 @@ impl MainProcess {
             files: read_files(item).map_err(|issue| issue.at("files"))?,
             platforms,
             documents,
+            document_patterns,
             binaries,
             completion,
         })

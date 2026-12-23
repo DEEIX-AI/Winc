@@ -177,6 +177,8 @@ pub enum MenuTarget {
     TreeTools,
     /// 插件工具栏的「⋯」：放不下而收起的插件按钮。
     PluginOverflow,
+    /// 插件注册的行号栏图标菜单。
+    PluginGutter,
     /// 标签栏最右端「⌄」弹出的标签列表。
     TabList,
     /// 编辑区有终端时标签栏的「+」弹出的菜单：新建文件、新建终端。
