@@ -646,6 +646,18 @@ impl App {
             self.overlays.picker.hits.clear();
             return;
         }
+        // 远端目录的索引延迟到实际输入模糊查询时再建立：刚打开面板（空输入）或正在输入绝对路径
+        // （以 `/` 开头）时不触发远端全量遍历。
+        let query_raw = path.trim();
+        if self.index_deferred()
+            && !self.overlays.picker.recent_files
+            && (query_raw.is_empty() || query_raw.starts_with('/'))
+        {
+            self.overlays.picker.hits.clear();
+            self.overlays.picker.query.clear();
+            self.overlays.picker.recent = 0;
+            return;
+        }
         self.prepare_index();
         let query = self.file_query(&path);
 
@@ -729,10 +741,18 @@ impl App {
     /// 目录处于监视状态时，文件表建好后随变化增量更新，不需要重新遍历。建表耗时：大目录约
     /// 1 至 2 秒，整个主目录约 3 秒以上。基准测试模式和没有事件循环时不建立，
     /// 避免干扰启动耗时和内存的测量。
+    ///
+    /// 远端的目录要由那台主机遍历并传回全部路径，等到首次用到文件表时再建立。
     pub(super) fn index_folder(&mut self) {
-        if !self.frame.bench.silent() && self.link.proxy.is_some() {
+        if !self.frame.bench.silent() && self.link.proxy.is_some() && !self.index_deferred() {
             self.prepare_index();
         }
+    }
+
+    /// 打开的是远端的目录，且还没有用到文件表。
+    pub(crate) fn index_deferred(&self) -> bool {
+        self.overlays.picker.index.root().is_none()
+            && self.editor.root().is_some_and(winc_backend::is_remote)
     }
 
     /// 在列出文件之前确保文件表可用。
@@ -816,17 +836,29 @@ impl App {
         self.request_redraw();
     }
 
-    /// 把当前文件记入最近打开列表，供 `⌘P` 面板的「最近打开」使用。
+    /// 把当前文件记入最近打开列表，供 `⌘E` / `⌘P` 面板的「最近打开」使用。
     pub(super) fn note_recent_file(&mut self) {
-        // 最多记录的文件数（个）：取一屏行数 `PICKER_MAX_ROWS` 的 3 倍。
-        const MAX_RECENT_FILES: usize = 30;
-
         let Some(path) = self.editor.active().and_then(|d| d.path.clone()) else {
             return;
         };
         self.history.files.retain(|p| *p != path);
         self.history.files.insert(0, path);
-        self.history.files.truncate(MAX_RECENT_FILES);
+        self.history.files.truncate(winc_config::MAX_RECENT_FILES);
+    }
+
+    /// 恢复目录现场中记下的最近打开文件列表，保留本窗口期间已访问的文件排在最前。
+    pub(super) fn restore_recent_files(&mut self, files: &[PathBuf]) {
+        if !self.records_recent_files() {
+            return;
+        }
+        for path in files {
+            if self.history.files.len() >= winc_config::MAX_RECENT_FILES {
+                break;
+            }
+            if !self.history.files.contains(path) {
+                self.history.files.push(path.clone());
+            }
+        }
     }
 
     /// 上下移动选中项，`down` 为 `true` 时向下；到达两端后停止，不绕回。

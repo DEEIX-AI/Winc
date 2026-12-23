@@ -8,6 +8,8 @@ pub enum Hover {
     None,
     /// 文件视图底部大纲里的一处（符号行、行首箭头、标题行及其右端的按钮）。
     Outline(OutlineTarget),
+    /// 文件视图顶部「已打开的编辑器」里的一处（标题行、标签行或关闭按钮）。
+    OpenEditor(OpenEditorTarget),
     /// 编辑区右侧的缩略图。
     Minimap,
     /// 应用绘制的标题栏上的窗口按钮。
@@ -83,7 +85,7 @@ pub enum Hover {
     Problem(usize),
     /// 行号栏左侧设置断点的位置，参数是行（从 0 起）。
     Breakpoint(usize),
-    /// 提交视图中工作树或储藏区域的上沿分隔线（上下拖动可调整该区域的高度）。
+    /// 提交视图中提交历史、工作树或储藏区域的上沿分隔线（上下拖动可调整该区域的高度）。
     CommitDrawerDivider(git::commit::CommitDrawer),
     /// 分栏预览中间的分隔线（左右拖动可调整两侧的宽度）。
     SplitDivider,
@@ -243,6 +245,7 @@ impl Hover {
                     workspace::search_dialog::DialogPart::Option(_)
                         | workspace::search_dialog::DialogPart::MaskToggle
                         | workspace::search_dialog::DialogPart::Dock
+                        | workspace::search_dialog::DialogPart::Stop
                         | workspace::search_dialog::DialogPart::CopyAll
                         | workspace::search_dialog::DialogPart::OpenInEditor
                         | workspace::search_dialog::DialogPart::Close
@@ -250,6 +253,7 @@ impl Hover {
                 )
                 | Hover::SearchDock(
                     workspace::search_dialog::DialogPart::Option(_)
+                        | workspace::search_dialog::DialogPart::Stop
                         | workspace::search_dialog::DialogPart::CopyAll
                         | workspace::search_dialog::DialogPart::OpenInEditor
                 )

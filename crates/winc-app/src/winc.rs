@@ -132,7 +132,7 @@ pub enum Request {
     MoveTabs(WindowKey, WindowKey, Vec<MovingTab>),
     /// 启动时为上次开着的目录新建窗口：用该目录记下的大小和位置，不相对当前窗口错开。
     RestoreWindow(PathBuf),
-    /// 把窗口 `.0` 切到前台（它开着要打开的目录）；有激活令牌 `.1` 时凭它切换（Wayland）。
+    /// 把窗口 `.0` 切到前台；有激活令牌 `.1` 时凭它切换（Wayland）。
     Focus(WindowKey, Option<String>),
     /// 窗口 `.0` 修改了最近列表（见 `App::change_recent`）：其他窗口做同样的修改。
     Recent(Option<WindowKey>, crate::app::RecentChange),
@@ -679,7 +679,7 @@ impl Winc {
         let exit = self.advance_quit();
         self.refresh_shared();
         // 菜单栏的命令菜单随当前窗口的键位、语言和模块开关变化，菜单项的快捷键让出当前窗口
-        // 中组合键即将按下的按键。
+        // 中由键位表处理的按键。
         #[cfg(target_os = "macos")]
         match self.active_key().and_then(|key| self.by_key(key)) {
             Some(app) => {

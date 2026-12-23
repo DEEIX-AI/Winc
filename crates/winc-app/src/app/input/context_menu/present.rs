@@ -171,6 +171,8 @@ impl App {
             MenuTarget::LogCommits(oids)
         } else if let Some(oid) = self.log_context_target(x, y) {
             MenuTarget::LogCommit(oid)
+        } else if let Some(line) = self.blamed_line_at(x, y) {
+            MenuTarget::Blame(Box::new(line))
         } else if let Some(id) = self.diff_gutter_at(x, y) {
             MenuTarget::DiffGutter(id)
         } else if let Some((id, right)) = self.diff_context_target(x, y) {
@@ -179,6 +181,12 @@ impl App {
             MenuTarget::AuxTab(tab)
         } else if self.outline_header_context_target(x, y) {
             MenuTarget::OutlineHeader
+        } else if self.layout.open_editors.contains(x, y)
+            && let Some(
+                crate::app::OpenEditorTarget::Row(id) | crate::app::OpenEditorTarget::Close(id),
+            ) = winc_layout::hit(&self.hits.open_editors, x, y)
+        {
+            MenuTarget::Tab(id)
         } else if let Some(id) = self.terminal_tab_context_target(x, y) {
             MenuTarget::TerminalTab(id)
         } else if let Some((id, block)) = self.terminal_context_target(x, y) {
@@ -212,6 +220,7 @@ impl App {
     ///
     /// 目标文档已不存在时不弹出。
     pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
+        self.dismiss_tooltip();
         // 提交菜单里的操作都在日志所在的仓库里做：先换到这个仓库，菜单按它的分支列出。
         if matches!(target, MenuTarget::LogCommit(_) | MenuTarget::LogCommits(_)) {
             self.follow_log_root();
@@ -757,6 +766,7 @@ impl App {
                     diff_menu(right, self.diff_caret_hunk().is_some(), blame)
                 }
             }
+            MenuTarget::Blame(_) => self.blamed_line_menu(),
             &MenuTarget::DiffGutter(id) => {
                 if self.editor.active().map(|d| d.id) != Some(id) || !self.diff_blamable() {
                     return;
@@ -799,7 +809,7 @@ impl App {
                 // 与当前标签、其他标签比较：这个标签不能比较时都没有；右键的就是当前标签时前一项
                 // 不可用，其他标签列在子菜单中。
                 if crate::app::editor::compare::comparable(doc) {
-                    menu.extend(self.compare_tab_entries(*id));
+                    menu.extend(self.compare_tab_entries(*id, &targets));
                 }
                 if path.is_some_and(|path| self.can_run_script(path)) {
                     menu.extend([
@@ -1449,9 +1459,12 @@ impl App {
         }
     }
 
-    /// 文件树工具栏「⋯」的菜单：列出收起的各个工具，按工具栏中的顺序排列。
+    /// 文件树工具栏「⋯」的菜单：列出收起的各个工具，以及「已打开的编辑器」「大纲」等视图开关。
+    ///
+    /// 有收起的工具时把视图开关收进「视图」子菜单，避免顶层菜单把不可勾选的操作项与可勾选的视图
+    /// 开关混排在一起；工具全部展开时直接列出视图开关。
     pub(super) fn tree_tools_menu(&self) -> Vec<MenuEntry> {
-        winc_layout::folded_tools(self.hits.tree_tools.len())
+        let mut entries: Vec<MenuEntry> = winc_layout::folded_tools(self.hits.tree_tools.len())
             .iter()
             .map(|&tool| {
                 let command = match tool {
@@ -1463,7 +1476,19 @@ impl App {
                 };
                 MenuEntry::Item(command, true)
             })
-            .collect()
+            .collect();
+        let mut views = vec![MenuEntry::Item(MenuCommand::ToggleOpenEditors, true)];
+        if self.config.outline_position.unwrap_or_default() == winc_config::OutlinePosition::Sidebar
+        {
+            views.push(MenuEntry::Item(MenuCommand::ToggleOutlineSection, true));
+        }
+        if entries.is_empty() {
+            views
+        } else {
+            entries.push(MenuEntry::Separator);
+            entries.push(MenuEntry::Submenu(t!("menu-view").to_owned(), views));
+            entries
+        }
     }
 
     /// 处理对项目名的点击：在项目名下方弹出最近项目菜单。

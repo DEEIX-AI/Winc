@@ -31,6 +31,14 @@ impl App {
             return Some(Hover::ProjectName);
         }
 
+        // 文件视图顶部的「已打开的编辑器」：分隔条由 `Target::Splitter` 处理。
+        if self.layout.open_editors.contains(x, y) {
+            if self.panels.sidebar.visible && self.layout.splitter.contains(x, y) {
+                return None;
+            }
+            return Some(hit(&self.hits.open_editors, x, y).map_or(Hover::None, Hover::OpenEditor));
+        }
+
         // 文件视图底部的大纲：按绘制时记下的位置找；分隔条由 `Target::Splitter` 处理。
         if self.layout.outline.contains(x, y) {
             if self.panels.sidebar.visible && self.layout.splitter.contains(x, y) {
@@ -524,6 +532,16 @@ impl App {
             return true;
         }
 
+        if self.layout.open_editors.contains(x, y) {
+            if self.panels.sidebar.visible && self.layout.splitter.contains(x, y) {
+                return false;
+            }
+            if let Some(target) = hit(&self.hits.open_editors, x, y) {
+                self.press_open_editors(target);
+            }
+            return true;
+        }
+
         if self.layout.outline.contains(x, y) {
             if self.panels.sidebar.visible && self.layout.splitter.contains(x, y) {
                 return false;
@@ -805,7 +823,8 @@ impl App {
             return;
         }
 
-        // `⇧⌥` 单击框出列或添加选区，按下拖动框出一列；`⌥` 单击添加或移除一个光标，按住拖动则添加一个选区。
+        // `⇧⌥` 单击框出列或添加选区，按下拖动框出一列。`⌥` 单击添加或移除一个光标，按住拖动则添加
+        // 一个选区，IDEA 方案中改为框出一列。
         let (shift, alt) = (
             self.pointer.modifiers.shift_key(),
             self.pointer.modifiers.alt_key(),
@@ -813,14 +832,26 @@ impl App {
         if alt && !l.gutter.contains(x, y) {
             if shift {
                 self.start_column_select(x, y);
-            } else if count == 1 {
+                return;
+            }
+            // 添加光标可能滚动视图，按下处的行列在此之前换算。
+            let columns = Self::alt_drag_selects_columns()
+                .then(|| self.line_at_units(x.max(l.text.x), y))
+                .flatten();
+            if count == 1 {
                 let before = self.editor.active().map(|d| d.selections().0.len());
                 self.toggle_cursor(pos);
                 // 点在已有的光标上是移除，不继续拖动。
                 let added = self.editor.active().map(|d| d.selections().0.len()) > before;
-                if added {
+                if added && columns.is_none() {
                     self.start_text_drag(Drag::AddSelect { origin: pos });
                 }
+            }
+            if let Some(anchor) = columns {
+                self.start_text_drag(Drag::ColumnClick {
+                    origin: (x, y),
+                    anchor,
+                });
             }
             return;
         }
