@@ -52,7 +52,7 @@ pub enum FileGlyph {
     Table,
     /// 数据库和 SQL：一个圆柱。
     Database,
-    /// 编程语言的缩写，用线条画的两三个字母（TS、ETS、JS、PY、GO、RS、C、C++、C#、KT、RB、SW、
+    /// 编程语言的缩写，用线条画的两三个字母（TS、ETS、JS、PY、ARA、GO、RS、C、C++、C#、KT、RB、SW、
     /// TEX），扫描一列文件时可直接分辨语言；没有缩写的语言画 `Code`。
     Letters(&'static str),
     /// Java：一杯冒着热气的咖啡。
@@ -69,7 +69,7 @@ impl FileGlyph {
     /// 全部记号（包括 `file_kind` 用到的每一个缩写）：目录菜单按它预先画好每种图标，漏掉的记号
     /// 在菜单里没有图标。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub const ALL: [FileGlyph; 39] = [
+    pub const ALL: [FileGlyph; 40] = [
         FileGlyph::Code,
         FileGlyph::Text,
         FileGlyph::Data,
@@ -96,6 +96,7 @@ impl FileGlyph {
         FileGlyph::Letters("ETS"),
         FileGlyph::Letters("JS"),
         FileGlyph::Letters("PY"),
+        FileGlyph::Letters("ARA"),
         FileGlyph::Letters("GO"),
         FileGlyph::Letters("RS"),
         FileGlyph::Letters("C"),
@@ -138,6 +139,7 @@ const DART: [u32; 2] = [0x5CB8E6, 0x1A78A8];
 const JULIA: [u32; 2] = [0x7FA8D8, 0x3B6AA0];
 const C: [u32; 2] = [0x8FA6D6, 0x4A65A0];
 const DOTNET: [u32; 2] = [0x9B8BE0, 0x5A47B0];
+const ARABA: [u32; 2] = [0x5CBAFD, 0x5D80FF];
 const ZIG: [u32; 2] = [0xF7A41D, 0xC4770B];
 /// 项目文件的颜色：Winc 的蓝色。
 const PROJECT: [u32; 2] = [0x6FA3FF, 0x1769FC];
@@ -304,6 +306,7 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
     Some(match ext {
         // 代码，按语言配色。
         // 常见语言画缩写；JSX、TSX 与 JS、TS 用同一个缩写，改用青绿色与纯 JS、TS 区分。
+        "ara" | "aon" => (Letters("ARA"), ARABA),
         "py" | "pyi" | "pyw" | "pyx" | "ipynb" => (Letters("PY"), PYTHON),
         "rs" => (Letters("RS"), RUST),
         "js" | "mjs" | "cjs" => (Letters("JS"), [0xE6C35C, 0x9A7A0E]),
