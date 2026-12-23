@@ -990,6 +990,9 @@ impl App {
                     if let Some(watcher) = &self.disk.watcher {
                         watcher.set_own_git_dir(status.git_dir.as_deref());
                     }
+                    if head_moved {
+                        self.git.blame.head_moved(&outcome.root);
+                    }
                     self.git.changes.head_is(status.oid.as_deref());
                     self.git.commit.head_is(status.oid.as_deref());
                     self.git.decorations = status.decorations(&outcome.root);

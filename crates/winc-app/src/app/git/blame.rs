@@ -153,6 +153,22 @@ impl BlameState {
         self.due.remove(&key);
     }
 
+    /// 工作区追溯以 `HEAD` 为基准。提交后即使文本未变，旧结果和在途请求也不再适用；
+    /// 保留追溯开关，下一次绘制时只重算仍在显示的内容。
+    pub(super) fn head_moved(&mut self, root: &Path) {
+        let stale = |source: &BlameSource| {
+            source.root == root && matches!(source.version, BlameVersion::Worktree(_))
+        };
+        let cached = self.data.iter().map(|(key, entry)| (key, &entry.source));
+        let keys: Vec<_> = cached
+            .chain(&self.computing)
+            .filter_map(|(&key, source)| stale(source).then_some(key))
+            .collect();
+        for key in keys {
+            self.drop_key(key);
+        }
+    }
+
     /// 关闭所有文档的逐行追溯（模块关闭或仓库更换时）。
     pub(super) fn clear(&mut self) {
         self.on.clear();
