@@ -198,6 +198,35 @@ fn large_files_are_searched_and_replaced_too() {
 }
 
 #[test]
+fn replace_in_files_distinguishes_document_and_line_anchors() {
+    let dir = scratch("anchors");
+    // 分开查找，避免一个文档锚点使整个表达式跨行匹配，掩盖另一个锚点的错误。
+    for (pattern, count, expected) in [
+        (r"\Atag", 1, "end\r\ntag\r\ntag"),
+        (r"tag\z", 1, "tag\r\ntag\r\nend"),
+        (r"tag\Z", 1, "tag\r\ntag\r\nend"),
+        (r"^tag$", 3, "end\r\nend\r\nend"),
+    ] {
+        write(&dir, "tags.txt", b"tag\r\ntag\r\ntag");
+        let q = Query {
+            regex: true,
+            ..query(pattern)
+        };
+        let found = search(&dir, &q);
+        assert_eq!(found.total(), count, "{pattern}");
+        let file = &found.results[0];
+        let replaced = replace_in_file(&file.path, &q, "end", &file.matches).unwrap();
+        assert_eq!(replaced, count, "{pattern}");
+        assert_eq!(
+            fs::read_to_string(&file.path).unwrap(),
+            expected,
+            "{pattern}"
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn regexes_with_newlines_match_across_lines_in_every_file() {
     let dir = scratch("multiline");
     write(&dir, "crlf.txt", b"x\r\nfn a()\r\n{\r\n}");
