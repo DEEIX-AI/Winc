@@ -98,10 +98,10 @@ pub struct Palette {
     pub selected: Color,
     /// 窗口没有焦点时选中项的底色，比 `selected` 淡。
     pub selected_inactive: Color,
-    /// 列表（文件树、搜索结果、改动列表）没有焦点时选中行的底色。
-    ///
-    /// 带少量强调色，深度为 `selected` 的一半。若使用中性灰，与悬停的浅灰差别过小，
-    /// 焦点在编辑区时无法分辨选中的是哪一行。
+    /// Background of the selected row in lists (file tree, search results, change lists) when the
+    /// window is unfocused. With tintedRows on it carries a light accent tint at half the depth of
+    /// `selected`; with it off it uses neutral ink, darker than hover and the current-file row so
+    /// the selection stays recognizable while the editor has focus.
     pub selected_unfocused: Color,
     /// Accent-tinted selection color for widgets that `tintedRows` does not affect.
     pub selected_accent: Color,
