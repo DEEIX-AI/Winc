@@ -181,6 +181,7 @@ impl Action {
             DuplicateLineOrSelection => t!("cmd-duplicate-line-or-selection"),
             JoinLines => t!("cmd-join-lines"),
             ExpandSelection => t!("cmd-expand-selection"),
+            SelectBrackets => t!("cmd-select-brackets"),
             ShrinkSelection => t!("cmd-shrink-selection"),
             SelectLine => t!("cmd-select-line"),
             AddCursorAbove => t!("cmd-add-cursor-above"),

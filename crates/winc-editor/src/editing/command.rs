@@ -197,6 +197,8 @@ pub enum Command {
     JumpToBracket,
     /// 扩大选区（`⌃⇧⌘→`）。
     ExpandSelection,
+    /// 选中包住光标的匹配括号内的内容；再次执行时向外扩到上一层括号。
+    SelectBrackets,
     /// 缩小选区（`⌃⇧⌘←`）：退回到上一次扩大之前的选区。
     ShrinkSelection,
     /// 选取当前行（含行尾换行符）；重复执行时向下扩展一行。
@@ -231,6 +233,7 @@ impl Command {
                 | Command::SelectAll
                 | Command::JumpToBracket
                 | Command::ExpandSelection
+                | Command::SelectBrackets
                 | Command::ShrinkSelection
                 | Command::SelectLine
         )
@@ -299,6 +302,16 @@ impl Document {
         self.goal_cell = None;
 
         match command {
+            Command::SelectBrackets => {
+                if self.grown.last().map(|&(_, to)| to) != Some(self.selection) {
+                    self.grown.clear();
+                }
+                if let Some(next) = transform::select_brackets(&self.text, self.selection) {
+                    self.grown.push((self.selection, next));
+                    self.selection = next;
+                }
+                return;
+            }
             Command::ExpandSelection => {
                 // 光标或选区被其他操作改动过，此前记录的扩大层级作废。
                 if self.grown.last().map(|&(_, to)| to) != Some(self.selection) {

@@ -157,6 +157,7 @@ impl Action {
             | DuplicateLineOrSelection
             | JoinLines
             | ExpandSelection
+            | SelectBrackets
             | ShrinkSelection
             | SelectLine
             | AddCursorAbove

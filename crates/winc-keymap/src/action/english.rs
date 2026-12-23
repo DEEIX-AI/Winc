@@ -167,6 +167,7 @@ impl Action {
             DuplicateLineOrSelection => "Duplicate Line or Selection",
             JoinLines => "Join Lines",
             ExpandSelection => "Expand Selection",
+            SelectBrackets => "Select to Brackets",
             ShrinkSelection => "Shrink Selection",
             SelectLine => "Select Line",
             AddCursorAbove => "Add Cursor Above",

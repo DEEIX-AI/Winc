@@ -476,6 +476,33 @@ pub fn jump_to_bracket(text: &impl Lines, pos: usize) -> Option<usize> {
     None
 }
 
+/// 返回选到包住选区的最近一对匹配括号内的内容的选区；没有包住选区的括号对时返回 `None`。
+///
+/// 选区已经正好是某一层括号内的内容时，继续向外扩大到上一层括号内的内容。只按文本写法判断，
+/// 不依赖语言服务。
+pub fn select_brackets(text: &impl Lines, selection: Selection) -> Option<Selection> {
+    let (from, to) = (selection.from(), selection.to());
+    let mut at = from;
+    let mut budget = SCAN_LIMIT;
+    while let Some(open) = enclosing_open(text, at) {
+        let Some((first, close)) = movement::matching_bracket(text, open + 1, budget) else {
+            at = open;
+            continue;
+        };
+        budget = budget.saturating_sub(close.abs_diff(first));
+        if first != open {
+            at = open;
+            continue;
+        }
+        let inner = (open + 1, close);
+        if inner.0 <= from && to <= inner.1 && inner != (from, to) {
+            return Some(Selection::new(inner.0, inner.1));
+        }
+        at = open;
+    }
+    None
+}
+
 /// 返回扩大选区（`⌃⇧⌘→`）后的选区；已经是整个文件时返回 `None`。
 ///
 /// 依次扩大到光标所在的词、引号内的字符串、括号内的内容、所在的行和整个文件。字符串与括号各分

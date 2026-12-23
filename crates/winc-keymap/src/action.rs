@@ -245,6 +245,8 @@ pub enum Action {
     DuplicateLineOrSelection,
     JoinLines,
     ExpandSelection,
+    /// 选中包住光标的匹配括号内的内容；再次执行时向外扩到上一层括号。
+    SelectBrackets,
     ShrinkSelection,
     SelectLine,
     AddCursorAbove,

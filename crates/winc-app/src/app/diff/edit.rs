@@ -337,6 +337,7 @@ fn opens_file(action: Action) -> bool {
             | SelectParagraphUp
             | SelectParagraphDown
             | ExpandSelection
+            | SelectBrackets
             | ShrinkSelection
             | SelectLine
             | RemoveSecondaryCursors

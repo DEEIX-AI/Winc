@@ -241,3 +241,30 @@ fn unicode_escape_text_keeps_properties_values() {
         }
     }
 }
+
+#[test]
+fn select_brackets_steps_outward_across_nested_pairs() {
+    let text = ropey::Rope::from_str("foo(bar([baz]))");
+    // Caret on 'a' inside [baz] -> selects "baz", then "[baz]", then "bar([baz])", then None.
+    let mut sel = Selection::point(10);
+    let selected = |t: &ropey::Rope, s: Selection| t.slice(s.from()..s.to()).to_string();
+
+    sel = select_brackets(&text, sel).unwrap();
+    assert_eq!(selected(&text, sel), "baz");
+
+    sel = select_brackets(&text, sel).unwrap();
+    assert_eq!(selected(&text, sel), "[baz]");
+
+    sel = select_brackets(&text, sel).unwrap();
+    assert_eq!(selected(&text, sel), "bar([baz])");
+
+    assert!(select_brackets(&text, sel).is_none());
+
+    // Outside any brackets -> None.
+    assert!(select_brackets(&text, Selection::point(1)).is_none());
+
+    // Unmatched inner opener is skipped to match the enclosing pair.
+    let broken = ropey::Rope::from_str("outer(a + [b)");
+    let matched = select_brackets(&broken, Selection::point(11)).unwrap();
+    assert_eq!(selected(&broken, matched), "a + [b");
+}

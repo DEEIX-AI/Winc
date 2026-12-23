@@ -168,6 +168,7 @@ cmd-copy-lines-down = Copy Line Down
 cmd-duplicate-line-or-selection = Duplicate Line or Selection
 cmd-join-lines = Join Lines
 cmd-expand-selection = Expand Selection
+cmd-select-brackets = Select to Brackets
 cmd-shrink-selection = Shrink Selection
 cmd-select-line = Select Line
 cmd-add-cursor-above = Add Cursor Above
