@@ -235,6 +235,30 @@ impl App {
         if !action.edits_in_diff() {
             return None;
         }
+        if matches!(action, Undo | Redo)
+            && let Some(doc) = self.editor.active()
+            && let Some(view) = doc.diff.as_deref()
+            && view.editing.is_none()
+        {
+            let id = doc.id;
+            let index = self.editor.active?;
+            let path = view
+                .read_caret()
+                .and_then(|(side, _)| view.editable_path(side))
+                .or_else(|| {
+                    view.file_pair
+                        .is_none()
+                        .then(|| view.editable_path(RIGHT))
+                        .flatten()
+                })
+                .map(Path::to_owned);
+            return Some(
+                path.and_then(|path| self.diff_source(&path, false))
+                    .is_some_and(|source| {
+                        self.in_diff_source_doc(id, index, source, |app| app.run_action(action))
+                    }),
+            );
+        }
         if opens_file(action) {
             self.edit_at_read_caret();
         }

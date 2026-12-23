@@ -883,6 +883,17 @@ impl App {
         let id = self.editor.documents[index].id;
         let path = view.editing_path()?.to_owned();
         let source = self.diff_source(&path, true)?;
+        Some(self.in_diff_source_doc(id, index, source, f))
+    }
+
+    /// 临时切到源文档 `source` 执行 `f`，执行后切回差异标签 `id` 并重新比较、滚动到光标处。
+    fn in_diff_source_doc<R>(
+        &mut self,
+        id: DocumentId,
+        index: usize,
+        source: usize,
+        f: impl FnOnce(&mut App) -> R,
+    ) -> R {
         // 编辑后光标不一定仍在跳转到的那一段，因此清除当前段标记。
         if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
             view.focus = None;
@@ -898,7 +909,7 @@ impl App {
         }
         self.reset_blink();
         self.request_redraw();
-        Some(result)
+        result
     }
 
     /// 使当前差异标签按设置和文字区宽度自动换行，视图停留在原先的内容上。

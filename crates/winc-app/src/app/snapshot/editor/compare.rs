@@ -212,3 +212,45 @@ fn a_file_comparison_edits_and_saves_each_side_without_opening_tabs() {
     assert_eq!(app.editor.active().unwrap().id, source);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn undo_and_redo_work_in_diff_after_editing_focus_is_cleared() {
+    use winc_editor::diff_view::RIGHT;
+
+    let dir = sample_folder("compare-undo-no-focus");
+    let right = dir.join("right.txt");
+    std::fs::write(&right, "original\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&right);
+    app.run(Command::Insert("base ".into()));
+    assert!(app.run_action(Action::CompareWithSaved));
+    app.editor
+        .active_mut()
+        .unwrap()
+        .diff
+        .as_deref_mut()
+        .unwrap()
+        .editing = Some(RIGHT);
+    assert!(app.diff_edit_text("edited "));
+    assert_eq!(
+        active_view(&app).new.text.to_string(),
+        "base edited original\n"
+    );
+
+    // Simulate losing editing focus (e.g. pressing Escape or clicking elsewhere).
+    app.editor
+        .active_mut()
+        .unwrap()
+        .diff
+        .as_deref_mut()
+        .unwrap()
+        .editing = None;
+    assert!(app.run_action(Action::Undo));
+    assert_eq!(active_view(&app).new.text.to_string(), "base original\n");
+    assert!(app.run_action(Action::Redo));
+    assert_eq!(
+        active_view(&app).new.text.to_string(),
+        "base edited original\n"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
