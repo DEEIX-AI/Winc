@@ -803,3 +803,44 @@ fn oversized_edits_of_a_large_file_can_be_undone() {
     assert_eq!(doc.text().end_pos(), content.len());
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn external_replacement_switches_between_text_and_binary_views() {
+    let dir = scratch("bin-switch");
+    let path = dir.join("secret.yaml");
+    fs::write(&path, "key: value\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    assert_eq!(doc.unsupported, None);
+    assert!(!doc.readonly);
+
+    // Replace clean text file with binary content (different length ensures disk_differs).
+    fs::write(&path, [0u8, 1, 2, 3]).unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Reloaded);
+    assert_eq!(doc.unsupported, Some(Unsupported::Binary(4)));
+    assert!(doc.readonly);
+    assert_eq!(doc.text().end_pos(), 0);
+    // Unchanged binary file does not keep reloading.
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Unchanged);
+
+    // Replace binary file with a different binary file: updates reported size.
+    fs::write(&path, [0u8, 1, 2, 3, 4, 5]).unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Reloaded);
+    assert_eq!(doc.unsupported, Some(Unsupported::Binary(6)));
+
+    // Replace binary file back with text: restores editable text view.
+    fs::write(&path, "key: restored\n").unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Reloaded);
+    assert_eq!(doc.unsupported, None);
+    assert!(!doc.readonly);
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "key: restored\n");
+
+    // A document explicitly opened as text ignores binary rejection on reread.
+    fs::write(&path, [0u8, 1, 2, 3]).unwrap();
+    let mut forced = Document::open_binary(DocumentId(2), path.clone()).unwrap();
+    fs::write(&path, [0u8, 1, 2, 3, 4, 5]).unwrap();
+    assert_eq!(forced.sync_with_disk().unwrap(), DiskChange::Reloaded);
+    assert_eq!(forced.unsupported, None);
+    assert_eq!(forced.encoding, Encoding::Binary);
+
+    fs::remove_dir_all(&dir).unwrap();
+}

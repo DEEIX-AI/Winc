@@ -34,6 +34,8 @@ pub struct Reread {
     /// 用户选的编码（见 `Document::chosen`）：有时按它解码。
     chosen: Option<Encoding>,
     revision: u64,
+    mtime: Option<Stamp>,
+    len: u64,
     append: Option<append::Append>,
 }
 
@@ -48,6 +50,8 @@ impl Reread {
             encoding,
             chosen,
             revision,
+            mtime,
+            len,
             append,
         } = self;
         let outcome = match append.and_then(|a| a.read(&path)) {
@@ -57,6 +61,8 @@ impl Reread {
         DiskRead {
             path,
             revision,
+            mtime,
+            len,
             outcome,
         }
     }
@@ -66,6 +72,8 @@ impl Reread {
 pub struct DiskRead {
     path: PathBuf,
     revision: u64,
+    mtime: Option<Stamp>,
+    len: u64,
     outcome: Outcome,
 }
 
@@ -630,8 +638,13 @@ impl Document {
             }
             return DiskSync::Done(DiskChange::Reloaded);
         }
+        // 二进制或超过大小上限的文件被外部改写时重新探测：变回文本后切回文本视图。
+        let recheck_unsupported = matches!(
+            self.unsupported,
+            Some(Unsupported::Binary(_) | Unsupported::TooLarge(_))
+        );
         // 无法打开的文件在用户点「重试」后才读取；尚未读取的文档在切换到对应标签时才读取。
-        if self.unsupported.is_some() || self.pending {
+        if (!recheck_unsupported && self.unsupported.is_some()) || self.pending {
             return DiskSync::Done(DiskChange::Unchanged);
         }
 
@@ -644,7 +657,7 @@ impl Document {
             return DiskSync::Done(DiskChange::Unchanged);
         }
 
-        if self.is_dirty() {
+        if !recheck_unsupported && self.is_dirty() {
             // 记录新的修改时间和大小，使同一次外部修改只提示一次。
             (self.disk_mtime, self.disk_len) = (metadata.modified, metadata.len);
             self.conflict = true;
@@ -653,36 +666,79 @@ impl Document {
 
         DiskSync::Reread(Reread {
             path,
-            allow_binary: self.encoding == Encoding::Binary,
-            encoding: self.encoding,
-            chosen: self.chosen,
+            allow_binary: !recheck_unsupported && self.encoding == Encoding::Binary,
+            encoding: if recheck_unsupported {
+                Encoding::Utf8
+            } else {
+                self.encoding
+            },
+            chosen: if recheck_unsupported {
+                None
+            } else {
+                self.chosen
+            },
             revision: self.revision,
-            append: self.append_source(),
+            mtime: metadata.modified,
+            len: metadata.len,
+            append: if recheck_unsupported {
+                None
+            } else {
+                self.append_source()
+            },
         })
     }
 
     /// 换上后台读好的内容 `reread`（见 [`Document::check_disk`]）：整个重读的返回
     /// [`DiskChange::Reloaded`]，只读末尾追加部分的接上后返回 [`DiskChange::Appended`]。
     ///
+    /// 内容变成二进制或超过大小上限时转为对应的不支持视图，并返回 [`DiskChange::Reloaded`]。
     /// 读取期间文档变了（编辑过、换了路径）时读好的内容不能用，返回 [`DiskChange::Unchanged`]。
     ///
     /// # Errors
     ///
-    /// 重读失败（读取出错、内容变成二进制或超过大小上限）时返回 [`OpenError`]，文档不变。
+    /// 重读遇到读取错误时返回 [`OpenError`]，文档不变。
     pub fn apply_reread(&mut self, reread: DiskRead) -> Result<DiskChange, OpenError> {
         if !reread.applies_to(self) {
             return Ok(DiskChange::Unchanged);
         }
-        match reread.outcome {
-            Outcome::Loaded(loaded) => {
-                self.replace_content(loaded?);
+        let DiskRead {
+            mtime,
+            len,
+            outcome,
+            ..
+        } = reread;
+        match outcome {
+            Outcome::Loaded(Ok(loaded)) => {
+                self.unsupported = None;
+                self.replace_content(loaded);
                 Ok(DiskChange::Reloaded)
             }
+            Outcome::Loaded(Err(error @ (OpenError::Binary(_) | OpenError::TooLarge(_)))) => {
+                self.show_unsupported(error, mtime, len);
+                Ok(DiskChange::Reloaded)
+            }
+            Outcome::Loaded(Err(error)) => Err(error),
             Outcome::Appended(appended) => {
                 self.apply_append(appended);
                 Ok(DiskChange::Appended)
             }
         }
+    }
+
+    /// 切换到不支持视图（二进制或超过大小上限），清空已加载的文本与撤销历史。
+    fn show_unsupported(&mut self, error: OpenError, mtime: Option<Stamp>, len: u64) {
+        self.replace_text(Content::Rope(Rope::new()), LineEnding::Lf);
+        self.history.clear();
+        self.forget_replaced();
+        self.selection = Selection::point(0);
+        self.goal_cell = None;
+        self.readonly = true;
+        self.unsupported = Some(error.into());
+        self.disk_mtime = mtime;
+        self.disk_len = len;
+        self.deleted_on_disk = false;
+        self.conflict = false;
+        self.after_change(0);
     }
 
     /// 换成新读入的内容 `loaded`：清空撤销历史，光标尽量保持在原来的行和列。
