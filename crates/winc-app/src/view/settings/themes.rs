@@ -133,7 +133,7 @@ fn mini_window(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
         let y = side.y + 5.0 * unit + i as f32 * pitch;
         if i == 2 {
             let back = Rect::new(side.x + 2.0, y - 2.0 * unit, side.w - 4.0, bar + 4.0 * unit);
-            frame.rect_clipped(back, 1.5 * unit, p.selected, clip);
+            frame.rect_clipped(back, 1.5 * unit, p.selected_accent, clip);
         }
         let indent = if i == 0 { 0.0 } else { 3.0 * unit };
         line(

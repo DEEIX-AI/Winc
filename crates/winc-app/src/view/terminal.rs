@@ -616,7 +616,7 @@ fn draw_fold(
     let p = &*app.palette;
     let lit = app.pointer.hover == Hover::TerminalBlock(BlockHit::Band(block));
     let (fill, color) = if lit {
-        (p.selected, p.text)
+        (p.selected_accent, p.text)
     } else {
         (p.hover, p.text_muted)
     };

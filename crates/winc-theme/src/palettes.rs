@@ -36,6 +36,7 @@ pub(super) const DARK_TOKENS: Tokens = Tokens {
     diff: [None; 3],
     syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: true,
+    tinted_rows: true,
     syntax: [
         hex(0xBCBEC4),
         hex(0xCF8E6D),
@@ -98,6 +99,7 @@ pub(super) const LIGHT_TOKENS: Tokens = Tokens {
     diff: [None; 3],
     syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: true,
+    tinted_rows: true,
     syntax: [
         hex(0x080808),
         hex(0x0033B3),
@@ -169,6 +171,7 @@ pub(super) const EMBER_TOKENS: Tokens = Tokens {
     diff: [None; 3],
     syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: true,
+    tinted_rows: true,
     syntax: [
         hex(0xA9B7C6),
         hex(0xCC7832),
@@ -242,6 +245,7 @@ pub(super) const MIDNIGHT_TOKENS: Tokens = Tokens {
     diff: [None; 3],
     syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: false,
+    tinted_rows: true,
     syntax: [
         hex(0xCCCCCC),
         hex(0x569CD6),
@@ -303,6 +307,7 @@ pub(super) const PAPER_TOKENS: Tokens = Tokens {
     diff: [None; 3],
     syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: false,
+    tinted_rows: true,
     syntax: [
         hex(0x1F1F1F),
         hex(0x0000FF),
@@ -365,6 +370,7 @@ pub(super) const VERMILION_TOKENS: Tokens = Tokens {
     diff: [None; 3],
     syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: false,
+    tinted_rows: true,
     syntax: [
         hex(0x1F2328),
         hex(0xC11F2A),
@@ -427,6 +433,7 @@ pub(super) const DUSK_TOKENS: Tokens = Tokens {
     diff: [None; 3],
     syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: false,
+    tinted_rows: true,
     syntax: [
         hex(0xABB2BF),
         hex(0xC678DD),
@@ -489,6 +496,7 @@ pub(super) const MIST_TOKENS: Tokens = Tokens {
     diff: [None; 3],
     syntax_extra: [None; EXTRA_SYNTAX_COUNT],
     tinted_tab: false,
+    tinted_rows: true,
     syntax: [
         hex(0x383A42),
         hex(0xA325A1),

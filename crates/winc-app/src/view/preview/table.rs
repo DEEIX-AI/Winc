@@ -505,7 +505,7 @@ fn draw_label(
     let size = app.fonts.ui_small;
     let clip = cell.intersect(clip);
     if picked {
-        frame.rect_clipped(cell, 0.0, p.selected, clip);
+        frame.rect_clipped(cell, 0.0, p.selected_accent, clip);
     }
     let text_w = frame.measure(Font::ui(size), label);
     let left = if centered {
@@ -814,7 +814,7 @@ fn draw_bar(
         tabs.push(visible);
         let selected = i == current;
         if selected {
-            frame.rect_clipped(tab, [RADIUS_ROW; 4], p.selected, strip);
+            frame.rect_clipped(tab, [RADIUS_ROW; 4], p.selected_accent, strip);
         }
         let color = if selected { p.text } else { p.text_muted };
         let baseline = ui_baseline(app, tab, size);

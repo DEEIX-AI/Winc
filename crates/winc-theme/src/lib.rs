@@ -103,6 +103,8 @@ pub struct Palette {
     /// 带少量强调色，深度为 `selected` 的一半。若使用中性灰，与悬停的浅灰差别过小，
     /// 焦点在编辑区时无法分辨选中的是哪一行。
     pub selected_unfocused: Color,
+    /// Accent-tinted selection color for widgets that `tintedRows` does not affect.
+    pub selected_accent: Color,
     /// 文件树中编辑区当前打开的文件所在行的底色，半透明。
     ///
     /// 用中性灰，比悬停深：文件名的颜色只表示 Git 状态，带强调色的底色只表示选中。
@@ -372,6 +374,8 @@ struct Tokens {
     diff: [Option<Color>; 3],
     /// 当前标签是否带强调色；为 `false` 时是凸起的一块灰。
     tinted_tab: bool,
+    /// Selected rows (file tree, search results) carry the accent tint; `false` uses neutral ink.
+    tinted_rows: bool,
     /// 语法色：正文、关键字、类型、字符串、数字、注释、函数、装饰器、属性名、变量展开的起止符。
     ///
     /// 浅色主题的语法色按色相压暗：在卡片底色上对比度至少 6:1，注释至少 4.5:1，否则细笔画
@@ -499,6 +503,13 @@ impl Palette {
             (false, false) => (ink, 0.04, 0.11),
         };
         let (tab_fill, tab_edge) = (mix(tab, t.card, fill), mix(tab, t.card, edge));
+        // Selected rows use the accent tint when tintedRows is on, neutral ink otherwise (as tintedTab does).
+        let (row_tint, row_fill, row_unfocused_fill) = match (t.tinted_rows, dark) {
+            (true, true) => (t.accent_fill, 0.32, 0.16),
+            (true, false) => (t.accent_fill, 0.16, 0.08),
+            (false, true) => (ink, 0.16, 0.12),
+            (false, false) => (ink, 0.13, 0.09),
+        };
         Palette {
             dark,
             frame_bg: t.frame,
@@ -524,17 +535,10 @@ impl Palette {
             warning: t.warning,
             status_message: t.text,
             hover: ink.alpha(if dark { 0.05 } else { 0.045 }),
-            selected: if dark {
-                mix(t.accent_fill, t.card, 0.32)
-            } else {
-                mix(t.accent_fill, t.card, 0.16)
-            },
+            selected: mix(row_tint, t.card, row_fill),
             selected_inactive: mix(ink, t.card, if dark { 0.12 } else { 0.07 }),
-            selected_unfocused: if dark {
-                mix(t.accent_fill, t.card, 0.16)
-            } else {
-                mix(t.accent_fill, t.card, 0.08)
-            },
+            selected_unfocused: mix(row_tint, t.card, row_unfocused_fill),
+            selected_accent: mix(t.accent_fill, t.card, if dark { 0.32 } else { 0.16 }),
             current_file: ink.alpha(if dark { 0.08 } else { 0.07 }),
             switch_off: ink.alpha(if dark { 0.16 } else { 0.14 }),
             switch_knob: WHITE,

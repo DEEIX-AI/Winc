@@ -353,7 +353,7 @@ impl UpdateButton {
                 let (rest, hover) = UPDATE_ERROR_TINT;
                 (p.error.alpha(if hovered { hover } else { rest }), p.error)
             }
-            UpdateIcon::Download | UpdateIcon::Progress(_) => (p.selected, p.accent),
+            UpdateIcon::Download | UpdateIcon::Progress(_) => (p.selected_accent, p.accent),
         }
     }
 

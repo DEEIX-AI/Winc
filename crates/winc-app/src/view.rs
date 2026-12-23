@@ -1064,7 +1064,7 @@ fn draw_toggle(
     on: bool,
 ) {
     if on {
-        frame.rect_clipped(rect, RADIUS_ROW, p.selected, clip);
+        frame.rect_clipped(rect, RADIUS_ROW, p.selected_accent, clip);
     }
     draw_button(frame, p, rect, clip, hovered, false);
 }
