@@ -9,7 +9,7 @@ use std::time::Instant;
 use winc_config::plugin::{Permission, permits_direct};
 use winc_config::{Json, RunConfig};
 
-use super::host::{DENIED, FAILED, MAX_ARGS, Place, UNREACHABLE};
+use super::host::{DENIED, FAILED, MAX_ARGS, Place, lost};
 use super::messages::{MAX_TITLE, Reason, Request, plain};
 use super::place::{FileRef, read_file_ref};
 use super::workspace::Receipt;
@@ -135,7 +135,7 @@ impl App {
             .as_ref()
             .is_some_and(|p| receipt.current(&p.code, self.editor.root()));
         if !current {
-            return Err((UNREACHABLE, t!("plugin-log-code-unreachable").to_owned()));
+            return Err(lost());
         }
         let Some(grants) = self
             .contributions()
@@ -208,7 +208,7 @@ impl App {
                 .root()
                 .map(Path::to_path_buf)
                 .or_else(crate::app::workspace::picker::home_dir)
-                .ok_or_else(|| (UNREACHABLE, t!("plugin-log-code-unreachable").to_owned()))?,
+                .ok_or_else(lost)?,
         };
         let is_windows = if winc_backend::is_remote(&folder) {
             crate::app::plugins::program_platform(Some(&folder))
