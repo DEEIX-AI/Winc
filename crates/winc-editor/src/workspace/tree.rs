@@ -225,6 +225,21 @@ fn in_distro(name: &str, place: &crate::wsl::Location) -> String {
     format!("{name} [WSL: {}]", place.distro)
 }
 
+/// 返回远端或容器连接目标 `target` 中名为 `name` 的目录显示的名称：根目录显示为 `/`。
+fn remote_name(name: &str, path: &[u8], target: &winc_backend::Target) -> String {
+    let base = if path == b"/" { "/" } else { name };
+    if let Some(distro) = target.distro() {
+        format!("{base} [WSL: {distro}]")
+    } else if let Some((container, host)) = target.container() {
+        match host {
+            Some(host) => format!("{base} [Docker: {container} @ {}]", host.as_str()),
+            None => format!("{base} [Docker: {container}]"),
+        }
+    } else {
+        format!("{base} [SSH: {}]", target.as_str())
+    }
+}
+
 impl Workspace {
     /// 打开目录作为工作区，只读取顶层，返回就绪的文件树。
     ///
@@ -266,8 +281,7 @@ impl Workspace {
                 Some(place) => in_distro(&name, &place),
                 None => name,
             },
-            Some(at) if at.path == b"/" => format!("/ [SSH: {}]", at.target.as_str()),
-            Some(at) => format!("{name} [SSH: {}]", at.target.as_str()),
+            Some(at) => remote_name(&name, &at.path, &at.target),
         };
 
         let mut workspace = Workspace {

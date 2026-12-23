@@ -240,6 +240,36 @@ fn labels(ws: &Workspace) -> Vec<(String, usize)> {
         .collect()
 }
 
+#[test]
+fn remote_folder_name_labels_wsl_docker_and_ssh() {
+    let wsl = winc_backend::Target::wsl("Ubuntu").unwrap();
+    assert_eq!(
+        remote_name("app", b"/home/me/app", &wsl),
+        "app [WSL: Ubuntu]"
+    );
+    assert_eq!(remote_name("", b"/", &wsl), "/ [WSL: Ubuntu]");
+
+    let local_docker = winc_backend::Target::docker("my-dev", None).unwrap();
+    assert_eq!(
+        remote_name("work", b"/work", &local_docker),
+        "work [Docker: my-dev]"
+    );
+    assert_eq!(remote_name("", b"/", &local_docker), "/ [Docker: my-dev]");
+
+    let host = winc_backend::Target::new("alice@devbox:2222").unwrap();
+    let remote_docker = winc_backend::Target::docker("app-1", Some(&host)).unwrap();
+    assert_eq!(
+        remote_name("srv", b"/srv", &remote_docker),
+        "srv [Docker: app-1 @ alice@devbox:2222]"
+    );
+
+    assert_eq!(
+        remote_name("repo", b"/repo", &host),
+        "repo [SSH: alice@devbox:2222]"
+    );
+    assert_eq!(remote_name("", b"/", &host), "/ [SSH: alice@devbox:2222]");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_symlink_cycle_does_not_expand_forever() {
