@@ -737,8 +737,13 @@ impl App {
                 if entry.install.is_some() {
                     run.install == entry.install && run.folder == *folder
                 } else if let Some(plugin) = &entry.plugin {
+                    // 同一插件命令可以对不同文件运行。文件路径可在命令行、参数、工作目录或
+                    // 环境变量中展开，复用标签前核对展开后的配置，避免停止其他文件的程序。
+                    let targets_files =
+                        plugin.needs_file || plugin.needs_name || plugin.needs_targets;
                     run.plugin.as_ref().is_some_and(|old| old.id == plugin.id)
                         && run.folder == *folder
+                        && (!targets_files || run.config == entry.config)
                 } else {
                     run.matches(&entry)
                 }

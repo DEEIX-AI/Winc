@@ -262,6 +262,47 @@ fn nearest_markers_are_looked_up_above_the_file_before_the_command_runs() {
 }
 
 #[test]
+fn running_another_file_does_not_restart_a_live_plugin_terminal() {
+    use crate::app::plugins::PluginTarget;
+    use crate::app::terminal::TermTab;
+
+    let dir = sample_folder("plugin-file-terminals");
+    let first = dir.join("main.py");
+    let second = dir.join("src/main.py");
+    for path in [&first, &second] {
+        winc_backend::fs::write(path, "print(1)").unwrap();
+    }
+    let mut app = app_with(&first, false);
+    app.config.terminal_enabled = Some(true);
+    enable(
+        &mut app,
+        &dir,
+        r#"[{"id":"run","title":"Run","command":"python","args":["${file:path}"],"in":"terminal"}]"#,
+    );
+
+    let command = app.plugin_command(0).unwrap().clone();
+    let Ok((entry, None)) =
+        app.prepare_plugin_run(&command, PluginTarget::Active, &Default::default(), false)
+    else {
+        panic!("expected a terminal command");
+    };
+    let mut tab = TermTab::new(1, app.terminal_size());
+    tab.run = Some(entry);
+    app.terminal.tabs.push(tab);
+
+    app.open_path(&second);
+    assert!(app.run_plugin_command(0));
+    assert!(!app.terminal.tabs[0].rerun);
+    assert_eq!(app.terminal.queued_run_configs().len(), 1);
+
+    app.open_path(&first);
+    assert!(app.run_plugin_command(0));
+    assert!(app.terminal.tabs[0].rerun);
+    assert_eq!(app.terminal.queued_run_configs().len(), 1);
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
 fn queued_terminal_runs_survive_setting_changes_and_report_removal() {
     let dir = search_folder("plugin-queued-run");
     let path = dir.join("main.txt");
