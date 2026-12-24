@@ -1449,6 +1449,10 @@ pub fn canonical_path(path: &Path) -> PathBuf {
     if let Ok(canonical) = winc_config::files::canonicalize(path) {
         return canonical;
     }
+    #[cfg(windows)]
+    if let Some(target) = wsl::file_link_target(path) {
+        return target;
+    }
 
     match (path.parent(), path.file_name()) {
         (Some(parent), Some(name)) => winc_config::files::canonicalize(parent)

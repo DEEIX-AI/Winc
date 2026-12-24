@@ -1,8 +1,8 @@
 //! Windows 上 WSL 发行版共享路径（`\\wsl.localhost\<发行版>\…` 与 `\\wsl$\<发行版>\…`）的识别与
 //! 换算。
 //!
-//! 工作区与工具运行统一走 `winc-server` 远端连接（`wsl=<发行版>`），本模块仅保留入口边界（文件
-//! 对话框、资源管理器、命令行 `--wsl` 参数）所需的纯路径解析，不启动 `wsl.exe`。
+//! 工作区与工具运行统一走 `winc-server` 远端连接（`wsl=<发行版>`）。单独打开共享中的文件时，
+//! Windows 无法跟随的符号链接由发行版解析。
 
 use std::path::{Path, PathBuf};
 
@@ -49,6 +49,50 @@ pub fn locate(path: &Path) -> Option<Location> {
 #[must_use]
 pub fn locate_here(path: &Path) -> Option<Location> {
     if cfg!(windows) { locate(path) } else { None }
+}
+
+/// Windows 能识别共享中的 Linux 符号链接，但跟随它时可能报告路径不存在。
+/// 仅在本机规范化失败且确实是链接时查询发行版，保留原 UNC 共享名。
+#[cfg(windows)]
+pub(crate) fn file_link_target(path: &Path) -> Option<PathBuf> {
+    use crate::shell::{Cancel, process};
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    let place = locate(path)?;
+    if !winc_backend::fs::is_symlink(path) {
+        return None;
+    }
+    let mut command = Command::new("wsl.exe");
+    command
+        .args(["-d", &place.distro, "--exec", "/usr/bin/readlink"])
+        .args(["-ez", "--", &place.path])
+        .stderr(Stdio::null());
+    let output = process::run_limited(
+        &mut command,
+        Vec::new(),
+        Duration::from_secs(2),
+        &Cancel::default(),
+        4096,
+    )
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    // 禁止将 Linux 文件名误解成 Windows 路径分隔符、数据流或去掉末尾点和空格的同名文件。
+    let target = std::str::from_utf8(&output.stdout)
+        .ok()?
+        .strip_suffix('\0')?
+        .strip_prefix('/')?;
+    let mut file = path.ancestors().last()?.to_path_buf();
+    for part in target.split('/') {
+        if part.is_empty() || part.contains(['\\', ':', '\0']) || part.ends_with(['.', ' ']) {
+            return None;
+        }
+        file.push(part);
+    }
+    let file = winc_config::files::canonicalize(file).ok()?;
+    winc_backend::fs::is_file(&file).then_some(file)
 }
 
 /// 返回发行版 `distro` 的根目录：优先使用 `wsl.localhost`，早期系统只有 `wsl$`。

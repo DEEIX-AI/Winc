@@ -160,6 +160,54 @@ fn terminal_tabs_are_not_replaced_by_same_named_tool_output() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a default WSL distribution with wslpath"]
+fn opening_a_wsl_file_link_edits_the_target_and_keeps_the_link() {
+    let output = std::process::Command::new("wsl.exe")
+        .args([
+            "--exec",
+            "sh",
+            "-ec",
+            r#"
+            dir=$(mktemp -d /tmp/winc-link.XXXXXXXX)
+            cd "$dir"
+            printf hello > 'target file.txt'
+            ln -s 'target file.txt' relative
+            ln -s "$dir/relative" link.txt
+            wslpath -w "$dir"
+        "#,
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let dir = PathBuf::from(std::str::from_utf8(&output.stdout).unwrap().trim_end());
+    let link = dir.join("link.txt");
+    let target = dir.join("target file.txt");
+    let mut editor = Editor::default();
+    let index = editor.open_tab_or_new(&link);
+    assert!(editor.load(index));
+    let doc = &mut editor.documents[index];
+    assert!(!doc.is_new_file());
+    assert_eq!(doc.path.as_ref(), Some(&target));
+    assert_eq!(doc.opened_path.as_ref(), Some(&link));
+    doc.execute(Command::Insert("say ".into()), 10, 4);
+    doc.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "say hello");
+    assert!(winc_backend::fs::is_symlink(&link));
+    assert_eq!(editor.open_tab(&target), index);
+
+    let place = wsl::locate(&dir).unwrap();
+    assert!(place.path.starts_with("/tmp/winc-link."));
+    assert!(
+        std::process::Command::new("wsl.exe")
+            .args(["-d", &place.distro, "--exec", "rm", "-r", "--", &place.path])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn reopening_a_file_keeps_the_spelling_it_was_opened_through() {
