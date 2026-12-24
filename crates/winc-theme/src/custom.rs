@@ -406,34 +406,40 @@ mod tests {
 
     #[test]
     fn tinted_rows_switches_selected_rows_between_accent_and_neutral() {
-        let base = BuiltIn::by_id("winc-night").unwrap();
-        let (on, problems) = parse_theme("on", r#"{"base":"winc-night"}"#).unwrap();
-        assert!(problems.is_empty());
-        assert_eq!(on.palette, base.build(base.tokens));
+        for id in ["winc-night", "winc-day"] {
+            let base = BuiltIn::by_id(id).unwrap();
+            let (on, problems) = parse_theme("on", &format!(r#"{{"base":"{id}"}}"#)).unwrap();
+            assert!(problems.is_empty(), "{id}");
+            assert_eq!(on.palette, base.build(base.tokens), "{id}");
 
-        let (off, problems) =
-            parse_theme("off", r#"{"base":"winc-night","tintedRows":false}"#).unwrap();
-        assert!(problems.is_empty());
-        assert_eq!(
-            off.palette,
-            base.build(Tokens {
-                tinted_rows: false,
-                ..base.tokens
-            })
-        );
-        assert_ne!(on.palette.selected, off.palette.selected);
-        assert_ne!(
-            on.palette.selected_unfocused,
-            off.palette.selected_unfocused
-        );
-        for palette in [&on.palette, &off.palette] {
-            assert_ne!(palette.selected_unfocused, palette.hover);
-            assert_ne!(palette.selected_unfocused, palette.current_file);
+            let (off, problems) =
+                parse_theme("off", &format!(r#"{{"base":"{id}","tintedRows":false}}"#)).unwrap();
+            assert!(problems.is_empty(), "{id}");
+            assert_eq!(
+                off.palette,
+                base.build(Tokens {
+                    tinted_rows: false,
+                    ..base.tokens
+                }),
+                "{id}"
+            );
+            assert_ne!(on.palette.selected, off.palette.selected, "{id}");
+            assert_ne!(
+                on.palette.selected_unfocused, off.palette.selected_unfocused,
+                "{id}"
+            );
+            for palette in [&on.palette, &off.palette] {
+                assert_ne!(palette.selected_unfocused, palette.hover, "{id}");
+                assert_ne!(palette.selected_unfocused, palette.current_file, "{id}");
+            }
+            assert_eq!(on.palette.accent_fill, off.palette.accent_fill, "{id}");
+            assert_eq!(
+                on.palette.selected_accent, off.palette.selected_accent,
+                "{id}"
+            );
+            assert_eq!(on.palette.selection, off.palette.selection, "{id}");
+            assert_eq!(on.palette.tab_fill, off.palette.tab_fill, "{id}");
         }
-        assert_eq!(on.palette.accent_fill, off.palette.accent_fill);
-        assert_eq!(on.palette.selected_accent, off.palette.selected_accent);
-        assert_eq!(on.palette.selection, off.palette.selection);
-        assert_eq!(on.palette.tab_fill, off.palette.tab_fill);
     }
 
     #[test]
