@@ -84,6 +84,7 @@ impl Setting {
             Setting::MaxTabs => Some(t!("settings-max-tabs-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
+            Setting::DiffAlign => Some(t!("settings-diff-align-desc")),
             Setting::DiffCollapse => Some(t!("settings-diff-collapse-desc")),
             Setting::DiffIndentHeuristic => Some(t!("settings-diff-indent-heuristic-desc")),
             Setting::RenderWhitespace => Some(t!("settings-render-whitespace-desc")),

@@ -164,6 +164,8 @@ pub enum Setting {
     LineNumbers,
     /// 差异单栏显示。
     DiffInline,
+    /// 并排的差异中未更改的行左右始终在同一排（`editor.diffAlignUnchanged`）。
+    DiffAlign,
     /// 差异中折叠较长的未更改内容。
     DiffCollapse,
     /// 差异按缩进启发式切分纯新增/纯删除（`editor.diffIndentHeuristic`）。

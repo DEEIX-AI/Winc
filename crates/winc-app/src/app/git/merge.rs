@@ -508,6 +508,10 @@ impl App {
             panes.fallback = doc.diff.take();
         } else if !fits && doc.diff.is_none() {
             doc.diff = panes.fallback.take();
+            // 取下期间可能切换过对齐的设置。
+            if let Some(view) = &mut doc.diff {
+                view.aligned = self.editor.diff_aligned;
+            }
         }
     }
 

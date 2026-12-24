@@ -171,6 +171,7 @@ impl Setting {
             | Setting::Outline
             | Setting::LineNumbers
             | Setting::DiffInline
+            | Setting::DiffAlign
             | Setting::DiffCollapse
             | Setting::DiffIndentHeuristic
             | Setting::StatusBar

@@ -327,6 +327,7 @@ pub(super) const EDITOR: &[Field] = &[
     cursor_style_field!(cursor_style),
     bool_field!("cursorBlinking", cursor_blinking),
     bool_field!("diffInline", diff_inline),
+    bool_field!("diffAlignUnchanged", diff_align_unchanged),
     bool_field!("diffCollapseUnchanged", diff_collapse_unchanged),
     bool_field!("diffIndentHeuristic", diff_indent_heuristic),
     bool_field!("lineNumbers", line_numbers),

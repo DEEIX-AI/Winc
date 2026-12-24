@@ -54,6 +54,7 @@ impl App {
             Setting::Outline => self.config.outline != Some(false),
             Setting::LineNumbers => self.line_numbers_shown(),
             Setting::DiffInline => self.config.diff_inline == Some(true),
+            Setting::DiffAlign => self.config.diff_align_unchanged == Some(true),
             Setting::DiffCollapse => self.config.diff_collapse_unchanged != Some(false),
             Setting::DiffIndentHeuristic => self.config.diff_indent_heuristic != Some(false),
             Setting::StatusBar => self.config.status_bar != Some(false),
@@ -251,6 +252,7 @@ impl App {
             Setting::Outline => self.config.outline = Some(on),
             Setting::LineNumbers => self.config.line_numbers = Some(on),
             Setting::DiffInline => self.config.diff_inline = Some(on),
+            Setting::DiffAlign => self.config.diff_align_unchanged = Some(on),
             Setting::DiffCollapse => self.config.diff_collapse_unchanged = Some(on),
             Setting::DiffIndentHeuristic => self.config.diff_indent_heuristic = Some(on),
             Setting::StatusBar => self.config.status_bar = Some(on),
@@ -424,7 +426,7 @@ impl App {
             };
             self.set_focus(focus);
         }
-        if setting == Setting::DiffInline {
+        if matches!(setting, Setting::DiffInline | Setting::DiffAlign) {
             self.apply_diff_layout();
         }
         if setting == Setting::DiffCollapse {

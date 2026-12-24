@@ -466,6 +466,7 @@ impl SettingsPage {
                         vec![
                             S::GitCombinedDiff,
                             S::DiffInline,
+                            S::DiffAlign,
                             S::DiffCollapse,
                             S::DiffIndentHeuristic,
                             S::GitInlineBlame,
@@ -796,6 +797,7 @@ impl Setting {
             | S::GitConfirmCommitAll
             | S::GitTree
             | S::DiffInline
+            | S::DiffAlign
             | S::DiffCollapse
             | S::DiffIndentHeuristic => SettingsPage::Git,
             S::GitCombinedDiff | S::GitScanDepth => SettingsPage::Git,

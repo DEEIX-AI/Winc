@@ -55,7 +55,8 @@ impl App {
         let tree_details = old.tree_show_details != new.tree_show_details;
         let exclude = old.files_exclude != new.files_exclude
             || old.git_ignored_repositories != new.git_ignored_repositories;
-        let diff_layout = old.diff_inline != new.diff_inline;
+        let diff_layout = old.diff_inline != new.diff_inline
+            || old.diff_align_unchanged != new.diff_align_unchanged;
         let diff_collapse = old.diff_collapse_unchanged != new.diff_collapse_unchanged;
         let diff_indent = old.diff_indent_heuristic != new.diff_indent_heuristic;
         let commit_tree = old.git_commit_tree != new.git_commit_tree;

@@ -155,8 +155,12 @@ impl App {
         let Some(view) = doc.diff.as_deref_mut() else {
             return;
         };
-        let top = view.row_at(RIGHT, top) as usize;
-        let (row, changed, visible) = change(view, top, tab_width);
+        let (mut changed, mut visible) = (false, 0);
+        let scroll = keep_top(view, top, |view, top| {
+            let row;
+            (row, changed, visible) = change(view, top, tab_width);
+            row
+        });
         if !changed {
             return;
         }
@@ -173,8 +177,7 @@ impl App {
                 });
             }
         }
-        let row = view.pos_of(RIGHT, row as f64);
-        set_scroll_line(doc, row);
+        set_scroll_line(doc, scroll);
         if let Some(source) = source {
             let source = &mut self.editor.documents[source];
             if source.text().pos_to_line_col(source.selection.head).0 != visible {
@@ -200,9 +203,9 @@ impl App {
             if view.collapses() == on {
                 continue;
             }
-            let row = view.row_at(RIGHT, doc.scroll_line.max(0.0)) as usize;
-            let row = view.set_collapse(on, row);
-            let scroll = view.pos_of(RIGHT, row as f64);
+            let scroll = keep_top(view, doc.scroll_line.max(0.0), |view, row| {
+                view.set_collapse(on, row)
+            });
             set_scroll_line(doc, scroll);
         }
         self.apply_combined_collapse(on);
@@ -220,12 +223,30 @@ impl App {
             return;
         };
         if let Some(view) = doc.diff.as_deref_mut() {
-            let row = view.row_at(RIGHT, doc.scroll_line.max(0.0)) as usize;
-            let row = change(view, row);
-            let row = view.pos_of(RIGHT, row as f64);
-            set_scroll_line(doc, row);
+            let scroll = keep_top(view, doc.scroll_line.max(0.0), change);
+            set_scroll_line(doc, scroll);
         }
         self.clamp_scroll();
         self.request_redraw();
+    }
+}
+
+/// 以 `change` 修改差异的折叠，返回使顶部的行留在顶部的滚动位置；`pos` 是修改前的滚动位置。
+///
+/// `change` 的参数为差异视图和修改前右侧顶部的显示行，返回该行的内容在修改后所在的显示行。顶部
+/// 只有左侧的行时（见 [`top_side`]）按左侧的这一行定位。
+fn keep_top(
+    view: &mut DiffView,
+    pos: f64,
+    change: impl FnOnce(&mut DiffView, usize) -> usize,
+) -> f64 {
+    let left = (top_side(view, pos) == LEFT)
+        .then(|| view.line_at(LEFT, view.row_at(LEFT, pos) as usize))
+        .flatten();
+    let top = view.row_at(RIGHT, pos) as usize;
+    let row = change(view, top);
+    match left {
+        Some(line) => view.pos_of(LEFT, view.row_of(LEFT, line) as f64),
+        None => view.pos_of(RIGHT, row as f64),
     }
 }

@@ -228,6 +228,9 @@ pub struct Config {
     pub highlight_active_bracket_pair: Option<bool>,
     /// 差异单栏显示：新旧内容上下排列，默认为否（左右并排）。
     pub diff_inline: Option<bool>,
+    /// 并排的差异在每处改动较短的一侧留空，未更改的行左右始终在同一排，默认为否（只在视口中线
+    /// 附近对齐）；单栏显示时不起作用。
+    pub diff_align_unchanged: Option<bool>,
     /// 差异中较长的未更改内容折叠为一行，默认为是，关闭后差异打开时就是全部展开的。
     pub diff_collapse_unchanged: Option<bool>,
     /// 差异按缩进启发式切分纯新增/纯删除，默认为是（与 `git diff --indent-heuristic` 一致）。

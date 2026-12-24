@@ -135,7 +135,7 @@ impl App {
         view.reveal_line(side, line);
         view.reveal_line(side, last_line);
         let row = view.row_of_col(side, line, col) as f64;
-        let (row, top) = if view.is_unified() {
+        let (row, top) = if view.shares_scroll() {
             (view.pos_of(side, row), doc.scroll_line)
         } else {
             (row, view.side_scroll(side, doc.scroll_line, visible))
@@ -143,7 +143,7 @@ impl App {
         let wrapping = view.is_wrapping();
         if row < top + covered.max(sticky) || row + 1.0 > top + visible {
             let top = (row - visible / 2.0).max(0.0);
-            let row = if view.is_unified() {
+            let row = if view.shares_scroll() {
                 top
             } else {
                 view.pos_of_top(side, top, visible)

@@ -404,7 +404,8 @@ pub struct DiffView {
     pub blamed: [bool; 2],
     /// 并排时两侧是否按改动对齐（见 [`UnifiedMap::aligned_pos`]），而不是在视口中线对齐。
     ///
-    /// 多个文件的差异上下排在一起时用：每段改动在较短的一侧留空，整段内容不随滚动错位。
+    /// 每段改动在较短的一侧留空，整段内容不随滚动错位。多个文件的差异上下排在一起时总是如此，
+    /// 单个文件的差异按设置（[`crate::Editor::diff_aligned`]）；[`DiffView::inherit`] 不沿用。
     pub aligned: bool,
     /// 图片文件的并排预览：两侧是修改前后的图片；文字差异时为 `None`。
     pub image: Option<Box<ImageDiff>>,
@@ -847,8 +848,7 @@ impl DiffView {
     /// 两侧在同一对齐点上对齐：滚过半屏后对齐点位于视图中间；距开头不足半屏时对齐点随之上移，
     /// 位于开头时对齐点在顶边，两侧都停在第一行。
     pub fn side_scroll(&self, side: usize, pos: f64, visible: f64) -> f64 {
-        // 单栏只有一列，按改动对齐时两侧共用滚动位置，都不在视图中线对齐。
-        if self.unified || self.aligned {
+        if self.shares_scroll() {
             return self.row_at(side, pos);
         }
         let anchor = pos.min(visible / 2.0).max(0.0);
@@ -860,7 +860,7 @@ impl DiffView {
     ///
     /// 距开头不足半屏时对齐点随滚动移动，没有直接的反算公式，因此改用二分查找。
     pub fn pos_of_top(&self, side: usize, row: f64, visible: f64) -> f64 {
-        if self.unified || self.aligned {
+        if self.shares_scroll() {
             return self.pos_of(side, row);
         }
         let half = visible / 2.0;
@@ -878,6 +878,35 @@ impl DiffView {
             }
         }
         high
+    }
+
+    /// 是否并排且两侧按改动对齐：[`DiffView::aligned`] 在单栏时不起作用。
+    pub fn is_aligned(&self) -> bool {
+        self.aligned && !self.unified
+    }
+
+    /// 两侧是否共用滚动位置：单栏只有一列，按改动对齐时两侧同高，都不在视图中线对齐。
+    ///
+    /// 此时一行到顶边的距离是 [`DiffView::pos_of`] 与滚动位置之差，包括其间留空的行。
+    pub fn shares_scroll(&self) -> bool {
+        self.unified || self.aligned
+    }
+
+    /// 返回滚动位置 `pos` 处有行的一侧，两侧都有时为右侧。
+    ///
+    /// 例如一段改动左侧 10 行、右侧 3 行：并排时后 7 行只有左侧有。
+    pub fn side_at(&self, pos: f64) -> usize {
+        if self.unified {
+            return self
+                .unified_row(pos as usize)
+                .map_or(RIGHT, |(side, _)| side);
+        }
+        let i = self.knots.partition_point(|k| k.0 <= pos);
+        let (at, from) = self.knot(RIGHT, i);
+        match self.knots.get(i) {
+            Some((_, to)) if pos - at >= to[RIGHT] - from => LEFT,
+            _ => RIGHT,
+        }
     }
 
     /// 是否单栏显示。

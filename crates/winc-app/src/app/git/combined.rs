@@ -1124,7 +1124,7 @@ impl App {
             self.fetch_diff(&section.path, Target::Preview(seq), section.kind);
             return;
         };
-        view.aligned = false;
+        view.aligned = self.editor.diff_aligned;
         let title = super::diffs::diff_title(&section.path, section.kind);
         let doc = &mut self.editor.documents[index];
         doc.diff = Some(view);

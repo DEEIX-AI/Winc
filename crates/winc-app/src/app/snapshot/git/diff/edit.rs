@@ -120,3 +120,91 @@ fn the_inline_layout_can_be_toggled_and_edits_only_new_lines() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 对齐未更改的行：右侧与左侧同高的行就是对应的行，点击后键入写进这一行。保存、刷新之后，以及切换
+/// 到合并差异视图、单栏再切回来之后仍然对齐。
+#[test]
+fn aligned_rows_take_typing_and_survive_refreshes() {
+    use winc_editor::diff_view::{LEFT, RIGHT};
+
+    let dir = search_folder("git-diff-align");
+    let lines = |kept: &mut dyn Iterator<Item = usize>| -> String {
+        kept.map(|i| format!("let value_{i} = {i};\n")).collect()
+    };
+    let path = dir.join("src/main.rs");
+    std::fs::write(&path, lines(&mut (0..60))).unwrap();
+    if !make_repo(&dir) {
+        return;
+    }
+    // 删去 20 行，右侧在旁边留空。
+    std::fs::write(&path, lines(&mut (0..10).chain(30..60))).unwrap();
+    let path = winc_editor::canonical_path(&path);
+    let mut app = app_with(&path, false);
+    app.settings_toggle(Setting::GitModule);
+    if git_unusable(&app) {
+        return;
+    }
+    app.git_refresh();
+    app.fetch_changes(&path, Target::Open);
+    paint(&mut app);
+    // 是否对齐，以及两侧顶部的行。
+    let view = |app: &App| {
+        let doc = app.editor.active().unwrap();
+        let view = doc.diff.as_deref().unwrap();
+        let visible = f64::from(app.diff_parts(view).body.h / app.fonts.line_height);
+        let top = |side| view.side_scroll(side, doc.scroll_line, visible) as usize;
+        (
+            view.is_aligned(),
+            [LEFT, RIGHT].map(|side| view.line_at(side, top(side))),
+        )
+    };
+    app.settings_toggle(Setting::DiffCollapse);
+    app.set_active_scroll(2.0);
+    let top = [Some(2); 2];
+    assert_eq!(view(&app), (false, top));
+
+    // 已打开的差异立即改变，两侧顶部的行都不动。
+    for on in [true, false, true] {
+        app.settings_toggle(Setting::DiffAlign);
+        assert_eq!(view(&app), (on, top));
+    }
+
+    // 在右侧点击与左侧 `value_{i}` 同高的位置，键入 `text`，返回右侧文档中有 `text` 的一行。
+    let type_beside = |app: &mut App, i: usize, text: &str| {
+        let doc = app.editor.active().unwrap();
+        let view = doc.diff.as_deref().unwrap();
+        let parts = app.diff_parts(view);
+        let row = view.pos_of(LEFT, view.row_of(LEFT, i) as f64) - doc.scroll_line;
+        let y = parts.body.y + (row as f32 + 0.5) * app.fonts.line_height;
+        let x = parts.panes[RIGHT].text.x + crate::app::diff::DIFF_TEXT_PAD;
+        app.pointer.last_click = None;
+        click(app, (x, y));
+        assert!(app.diff_edit_text(text));
+        paint(app);
+        let mut documents = app.editor.documents.iter();
+        let source = documents.find(|d| d.path.as_deref() == Some(&path));
+        let source = source.unwrap().text().rope().unwrap().to_string();
+        source.lines().find(|l| l.contains(text)).map(str::to_owned)
+    };
+    let typed = type_beside(&mut app, 32, "/*a*/");
+    assert_eq!(typed.as_deref(), Some("/*a*/let value_32 = 32;"));
+    assert!(app.run_action(Action::SaveWithoutFormatting));
+    // 暂存使文件的状态变化，刷新时重新比较并换掉差异。
+    git_in(&dir, &["add", "src/main.rs"]);
+    app.git_refresh();
+    paint(&mut app);
+    let typed = type_beside(&mut app, 33, "/*b*/");
+    assert_eq!(typed.as_deref(), Some("/*b*/let value_33 = 33;"));
+
+    for setting in [Setting::GitCombinedDiff, Setting::DiffInline] {
+        app.settings_toggle(setting);
+        paint(&mut app);
+        app.settings_toggle(setting);
+        paint(&mut app);
+        assert!(view(&app).0, "{setting:?}");
+    }
+    app.settings_toggle(Setting::DiffAlign);
+    assert!(!view(&app).0);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

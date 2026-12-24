@@ -101,6 +101,8 @@ pub struct Editor {
     pub tab_width: usize,
     /// 新打开的差异是否单栏显示。
     pub diff_unified: bool,
+    /// 差异标签并排时两侧是否按改动对齐（见 [`diff_view::DiffView::aligned`]）。
+    pub diff_aligned: bool,
     /// 新打开的差异是否折叠较长的未更改内容。
     pub diff_collapse: bool,
     /// 新打开的差异是否按缩进启发式切分纯新增/纯删除（`editor.diffIndentHeuristic`）。
@@ -140,6 +142,7 @@ impl Default for Editor {
             advance: winc_core::text::Advance::GRID,
             tab_width: 4,
             diff_unified: false,
+            diff_aligned: false,
             diff_collapse: true,
             diff_indent_heuristic: true,
             bookmarks: BookmarkMap::new(),
@@ -600,6 +603,7 @@ impl Editor {
         except: Option<DocumentId>,
     ) -> usize {
         view.set_unified(self.diff_unified);
+        view.aligned = self.diff_aligned;
         view.set_collapse(self.diff_collapse, 0);
         self.apply_file_types(&mut view);
         let index = slot.filter(|&id| Some(id) != except).and_then(|id| {
@@ -633,6 +637,7 @@ impl Editor {
             .iter()
             .position(|d| d.id == id && d.diff.is_some())?;
         let mut view = view;
+        view.aligned = self.diff_aligned;
         self.apply_file_types(&mut view);
         let doc = &mut self.documents[index];
         let (scroll, scroll_x) = (doc.scroll_line, doc.scroll_x);

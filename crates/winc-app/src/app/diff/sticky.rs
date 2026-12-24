@@ -58,7 +58,7 @@ impl App {
         let parts = diff_parts(self.layout.editor, view, self.metrics.cell, share);
         let visible = f64::from(parts.body.h / self.fonts.line_height);
         let row = row as f64;
-        let top = if view.is_unified() {
+        let top = if view.shares_scroll() {
             view.pos_of(side, row) - depth
         } else {
             view.pos_of_top(side, (row - depth).max(0.0), visible)
@@ -97,9 +97,14 @@ impl App {
         }
         let other = if side == LEFT { RIGHT } else { LEFT };
         let visible = f64::from(body);
-        let row = view.row_of(side, line) as f64 - own as f64;
-        let top = view.side_scroll(other, view.pos_of_top(side, row.max(0.0), visible), visible);
-        let beside = view.line_at(other, (top + own as f64).floor() as usize);
+        let row = view.row_of(side, line) as f64;
+        let beside = if view.aligned {
+            view.row_at(other, view.pos_of(side, row))
+        } else {
+            let top = view.pos_of_top(side, (row - own as f64).max(0.0), visible);
+            view.side_scroll(other, top, visible) + own as f64
+        };
+        let beside = view.line_at(other, beside.floor() as usize);
         let deeper = beside.map_or(0, |l| view.side_mut(other).scope_depth(l, tab_width));
         own.max(deeper.min(max)) as f64
     }

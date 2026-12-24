@@ -808,18 +808,21 @@ impl App {
         let parts = diff_parts(editor, view, cell, self.diff.split_share);
         let cols = parts.wrap_columns(cell);
 
-        // 按屏幕上右侧最上方的显示行定位：两侧在视图中线对齐，该行不一定是由滚动位置换算出的行。
+        // 按屏幕上最上方的显示行定位（见 `top_side`）：两侧在视图中线对齐时，该行不一定是由滚动位置
+        // 换算出的行。
         let visible = f64::from(parts.body.h / line_height);
-        let row = view.side_scroll(RIGHT, doc.scroll_line.max(0.0), visible);
-        let (top, part) = match view.rows[RIGHT].get(row.floor() as usize) {
+        let pos = doc.scroll_line.max(0.0);
+        let side = top_side(view, pos);
+        let row = view.side_scroll(side, pos, visible);
+        let (top, part) = match view.rows[side].get(row.floor() as usize) {
             Some(SideRow::Line { line, part, .. }) => (*line, *part),
             Some(SideRow::Fold { lines, .. }) => (lines.start, 0),
             None => (usize::MAX, 0),
         };
         if view.set_wrap(wrap.then_some((cols, tab_width))) {
-            let part = part.min(view.breaks(RIGHT, top).rows().saturating_sub(1));
-            let first = view.row_of_new(top) + part;
-            let row = view.pos_of_top(RIGHT, first as f64 + row.fract(), visible);
+            let part = part.min(view.breaks(side, top).rows().saturating_sub(1));
+            let first = view.row_of(side, top) + part;
+            let row = view.pos_of_top(side, first as f64 + row.fract(), visible);
             let wrapping = view.is_wrapping();
             set_scroll_line(doc, row);
             if wrapping {
@@ -883,14 +886,14 @@ impl App {
         let row = view.row_of_col(side, line, caret_col) as f64;
         let at = view.pos_of(side, row);
         let covered = sticky > 0.0
-            && if view.is_unified() {
+            && if view.shares_scroll() {
                 at < doc.scroll_line + sticky
             } else {
                 row < view.side_scroll(side, doc.scroll_line, pane_height) + sticky
             };
         let wrapping = view.is_wrapping();
         if covered {
-            let row = if view.is_unified() {
+            let row = if view.shares_scroll() {
                 (at - sticky).max(0.0)
             } else {
                 view.pos_of_top(side, (row - sticky).max(0.0), pane_height)
@@ -1027,26 +1030,48 @@ impl App {
         }
     }
 
-    /// 使所有已打开和之后打开的差异按设置（`diffInline`）显示。
+    /// 使所有已打开和之后打开的差异按设置（`diffInline`、`diffAlignUnchanged`）显示。
     ///
-    /// 各标签顶部的行保持在顶部；已跳转到的改动仍为当前段。
+    /// 各标签顶部的行保持在顶部；已跳转到的改动仍为当前段。「未提交的更改」只跟随 `diffInline`。
     pub(in crate::app) fn apply_diff_layout(&mut self) {
         let on = self.config.diff_inline == Some(true);
+        let aligned = self.config.diff_align_unchanged == Some(true);
+        let relaid = self.editor.diff_unified != on;
         self.editor.diff_unified = on;
-        let visible = f64::from(self.layout.editor.h / self.fonts.line_height);
+        self.editor.diff_aligned = aligned;
         for doc in &mut self.editor.documents {
             let Some(view) = doc.diff.as_deref_mut() else {
                 continue;
             };
-            let row = view.side_scroll(RIGHT, doc.scroll_line.max(0.0), visible);
+            let height = self.layout.editor.h - diff_top(view);
+            let visible = f64::from(height / self.fonts.line_height);
+            let pos = doc.scroll_line.max(0.0);
+            // 切换前或切换后按改动对齐时，顶部可能只有左侧的行，见 `top_side`。
+            let side = if aligned || view.aligned {
+                view.side_at(pos)
+            } else {
+                RIGHT
+            };
+            let row = view.side_scroll(side, pos, visible);
+            let side_by_side = !on && !view.is_unified();
             view.set_unified(on);
-            let scroll = view.pos_of_top(RIGHT, row, visible);
+            view.aligned = aligned;
+            // 两种并排排版的滚动位置含义相同：这一行在原位置仍位于顶部时不换算，另一侧也留在原处。
+            // 按中线对齐时，距开头不足半屏的一行可以对应几个位置，换算得到的可能是另一个。
+            let held = side_by_side && (view.side_scroll(side, pos, visible) - row).abs() < 1e-6;
+            let scroll = if held {
+                pos
+            } else {
+                view.pos_of_top(side, row, visible)
+            };
             if let Some((hunk, _)) = view.focus {
                 view.focus = Some((hunk, scroll));
             }
             set_scroll_line(doc, scroll);
         }
-        self.apply_combined_layout(on);
+        if relaid {
+            self.apply_combined_layout(on);
+        }
         self.relayout();
         self.clamp_scroll();
         self.request_redraw();
@@ -1086,6 +1111,18 @@ fn edits_text(event: &super::input::keyboard::EditorKey, control: bool) -> bool 
                     .text
                     .is_some_and(|t| !t.is_empty() && !t.contains(char::is_control))
         }
+    }
+}
+
+/// 返回排版改变前后用来定位顶部内容的一侧，使这一侧顶部的行留在顶部。
+///
+/// 通常为右侧。两侧按改动对齐时，较长的删除旁边右侧留空，顶部只有左侧的行，此时为左侧：按右侧的
+/// 下一行定位会越过整段删除。
+fn top_side(view: &DiffView, pos: f64) -> usize {
+    if view.is_aligned() {
+        view.side_at(pos)
+    } else {
+        RIGHT
     }
 }
 

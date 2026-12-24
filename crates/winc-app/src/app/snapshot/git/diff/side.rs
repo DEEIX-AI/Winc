@@ -319,3 +319,66 @@ fn deferred_diff_input_is_discarded_on_caret_move_or_text_change() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// 对齐未更改的行时，较短一侧的留空也占屏幕：留空之后的块头还没滚到顶部，不固定；查找的匹配在留空
+/// 之后时滚到屏幕上，且在固定的行之下。
+#[test]
+fn blank_rows_beside_a_long_deletion_count_as_shown() {
+    use winc_editor::diff_view::{DiffSide, DiffView, LEFT};
+
+    let dir = sample_folder("git-diff-align-blank");
+    let mut app = app_with(&dir, false);
+    app.settings_toggle(Setting::DiffAlign);
+    app.settings_toggle(Setting::DiffCollapse);
+    // 第 2 行之后是比一屏还长的删除，右侧接着的是第 2 行的 `if`。
+    let removed: String = (0..90)
+        .map(|i| format!("    let old_{i} = {i};\n"))
+        .collect();
+    let rest: String = (0..90).map(|i| format!("let rest_{i} = {i};\n")).collect();
+    let head = "fn outer() {\n    let first = 1;\n";
+    let tail = "    if first == 1 {\n        needle();\n    }\n}\n";
+    let language = winc_syntax::detect("a.rs");
+    app.show_compare(
+        "fixture",
+        DiffView::new(
+            DiffSide::new(
+                "old",
+                &format!("{head}{removed}{tail}{rest}"),
+                None,
+                language,
+            ),
+            DiffSide::new("new", &format!("{head}{tail}{rest}"), None, language),
+        ),
+    );
+    app.set_active_scroll(1.5);
+    paint(&mut app);
+    let pinned = |app: &App, side: usize| -> Vec<usize> {
+        let hits = app.hits.diff.iter().map(|(_, target)| *target);
+        hits.filter_map(|target| match target {
+            DiffTarget::Sticky(at, line) if at == side => Some(line),
+            _ => None,
+        })
+        .collect()
+    };
+    assert_eq!(
+        (pinned(&app, LEFT), pinned(&app, RIGHT)),
+        (vec![0], vec![0])
+    );
+
+    assert!(app.run_action(Action::Find));
+    app.bars.find.input.set_text("needle");
+    app.bars.search.query = "needle".into();
+    app.search_changed();
+    paint(&mut app);
+    let doc = app.editor.active().unwrap();
+    let view = doc.diff.as_deref().unwrap();
+    assert_eq!(view.read_selected().as_deref(), Some("needle"));
+    let row = view.pos_of(RIGHT, view.row_of_new(3) as f64) - doc.scroll_line;
+    let fixed = pinned(&app, LEFT).len().max(pinned(&app, RIGHT).len());
+    assert!(
+        row >= fixed as f64 && row < app.visible_lines() as f64,
+        "{row}"
+    );
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

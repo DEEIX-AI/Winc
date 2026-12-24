@@ -519,9 +519,15 @@ impl App {
         let inserted = view.old_lines(hunk);
         // 差异右侧显示的那份内容：行号是按它算的。
         let shown = view.new.text.clone();
-        // 记录该段改动首行与视图顶部的距离，替换后使该行停留在原位置。
-        let offset = view.hunk_rows[RIGHT][hunk].start as f64
-            - view.row_at(RIGHT, self.editor.documents[index].scroll_line);
+        // 记录该段改动首行与视图顶部的距离，替换后使该行停留在原位置。按改动对齐时其间右侧可能
+        // 留空，按滚动位置计算。
+        let scroll = self.editor.documents[index].scroll_line;
+        let aligned = view.is_aligned();
+        let offset = if aligned {
+            view.hunk_pos(hunk) - scroll
+        } else {
+            view.hunk_rows[RIGHT][hunk].start as f64 - view.row_at(RIGHT, scroll)
+        };
         let doc_id = self.editor.documents[index].id;
         let fade = DiffFade {
             doc: doc_id,
@@ -573,8 +579,12 @@ impl App {
             && let Some(view) = doc.diff.as_deref_mut()
         {
             view.pin_new(fade.right.clone());
-            let row = view.row_of_new(fade.right.start) as f64 - offset;
-            let row = view.pos_of(RIGHT, row.max(0.0));
+            let row = view.row_of_new(fade.right.start) as f64;
+            let row = if aligned {
+                (view.pos_of(RIGHT, row) - offset).max(0.0)
+            } else {
+                view.pos_of(RIGHT, (row - offset).max(0.0))
+            };
             set_scroll_line(doc, row);
         }
         self.clamp_scroll();
