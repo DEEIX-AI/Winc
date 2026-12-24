@@ -70,7 +70,7 @@ fn cells(line: &Line) -> (Vec<char>, Vec<usize>, usize) {
 
 /// 一行里所有的位置，按出现的顺序。
 ///
-/// `bare` 为真时也认不带行号的路径。
+/// `bare` 为真时还认不带行号的路径和带行号锚点的链接；锚点不作为编译器报错的位置。
 pub(crate) fn locations(line: &Line, bare: bool) -> Vec<Location> {
     let (text, cols, cell_end) = cells(line);
     let col_of = |i: usize| cols.get(i).copied().unwrap_or(cell_end);
@@ -97,7 +97,10 @@ pub(crate) fn locations(line: &Line, bare: bool) -> Vec<Location> {
         if path_end == end
             && (path.contains('/') || path.contains('\\') || path.contains('.'))
             && !path.ends_with(['/', '\\'])
-            && let Some((line_no, col_no, stop)) = position(&text, end)
+            && let Some((line_no, col_no, stop)) = match text.get(end) {
+                Some('#') if bare => anchor(&text, end),
+                _ => position(&text, end),
+            }
         {
             out.push(Location {
                 start: col_of(start),
@@ -219,6 +222,16 @@ fn trim_dots(text: &[char], start: usize, mut end: usize) -> usize {
         end -= 1;
     }
     end
+}
+
+/// 普通路径后的行号锚点。同 `file://` 链接，范围只取起点，整段锚点都可以点击。
+fn anchor(text: &[char], at: usize) -> Option<(usize, Option<usize>, usize)> {
+    let fragment: String = text[at + 1..]
+        .iter()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .collect();
+    let pos = winc_editor::goto::parse_anchor(&fragment)?;
+    Some((pos.line as usize, pos.col, at + 1 + fragment.len()))
 }
 
 /// 路径后面紧跟着的行号和列号：`:3:5`、`:3`、`(3,5)`、`(3)`。

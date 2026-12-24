@@ -41,6 +41,24 @@ fn adjacent_terminal_links_open_only_their_own_urls() {
     assert_eq!(at("指南"), Some(Target::Url(second.into())));
 }
 
+/// 括号里的文件路径和行号锚点指向同一位置，查找文件时只用路径。
+#[test]
+fn plain_file_links_include_the_line_anchor_in_the_click_target() {
+    let root = std::env::temp_dir();
+    let path = root.join("router").join("relay.go");
+    let tab = terminal("(router/relay.go#L74)");
+    let at = |col| link_at(&tab, 0, col, Some(&root), true, &|p, _| p == path);
+    let end = "(router/relay.go#L74".len();
+    let target = Target::File {
+        path: path.clone(),
+        line: Some(74),
+        col: None,
+    };
+    assert_eq!(at(1), Some((1, end, target.clone())));
+    assert_eq!(at(end - 1), Some((1, end, target)));
+    assert_eq!(at(end), None);
+}
+
 /// OSC 8 链接：编号相同的样式段合成一段，止于最后一个字，宽字符、组合字符按格计；地址里没有位置
 /// 时取显示文字里跟在文件名后的，或紧跟在链接后面的（算作链接），不从下一个链接里取；网址后面的
 /// 不算。
