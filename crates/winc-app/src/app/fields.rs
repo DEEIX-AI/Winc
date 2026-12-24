@@ -128,7 +128,7 @@ impl App {
                     let target = input.and_then(|f| winc_editor::goto::parse_position(f.text()));
                     self.preview_goto(target);
                 }
-                Focus::Setting => self.settings_live_font(),
+                Focus::Setting => self.settings_field_edited(),
                 Focus::LogFilter => self.log_filter_changed(),
                 Focus::TreeFilter => self.tree_filter_changed(),
                 Focus::LogBranchSearch => self.log_branch_search_changed(),
@@ -164,6 +164,24 @@ impl App {
     /// 把 `text` 写入剪贴板并返回是否成功，失败时提示。
     pub(super) fn try_copy_text(&mut self, text: String) -> bool {
         self.set_clipboard_code(text, None, false)
+    }
+
+    /// 在当前聚焦的输入框中插入文本。
+    ///
+    /// 如果是设置页中允许点击编辑的数值步进组件（Stepper）输入框，则会在插入前将其中的数值文本
+    /// 转换为合法的数值文本。数值合法性根据相关设置项的数值规则判定，包括值类型和取值范围。
+    pub(in crate::app) fn insert_field_text(&mut self, text: &str) {
+        if self.focus == Focus::Setting
+            && let Some((setting, _)) = self.settings.editing.as_ref()
+            && setting.control().allows_direct_edit()
+        {
+            let setting = *setting;
+            if let Some(text) = crate::app::settings::number_insert_text(setting, text) {
+                self.edit_field(|field| field.insert(&text));
+            }
+            return;
+        }
+        self.insert_text_at_focus(text);
     }
 
     /// 复制输入框中选中的文字；`cut` 为 `true` 时同时删除选中的文字。

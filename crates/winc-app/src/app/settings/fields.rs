@@ -4,8 +4,16 @@ use super::*;
 use crate::credentials::AppSecret;
 
 impl App {
-    /// 开始编辑文本设置，输入框中是当前的设置并全选，直接键入即替换。
+    /// 开始编辑设置项 `setting`。
+    ///
+    /// 文本设置的输入框中显示当前内容，允许直接编辑的数值设置则显示当前数值，两者都会全选，
+    /// 因此直接键入即可替换。数值设置的具体编辑流程由
+    /// [`App::settings_start_number_edit`] 处理。
     pub(in crate::app) fn settings_start_editing(&mut self, setting: Setting) {
+        if setting.control().allows_direct_edit() {
+            self.settings_start_number_edit(setting);
+            return;
+        }
         if matches!(&self.settings.editing, Some((s, _)) if *s == setting) {
             self.set_focus(Focus::Setting);
             return;
@@ -32,7 +40,6 @@ impl App {
             None if setting == Setting::EditorRulers => rulers_text(&self.config.editor_rulers),
             None if setting == Setting::FilesExclude => exclude_text(&self.config.files_exclude),
             None if setting.is_plain_text() => plain_text(&mut self.config, setting).clone(),
-            None if setting.is_font_weight() => Some(self.setting_value(setting).0),
             None if setting.is_ai_header() => self.ai_header_value(setting),
             None if setting.is_host_setting() => self.host_value(setting),
             None => self.font_setting(setting).clone(),
@@ -75,16 +82,21 @@ impl App {
         self.settings.error = error;
     }
 
-    /// 键入时只更新配置中的值，不改变正在使用的字体。
+    /// 设置项的输入框内容发生变化后，同步更新与该输入框相关的状态。
     ///
-    /// 键入到一半的名字（例如 `Menl`）原本就找不到，每敲一个字符就换一次字体会使界面反复变化。
-    /// 回车提交时才真正换字体。
-    pub(in crate::app) fn settings_live_font(&mut self) {
+    /// 编辑字体名时，键入过程只更新配置中的值，不会立即改变正在使用的字体。键入到一半的名字
+    /// （例如 `Menl`）原本就找不到，如果每敲一个字符就换一次字体，界面会反复变化，因此要等到
+    /// 回车提交时才真正换字体。键入数值时不会在这里写配置，只会清除上次提交留下的错误提示。
+    pub(in crate::app) fn settings_field_edited(&mut self) {
         let Some((setting, field)) = self.settings.editing.as_ref() else {
             return;
         };
 
         let setting = *setting;
+        if setting.control().allows_direct_edit() {
+            self.settings.error = None;
+            return;
+        }
         if setting.control() != SettingControl::Font {
             return;
         }
@@ -114,11 +126,19 @@ impl App {
         self.request_redraw();
     }
 
-    /// 提交正在编辑的文本设置。
+    /// 提交正在编辑的输入框。
+    ///
+    /// 如果正在编辑的是允许直接编辑的数值设置，则由 [`App::settings_commit_number`] 解析并校验
+    /// 输入，再写回配置。
     pub(in crate::app) fn settings_commit_field(&mut self) {
         let Some((setting, field)) = self.settings.editing.as_ref() else {
             return;
         };
+        if setting.control().allows_direct_edit() {
+            let setting = *setting;
+            self.settings_commit_number(setting);
+            return;
+        }
         let (setting, text) = (*setting, field.text().trim().to_owned());
         let value = (!text.is_empty()).then_some(text);
 
@@ -185,16 +205,6 @@ impl App {
                 self.save_config();
                 if self.debug_enabled() != enabled {
                     self.debug_module_changed();
-                }
-            }
-            // 不是数字或超出范围时保留原来的字重。
-            None if setting.is_font_weight() => {
-                self.settings_cancel_field();
-                let weight = value
-                    .and_then(|text| text.parse::<f32>().ok())
-                    .filter(|weight| Config::FONT_WEIGHT_RANGE.contains(weight));
-                if let Some(weight) = weight {
-                    self.set_font_weight(setting, weight.round() as u16);
                 }
             }
             None if setting == Setting::EditorRulers => self.settings_commit_rulers(value),

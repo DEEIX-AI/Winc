@@ -25,6 +25,7 @@ mod user_themes;
 mod values;
 
 pub(crate) use lists::{exclude_text, rulers_text};
+pub(in crate::app) use stepper::number_insert_text;
 use stepper::step;
 pub(in crate::app) use transfer::{EXPORTED_SETTINGS, SETTINGS_EXTENSIONS};
 pub(crate) use values::ProxyMode;
@@ -74,13 +75,16 @@ pub struct SettingsState {
     /// `check` 所属的一行。选中项经鼠标、搜索、通知或重新载入换到别的行时与选中项不同，
     /// `check` 随之作废。
     pub(crate) check_row: Option<Setting>,
-    /// 正在编辑字体名或格式化命令时，对应的设置项和输入框的当前内容。
+    /// 正在编辑字体名、格式化命令或数值步进器时，对应的设置项和输入框的当前内容。
     pub editing: Option<(Setting, TextField)>,
     /// 开始编辑前的字体设置；按 `Esc` 或关闭浮层时退回该值。
-    pub editing_original: Option<String>,
-    /// 字体名无法识别等错误：出错的设置项和原因，原因用错误色写在该行输入框的左侧。
     ///
-    /// 离开输入框后，输入退回原值，原因仍留在该行，换页、再次编辑或关闭浮层时清除。
+    /// 数值输入在提交前不会修改配置，因此不使用此字段。
+    pub editing_original: Option<String>,
+    /// 字体名无法识别或数值输入无效时，记录出错的设置项和原因。
+    ///
+    /// 原因用错误色显示在该设置项所在的行内或输入框旁。离开输入框后，输入会退回原值，原因仍留在
+    /// 该行，直到换页、再次编辑或关闭浮层时才清除。
     pub error: Option<(Setting, String)>,
     /// 分类列表的纵向滚动位置（逻辑像素）。
     pub nav_scroll: f32,
@@ -1331,7 +1335,7 @@ impl App {
         }
 
         match setting.control() {
-            SettingControl::Stepper => self.settings_adjust(setting, forward),
+            SettingControl::Stepper(_) => self.settings_adjust(setting, forward),
             SettingControl::ThemeList => {
                 let dark = setting == Setting::DarkTheme;
                 let next = step_index(
@@ -1365,9 +1369,12 @@ impl App {
         }
     }
 
-    /// 处理 `↩` 或空格：输入框进入编辑，开关切换，格式化命令、「添加语言…」「排除的语言」弹出菜单，
-    /// 字重进入编辑，其他数值项和主题项向前一步（等同 `→`），版本号复制到剪贴板，链接在浏览器中
-    /// 打开，搜索项把焦点移到搜索框。
+    /// 处理 `↩` 或空格键的激活操作。
+    ///
+    /// 文本输入框进入编辑状态，开关切换选中状态，格式化命令、「添加语言…」和「排除的语言」弹出
+    /// 菜单，主题项向前一步（等同 `→`）。允许直接编辑的数值项会进入直接键入状态，其他数值项则
+    /// 向前一步；未进入编辑时，数值项仍可用 `←` 和 `→` 步进。此外，版本号会被复制到剪贴板，
+    /// 链接会在浏览器中打开，搜索项会把焦点移到对应的搜索框。
     pub(super) fn settings_activate(&mut self) {
         self.settings.keyboard = true;
         let setting = self.settings.selected;
@@ -1402,7 +1409,6 @@ impl App {
         }
         match setting.control() {
             SettingControl::Font => self.settings_start_editing(setting),
-            _ if setting.is_font_weight() => self.settings_start_editing(setting),
             SettingControl::Switch => self.settings_toggle(setting),
             SettingControl::Command
             | SettingControl::Action
@@ -1411,9 +1417,11 @@ impl App {
             SettingControl::Product => self.settings_copy_value(setting),
             SettingControl::Preview => {}
             SettingControl::Link => self.settings_open_link(setting),
-            SettingControl::Stepper | SettingControl::Themes | SettingControl::ThemeList => {
-                self.settings_step(true)
+            SettingControl::Stepper(stepper) if stepper.editable => {
+                self.settings_start_editing(setting)
             }
+            SettingControl::Stepper(_) => self.settings_step(true),
+            SettingControl::Themes | SettingControl::ThemeList => self.settings_step(true),
             SettingControl::Search => self.set_focus(Focus::KeySearch),
             SettingControl::Checks => self.toggle_plugin_check(setting, self.plugin_check_focus()),
         }

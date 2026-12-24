@@ -519,6 +519,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         }
         SettingsPart::Decrease(s) => StepperParts::new(layout.row(s).unwrap().control).minus,
         SettingsPart::Increase(s) => StepperParts::new(layout.row(s).unwrap().control).plus,
+        SettingsPart::StepperValue(s) => StepperParts::new(layout.row(s).unwrap().control).value,
         SettingsPart::Theme(choice) => {
             let control = layout.row(Setting::Theme).unwrap().control;
             let i = THEME_CHOICES

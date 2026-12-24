@@ -83,6 +83,8 @@ pub enum SettingsPart {
     Decrease(Setting),
     /// 数值的加号。
     Increase(Setting),
+    /// 数值区域本身。点击该区域可以直接键入数值；处于编辑状态时，点击它用于定位光标。
+    StepperValue(Setting),
     /// 一张主题缩略图（连同下方的名称）。
     Theme(ThemeChoice),
     /// 深色（`true`）或浅色主题列表里的一张缩略图（连同下方的名称）。
@@ -146,14 +148,16 @@ impl SettingsLayout {
             SettingControl::Action | SettingControl::Choice | SettingControl::Button => {
                 Some(SettingsPart::Action(row.setting))
             }
-            SettingControl::Stepper => {
+            SettingControl::Stepper(stepper) => {
                 let parts = StepperParts::new(row.control);
                 if parts.minus.contains(x, y) {
                     Some(SettingsPart::Decrease(row.setting))
                 } else if parts.plus.contains(x, y) {
                     Some(SettingsPart::Increase(row.setting))
+                } else if stepper.editable && parts.value.contains(x, y) {
+                    Some(SettingsPart::StepperValue(row.setting))
                 } else {
-                    (row.setting.is_font_weight()).then_some(SettingsPart::Field(row.setting))
+                    None
                 }
             }
             SettingControl::Themes => (0..THEME_CHOICES.len())

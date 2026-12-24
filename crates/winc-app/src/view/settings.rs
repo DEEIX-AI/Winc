@@ -22,8 +22,8 @@ use winc_config::ThemeChoice;
 use winc_i18n::t;
 use winc_layout::{
     ActionButton, PLUGIN_SETTING_INDENT, ProductParts, Setting, SettingControl, SettingRow,
-    SettingsLayout, SettingsPage, SettingsPart, StepperParts, THEME_CHOICES, settings_thumb,
-    theme_segment,
+    SettingsLayout, SettingsPage, SettingsPart, Stepper, StepperParts, THEME_CHOICES,
+    settings_thumb, theme_segment,
 };
 
 /// 返回设置浮层的布局：绘制期间渲染器不在 `App` 中，文字改用 `frame` 量宽度。
@@ -523,6 +523,12 @@ fn draw_row(
                     let text = ellipsize(frame, &text, app.fonts.ui_small, room);
                     ui_text_small(frame, app, x, bottom, &text, color, clip);
                 }
+                // 当数值输入无效时，在说明位置展示原因。
+                setting if setting.control().allows_direct_edit() && error.is_some() => {
+                    let error = error.as_deref().unwrap_or_default();
+                    let error = ellipsize(frame, error, app.fonts.ui_small, room);
+                    ui_text_small(frame, app, x, bottom, &error, p.error, clip);
+                }
                 // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
                 setting => {
                     let text = app.settings.listed.plugin_value(setting).map_or_else(
@@ -674,7 +680,7 @@ fn draw_row(
             }
             None
         }
-        SettingControl::Stepper => draw_stepper(app, frame, row, clip),
+        SettingControl::Stepper(stepper) => draw_stepper(app, frame, row, clip, stepper),
         SettingControl::Themes => {
             draw_mode(app, frame, row, clip);
             None
@@ -1222,19 +1228,29 @@ fn draw_switch(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     super::controls::switch(frame, p, track, t, clip);
 }
 
+/// 编辑数值时，边框画在数值区内部，不增加控件的宽度；这里记录边框的宽度（逻辑像素）。
+const STEPPER_EDIT_BORDER: f32 = 1.0;
+/// 编辑数值时，文字与数值区左右边缘之间保留的距离（逻辑像素）。
+const STEPPER_EDIT_PAD_X: f32 = 4.0;
+
 /// 绘制数值步进控件：「− 13 ＋」。
 ///
-/// 按钮平时没有底色，悬停时才有，到达可调范围的上下限时，对应一侧的按钮变淡。可以直接输入的
-/// 数值悬停时铺底色，正在输入时换成输入框并返回光标矩形。
+/// 按钮平时没有底色，鼠标悬停时才显示底色；到达可调范围的上下限时，对应一侧的按钮会变淡。
+/// 中间的数值平时居中显示。只有 `stepper.editable` 为 `true` 时，点击数值区才会进入编辑：
+/// 鼠标悬停时铺淡底色，点击后中间变成输入框，两侧按钮仍然保留。正在编辑数值时，本函数返回
+/// 光标矩形。
 fn draw_stepper(
     app: &mut App,
     frame: &mut Frame<'_>,
     row: &SettingRow,
     clip: Rect,
+    stepper: Stepper,
 ) -> Option<Rect> {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let parts = StepperParts::new(row.control);
+    let editing =
+        stepper.editable && matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
     let (value, at_min, at_max) = app.setting_value(row.setting);
 
     for (button, part, enabled) in [
@@ -1256,19 +1272,37 @@ fn draw_stepper(
         }
     }
 
-    if let Some((setting, mut field)) = (app.settings.editing).take_if(|(s, _)| *s == row.setting) {
-        let rect = parts.value;
-        frame.rect_clipped(rect.inset(-1.5, -1.5), RADIUS_ROW + 1.5, p.accent, clip);
-        frame.rect_clipped(rect, RADIUS_ROW, p.editor_bg, clip);
+    if editing {
+        let ring = if matches!(&app.settings.error, Some((s, _)) if *s == row.setting) {
+            p.error
+        } else {
+            p.accent
+        };
+        // 数值区保持原宽度，边框只画在数值区内部，因此两侧的加减按钮仍然可以点击。
+        frame.rect_clipped(parts.value, RADIUS_ROW, ring, clip);
+        frame.rect_clipped(
+            parts.value.inset(STEPPER_EDIT_BORDER, STEPPER_EDIT_BORDER),
+            RADIUS_ROW - STEPPER_EDIT_BORDER,
+            p.editor_bg,
+            clip,
+        );
+        let area = Rect::new(
+            parts.value.x + STEPPER_EDIT_PAD_X,
+            parts.value.y,
+            (parts.value.w - STEPPER_EDIT_PAD_X * 2.0).max(0.0),
+            parts.value.h,
+        );
         let focused = app.focus == Focus::Setting;
-        let caret = draw_bar_field(app, frame, rect.inset(2.0, 0.0), &mut field, "", focused);
+        let (setting, mut field) = app.settings.editing.take().expect("刚刚判断过在编辑");
+        let caret = draw_bar_field(app, frame, area, &mut field, "", focused);
         app.settings.editing = Some((setting, field));
         return caret;
     }
 
-    if app.settings.hover == Some(SettingsPart::Field(row.setting)) {
+    if stepper.editable && app.settings.hover == Some(SettingsPart::StepperValue(row.setting)) {
         frame.rect_clipped(parts.value, RADIUS_ROW, p.hover, clip);
     }
+
     let w = frame.measure(Font::ui(app.fonts.ui), &value);
     let x = (parts.value.x + (parts.value.w - w) / 2.0).round();
     caps_label(
@@ -1282,7 +1316,6 @@ fn draw_stepper(
     );
     None
 }
-
 /// 绘制「模式」：跟随系统、浅色、深色三段的分段控件，样式与顶栏的视图切换相同——一条底槽，
 /// 选中的那一段凸起，悬停的那一段铺浅色。
 fn draw_mode(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {

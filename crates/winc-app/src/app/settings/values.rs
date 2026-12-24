@@ -240,7 +240,7 @@ impl App {
                 format!("{:?}", self.config.format_on_save)
             }
             SettingControl::Switch => self.switch_on(setting).to_string(),
-            SettingControl::Stepper => self.setting_value(setting).0,
+            SettingControl::Stepper(_) => self.setting_value(setting).0,
             SettingControl::Choice => self.choice_text(setting).0,
             SettingControl::Themes => {
                 format!("{:?}", self.config.theme.unwrap_or(ThemeChoice::Auto))

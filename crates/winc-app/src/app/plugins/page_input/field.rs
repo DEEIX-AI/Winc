@@ -377,8 +377,11 @@ impl App {
         true
     }
 
-    /// 代码框在替换选区之前核对整次输入，避免写入不完整的源代码。
-    pub(in crate::app) fn insert_field_text(&mut self, text: &str) {
+    /// 把文字插入当前聚焦的输入框。
+    ///
+    /// 如果当前输入框是带语言设置的代码框，会先核对整次输入替换选区后的长度，避免写入不完整的
+    /// 源代码。
+    pub(in crate::app) fn insert_text_at_focus(&mut self, text: &str) {
         if self.focus == Focus::PageField
             && let Some(input) = self
                 .focused_page_field()

@@ -158,12 +158,11 @@ impl App {
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
         let icon = match part {
             Some(SettingsPart::Field(s))
-                if s.control() == SettingControl::Font
-                    || s.is_font_weight()
-                    || editing == Some(s) =>
+                if s.control() == SettingControl::Font || editing == Some(s) =>
             {
                 CursorIcon::Text
             }
+            Some(SettingsPart::StepperValue(_)) => CursorIcon::Text,
             Some(
                 SettingsPart::KeySearch | SettingsPart::PluginSearch | SettingsPart::SearchField,
             ) => CursorIcon::Text,
@@ -220,7 +219,15 @@ impl App {
             self.cancel_key_edit();
         }
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
-        if editing.is_some() && part != editing.map(SettingsPart::Field) {
+        // 点击正在编辑的输入框内部时不离开编辑状态。数值输入框占据步进控件中间的区域；
+        // 普通文本输入框仍对应整个 `Field` 区域。
+        let inside = editing.is_some_and(|editing| {
+            matches!(
+                part,
+                Some(SettingsPart::Field(s) | SettingsPart::StepperValue(s)) if s == editing
+            )
+        });
+        if editing.is_some() && !inside {
             self.settings_leave_field();
         }
 
@@ -252,6 +259,16 @@ impl App {
                     self.settings_open_menu(setting);
                 } else {
                     self.settings_start_editing(setting);
+                }
+            }
+            Some(SettingsPart::StepperValue(setting)) => {
+                self.settings.selected = setting;
+                if editing == Some(setting) {
+                    // 已经在编辑这一项时：点击定位光标，拖动选择文字。
+                    self.set_focus(Focus::Setting);
+                    self.click_field(x, y);
+                } else {
+                    self.settings_start_number_edit(setting);
                 }
             }
             Some(SettingsPart::FontMenu(setting)) => self.settings_open_menu(setting),

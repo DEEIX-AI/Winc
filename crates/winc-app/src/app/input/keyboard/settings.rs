@@ -50,6 +50,17 @@ impl App {
 
         if self.focus == Focus::Setting {
             match &event.logical_key {
+                // 在步进组件中编辑数值时，按上下箭头键将根据组件设定的步长调整输入框中的草稿值。
+                Key::Named(key @ (NamedKey::ArrowUp | NamedKey::ArrowDown))
+                    if !cmd
+                        && self
+                            .settings
+                            .editing
+                            .as_ref()
+                            .is_some_and(|(s, _)| s.control().allows_direct_edit()) =>
+                {
+                    self.settings_step_number_edit(*key == NamedKey::ArrowUp);
+                }
                 Key::Named(NamedKey::Enter)
                     if !cmd
                         && matches!(&self.settings.editing, Some((_, field)) if field.is_multiline()) =>

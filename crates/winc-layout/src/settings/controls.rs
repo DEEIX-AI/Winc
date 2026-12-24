@@ -95,14 +95,6 @@ impl Setting {
 }
 
 impl Setting {
-    /// 是否为字重设置：除加减按钮外，还可以点击数值直接输入。
-    pub fn is_font_weight(self) -> bool {
-        matches!(
-            self,
-            Setting::FontWeight | Setting::EditorFontWeight | Setting::TerminalFontWeight
-        )
-    }
-
     /// 返回设置项右侧的控件种类。
     pub fn control(self) -> SettingControl {
         match self {
@@ -132,7 +124,7 @@ impl Setting {
             | Setting::GitScanDepth
             | Setting::GitInlineBlameHoverDelay
             | Setting::LspInitializeTimeout
-            | Setting::AiTimeout => SettingControl::Stepper,
+            | Setting::AiTimeout => SettingControl::Stepper(Stepper::EDITABLE),
             Setting::Theme => SettingControl::Themes,
             Setting::LightTheme | Setting::DarkTheme => SettingControl::ThemeList,
             Setting::SystemTitleBar
@@ -384,13 +376,25 @@ impl Setting {
     }
 }
 
+/// 数值步进控件的配置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Stepper {
+    /// 是否允许点击数值区直接键入数值，默认为 `false`，此时只能使用两侧的加减按钮。
+    pub editable: bool,
+}
+
+impl Stepper {
+    /// 允许点击数值区直接键入数值的配置。
+    pub const EDITABLE: Self = Self { editable: true };
+}
+
 /// 设置项右边的控件种类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingControl {
     /// 字体名输入框。
     Font,
-    /// 加减数值。
-    Stepper,
+    /// 加减数值，附带是否允许点击数值直接键入的配置。
+    Stepper(Stepper),
     /// 外观（跟随系统、浅色、深色）的缩略图，在名称右边。
     Themes,
     /// 一排主题缩略图，在名称下面。
@@ -416,6 +420,13 @@ pub enum SettingControl {
     Button,
     /// 插件多选设置的一列勾选框，在名称右边，每个选项一行。
     Checks,
+}
+
+impl SettingControl {
+    /// 返回该控件是否允许点击数值直接键入。
+    pub fn allows_direct_edit(self) -> bool {
+        matches!(self, Self::Stepper(stepper) if stepper.editable)
+    }
 }
 
 /// 布局中要量宽度的文字，决定测量所用的字号。
@@ -544,7 +555,9 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
         }
         SettingControl::Button => (SETTINGS_BUTTON_W, SETTINGS_CONTROL_H),
         SettingControl::Switch => (SETTINGS_SWITCH_W, SETTINGS_SWITCH_H),
-        SettingControl::Stepper => (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, SETTINGS_CONTROL_H),
+        SettingControl::Stepper(_) => {
+            (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, SETTINGS_CONTROL_H)
+        }
         // 没有名称（组标题就是名称），缩略图排满整行。
         SettingControl::ThemeList => {
             return row.inset(SETTINGS_INSET, THEME_GRID_PAD);
@@ -555,7 +568,7 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
     let w = w.min((row.w - SETTINGS_INSET * 2.0 - 80.0).max(0.0));
     // 可见内容的右缘对齐组内分隔线的右端：文字、图标类控件的底色向外多出内边距。
     let pad = match setting.control() {
-        SettingControl::Choice | SettingControl::Link | SettingControl::Stepper => {
+        SettingControl::Choice | SettingControl::Link | SettingControl::Stepper(_) => {
             SETTINGS_GLYPH_PAD
         }
         SettingControl::Font | SettingControl::Command if !editing => SETTINGS_GLYPH_PAD,
