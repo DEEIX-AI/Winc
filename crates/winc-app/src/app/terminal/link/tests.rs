@@ -25,6 +25,22 @@ fn terminal(output: &str) -> TermTab {
     tab
 }
 
+/// 网址紧挨正文时，外层右括号不属于链接，后一个网址仍指向自己的地址。
+#[test]
+fn adjacent_terminal_links_open_only_their_own_urls() {
+    let first = "https://example.org/a_(b)";
+    let second = "http://[::1]/指南";
+    let text = format!("[a]({first})见{second}，继续");
+    let tab = terminal(&text);
+    let at = |part: &str| {
+        let col = col_at(&text, text.find(part).unwrap());
+        link_at(&tab, 0, col, None, true, &|_, _| false).map(|(_, _, target)| target)
+    };
+    assert_eq!(at(first), Some(Target::Url(first.into())));
+    assert_eq!(at(")见"), None);
+    assert_eq!(at("指南"), Some(Target::Url(second.into())));
+}
+
 /// OSC 8 链接：编号相同的样式段合成一段，止于最后一个字，宽字符、组合字符按格计；地址里没有位置
 /// 时取显示文字里跟在文件名后的，或紧跟在链接后面的（算作链接），不从下一个链接里取；网址后面的
 /// 不算。

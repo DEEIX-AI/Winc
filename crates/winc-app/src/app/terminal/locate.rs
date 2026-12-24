@@ -160,47 +160,56 @@ pub(crate) fn url_across(rows: &[&Line], row: usize, col: usize) -> Option<(usiz
 
 /// 一串字里的网址：（起始下标，结束下标，网址）。
 ///
-/// 认 `http://`、`https://`、`file://` 开头的，到空白、
-/// 引号、尖括号为止；末尾的标点和没配对的右括号不算。
+/// 认 `http://`、`https://`、`file://` 开头的，到空白、引号、尖括号或没配对的右括号为止。
+/// 中文正文可以紧挨网址，网页地址里的中文路径保留，中文标点分隔的正文不算。
 fn scan_urls(text: &[char]) -> Vec<(usize, usize, String)> {
+    // 文件名中也常有全角标点，例如 `报告（副本）.pdf`，只用它们分隔网页地址。
+    const WEB_PUNCTUATION: &str = "，。！？、；：（）【】《》「」『』“”‘’…";
+
     let mut out = Vec::new();
     let mut i = 0;
     while i < text.len() {
         let rest = &text[i..];
-        let starts = ["https://", "http://", "file://"]
-            .iter()
-            .any(|p| rest.iter().take(p.len()).copied().eq(p.chars()));
-        if !starts || (i > 0 && text[i - 1].is_alphanumeric()) {
+        if i > 0 && text[i - 1].is_ascii_alphanumeric() {
             i += 1;
             continue;
         }
-        let mut end = i;
-        while end < text.len()
-            && !text[end].is_whitespace()
-            && !matches!(text[end], '"' | '\'' | '<' | '>' | '`')
-        {
+        let Some(scheme) = ["https://", "http://", "file://"]
+            .into_iter()
+            .find(|p| rest.iter().take(p.len()).copied().eq(p.chars()))
+        else {
+            i += 1;
+            continue;
+        };
+        // `[标题](网址)后文` 中的右括号不一定在词尾。只配对网址内部的括号，保留路径中的
+        // `a_(b)` 和 IPv6 地址的方括号。
+        let body = i + scheme.len();
+        let mut end = body;
+        let mut parens = 0;
+        let mut brackets = 0;
+        while let Some(&c) = text.get(end) {
+            match c {
+                '(' => parens += 1,
+                ')' if parens == 0 => break,
+                ')' => parens -= 1,
+                '[' => brackets += 1,
+                ']' if brackets == 0 => break,
+                ']' => brackets -= 1,
+                '"' | '\'' | '<' | '>' | '`' => break,
+                _ if c.is_whitespace() => break,
+                _ if !c.is_ascii() && scheme != "file://" && WEB_PUNCTUATION.contains(c) => break,
+                _ => {}
+            }
             end += 1;
         }
-        while let Some(&last) = text[i..end].last() {
-            let unmatched = |open: char, close: char| {
-                last == close
-                    && text[i..end].iter().filter(|&&c| c == close).count()
-                        > text[i..end].iter().filter(|&&c| c == open).count()
-            };
-            if matches!(last, '.' | ',' | ';' | ':' | '!' | '?')
-                || unmatched('(', ')')
-                || unmatched('[', ']')
-            {
-                end -= 1;
-            } else {
-                break;
-            }
+        while end > body && matches!(text[end - 1], '.' | ',' | ';' | ':' | '!' | '?') {
+            end -= 1;
         }
         let url: String = text[i..end].iter().collect();
         if url.len() > 8 {
             out.push((i, end, url));
         }
-        i = end.max(i + 1);
+        i = end;
     }
     out
 }
