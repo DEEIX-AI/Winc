@@ -192,10 +192,14 @@ impl App {
         if self.snippet.is_some() && self.snippet_key(&event.logical_key) {
             return;
         }
-        // 链接地址的补全列表开着时，选择、写入和关掉列表的键先给它。
-        if self.suggest_key(&event.logical_key)
-            || matches!(event.logical_key, Key::Named(NamedKey::Escape))
-                && (self.escape_lsp_completion() || self.dismiss_lsp_signature())
+        // 链接地址的补全列表开着时，选择、写入和关掉列表的键先给它。Vim 插入模式下
+        // `Esc` 先取消待查的补全或签名帮助，仍交给 Vim 层离开插入模式。
+        if self.suggest_key(&event.logical_key) {
+            return;
+        }
+        if matches!(event.logical_key, Key::Named(NamedKey::Escape))
+            && (self.escape_lsp_completion() || self.dismiss_lsp_signature())
+            && self.vim_mode() != Some(winc_vim::Mode::Insert)
         {
             return;
         }

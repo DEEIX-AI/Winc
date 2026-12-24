@@ -275,7 +275,13 @@ impl App {
             Some((_, _, Kind::LanguageServer))
         ) {
             match key {
-                Key::Named(NamedKey::Escape) => return self.escape_lsp_completion(),
+                Key::Named(NamedKey::Escape) => {
+                    let handled = self.escape_lsp_completion();
+                    if handled && self.vim_mode() == Some(winc_vim::Mode::Insert) {
+                        self.vim_press(winc_vim::Key::named(winc_vim::Named::Esc));
+                    }
+                    return handled;
+                }
                 Key::Named(NamedKey::Tab | NamedKey::Enter) => self.refresh_completion_before_key(),
                 Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) => {
                     self.refresh_completion_before_key();
@@ -363,6 +369,11 @@ impl App {
         // 关掉以后到下一次绘制之前，画过的列表不再接管按键。
         if self.preview.markdown.suggest.at.is_none() {
             self.hits.suggest_card = None;
+        }
+        if matches!(key, Key::Named(NamedKey::Escape))
+            && self.vim_mode() == Some(winc_vim::Mode::Insert)
+        {
+            self.vim_press(winc_vim::Key::named(winc_vim::Named::Esc));
         }
         self.request_redraw();
         true
