@@ -495,20 +495,26 @@ impl Palette {
         let syn = t.resolved_syntax();
         let dark = t.dark;
         let ink = if dark { WHITE } else { BLACK };
+        // tintedTab and tintedRows share one source: the accent color when on, neutral ink when off.
+        // A new tinted state reuses a source and only chooses its own ratios, never a new color.
+        let accent = t.accent_fill;
+        let tab_tint = if t.tinted_tab { accent } else { ink };
+        let row_tint = if t.tinted_rows { accent } else { ink };
         // 当前标签：叠在卡片上的颜色和底、边各叠多少。
-        let (tab, fill, edge) = match (t.tinted_tab, dark) {
-            (true, true) => (t.accent_fill, 0.24, 0.6),
-            (true, false) => (t.accent_fill, 0.1, 0.45),
-            (false, true) => (ink, 0.085, 0.14),
-            (false, false) => (ink, 0.04, 0.11),
+        let (fill, edge) = match (t.tinted_tab, dark) {
+            (true, true) => (0.24, 0.6),
+            (true, false) => (0.1, 0.45),
+            (false, true) => (0.085, 0.14),
+            (false, false) => (0.04, 0.11),
         };
-        let (tab_fill, tab_edge) = (mix(tab, t.card, fill), mix(tab, t.card, edge));
-        // Selected rows use the accent tint when tintedRows is on, neutral ink otherwise (as tintedTab does).
-        let (row_tint, row_fill, row_unfocused_fill) = match (t.tinted_rows, dark) {
-            (true, true) => (t.accent_fill, 0.32, 0.16),
-            (true, false) => (t.accent_fill, 0.16, 0.08),
-            (false, true) => (ink, 0.16, 0.12),
-            (false, false) => (ink, 0.13, 0.09),
+        let (tab_fill, tab_edge) = (mix(tab_tint, t.card, fill), mix(tab_tint, t.card, edge));
+        let (row_on_fill, row_on_unfocused) = if dark { (0.32, 0.16) } else { (0.16, 0.08) };
+        let (row_fill, row_unfocused_fill) = if t.tinted_rows {
+            (row_on_fill, row_on_unfocused)
+        } else if dark {
+            (0.16, 0.12)
+        } else {
+            (0.13, 0.09)
         };
         Palette {
             dark,
@@ -538,7 +544,7 @@ impl Palette {
             selected: mix(row_tint, t.card, row_fill),
             selected_inactive: mix(ink, t.card, if dark { 0.12 } else { 0.07 }),
             selected_unfocused: mix(row_tint, t.card, row_unfocused_fill),
-            selected_accent: mix(t.accent_fill, t.card, if dark { 0.32 } else { 0.16 }),
+            selected_accent: mix(accent, t.card, row_on_fill),
             current_file: ink.alpha(if dark { 0.08 } else { 0.07 }),
             switch_off: ink.alpha(if dark { 0.16 } else { 0.14 }),
             switch_knob: WHITE,
