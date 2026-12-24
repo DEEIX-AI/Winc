@@ -813,6 +813,11 @@ impl App {
 
     /// 把按键 `key` 交给 Vim 层，返回是否已处理；不适用于当前文档时返回假。
     pub(in crate::app) fn vim_press(&mut self, key: winc_vim::Key) -> bool {
+        self.vim_press_inner(key, true)
+    }
+
+    /// 把按键 `key` 交给 Vim 层；`mapped` 为假时不经过用户的映射。
+    pub(super) fn vim_press_inner(&mut self, key: winc_vim::Key, mapped: bool) -> bool {
         self.vim_sync();
         if !self.vim_applies() {
             return false;
@@ -822,9 +827,15 @@ impl App {
         };
         let lines = self.vim_document().map_or(0, |doc| doc.text().line_count());
         if let Some(held) = &mut state.side {
-            held.record(key);
+            held.record(key, mapped);
         }
-        let result = self.vim_with(&mut state, |vim, shared, host| vim.key(shared, host, key));
+        let result = self.vim_with(&mut state, |vim, shared, host| {
+            if mapped {
+                vim.key(shared, host, key)
+            } else {
+                vim.key_unmapped(shared, host, key)
+            }
+        });
         let replay = (result.as_ref())
             .and_then(|(_, messages, _)| self.vim_side_refused(&mut state, messages));
         let prompt = state.vim.prompt();
@@ -938,13 +949,21 @@ impl App {
         if let Some(state) = &mut self.vim {
             state.vim.cancel_pending();
         }
-        self.vim_feed("\"+y");
+        self.vim_feed_raw("\"+y");
     }
 
-    /// 依次把按键记法 `keys` 中的按键交给 Vim 层；应用的复制、剪切、粘贴、撤销、重做经此执行。
+    /// 依次把按键记法 `keys` 中的按键交给 Vim 层，经过用户的映射。
     pub(in crate::app) fn vim_feed(&mut self, keys: &str) {
         for key in winc_vim::notation::parse(keys) {
             self.vim_press(key);
+        }
+    }
+
+    /// 依次把按键记法 `keys` 中的按键交给 Vim 层，不经过用户的映射；应用的复制、剪切、粘贴、
+    /// 撤销、重做经此执行。
+    pub(in crate::app) fn vim_feed_raw(&mut self, keys: &str) {
+        for key in winc_vim::notation::parse(keys) {
+            self.vim_press_inner(key, false);
         }
     }
 

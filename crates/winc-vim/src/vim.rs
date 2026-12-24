@@ -293,9 +293,32 @@ impl Vim {
     /// 普通与可视模式下，没有定义的可见字符同样算作已处理，不会成为输入的文字。按键先经过
     /// 用户的映射；命令引发的回放在返回之前执行完毕。
     pub fn key(&mut self, shared: &mut Shared, host: &mut impl Host, key: Key) -> bool {
+        self.dispatch_key(shared, host, key, true)
+    }
+
+    /// 处理不经过用户映射的按键 `key`，返回是否已由 Vim 层处理。
+    ///
+    /// 供宿主把应用命令（撤销、重做、复制、剪切、粘贴）转交 Vim 内置命令时调用，避免被
+    /// 用户的映射改写。
+    pub fn key_unmapped(&mut self, shared: &mut Shared, host: &mut impl Host, key: Key) -> bool {
+        self.dispatch_key(shared, host, key, false)
+    }
+
+    /// 处理最外层的一次按键 `key`；`mapped` 为真时先经过用户的映射并记入正在录制的宏。
+    fn dispatch_key(
+        &mut self,
+        shared: &mut Shared,
+        host: &mut impl Host,
+        key: Key,
+        mapped: bool,
+    ) -> bool {
         self.begin_key(shared);
-        self.record(key);
-        let handled = self.key_mapped(shared, host, key);
+        let handled = if mapped {
+            self.record(key);
+            self.key_mapped(shared, host, key)
+        } else {
+            self.key_raw(shared, host, key)
+        };
         self.finish_key(shared, host);
         handled
     }

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use winc_core::Lines;
 use winc_vim::Mode;
-use winc_vim::{AppCommand, Host, Mapped, Mapping, Message};
+use winc_vim::{AppCommand, Host, Key, Mapped, Mapping, Message};
 use winc_vim::{Shared, Vim, notation};
 
 use common::{TestHost, feed};
@@ -278,4 +278,30 @@ fn mappings_wait_for_more_keys_and_do_not_recurse() {
         (s.register('a').as_str(), s.register('0').as_str()),
         ("Y", "three")
     );
+}
+
+#[test]
+fn unmapped_keys_bypass_user_mappings() {
+    let mut s = Session::new("first\nsecond");
+    s.shared.set_mappings(vec![
+        mapping(Mode::Normal, "u", "k"),
+        mapping(Mode::Normal, "<C-r>", "j"),
+    ]);
+    s.keys("xj");
+    assert_eq!((s.text().as_str(), s.caret()), ("irst\nsecond", (1, 0)));
+    // 直接按键走用户映射：`u` 向上移动，不撤销。
+    s.keys("u");
+    assert_eq!((s.text().as_str(), s.caret()), ("irst\nsecond", (0, 0)));
+    // 不经过映射的按键直接执行内置命令：`u` 撤销，`<C-r>` 重做。
+    s.keys("j");
+    assert!(
+        s.vim
+            .key_unmapped(&mut s.shared, &mut s.host, Key::char('u'))
+    );
+    assert_eq!(s.text(), "first\nsecond");
+    assert!(
+        s.vim
+            .key_unmapped(&mut s.shared, &mut s.host, Key::ctrl('r'))
+    );
+    assert_eq!(s.text(), "irst\nsecond");
 }

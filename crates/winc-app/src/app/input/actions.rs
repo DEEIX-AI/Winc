@@ -269,7 +269,7 @@ impl App {
             Quit => self.ask_quit(),
 
             Undo | Redo | Cut | Copy | Paste if vim_keys.is_some() => {
-                self.vim_feed(vim_keys.unwrap_or_default());
+                self.vim_feed_raw(vim_keys.unwrap_or_default());
             }
             // 两个文件的比较只读：撤销、重做作用于从这里复制过去的改动。
             Undo | Redo if self.file_pair_active() => self.step_file_copy(action == Redo),

@@ -106,3 +106,63 @@ fn writing_a_copy_to_user_config_uses_private_permissions_and_requires_utf8() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn app_edit_actions_ignore_user_vim_mappings() {
+    use winc_config::{VimMapMode, VimMapping};
+    use winc_keymap::Action;
+
+    let (mut app, dir) = vim_app("vim-app-actions-unmapped", "first\nsecond\n");
+    app.config.vim_keys = vec![
+        VimMapping {
+            mode: VimMapMode::Normal,
+            keys: "u".into(),
+            to: "k".into(),
+        },
+        VimMapping {
+            mode: VimMapMode::Normal,
+            keys: "<C-r>".into(),
+            to: "j".into(),
+        },
+        VimMapping {
+            mode: VimMapMode::Normal,
+            keys: "\"".into(),
+            to: "l".into(),
+        },
+        VimMapping {
+            mode: VimMapMode::Visual,
+            keys: "\"".into(),
+            to: "l".into(),
+        },
+    ];
+    app.vim_apply_config();
+
+    // 先做一次修改并移到第二行，确认用户直接按 `u` 仍按映射上移。
+    keys(&mut app, "x");
+    assert_eq!(text(&app), "irst\nsecond\n");
+    keys(&mut app, "j");
+    assert_eq!(head(&app), 5);
+    keys(&mut app, "u");
+    assert_eq!((text(&app).as_str(), head(&app)), ("irst\nsecond\n", 0));
+
+    // 应用的撤销、重做转交 Vim 内置命令，不经过用户的 `u` / `<C-r>` 映射。
+    keys(&mut app, "j");
+    assert!(app.run_action(Action::Undo));
+    assert_eq!(text(&app), "first\nsecond\n");
+    assert!(app.run_action(Action::Redo));
+    assert_eq!(text(&app), "irst\nsecond\n");
+
+    // 应用的复制、剪切、粘贴与可视模式复制同样不受 `"` 映射影响。
+    keys(&mut app, "gg");
+    assert!(app.run_action(Action::Cut));
+    assert_eq!(text(&app), "second\n");
+    assert!(app.run_action(Action::Paste));
+    assert_eq!(text(&app), "irst\nsecond\n");
+
+    keys(&mut app, "ggve");
+    app.vim_copy_selection();
+    assert_eq!(app.vim_mode(), Some(Mode::Normal));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("irst"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
