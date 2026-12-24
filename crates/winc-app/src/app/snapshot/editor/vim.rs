@@ -3,6 +3,7 @@
 
 use winc_editor::Command;
 use winc_vim::{Code, Mode, Named, notation};
+use winit::keyboard::{Key, NamedKey};
 
 use super::*;
 use crate::app::Focus;
@@ -109,6 +110,37 @@ fn switching_tabs_returns_to_normal_mode_and_ends_the_insert() {
     assert_eq!(text(&app), "yfirst\n");
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 插入模式下补全列表开着时，`Esc` 关掉列表并同时回到普通模式，不能只关列表。
+#[test]
+fn escape_closes_completion_and_leaves_insert_mode() {
+    let dir = sample_folder("vim-escape-completion");
+    let file = dir.join("example.ts");
+    std::fs::write(&file, "").unwrap();
+    std::fs::create_dir_all(dir.join("snippets")).unwrap();
+    std::fs::write(
+        dir.join("snippets/typescript.json"),
+        r#"{
+            "Log": { "prefix": "clg", "body": "console.log($1);$0" }
+        }"#,
+    )
+    .unwrap();
+    let mut app = app_with(&file, false);
+    app.store.config_path = Some(dir.join("config.json"));
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(None);
+    app.config.vim_enabled = Some(true);
+    app.vim_apply_config();
+    paint(&mut app);
+    keys(&mut app, "iclg");
+    assert_eq!(app.vim_mode(), Some(Mode::Insert));
+    app.show_lsp_completion();
+    paint(&mut app);
+    assert!(app.suggest_key(&Key::Named(NamedKey::Escape)));
+    assert_eq!(app.vim_mode(), Some(Mode::Normal));
+    assert_eq!(text(&app), "clg");
+    delete_for_test(&dir).unwrap();
 }
 
 /// 在命令行的输入条中输入 `line` 并回车。
