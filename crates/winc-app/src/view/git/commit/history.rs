@@ -312,7 +312,7 @@ pub(in crate::view) fn draw_history_card(app: &App, frame: &mut Frame<'_>, i: us
             absolute = commit.local.as_str()
         ),
     };
-    let byline = t!("git-history-card-byline", time = time);
+    let byline = t!("git-history-card-byline", time = time.as_str());
     let message = card.map_or(commit.subject.as_str(), |c| c.message.trim_end());
     let lines = card_lines(frame, size, message, room);
     let stats = card_stats(app, state);
@@ -328,6 +328,12 @@ pub(in crate::view) fn draw_history_card(app: &App, frame: &mut Frame<'_>, i: us
         content = content.max(measure(line));
     }
     let width = content.min(room) + 2.0 * CARD_PAD;
+    // 首行放不下时把时间移到作者下方，不带作者和时间之间的逗号。
+    let time_lines = if header > room {
+        winc_layout::wrap_text(&time, room, measure)
+    } else {
+        Vec::new()
+    };
     // 段落之间的空行只占半行。
     let line_h = |text: &str| {
         if text.is_empty() {
@@ -337,7 +343,11 @@ pub(in crate::view) fn draw_history_card(app: &App, frame: &mut Frame<'_>, i: us
         }
     };
     let message_h: f32 = lines.iter().map(|line| line_h(line)).sum();
-    let height = 2.0 * CARD_PAD + 2.0 * CARD_LINE + message_h + 3.0 * CARD_GAP + 1.0;
+    let height = 2.0 * CARD_PAD
+        + (2.0 + time_lines.len() as f32) * CARD_LINE
+        + message_h
+        + 3.0 * CARD_GAP
+        + 1.0;
     let sidebar = app.layout.sidebar;
     let x = match sidebar.right() + CARD_OFFSET + width <= window.right() - 4.0 {
         true => sidebar.right() + CARD_OFFSET,
@@ -355,24 +365,21 @@ pub(in crate::view) fn draw_history_card(app: &App, frame: &mut Frame<'_>, i: us
         let inner = width - 2.0 * CARD_PAD;
         let mut y = rect.y + CARD_PAD;
         let line = |y: f32, h: f32| Rect::new(rect.x, y, rect.w, h);
-        let x = ui_text_small(
-            frame,
-            app,
-            left,
-            line(y, CARD_LINE),
-            &commit.author,
-            p.text,
-            rect,
-        );
-        ui_text_small(
-            frame,
-            app,
-            x,
-            line(y, CARD_LINE),
-            &byline,
-            p.text_muted,
-            rect,
-        );
+        // 即使作者很长，也给右侧提交号留出间距。
+        let author_room = (inner - short_w - CARD_GAP).max(0.0);
+        let author = ellipsize(frame, &commit.author, size, author_room);
+        let x = ui_text_small(frame, app, left, line(y, CARD_LINE), &author, p.text, rect);
+        if time_lines.is_empty() {
+            ui_text_small(
+                frame,
+                app,
+                x,
+                line(y, CARD_LINE),
+                &byline,
+                p.text_muted,
+                rect,
+            );
+        }
         let at = rect.right() - CARD_PAD - short_w;
         mono_label(
             frame,
@@ -383,6 +390,18 @@ pub(in crate::view) fn draw_history_card(app: &App, frame: &mut Frame<'_>, i: us
             p.text_muted,
             rect,
         );
+        for text in time_lines {
+            y += CARD_LINE;
+            ui_text_small(
+                frame,
+                app,
+                left,
+                line(y, CARD_LINE),
+                text,
+                p.text_muted,
+                rect,
+            );
+        }
         y += CARD_LINE + CARD_GAP;
         // 首段（说明的标题）用正文色，空行之后的段落用次要色。
         let mut color = p.text;
