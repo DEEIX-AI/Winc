@@ -47,6 +47,8 @@ pub(super) enum Purpose {
     Scopes,
     /// 编号为此值的节点的成员。
     Variables(u64),
+    /// 寄存器树独立加载，不阻塞普通变量的更新。
+    Registers(u64),
     /// 继续或单步执行。
     Resume,
     Disconnect,
@@ -109,11 +111,14 @@ pub(super) struct Session {
     pub frame: usize,
     /// 程序停在的位置：文档路径和行。
     at: Option<(PathBuf, usize)>,
-    pub nodes: Vec<Node>,
+    nodes: Vec<Node>,
+    /// 当前栈帧的寄存器分组，只在选中寄存器视图时展开。
+    registers: Vec<Node>,
+    register_view: bool,
     /// 停下后新读取的变量，读齐已展开的各层后换上。
     next: Option<Vec<Node>>,
-    /// 展开的节点的路径，程序再次停下时按它展开。
-    opened: HashSet<String>,
+    /// 展开的节点按所在的树和路径记录，避免同名的寄存器和变量分组相互影响。
+    opened: HashSet<(bool, String)>,
     ids: u64,
     /// 列出的调用栈是上一次停下时的。
     pub stack_stale: bool,
@@ -170,6 +175,8 @@ impl Session {
             frame: 0,
             at: None,
             nodes: Vec::new(),
+            registers: Vec::new(),
+            register_view: false,
             next: None,
             opened: HashSet::new(),
             ids: 0,
@@ -197,20 +204,26 @@ impl Session {
 
     /// 丢弃与停下时的状态有关的请求：应答到达时不再处理。
     fn forget_stop(&mut self) {
+        self.waiting
+            .retain(|_, purpose| !matches!(purpose, Purpose::Threads | Purpose::Stack(_)));
+        self.forget_frame();
+    }
+
+    /// 在栈帧失效时丢弃未完成的请求，寄存器不保留旧值。
+    fn forget_frame(&mut self) {
         self.waiting.retain(|_, purpose| {
             !matches!(
                 purpose,
-                Purpose::Threads | Purpose::Stack(_) | Purpose::Scopes | Purpose::Variables(_)
+                Purpose::Scopes | Purpose::Variables(_) | Purpose::Registers(_)
             )
         });
         self.next = None;
+        self.registers.clear();
     }
 
     /// 读取选中的栈帧的变量。
     fn ask_scopes(&mut self) {
-        self.waiting
-            .retain(|_, purpose| !matches!(purpose, Purpose::Scopes | Purpose::Variables(_)));
-        self.next = None;
+        self.forget_frame();
         if let Some(frame) = self.frames.get(self.frame) {
             let arguments = format!(r#"{{"frameId":{}}}"#, frame.id);
             self.ask(Request::Scopes, &arguments, Purpose::Scopes);
@@ -223,19 +236,34 @@ impl Session {
         self.ask(Request::StackTrace, &arguments, Purpose::Stack(thread));
     }
 
-    fn ask_variables(&mut self, node: u64, reference: i64) {
+    fn ask_variables(&mut self, node: u64, reference: i64, registers: bool) {
         let arguments = format!(r#"{{"variablesReference":{reference}}}"#);
-        self.ask(Request::Variables, &arguments, Purpose::Variables(node));
+        let purpose = if registers {
+            Purpose::Registers(node)
+        } else {
+            Purpose::Variables(node)
+        };
+        self.ask(Request::Variables, &arguments, purpose);
     }
 
-    /// 换上变量分组 `scopes`：第一个分组展开，其余的按上一次的状态展开。
+    /// 换上变量分组，寄存器和普通变量分别按上一次的状态展开。
     fn show_scopes(&mut self, scopes: Vec<Scope>) {
         let mut nodes = Vec::new();
-        for (index, scope) in scopes.into_iter().enumerate() {
-            let first = index == 0 && !scope.expensive;
+        for scope in scopes {
+            let tree = if scope.registers {
+                if scope.reference <= 0 {
+                    continue;
+                }
+                &mut self.registers
+            } else {
+                &mut nodes
+            };
+            let first = tree.is_empty() && (scope.registers || !scope.expensive);
             self.ids += 1;
-            let open = scope.reference > 0 && (first || self.opened.contains(&scope.name));
-            nodes.push(Node {
+            let open = scope.reference > 0
+                && (!scope.registers || self.register_view)
+                && (first || self.opened.contains(&(scope.registers, scope.name.clone())));
+            tree.push(Node {
                 id: self.ids,
                 depth: 0,
                 name: scope.name,
@@ -246,7 +274,7 @@ impl Session {
                 more: false,
             });
             if open {
-                self.ask_variables(self.ids, scope.reference);
+                self.ask_variables(self.ids, scope.reference, scope.registers);
             }
         }
         self.next = Some(nodes);
@@ -254,10 +282,11 @@ impl Session {
     }
 
     /// 在节点 `id` 之下列出成员 `variables`，展开过的成员随即读取。
-    fn show_variables(&mut self, id: u64, variables: Vec<Variable>) {
-        let mut nodes = match self.next.take() {
-            Some(nodes) => nodes,
-            None => self.nodes.clone(),
+    fn show_variables(&mut self, id: u64, variables: Vec<Variable>, registers: bool) {
+        let mut nodes = if registers {
+            std::mem::take(&mut self.registers)
+        } else {
+            self.next.take().unwrap_or_else(|| self.nodes.clone())
         };
         if let Some(at) = nodes.iter().position(|node| node.id == id && node.open) {
             let depth = nodes[at].depth + 1;
@@ -267,9 +296,11 @@ impl Session {
             for variable in variables {
                 self.ids += 1;
                 let open = variable.reference > 0
-                    && self.opened.contains(&format!("{path}\0{}", variable.name));
+                    && self
+                        .opened
+                        .contains(&(registers, format!("{path}\0{}", variable.name)));
                 if open {
-                    self.ask_variables(self.ids, variable.reference);
+                    self.ask_variables(self.ids, variable.reference, registers);
                 }
                 children.push(Node {
                     id: self.ids,
@@ -298,8 +329,12 @@ impl Session {
             let end = subtree_end(&nodes, at);
             nodes.splice(at + 1..end, children);
         }
-        self.next = Some(nodes);
-        self.settle();
+        if registers {
+            self.registers = nodes;
+        } else {
+            self.next = Some(nodes);
+            self.settle();
+        }
     }
 
     /// 没有等待中的变量时换上新读取的列表。
@@ -312,22 +347,51 @@ impl Session {
         }
     }
 
+    /// 此栈帧有寄存器时，返回当前是否显示寄存器。
+    pub fn register_view(&self) -> Option<bool> {
+        (!self.registers.is_empty()).then_some(self.register_view)
+    }
+
+    pub fn visible_nodes(&self) -> &[Node] {
+        if self.register_view() == Some(true) {
+            &self.registers
+        } else {
+            &self.nodes
+        }
+    }
+
+    pub fn select_registers(&mut self, show: bool) {
+        self.register_view = show;
+        if show && !self.registers.iter().any(|node| node.open) {
+            self.toggle_node(0);
+        }
+    }
+
     /// 展开或收起第 `at` 个节点。
     fn toggle_node(&mut self, at: usize) {
-        if self.next.is_some() || self.nodes.get(at).is_none_or(|node| node.reference <= 0) {
+        if self.variables_stale() {
             return;
         }
-        let path = node_path(&self.nodes, at);
-        if self.nodes[at].open {
+        let registers = self.register_view() == Some(true);
+        let nodes = if registers {
+            &mut self.registers
+        } else {
+            &mut self.nodes
+        };
+        if nodes.get(at).is_none_or(|node| node.reference <= 0) {
+            return;
+        }
+        let path = (registers, node_path(nodes, at));
+        if nodes[at].open {
             self.opened.remove(&path);
-            self.nodes[at].open = false;
-            let end = subtree_end(&self.nodes, at);
-            self.nodes.drain(at + 1..end);
+            nodes[at].open = false;
+            let end = subtree_end(nodes, at);
+            nodes.drain(at + 1..end);
         } else {
             self.opened.insert(path);
-            self.nodes[at].open = true;
-            let (id, reference) = (self.nodes[at].id, self.nodes[at].reference);
-            self.ask_variables(id, reference);
+            nodes[at].open = true;
+            let (id, reference) = (nodes[at].id, nodes[at].reference);
+            self.ask_variables(id, reference, registers);
         }
     }
 
@@ -354,6 +418,9 @@ impl Session {
 
     /// 列出的变量是否是上一次停下时的，或另一个栈帧的。
     pub fn variables_stale(&self) -> bool {
+        if self.register_view() == Some(true) {
+            return false;
+        }
         self.stale
             || self.next.is_some()
             || (self.waiting.values()).any(|purpose| *purpose == Purpose::Scopes)
@@ -363,6 +430,7 @@ impl Session {
     fn clear_variables(&mut self) {
         self.next = None;
         self.nodes.clear();
+        self.registers.clear();
     }
 
     /// 文件 `path` 的断点是否告知过适配器，包括还没有应答的。
@@ -450,7 +518,7 @@ impl Debugger {
         self.sessions.get(self.focus)
     }
 
-    fn focused_mut(&mut self) -> Option<&mut Session> {
+    pub(super) fn focused_mut(&mut self) -> Option<&mut Session> {
         self.sessions.get_mut(self.focus)
     }
 
@@ -686,9 +754,12 @@ impl App {
                 session.clear_variables();
             }
             (Purpose::Variables(node), Ok(Reply::Variables(variables))) => {
-                session.show_variables(node, variables);
+                session.show_variables(node, variables, false);
             }
             (Purpose::Variables(_), _) => session.settle(),
+            (Purpose::Registers(node), Ok(Reply::Variables(variables))) => {
+                session.show_variables(node, variables, true);
+            }
             (Purpose::Resume, Err(error)) => {
                 let thread = session.thread;
                 self.debug.note(&error, true);
@@ -941,6 +1012,7 @@ impl App {
             && let Some(thread) = session.threads.get(index).map(|thread| thread.id)
             && session.thread != Some(thread)
         {
+            session.forget_stop();
             session.frames.clear();
             session.clear_variables();
             session.at = None;

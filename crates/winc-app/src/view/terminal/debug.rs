@@ -149,7 +149,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
                 DebugPane::Console => t!("debug-output"),
             };
             let title_color = if header_hovered { p.text } else { p.text_muted };
-            let title_end = ui_text_small(frame, app, title.x, title, name, title_color, title);
+            let title_end = if pane == DebugPane::Variables
+                && let Some(registers) = app.debug_register_view()
+            {
+                draw_variable_tabs(app, frame, title, registers, &mut hits)
+            } else {
+                ui_text_small(frame, app, title.x, title, name, title_color, title)
+            };
             if pane == DebugPane::Stack && frame_count > 0 {
                 let count = frame_count.to_string();
                 ui_text_small(
@@ -614,6 +620,42 @@ fn ellipsize_font(frame: &mut Frame<'_>, text: &str, font: Font, max_w: f32) -> 
         end = next;
     }
     format!("{}…", &text[..end])
+}
+
+/// 两个标签共用变量栏，窄栏下也为每个标签保留点击区域。
+fn draw_variable_tabs(
+    app: &App,
+    frame: &mut Frame<'_>,
+    title: Rect,
+    registers: bool,
+    hits: &mut DebugHits,
+) -> f32 {
+    let p = &*app.palette;
+    let gap = 12.0;
+    let width = ((title.w - gap) / 2.0).max(0.0);
+    let mut x = title.x;
+    for (tab, label) in [
+        (false, t!("debug-variables")),
+        (true, t!("debug-registers")),
+    ] {
+        let hit = DebugHit::VariableTab(tab);
+        let color = if tab == registers {
+            p.accent
+        } else if app.pointer.hover == Hover::Debug(hit) {
+            p.text
+        } else {
+            p.text_muted
+        };
+        let label = ellipsize(frame, label, app.fonts.ui_small, width);
+        let rect = Rect::new(x, title.y, width, title.h);
+        let end = ui_text_small(frame, app, x, rect, &label, color, rect).min(rect.right());
+        hits.push((Rect::new(x, title.y, end - x, title.h), hit));
+        if tab == registers {
+            frame.rect(Rect::new(x, title.bottom() - 3.0, end - x, 2.0), p.accent);
+        }
+        x = end + gap;
+    }
+    x
 }
 
 /// 绘制变量树：分组、变量名和等宽语义着色的值。

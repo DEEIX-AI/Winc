@@ -27,6 +27,8 @@ pub(crate) enum DebugHit {
     Thread(usize),
     /// 第几个栈帧。
     Frame(usize),
+    /// 变量栏的标签，`true` 表示寄存器。
+    VariableTab(bool),
     /// 变量列表中的第几行。
     Variable(usize),
     /// 悬停在变量行上时右端的复制按钮。
@@ -374,9 +376,14 @@ impl App {
         self.debug.rows()
     }
 
-    /// 返回变量列表的各行。
+    /// 当前栈帧提供寄存器时，返回选中的标签。
+    pub(crate) fn debug_register_view(&self) -> Option<bool> {
+        self.debug.focused()?.register_view()
+    }
+
+    /// 返回选中的变量或寄存器列表的各行。
     pub(crate) fn debug_nodes(&self) -> &[Node] {
-        (self.debug.focused()).map_or(&[], |session| &session.nodes)
+        self.debug.focused().map_or(&[], Session::visible_nodes)
     }
 
     /// 列表 `pane` 的内容是否是上一次停下时的。
@@ -460,6 +467,7 @@ impl App {
             | DebugHit::Session(_)
             | DebugHit::Thread(_)
             | DebugHit::Frame(_)
+            | DebugHit::VariableTab(_)
             | DebugHit::PaneHeader(_)
             | DebugHit::Splitter(_) => {
                 return None;
@@ -492,6 +500,17 @@ impl App {
                 }
             }
             DebugHit::Variable(index) => self.toggle_variable(index),
+            DebugHit::VariableTab(registers) => {
+                if let Some(current) = self.debug_register_view() {
+                    self.debug.panel.collapsed[DebugPane::Variables as usize] = false;
+                    if current != registers
+                        && let Some(session) = self.debug.focused_mut()
+                    {
+                        session.select_registers(registers);
+                        self.set_debug_scroll(DebugPane::Variables, 0.0);
+                    }
+                }
+            }
             DebugHit::CopyVariable(index) => {
                 if let Some(node) = self.debug_nodes().get(index) {
                     self.set_clipboard(node.value.clone(), false);

@@ -3,6 +3,7 @@
 debug-title = 调试
 debug-call-stack = 调用栈
 debug-variables = 变量
+debug-registers = 寄存器
 debug-output = 输出
 debug-no-selection = 没有配置
 debug-starting = 正在启动…

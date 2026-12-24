@@ -178,6 +178,8 @@ pub struct Scope {
     pub reference: i64,
     /// 读取这一组的代价较大，只在用户展开时读取。
     pub expensive: bool,
+    /// 由调试器标为寄存器的分组。
+    pub registers: bool,
 }
 
 /// 一个变量。
@@ -377,8 +379,15 @@ fn reply(request: Request, body: Option<Value<'_>>) -> Reply {
             })
         })),
         Request::Scopes => Reply::Scopes(list(body, "scopes", |item| {
+            let name = text_of(item, "name").unwrap_or_default();
+            // 一些适配器只提供分组名，明确给出的类别始终优先。
+            let registers = match text_of(item, "presentationHint").as_deref() {
+                Some(hint) => hint == "registers",
+                None => name.eq_ignore_ascii_case("Registers"),
+            };
             Some(Scope {
-                name: text_of(item, "name").unwrap_or_default(),
+                name,
+                registers,
                 reference: item.field("variablesReference")?.number()?,
                 expensive: item.field("expensive").is_some_and(Value::is_true),
             })

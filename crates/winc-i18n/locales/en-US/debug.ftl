@@ -3,6 +3,7 @@
 debug-title = Debug
 debug-call-stack = Call Stack
 debug-variables = Variables
+debug-registers = Registers
 debug-output = Output
 debug-no-selection = No configuration
 debug-starting = Starting…
