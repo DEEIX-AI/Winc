@@ -267,6 +267,12 @@ impl Clipboard {
                 .system()
                 .and_then(|system| system.get().file_list().ok())
                 .unwrap_or_default();
+            #[cfg(target_os = "macos")]
+            if files.is_empty()
+                && let Some(data) = crate::macos::pasteboard_vscode_file_list()
+            {
+                return vscode_files(&data);
+            }
             #[cfg(all(unix, not(target_os = "macos")))]
             let files = files.into_iter().map(strip_uri_list_cr).collect();
             files
@@ -402,6 +408,17 @@ impl Clipboard {
     }
 }
 
+/// VS Code 的 `code/file-list` 每行一个 URI，只接收本机路径，排除 Winc 的远端虚拟路径。
+#[cfg(target_os = "macos")]
+fn vscode_files(data: &[u8]) -> Vec<PathBuf> {
+    std::str::from_utf8(data)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(winc_lsp::file_path)
+        .filter(|path| !winc_backend::is_remote(path))
+        .collect()
+}
+
 /// 去掉路径末尾的一个 `\r`：`text/uri-list` 的行尾是 `\r\n`，`arboard` 只按 `\n` 切分，`\r` 留在
 /// 路径中。
 #[cfg(all(unix, not(target_os = "macos"), not(test)))]
@@ -411,4 +428,18 @@ fn strip_uri_list_cr(path: PathBuf) -> PathBuf {
         Some(stripped) => std::ffi::OsString::from_vec(stripped.to_vec()).into(),
         None => path,
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn vscode_file_list_keeps_only_local_paths_in_order() {
+    let data = b"file:///tmp/a%20%E4%B8%AD.md\r\n\
+                 vscode-remote://ssh-remote+host/tmp/remote\n\
+                 file://host/tmp/other\n\
+                 file:///dev/null/winc-remote:host/tmp/virtual\n\
+                 file:///tmp/b%23.txt";
+    assert_eq!(
+        vscode_files(data),
+        [PathBuf::from("/tmp/a 中.md"), PathBuf::from("/tmp/b#.txt")]
+    );
 }

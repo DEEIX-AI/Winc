@@ -1,6 +1,6 @@
-//! 剪贴板中的图片：取出 PNG 数据（只有 TIFF 时由系统转换成 PNG），以及写入 PNG。
+//! 剪贴板中的图片和 VS Code 文件列表。
 //!
-//! 文本和文件列表由 arboard 读写；图片不经过 arboard，取出的 PNG 原样存盘，不解码也不重新
+//! 文本和标准文件列表由 arboard 读写；图片不经过 arboard，取出的 PNG 原样存盘，不解码也不重新
 //! 编码，也就不需要额外的图片编解码库。
 
 use super::files::ns_string;
@@ -18,6 +18,19 @@ const TIFF: &str = "public.tiff";
 
 /// 位图写成 PNG 时 `representationUsingType:` 要求的文件类型（`NSBitmapImageFileTypePNG`）。
 const BITMAP_PNG: usize = 4;
+
+/// VS Code 的资源管理器复制文件时写入的 URI 列表，可能没有对应的标准文件列表。
+#[cfg_attr(test, allow(dead_code))]
+pub fn pasteboard_vscode_file_list() -> Option<Vec<u8>> {
+    let kind = ns_string("code/file-list")?;
+    // SAFETY: `general` 返回共享的 NSPasteboard；`kind` 在调用期间有效。`dataForType:` 返回
+    // 自动释放的 NSData 或 nil，判空后在当前自动释放池内拷贝数据。
+    unsafe {
+        let board = general()?;
+        let data: *mut AnyObject = msg_send![board, dataForType: &*kind];
+        Some(data_bytes(data.as_ref()?))
+    }
+}
 
 /// 返回剪贴板中的图片，编码为 PNG；剪贴板中没有图片时返回 `None`。
 ///
