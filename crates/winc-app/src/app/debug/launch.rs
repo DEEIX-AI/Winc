@@ -183,12 +183,35 @@ fn uses_file_variable(value: &Json) -> bool {
     }
 }
 
+/// 在本机已有的 Python 搜索路径前加上工作目录。登录环境尚未就绪时使用进程环境，不阻塞界面。
+fn python_path(shell: &Shell) -> String {
+    let inherited = match shell.vars_now() {
+        Some(vars) => vars
+            .iter()
+            .find(|(name, _)| {
+                name == "PYTHONPATH" || cfg!(windows) && name.eq_ignore_ascii_case("PYTHONPATH")
+            })
+            .and_then(|(_, value)| value.to_str().map(str::to_owned)),
+        None => std::env::var("PYTHONPATH").ok(),
+    };
+    let mut path = String::from(".");
+    if let Some(value) = inherited.filter(|value| !value.is_empty()) {
+        path.push(if cfg!(windows) { ';' } else { ':' });
+        path.push_str(&value);
+    }
+    path
+}
+
 /// 返回按配置 `entry` 启动程序的参数，为 JSON 对象的原文。配置引用了当前文件变量但没有打开的文件时
 /// 返回 `None`。
 ///
 /// 默认参数由 `adapter` 给出，配置中的同名参数优先。相对的 `program` 和 `cwd` 相对于配置所属的
 /// 目录，没有 `cwd` 时为该目录。
-pub(super) fn launch_arguments(adapter: &Adapter, entry: &DebugEntry) -> Option<String> {
+pub(super) fn launch_arguments(
+    adapter: &Adapter,
+    entry: &DebugEntry,
+    shell: &Shell,
+) -> Option<String> {
     let folder = &entry.folder;
     let mut arguments = adapter.common.as_object().cloned().unwrap_or_default();
     if !entry.config.attach
@@ -218,6 +241,18 @@ pub(super) fn launch_arguments(adapter: &Adapter, entry: &DebugEntry) -> Option<
     }
     if !entry.config.attach {
         (arguments.entry("cwd".into())).or_insert_with(|| Json::String(host_text(folder)));
+    }
+    // debugpy 只把脚本所在目录加入搜索路径。调试子目录中的文件时补上项目根目录，
+    // 远端主机的环境不能用本机的值覆盖。
+    if adapter.python
+        && entry.file
+        && !winc_backend::is_remote(folder)
+        && entry.target.as_deref().and_then(Path::parent) != Some(folder)
+    {
+        arguments.insert(
+            "env".into(),
+            Json::object([("PYTHONPATH", Json::String(python_path(shell)))]),
+        );
     }
     if adapter.env_list
         && let Some(env) = arguments.get_mut("env")
@@ -364,5 +399,44 @@ impl App {
                 }
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debugging_a_nested_python_file_includes_the_workspace_on_the_import_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = winc_config::files::canonicalize(dir.path()).unwrap();
+        let file = root.join("tests").join("test_example.py");
+        winc_backend::fs::create_dir(root.join("tests")).unwrap();
+        winc_backend::fs::write(&file, "from core.example import Example\n").unwrap();
+        let mut editor = winc_editor::Editor::default();
+        editor.workspace = Some(winc_editor::Workspace::open(&root).unwrap());
+        editor.open(&file);
+        let app = App::for_test(editor, winc_config::Config::default());
+        let mut entry = app.debug_file_entry(app.editor.active()).unwrap();
+        entry.target = Some(file);
+        let adapter = app
+            .debug_adapters(&root)
+            .find(|a| a.name == entry.config.adapter)
+            .unwrap();
+        let shell = Shell::with_vars(vec![("PYTHONPATH".into(), "other lib".into())]);
+        let launch = |entry: &DebugEntry| {
+            Json::parse(&launch_arguments(&adapter, entry, &shell).unwrap()).unwrap()
+        };
+        let args = launch(&entry);
+        assert_eq!(args.get("cwd").and_then(Json::as_str), root.to_str());
+        let path = args
+            .get("env")
+            .and_then(|env| env.get("PYTHONPATH"))
+            .and_then(Json::as_str)
+            .unwrap();
+        assert!(std::env::split_paths(path).eq([".", "other lib"].map(PathBuf::from)));
+
+        entry.file = false;
+        assert!(launch(&entry).get("env").is_none());
     }
 }

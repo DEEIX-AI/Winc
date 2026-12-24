@@ -496,7 +496,8 @@ impl App {
             self.notify(NoticeKind::Error, t!("debug-unknown-type", name = name));
             return;
         };
-        let Some(arguments) = launch_arguments(&adapter, &entry) else {
+        let Some(arguments) = launch_arguments(&adapter, &entry, self.format.formatter.shell())
+        else {
             self.notify(NoticeKind::Info, t!("debug-no-file"));
             return;
         };
