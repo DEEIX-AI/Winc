@@ -984,6 +984,7 @@ impl Vim {
                 self.repeat_substitute(shared, host, action == Action::RepeatSubstituteAll);
             }
             Action::Definition
+            | Action::Keyword
             | Action::SearchFiles
             | Action::OpenFile
             | Action::TabNext
@@ -997,18 +998,19 @@ impl Vim {
                     None => self.failed = true,
                 }
             }
-            Action::Later | Action::ExMode | Action::Keyword | Action::UndoLine => {
+            Action::Later | Action::ExMode | Action::UndoLine => {
                 self.error(host, Message::Unsupported);
             }
         }
     }
 
-    /// 交给宿主执行的按键命令：转到定义、打开路径、切换标签、保存并关闭。
+    /// 交给宿主执行的按键命令：转到定义、显示悬停信息、打开路径、切换标签、保存并关闭。
     fn app_action(&mut self, host: &mut impl Host, action: Action, count: Option<u32>) {
         let number = count.map(|n| usize::try_from(n).unwrap_or(usize::MAX));
         let step = isize::try_from(number.unwrap_or(1)).unwrap_or(isize::MAX);
         let command = match action {
             Action::Definition => AppCommand::Definition,
+            Action::Keyword => AppCommand::Hover,
             Action::SearchFiles => AppCommand::SearchFiles,
             Action::OpenFile => AppCommand::OpenFile,
             Action::Focus(focusing) => AppCommand::Focus(focusing),

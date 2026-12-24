@@ -189,6 +189,8 @@ pub enum AppCommand {
     List(Listing),
     /// 转到光标处名字的定义。
     Definition,
+    /// 显示光标处符号的悬停信息。
+    Hover,
     /// 在打开的目录中查找。
     SearchFiles,
     /// 打开光标处的路径。
