@@ -84,11 +84,12 @@ pub fn terminal_theme_label(choice: winc_config::ThemeChoice) -> &'static str {
 
 /// 返回「光标移动」设置中选项 `choice` 的名字。
 pub fn smooth_caret_label(choice: winc_config::SmoothCaret) -> &'static str {
-    use winc_config::SmoothCaret::{Gliding, Off, Snappy};
+    use winc_config::SmoothCaret::{Elastic, Gliding, Off, Snappy};
     match choice {
         Off => t!("settings-smooth-caret-off"),
         Snappy => t!("settings-smooth-caret-snappy"),
         Gliding => t!("settings-smooth-caret-gliding"),
+        Elastic => t!("settings-smooth-caret-elastic"),
     }
 }
 

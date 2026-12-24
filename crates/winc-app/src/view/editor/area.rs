@@ -357,8 +357,8 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     if !app.panes.drawing_background {
         match scratch.caret {
             CaretDraw::Sliding(target) => {
-                let rect = app.advance_caret(target);
-                caret_bar(app, frame, rect.x, rect.y, layout.text);
+                let shape = app.advance_caret(target);
+                draw_caret_shape(app, frame, shape, layout.text);
             }
             CaretDraw::Static => app.caret_hidden(),
             // 光标这一帧不在屏幕上，视口正随跳转滚向它：保留动画状态，滚到目标时从原来的位置

@@ -930,19 +930,31 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     && app.preview.markdown.drag.session.is_none()
                     && app.preview.markdown.drag.press.is_none()
             })
-            .map(|doc| CaretTarget::new(doc.id, source, target, app.markdown_caret_scrolls()));
+            .map(|doc| {
+                let visual = Rect::new(
+                    (left + x).round() - 1.0,
+                    area.y - scroll + y + 1.0,
+                    2.0,
+                    h - 2.0,
+                );
+                CaretTarget::new(doc.id, source, target, app.markdown_caret_scrolls())
+                    .with_visual(visual)
+            });
         let bar = match sliding {
             Some(caret) => app.advance_caret(caret),
             None => {
                 if !app.panes.drawing_background {
                     app.caret_hidden();
                 }
-                target
+                crate::app::animation::CaretShape {
+                    rect: target,
+                    corners: None,
+                }
             }
         };
         let caret = match drawn {
             Some(rect) => rect,
-            None => draw_live_caret(app, frame, (bar.x, bar.y, bar.h), shape, area),
+            None => draw_live_caret(app, frame, bar, shape, area),
         };
         // 输入法候选窗对齐目标，不随滑动中的位置移动。
         app.ime.cursor = Some(if sliding.is_some() { target } else { caret });
@@ -1094,22 +1106,27 @@ enum Composing {
 fn draw_live_caret(
     app: &App,
     frame: &mut Frame<'_>,
-    (x, y, h): Point,
+    caret: crate::app::animation::CaretShape,
     shape: Composing,
     clip: Rect,
 ) -> Rect {
+    let (x, y, h) = (caret.rect.x, caret.rect.y, caret.rect.h);
     let p = &*app.palette;
     let preedit = app.preedit_at(Focus::Editor);
     let bar = |frame: &mut Frame<'_>, x: f32| {
+        let bar = Rect::new(x.round() - 1.0, y + 1.0, 2.0, h - 2.0);
         if app.blink.visible {
-            let bar = Rect::new(x.round() - 1.0, y + 1.0, 2.0, h - 2.0);
             frame.rect_clipped(bar, 1.0, p.caret, clip);
         }
     };
     let font = match shape {
         _ if preedit.is_empty() => {
-            bar(frame, x);
-            return Rect::new(x, y, 2.0, h);
+            if caret.corners.is_some() {
+                crate::view::editor::draw_caret_shape(app, frame, caret, clip);
+            } else {
+                bar(frame, x);
+            }
+            return caret.rect;
         }
         Composing::Inline(caret) => {
             if caret {

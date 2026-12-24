@@ -78,11 +78,18 @@ pub enum SmoothCaret {
     Snappy,
     /// 沿整段距离平滑移动，远距离跳转时也看得清方向。
     Gliding,
+    /// 光标四角分别以阻尼弹簧追随目标，并在跨行和快速移动时产生拖尾。
+    Elastic,
 }
 
 impl SmoothCaret {
     /// 全部选项，顺序与设置中菜单的顺序一致。
-    pub const ALL: [SmoothCaret; 3] = [SmoothCaret::Off, SmoothCaret::Snappy, SmoothCaret::Gliding];
+    pub const ALL: [SmoothCaret; 4] = [
+        SmoothCaret::Off,
+        SmoothCaret::Snappy,
+        SmoothCaret::Gliding,
+        SmoothCaret::Elastic,
+    ];
 
     /// 返回配置文件中的写法。
     pub fn as_str(self) -> &'static str {
@@ -90,6 +97,7 @@ impl SmoothCaret {
             SmoothCaret::Off => "off",
             SmoothCaret::Snappy => "snappy",
             SmoothCaret::Gliding => "gliding",
+            SmoothCaret::Elastic => "elastic",
         }
     }
 
@@ -99,6 +107,7 @@ impl SmoothCaret {
             "off" => Some(SmoothCaret::Off),
             "snappy" => Some(SmoothCaret::Snappy),
             "gliding" => Some(SmoothCaret::Gliding),
+            "elastic" => Some(SmoothCaret::Elastic),
             _ => None,
         }
     }

@@ -634,6 +634,54 @@ pub(in crate::view) fn caret_bar(app: &App, frame: &mut Frame<'_>, x: f32, y: f3
     }
 }
 
+/// 返回 [`caret_bar`] 实际绘制的矩形，供 Elastic 动画追踪相同的像素边界。
+pub(in crate::view) fn caret_bar_rect(app: &App, x: f32, y: f32) -> Rect {
+    Rect::new(
+        app.metrics.text_x(x).x(0),
+        y + 1.0,
+        2.0,
+        app.fonts.line_height - 2.0,
+    )
+}
+
+/// 绘制本帧的光标；Elastic 动画进行中按四个活动角绘制多边形，其余情况沿用竖线。
+pub(in crate::view) fn draw_caret_shape(
+    app: &App,
+    frame: &mut Frame<'_>,
+    shape: crate::app::animation::CaretShape,
+    clip: Rect,
+) {
+    let Some(corners) = shape.corners else {
+        caret_bar(app, frame, shape.rect.x, shape.rect.y, clip);
+        return;
+    };
+    let bounds = Rect::new(
+        shape.rect.x,
+        shape.rect.y,
+        shape.rect.w.max(2.0),
+        shape.rect.h.max(2.0),
+    );
+    app.note_blink_rect(bounds.intersect(clip));
+    if !app.blink.visible {
+        return;
+    }
+    let mut path = cpui_render::Path::new();
+    for (index, (x, y)) in corners.into_iter().enumerate() {
+        if index == 0 {
+            path.move_to(x, y);
+        } else {
+            path.line_to(x, y);
+        }
+    }
+    path.close();
+    frame.fill_path(
+        &path,
+        cpui_render::FillRule::NonZero,
+        app.palette.caret,
+        clip,
+    );
+}
+
 /// 返回光标旁括号及与之配对的括号的位置；没有时返回 `None`。
 ///
 /// 结果按（文档、版本号、光标位置）缓存：在大文件中向前查找需要读取多行，光标不动时无需每帧重算。

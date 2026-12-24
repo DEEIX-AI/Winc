@@ -681,7 +681,7 @@ impl App {
 }
 
 mod caret;
-pub(crate) use caret::CaretTarget;
+pub(crate) use caret::{CaretShape, CaretTarget};
 
 mod presence;
 pub use presence::*;

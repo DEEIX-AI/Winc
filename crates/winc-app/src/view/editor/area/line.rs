@@ -1144,12 +1144,10 @@ impl Screen<'_> {
                 self.draw_shaped_caret(frame, row, pos, shape);
             } else if self.caret_animates() {
                 // 滑动中的光标可能位于其他行上，行都画完之后再画，不会被后面绘制的行遮住。
-                *caret = CaretDraw::Sliding(CaretTarget::new(
-                    self.doc.id,
-                    pos,
-                    target,
-                    self.app.caret_scrolls(),
-                ));
+                *caret = CaretDraw::Sliding(
+                    CaretTarget::new(self.doc.id, pos, target, self.app.caret_scrolls())
+                        .with_visual(caret_bar_rect(self.app, x, row.y + shift)),
+                );
                 *ime_cursor = Some(target);
             } else {
                 *caret = CaretDraw::Static;

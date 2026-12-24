@@ -5,6 +5,7 @@ use winc_editor::DocumentId;
 
 use super::*;
 use crate::app::animation::CaretTarget;
+use crate::view::editor::draw_caret_shape;
 
 /// 返回播放移动动画的光标的位置标识（所在侧和字符偏移），光标直接画在目标处时返回 `None`。
 ///
@@ -77,9 +78,16 @@ pub(super) fn draw_sliding(
         return;
     }
     if let Some(caret) = caret {
-        let target = CaretTarget::new(doc, caret.pos, caret.rect, app.caret_scrolls());
-        let rect = app.advance_caret(target.in_pane(caret.pane));
-        caret_bar(app, frame, rect.x, rect.y, caret.clip);
+        let visual = Rect::new(
+            app.metrics.text_x(caret.rect.x).x(0),
+            caret.rect.y + 1.0,
+            2.0,
+            caret.rect.h - 2.0,
+        );
+        let target =
+            CaretTarget::new(doc, caret.pos, caret.rect, app.caret_scrolls()).with_visual(visual);
+        let shape = app.advance_caret(target.in_pane(caret.pane));
+        draw_caret_shape(app, frame, shape, caret.clip);
     } else if !animated || !app.caret_scrolls() {
         // 视口正随跳转滚向光标时保留动画状态，滚到目标时从原来的位置滑过去。
         app.caret_hidden();
