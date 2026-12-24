@@ -107,7 +107,6 @@ impl Screen<'_> {
             long_hits,
             inline_blame_hit,
             http_hits,
-            plugin_gutter_hits,
             note_hits,
             lsp_hits,
             inlay_hits,
@@ -285,12 +284,7 @@ impl Screen<'_> {
             prefix: std::cell::OnceCell::new(),
         };
 
-        self.draw_gutter(
-            frame,
-            &row,
-            number,
-            (lsp_actions, http_hits, note_hits, plugin_gutter_hits),
-        );
+        self.draw_gutter(frame, &row, number, (lsp_actions, http_hits, note_hits));
         self.draw_guides(
             frame,
             &row,
@@ -347,18 +341,13 @@ impl Screen<'_> {
     }
 
     /// 在行号栏中绘制行 `row` 的行号、改动标记、作者、书签或快速修复灯泡或插件图标、HTTP 请求
-    /// 按钮、插件行号栏图标和折叠箭头，`number` 是复用的行号文字缓冲。
+    /// 按钮和折叠箭头，`number` 是复用的行号文字缓冲。
     fn draw_gutter(
         &self,
         frame: &mut Frame<'_>,
         row: &Row<'_>,
         number: &mut String,
-        (lsp_actions, http_hits, note_hits, plugin_gutter_hits): (
-            &mut Option<Rect>,
-            &mut LineHits,
-            &mut NoteHits,
-            &mut LineHits,
-        ),
+        (lsp_actions, http_hits, note_hits): (&mut Option<Rect>, &mut LineHits, &mut NoteHits),
     ) {
         let line_numbers = self.app.line_numbers_shown();
         if line_numbers {
@@ -367,22 +356,17 @@ impl Screen<'_> {
         self.draw_change_marks(frame, row);
         self.draw_blame(frame, row);
         if line_numbers {
-            let quick_fix = self.doc.lsp_attached()
+            if self.doc.lsp_attached()
                 && self.lsp_action == Some(row.line)
-                && !self.has_breakpoint(row.line);
-            let mut note_drawn = false;
-            if quick_fix {
+                && !self.has_breakpoint(row.line)
+            {
                 *lsp_actions = Some(self.draw_quick_fix(frame, row));
             } else if let Some(note) = self.note_icon(row) {
                 self.draw_note_icon(frame, row, note, note_hits);
-                note_drawn = true;
             } else {
                 self.draw_bookmark(frame, row);
             }
-            let http_drawn = self.draw_http_run(frame, row, http_hits);
-            if !quick_fix && !note_drawn && !http_drawn {
-                self.draw_plugin_gutter_icons(frame, row, plugin_gutter_hits);
-            }
+            self.draw_http_run(frame, row, http_hits);
             self.draw_fold_arrow(frame, row);
         }
     }

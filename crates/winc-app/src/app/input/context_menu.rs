@@ -137,8 +137,8 @@ pub enum MenuCommand {
     PluginContribution(usize),
     /// 插件工具栏「更多」菜单中的按钮，参数为打开菜单时记下的按钮标识的序号。
     PluginButton(usize),
-    /// 插件行号栏图标菜单中的一项，参数为打开菜单时记下的条目序号。
-    PluginGutterItem(usize),
+    /// 插件标注菜单中的一项，参数为打开菜单时记下的条目序号。
+    PluginNoteItem(usize),
     /// 把代码片段复制到用户片段文件（`false`）或项目片段文件（`true`）以便修改。
     CustomizeSnippet(bool),
     /// 选择要安装的插件目录。

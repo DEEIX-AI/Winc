@@ -39,10 +39,6 @@ impl CodeProcesses {
             list.capacity() * size_of::<colors::Colors>()
                 + list.iter().map(colors::Colors::bytes).sum::<usize>()
         }) + self.line_marks.get(&id).map_or(0, marks::LineMarks::bytes)
-            + self
-                .gutter_icons
-                .get(&id)
-                .map_or(0, gutter::GutterIcons::bytes)
             + self.notes.get(&id).map_or(0, annotations::Notes::bytes);
         if bytes != 0 {
             b.serial += 1;
@@ -81,14 +77,12 @@ impl CodeProcesses {
             b.release(victim);
             let colors = self.colors.remove(&victim);
             let marks = self.line_marks.remove(&victim);
-            let gutter_icons = self.gutter_icons.remove(&victim);
             let notes = self.notes.remove(&victim);
             for (name, process) in &mut self.running {
                 if (colors
                     .as_ref()
                     .is_some_and(|list| list.iter().any(|c| c.belongs(name)))
                     || marks.as_ref().is_some_and(|m| m.contains(name))
-                    || gutter_icons.as_ref().is_some_and(|g| g.contains(name))
                     || notes.as_ref().is_some_and(|n| n.contains(name)))
                     && let Some(followed) = process.followed.get_mut(&victim)
                 {

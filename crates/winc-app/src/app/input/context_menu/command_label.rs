@@ -10,7 +10,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::PluginContribution(_)
         | MenuCommand::PageOption(_)
         | MenuCommand::PluginButton(_)
-        | MenuCommand::PluginGutterItem(_)
+        | MenuCommand::PluginNoteItem(_)
         | MenuCommand::OpenWith(_) => "",
         MenuCommand::CustomizeSnippet(false) => t!("menu-customize-snippet"),
         MenuCommand::CustomizeSnippet(true) => t!("menu-customize-snippet-project"),

@@ -995,7 +995,6 @@ plugin-log-code-not-local = { $target } isn’t an absolute path on this machine
 plugin-log-code-host-unavailable = { $host } isn’t the connected host of this window’s folder
 plugin-log-code-busy = the plugin already has { $count } requests of this kind in progress
 plugin-log-code-run-failed = couldn’t run { $program }: { $error }
-plugin-log-code-terminal-disabled = Terminal is disabled in settings
 plugin-log-code-terminal-save-failed = Couldn’t save the document before running in terminal
 plugin-gutter-more = { $first } (+{ $count } more)
 plugin-log-code-io-failed = { $target }: { $error }

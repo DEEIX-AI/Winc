@@ -282,7 +282,6 @@ impl App {
             config,
             detected: false,
             plugin: None,
-            code_plugin: None,
             debug: false,
             install: Some(index),
         });

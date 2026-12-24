@@ -63,8 +63,6 @@ pub(crate) struct RunEntry {
     pub install: Option<u8>,
     /// 插件命令的完整标识，项目配置没有该标识。
     pub plugin: Option<Box<crate::app::plugins::PluginCommand>>,
-    /// 代码插件经 `winc/runInTerminal` 启动时所属插件标识，与同名项目配置区分。
-    pub code_plugin: Option<String>,
     /// 由调试模块启动，与同名的项目配置区分。
     pub debug: bool,
 }
@@ -79,20 +77,13 @@ impl RunEntry {
     fn same(&self, folder: &Path, name: &str) -> bool {
         self.install.is_none()
             && self.plugin.is_none()
-            && self.code_plugin.is_none()
             && !self.debug
             && self.folder == folder
             && self.config.name == name
     }
 
-    /// 是否与 `entry` 是同一个项目配置、同一个代码插件终端任务，或同一个由调试模块启动的命令。
+    /// 是否与 `entry` 是同一个项目配置，或同一个由调试模块启动的命令。
     fn matches(&self, entry: &Self) -> bool {
-        if let (Some(a), Some(b)) = (&self.code_plugin, &entry.code_plugin) {
-            return a == b && self.folder == entry.folder && self.config.name == entry.config.name;
-        }
-        if self.code_plugin.is_some() || entry.code_plugin.is_some() {
-            return false;
-        }
         if self.debug && entry.debug {
             return self.folder == entry.folder && self.config.name == entry.config.name;
         }
@@ -214,7 +205,6 @@ fn load_folders(folders: &[PathBuf]) -> (Vec<RunEntry>, Vec<DebugEntry>, Vec<Con
             detected,
             install: None,
             plugin: None,
-            code_plugin: None,
             debug: false,
         }));
         debug.extend(debugs.into_iter().map(|config| DebugEntry {
@@ -755,7 +745,6 @@ impl App {
                         detected: entry.detected,
                         install: None,
                         plugin: None,
-                        code_plugin: None,
                         debug: false,
                     })
                     .collect()
@@ -905,18 +894,6 @@ impl App {
                 self.start_run(sub);
             }
         }
-    }
-
-    /// 按目录 `folder` 对应的终端 shell 类别为程序路径 `program` 加上引号，使其按字面值执行。
-    pub(in crate::app) fn quote_terminal_program(&self, folder: &Path, program: &str) -> String {
-        let kind = remote::host_kind(folder).unwrap_or_else(|| {
-            let windows = cfg!(windows);
-            let dir = os_bytes(folder.as_os_str());
-            let shell = self.config.terminal_shell.as_deref();
-            let shell = shell.filter(|_| default_shell_applies(&dir, windows));
-            launch_kind(&launch(shell, dir, windows, Integration::Off), windows)
-        });
-        script::program_word(program, kind)
     }
 
     /// 启动 `entry`：还在运行时先停止，退出后再启动；已退出的标签被新标签替换。
@@ -1137,7 +1114,6 @@ impl App {
         };
         if run.install.is_some()
             || run.plugin.is_some()
-            || run.code_plugin.is_some()
             || run.debug
             || !self
                 .run

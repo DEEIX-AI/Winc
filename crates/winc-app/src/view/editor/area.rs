@@ -281,7 +281,6 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             breakpoints: app.debug_enabled(),
             http_requests: app.http_request_lines(doc),
             http_mark: app.http_mark(id),
-            plugin_gutter: app.visible_plugin_gutter_icons(doc),
             notes: app.plugin_notes(doc),
             lsp_action: app
                 .lsp_action_line()
@@ -375,7 +374,6 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         app.hits.long_lines = scratch.long_hits;
         app.hits.inline_blame = scratch.inline_blame_hit;
         app.hits.http_runs = scratch.http_hits;
-        app.hits.plugin_gutter_icons = scratch.plugin_gutter_hits;
         app.hits.plugin_notes = scratch.note_hits;
     }
     draw_sticky(app, frame, index);
@@ -477,8 +475,6 @@ struct Screen<'a> {
     http_requests: Option<std::rc::Rc<[usize]>>,
     /// 正在发送或刚结束的请求：（请求行的行号，按钮的样子）。
     http_mark: Option<(usize, crate::app::editor::http::RunMark)>,
-    /// 插件为当前文档注册的行号栏图标（已换算到当前版本并合并多插件）。
-    plugin_gutter: Option<std::sync::Arc<crate::app::plugins::code::gutter::VisibleGutterIcons>>,
     /// 插件在行尾和行号栏显示的标注。
     notes: crate::app::plugins::code::ShownNotes<'a>,
     /// 本文档显示快速修复灯泡的行（从 0 起）；每帧查询一次，供各行共用。
@@ -534,8 +530,6 @@ struct Scratch {
     inline_blame_hit: Option<(Rect, usize)>,
     /// `.http` 文件行号栏中发送请求的按钮及其所在的请求行。
     http_hits: LineHits,
-    /// 插件注册的行号栏图标及其所在的行。
-    plugin_gutter_hits: LineHits,
     /// 有提示或可以点击的插件标注。
     note_hits: NoteHits,
     /// 这一帧所绘制的诊断及其提示。
@@ -583,7 +577,6 @@ impl Scratch {
             long_hits: Vec::new(),
             inline_blame_hit: None,
             http_hits: Vec::new(),
-            plugin_gutter_hits: Vec::new(),
             note_hits: Vec::new(),
             lsp_hits: Vec::new(),
             inlay_hits: Vec::new(),

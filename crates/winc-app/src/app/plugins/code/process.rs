@@ -883,7 +883,6 @@ impl App {
             Inbound::WatchSelection(enabled) => self.code_watch_selection(plugin, enabled),
             Inbound::SetFileMarks(update) => self.code_set_file_marks(plugin, update),
             Inbound::SetLineMarks(update) => self.code_set_line_marks(plugin, update),
-            Inbound::SetGutterIcons(update) => self.code_set_gutter_icons(plugin, update),
             Inbound::SetDecorations(update) => self.code_set_decorations(plugin, update),
             Inbound::SetDiagnostics(update) => {
                 if (self.plugins.as_ref())

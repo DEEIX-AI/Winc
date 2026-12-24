@@ -16,7 +16,6 @@ use super::diagnostics::{self, DiagnosticsUpdate};
 use super::diffs;
 use super::files;
 use super::folders;
-use super::gutter;
 use super::host::{self, HostRequest};
 use super::language::{self, LanguageRequest};
 use super::mailbox;
@@ -28,7 +27,6 @@ use super::secrets;
 use super::selection;
 use super::status::{self, StatusUpdate};
 use super::symbols;
-use super::terminal;
 use super::terminals;
 use crate::app::lsp::{LineToken, token_kind};
 use crate::app::plugins::pages::{
@@ -106,7 +104,7 @@ type PageHandler = fn(&Json, &PageIcons) -> Result<Inbound, Reason>;
 const PAGE_NOTIFICATIONS: &[(&str, PageHandler)] = &[
     ("winc/render", render),
     ("winc/update", update),
-    ("winc/setGutterIcons", gutter::set_gutter_icons),
+    ("winc/setDecorations", annotations::set_decorations),
 ];
 const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("$/cancelRequest", |params| {
@@ -131,7 +129,6 @@ const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/postMessage", mailbox::post_message),
     ("winc/setFileMarks", marks::set_file_marks),
     ("winc/setLineMarks", marks::set_line_marks),
-    ("winc/setDecorations", annotations::set_decorations),
     ("winc/setDiagnostics", diagnostics::set_diagnostics),
 ];
 
@@ -145,7 +142,6 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/getEditor", get_editor),
     ("winc/applyEdit", apply_edit),
     ("winc/run", host::run),
-    ("winc/runInTerminal", terminal::run_in_terminal),
     ("winc/openTerminal", terminals::open),
     ("winc/terminalOutput", terminals::output),
     ("winc/waitTerminal", terminals::wait),
@@ -392,8 +388,6 @@ pub(super) enum Inbound {
     SetFileMarks(marks::FileMarksUpdate),
     /// 文档中各行的改动标记。
     SetLineMarks(marks::LineMarksUpdate),
-    /// 文档中各行的行号栏图标。
-    SetGutterIcons(gutter::GutterIconsUpdate),
     /// 文档中各行的标注。
     SetDecorations(NotesUpdate),
     /// 各文件的问题。
@@ -918,8 +912,6 @@ pub(super) enum Request {
     Language(LanguageRequest),
     /// 经编辑器缓冲区读写文件。
     Buffers(super::buffers::BufferRequest),
-    /// 在内置终端中启动程序。
-    RunInTerminal(terminal::RunInTerminalRequest),
     /// 打开和控制终端。
     Terminal(terminals::TerminalRequest),
     /// 执行编辑器命令、输入按键或读取键位表。

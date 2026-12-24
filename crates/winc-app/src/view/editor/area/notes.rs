@@ -2,7 +2,7 @@
 //! 两者都不计入行宽，不改变断行和横向滚动的范围。
 
 use super::*;
-use crate::app::plugins::code::{Note, NoteKey};
+use crate::app::plugins::code::{Note, NoteArt, NoteKey};
 use crate::icons::Icon;
 use crate::view::plugin_page::tone_color;
 
@@ -12,8 +12,11 @@ const GAP: usize = 2;
 const MIN: f32 = 4.0;
 
 impl Screen<'_> {
-    /// 标注 `note` 的颜色，鼠标指着时没有色调的加深。
+    /// 标注 `note` 的颜色，鼠标指着时没有显式颜色和色调的加深。
     fn note_color(&self, note: &Note, lit: bool) -> Color {
+        if let Some(color) = note.color {
+            return color.resolve(&self.app.palette);
+        }
         match note.tone {
             Some(tone) => tone_color(self.app, tone),
             None if lit => self.app.palette.text,
@@ -21,18 +24,33 @@ impl Screen<'_> {
         }
     }
 
-    /// 行 `row` 的行号栏中绘制的插件图标，多个时取第一个。隐藏行号时没有，书签、快速修复灯泡
-    /// 和 `.http` 请求的发送按钮占用同一位置时也没有。
-    pub(super) fn note_icon(&self, row: &Row<'_>) -> Option<(NoteKey, &Note, Icon)> {
+    /// 行 `row` 的行号栏中绘制的插件图标，多个时取第一个并标出圆点提示。隐藏行号时没有，
+    /// 断点、书签、问题圆点、快速修复灯泡和 `.http` 请求的发送按钮占用同一位置时也没有。
+    pub(super) fn note_icon(
+        &self,
+        row: &Row<'_>,
+    ) -> Option<(NoteKey, &Note, &NoteArt, bool, bool)> {
         let line = row.line;
         if !self.app.line_numbers_shown()
-            || self.doc.bookmarks().contains(line)
+            || self.marked(line)
+            || self.problems.binary_search(&line).is_ok()
             || self.lsp_action == Some(line)
             || (self.http_requests.as_ref()).is_some_and(|lines| lines.binary_search(&line).is_ok())
         {
             return None;
         }
-        (self.notes.on(line)).find_map(|(key, note)| Some((key, note, note.icon?)))
+        let mut icons = self
+            .notes
+            .on(line)
+            .filter_map(|(key, note)| Some((key.as_gutter(), note, note.icon.as_ref()?)));
+        let (first_key, first_note, first_art) = icons.next()?;
+        let mut more = false;
+        let mut responds = first_note.responds();
+        for (_, note, _) in icons {
+            more = true;
+            responds |= note.responds();
+        }
+        Some((first_key, first_note, first_art, more, responds))
     }
 
     /// 在书签的位置绘制插件图标，有提示或可以点击时把所在的一格记入 `hits`。
@@ -40,7 +58,7 @@ impl Screen<'_> {
         &self,
         frame: &mut Frame<'_>,
         row: &Row<'_>,
-        (key, note, icon): (NoteKey, &Note, Icon),
+        (key, note, art, more, responds): (NoteKey, &Note, &NoteArt, bool, bool),
         hits: &mut NoteHits,
     ) {
         let button = Rect::new(
@@ -49,14 +67,41 @@ impl Screen<'_> {
             GUTTER_PADDING,
             self.lh,
         );
-        let lit = note.responds() && self.app.pointer.hover == Hover::PluginNote(key);
+        let lit = responds && self.app.pointer.hover == Hover::PluginNote(key);
         if lit {
             let back = button.inset(1.0, 1.0);
             frame.rect_clipped(back, RADIUS_ROW, self.app.palette.hover, self.gutter);
         }
         let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
-        icons::stroke(frame, icon, center, self.note_color(note, lit), self.gutter);
-        if note.responds() {
+        let color = self.note_color(note, lit);
+        match art {
+            NoteArt::Line(Icon::Play) => {
+                icons::play_solid(frame, center, color, self.gutter);
+            }
+            NoteArt::Line(icon) => {
+                icons::stroke(frame, *icon, center, color, self.gutter);
+            }
+            NoteArt::Svg(image) => {
+                let edge = (12.0 * frame.scale()).round().max(1.0) as u32;
+                if let Some(pixels) = image.coloured(self.app, edge, color) {
+                    let scale = 12.0 / pixels.width.max(pixels.height).max(1) as f32;
+                    let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
+                    let dest = Rect::new(center.0 - w / 2.0, center.1 - h / 2.0, w, h);
+                    frame.pixels_scaled(
+                        dest,
+                        pixels.width,
+                        pixels.height,
+                        &pixels.rgba,
+                        self.gutter,
+                    );
+                }
+            }
+        }
+        if more {
+            let dot = Rect::new(button.right() - 5.0, button.bottom() - 5.0, 3.5, 3.5);
+            frame.rect_clipped(dot, 1.75, self.app.palette.accent, self.gutter);
+        }
+        if responds {
             hits.push((button, key));
         }
     }

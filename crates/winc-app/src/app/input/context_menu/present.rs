@@ -1087,7 +1087,7 @@ impl App {
                 entries.push(MenuEntry::Item(MenuCommand::RunEdit, true));
                 entries
             }
-            MenuTarget::PluginGutter => self.plugin_gutter_menu_entries(),
+            MenuTarget::PluginNote => self.plugin_note_menu_entries(),
             MenuTarget::SearchHistory(_) => {
                 let count = self.state.search_history.len().min(20);
                 if count == 0 {

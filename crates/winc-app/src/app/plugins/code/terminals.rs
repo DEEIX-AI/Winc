@@ -34,19 +34,33 @@ const SHOW: &str = "winc/showTerminal";
 /// 请求失败的错误码和说明。
 type Failed = (i32, String);
 
+/// 运行前需要保存的文档范围。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum TerminalSave {
+    /// 不保存。
+    #[default]
+    None,
+    /// 保存当前活动文档（须在插件文件权限范围内）。
+    File,
+    /// 保存所有已修改且在插件文件权限范围内的文档。
+    All,
+}
+
 /// `winc/openTerminal` 的参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Open {
     /// 程序和参数。
     argv: Vec<String>,
-    /// 工作目录，本机的位置。
-    cwd: FileRef,
+    /// 工作目录，本机的位置；缺省时使用本窗口的本地工作区根目录。
+    cwd: Option<FileRef>,
     /// 额外的环境变量，不含 `PATH` 和 `HOME`。
     env: Vec<(String, String)>,
     /// 标签上显示的名字，没有时取命令行。
     title: Option<String>,
     /// 是否切到新标签并把焦点交给它。
     show: bool,
+    /// 启动前的保存策略。
+    save: TerminalSave,
 }
 
 /// 插件对终端的请求。
@@ -297,9 +311,14 @@ pub(super) fn open(params: &Json) -> Result<Request, Reason> {
     let method = "winc/openTerminal";
     let bad = |field| Reason::BadParams { method, field };
     let argv = argv::read(params, method)?;
-    let cwd = params.get("cwd").ok_or_else(|| bad("cwd"))?;
-    let FileRef::Local(cwd) = read_file_ref(cwd, method, Some("cwd"))? else {
-        return Err(bad("cwd"));
+    let cwd = match params.get("cwd") {
+        None | Some(Json::Null) => None,
+        Some(cwd) => {
+            let FileRef::Local(cwd) = read_file_ref(cwd, method, Some("cwd"))? else {
+                return Err(bad("cwd"));
+            };
+            Some(FileRef::Local(cwd))
+        }
     };
     let env = read_env(params.get("env")).ok_or_else(|| bad("env"))?;
     let title = match params.get("title") {
@@ -308,12 +327,23 @@ pub(super) fn open(params: &Json) -> Result<Request, Reason> {
         Some(_) => return Err(bad("title")),
     };
     let show = messages::optional_bool(params, method, "show")?.unwrap_or(true);
+    let save = match params.get("save") {
+        None | Some(Json::Null) => TerminalSave::None,
+        Some(Json::String(kind)) => match kind.as_str() {
+            "none" => TerminalSave::None,
+            "file" => TerminalSave::File,
+            "all" => TerminalSave::All,
+            _ => return Err(bad("save")),
+        },
+        Some(_) => return Err(bad("save")),
+    };
     Ok(Request::Terminal(TerminalRequest::Open(Open {
         argv,
-        cwd: FileRef::Local(cwd),
+        cwd,
         env,
         title,
         show,
+        save,
     })))
 }
 
@@ -427,13 +457,29 @@ impl App {
         if lookup && !grants.contains(&Permission::Process) {
             return Err(host::denied());
         }
-        let path = self
-            .code_reach(&open.cwd)
-            .map_err(|error| (host::UNREACHABLE, error.text()))?;
-        if !grants.contains(&Permission::AllFiles) {
-            let root = self.code_workspace_dir(&path)?;
-            scope::canonical_inside(&path, &root)?;
-        }
+        let path = match &open.cwd {
+            Some(cwd) => {
+                let path = self
+                    .code_reach(cwd)
+                    .map_err(|error| (host::UNREACHABLE, error.text()))?;
+                if !grants.contains(&Permission::AllFiles) {
+                    let root = self.code_workspace_dir(&path)?;
+                    scope::canonical_inside(&path, &root)?;
+                }
+                path
+            }
+            None => self
+                .editor
+                .root()
+                .filter(|root| !winc_backend::is_remote(root))
+                .map(Path::to_path_buf)
+                .ok_or_else(|| {
+                    (
+                        host::FAILED,
+                        t!("plugin-log-code-terminal-cwd", target = "."),
+                    )
+                })?,
+        };
         if !winc_backend::fs::is_dir(&path) {
             let target = path.to_string_lossy();
             let text = t!("plugin-log-code-terminal-cwd", target = target.as_ref());
@@ -444,9 +490,10 @@ impl App {
             let text = t!("plugin-log-code-terminal-limit", count = MAX_TERMINALS);
             return Err((host::BUSY, text));
         }
-        if open.show {
+        if open.show || open.save != TerminalSave::None {
             self.code_require_interaction(plugin, "winc/openTerminal", received)?;
         }
+        self.save_before_plugin_terminal(&grants, open.save)?;
         let title = open
             .title
             .unwrap_or_else(|| tab_title(&open.argv.join(" ")));
@@ -471,6 +518,51 @@ impl App {
             waiting: Vec::new(),
         });
         Ok(Json::object([("id", Json::Number(id as f64))]))
+    }
+
+    fn save_before_plugin_terminal(
+        &mut self,
+        grants: &[Permission],
+        save: TerminalSave,
+    ) -> Result<(), Failed> {
+        if save == TerminalSave::None {
+            return Ok(());
+        }
+        let roots = super::super::file_pages::editor_roots(&self.editor);
+        let ids: Vec<DocumentId> = match save {
+            TerminalSave::None => Vec::new(),
+            TerminalSave::File => self
+                .editor
+                .active()
+                .filter(|doc| {
+                    doc.is_dirty()
+                        && doc.path.is_some()
+                        && scope::path_visible(grants, roots, doc.path.as_deref()).is_some()
+                })
+                .map(|doc| doc.id)
+                .into_iter()
+                .collect(),
+            TerminalSave::All => self
+                .editor
+                .documents
+                .iter()
+                .filter(|doc| {
+                    doc.is_dirty()
+                        && doc.path.is_some()
+                        && scope::path_visible(grants, roots, doc.path.as_deref()).is_some()
+                })
+                .map(|doc| doc.id)
+                .collect(),
+        };
+        for doc_id in ids {
+            if !self.write_document(doc_id, None, true) {
+                return Err((
+                    host::FAILED,
+                    t!("plugin-log-code-terminal-save-failed").to_owned(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn terminal_output(

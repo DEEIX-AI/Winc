@@ -143,7 +143,7 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
     };
     let preview = blame.map(|line| app.inline_blame_preview(line));
     let icon = match app.pointer.hover {
-        Hover::PluginGutter(line) => app.plugin_gutter_tooltip_icon(line),
+        Hover::PluginNote(key) => app.plugin_note_tooltip_icon(key),
         _ => None,
     };
     let (card, open) = frame.with_opacity(app.tooltip_opacity(), |frame| {
@@ -279,15 +279,6 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
             ),
             None => return None,
         },
-        Hover::PluginGutter(line) => {
-            let &(button, _) = app
-                .hits
-                .plugin_gutter_icons
-                .iter()
-                .find(|(_, l)| *l == line)?;
-            let text = app.plugin_gutter_tooltip(line)?;
-            (button, text)
-        }
         Hover::Preview(mode) => {
             use winc_editor::PreviewMode::*;
             let [source, split, preview] = winc_layout::preview_segments(app.layout.preview);
@@ -734,21 +725,21 @@ fn draw_tip_card(
     );
     draw_card(frame, p, rect, RADIUS_ROW, p.popup_bg);
     if let Some((art, color)) = icon {
-        use crate::app::plugins::code::gutter::{GutterArt, GutterColor};
+        use crate::app::plugins::code::{NoteArt, NoteColor};
         let row = tip_row(rect, 0);
         let center = (rect.x + 10.0 + ICON_EDGE / 2.0, row.y + row.h / 2.0);
         let tint = match color {
-            GutterColor::Default => p.text,
+            NoteColor::Default => p.text,
             other => other.resolve(p),
         };
         match art {
-            GutterArt::Line(icons::Icon::Play) => {
+            NoteArt::Line(icons::Icon::Play) => {
                 icons::play_solid(frame, center, tint, rect);
             }
-            GutterArt::Line(ic) => {
+            NoteArt::Line(ic) => {
                 icons::stroke(frame, *ic, center, tint, rect);
             }
-            GutterArt::Svg(image) => {
+            NoteArt::Svg(image) => {
                 let edge = (ICON_EDGE * frame.scale()).round().max(1.0) as u32;
                 if let Some(pixels) = image.coloured(app, edge, tint) {
                     let scale = ICON_EDGE / pixels.width.max(pixels.height).max(1) as f32;

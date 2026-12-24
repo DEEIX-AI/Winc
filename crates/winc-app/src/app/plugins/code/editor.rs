@@ -284,9 +284,6 @@ impl App {
             Ok(Request::Buffers(request)) => {
                 return self.code_buffers(plugin, id, method, request, received, receipt);
             }
-            Ok(Request::RunInTerminal(request)) => {
-                return self.code_run_in_terminal(plugin, id, method, request, received, receipt);
-            }
             Ok(Request::Terminal(request)) => {
                 return self.code_terminal(plugin, id, method, request, received);
             }

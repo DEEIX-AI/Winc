@@ -23,7 +23,6 @@ mod events;
 mod files;
 mod folders;
 pub(in crate::app) mod format;
-pub(crate) mod gutter;
 mod host;
 mod language;
 mod lifetime;
@@ -44,7 +43,6 @@ mod spec;
 mod status;
 mod symbols;
 mod targets;
-mod terminal;
 mod terminals;
 pub(in crate::app::plugins) mod user_files;
 pub(crate) mod views;
@@ -59,7 +57,7 @@ use winc_lsp::Peer;
 use super::pages::{PageEvent, PageNode, PageState, PageTree};
 use super::*;
 
-pub(crate) use annotations::{Note, NoteKey, ShownNotes};
+pub(crate) use annotations::{Note, NoteArt, NoteColor, NoteKey, ShownNotes};
 pub(crate) use asks::{FilesAsk, PluginPick};
 pub(in crate::app::plugins) use page_size::SentSize;
 pub(crate) use process::{CodeStarted, launching_plugins, wait_plugin_launches};
@@ -138,8 +136,6 @@ struct Followed {
     sent: VecDeque<(u64, usize)>,
     /// 清空行标记后仍保留已接收的版本。
     marked: Option<u64>,
-    /// 清空行号栏图标后仍保留已接收的版本。
-    gutter_marked: Option<u64>,
     /// 清空标注后仍保留已接收的版本。
     annotated: Option<u64>,
     /// 缓存被回收后，在文档再次显示时发送完整快照。
@@ -600,14 +596,12 @@ pub(crate) struct CodeProcesses {
     colors: HashMap<DocumentId, Vec<colors::Colors>>,
     /// 插件为跟踪的文档给出的行标记，每个插件各自更新。
     line_marks: HashMap<DocumentId, marks::LineMarks>,
-    /// 插件为跟踪的文档给出的行号栏图标，按文档与插件分开保存。
-    gutter_icons: HashMap<DocumentId, gutter::GutterIcons>,
-    /// 当前弹出的行号栏图标菜单中的条目。
-    gutter_menu: Vec<gutter::GutterMenuEntry>,
     /// 插件为跟踪的文档给出的行尾文字与行号栏图标。
     notes: HashMap<DocumentId, annotations::Notes>,
     /// 已经用过的标注序号。
     note_serial: u64,
+    /// 当前弹出的插件标注菜单中的条目。
+    note_menu: Vec<annotations::NoteMenuEntry>,
     /// 进程退出后使已合并的行标记失效。
     mark_epoch: u64,
     decorations: decorations::Budget,

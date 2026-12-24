@@ -378,7 +378,6 @@ impl App {
             Target::Sticky(row) => Hover::Sticky(row.depth),
             Target::Folded(line) => Hover::Folded(line),
             Target::HttpRun(line) => Hover::HttpRun(line),
-            Target::PluginGutter(line) => Hover::PluginGutter(line),
             Target::PluginNote(key) => Hover::PluginNote(key),
             Target::LongLine(line) => Hover::LongLine(line),
             Target::Blame(line) => Hover::Blame(line),
@@ -861,11 +860,6 @@ impl App {
             && let Some(line) = hit(&self.hits.http_runs, x, y)
         {
             return Target::HttpRun(line);
-        }
-        if self.line_numbers_shown()
-            && let Some(line) = hit(&self.hits.plugin_gutter_icons, x, y)
-        {
-            return Target::PluginGutter(line);
         }
         if let Some(line) = self.breakpoint_slot_at(x, y) {
             return Target::Breakpoint(line);
@@ -1419,8 +1413,6 @@ pub(super) enum Target {
     ChangeMark(usize),
     /// `.http` 文件行号栏中发送请求的按钮，参数为请求行的行号（从 0 起）。
     HttpRun(usize),
-    /// 插件注册的行号栏图标，参数为行号（从 0 起）。
-    PluginGutter(usize),
     /// 插件在行尾或行号栏显示的标注。
     PluginNote(crate::app::plugins::code::NoteKey),
     /// 行号栏（包含折叠箭头）。

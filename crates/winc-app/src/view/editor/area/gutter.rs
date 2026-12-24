@@ -210,19 +210,14 @@ impl Screen<'_> {
     ///
     /// 发送中的请求转动（关闭动画效果时是静止的停止方块），点击即取消；刚结束的请求显示结果
     /// （成功为对勾，失败为叉），随后淡回发送按钮。
-    pub(super) fn draw_http_run(
-        &self,
-        frame: &mut Frame<'_>,
-        row: &Row<'_>,
-        hits: &mut LineHits,
-    ) -> bool {
+    pub(super) fn draw_http_run(&self, frame: &mut Frame<'_>, row: &Row<'_>, hits: &mut LineHits) {
         use crate::app::editor::http::RunMark;
 
         let Some(requests) = &self.http_requests else {
-            return false;
+            return;
         };
         if requests.binary_search(&row.line).is_err() || self.marked(row.line) {
-            return false;
+            return;
         }
         let (app, p, gutter) = (self.app, &*self.app.palette, self.gutter);
         let button = Rect::new(
@@ -256,65 +251,6 @@ impl Screen<'_> {
                 });
             }
             None => icons::play_solid(frame, center, p.git_added, gutter),
-        }
-        hits.push((button, row.line));
-        true
-    }
-
-    /// 插件注册的行号栏图标，位于书签的位置（该行已有断点、书签、问题圆点或快速修复时不画），
-    /// 位置记入 `hits`。同一行有多个插件图标时绘制主图标并在右下角标出圆点提示。
-    pub(super) fn draw_plugin_gutter_icons(
-        &self,
-        frame: &mut Frame<'_>,
-        row: &Row<'_>,
-        hits: &mut LineHits,
-    ) {
-        use crate::app::plugins::code::gutter::GutterArt;
-
-        let Some(visible) = &self.plugin_gutter else {
-            return;
-        };
-        if self.marked(row.line) || self.problems.binary_search(&row.line).is_ok() {
-            return;
-        }
-        let Some(items) = visible.at(row.line) else {
-            return;
-        };
-        let Some(first) = items.first() else {
-            return;
-        };
-        let (app, p, gutter) = (self.app, &*self.app.palette, self.gutter);
-        let button = Rect::new(
-            gutter.x + self.blame_w,
-            row.gutter_y,
-            GUTTER_PADDING,
-            self.lh,
-        );
-        if app.pointer.hover == Hover::PluginGutter(row.line) {
-            frame.rect_clipped(button.inset(1.0, 1.0), RADIUS_ROW, p.hover, gutter);
-        }
-        let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
-        let color = first.icon.color.resolve(p);
-        match &first.icon.icon {
-            GutterArt::Line(icons::Icon::Play) => {
-                icons::play_solid(frame, center, color, gutter);
-            }
-            GutterArt::Line(icon) => {
-                icons::stroke(frame, *icon, center, color, gutter);
-            }
-            GutterArt::Svg(image) => {
-                let edge = (12.0 * frame.scale()).round().max(1.0) as u32;
-                if let Some(pixels) = image.coloured(app, edge, color) {
-                    let scale = 12.0 / pixels.width.max(pixels.height).max(1) as f32;
-                    let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
-                    let dest = Rect::new(center.0 - w / 2.0, center.1 - h / 2.0, w, h);
-                    frame.pixels_scaled(dest, pixels.width, pixels.height, &pixels.rgba, gutter);
-                }
-            }
-        }
-        if items.len() > 1 {
-            let dot = Rect::new(button.right() - 5.0, button.bottom() - 5.0, 3.5, 3.5);
-            frame.rect_clipped(dot, 1.75, p.accent, gutter);
         }
         hits.push((button, row.line));
     }

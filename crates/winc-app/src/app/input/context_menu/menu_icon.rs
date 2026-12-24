@@ -24,8 +24,8 @@ pub(crate) enum MenuIcon {
     PluginFile(usize, icons::FileGlyph, [u32; 2]),
     /// 插件工具栏「更多」菜单第几项所指按钮的图标。
     PluginButton(usize),
-    /// 插件行号栏图标菜单第几项的图标。
-    PluginGutter(usize),
+    /// 插件标注菜单第几项的图标。
+    PluginNote(usize),
     /// 描边图标：图标集里的一个图标。
     Stroke(icons::Icon),
     /// 写作命令的图形：与斜杠命令列表里的一样。
@@ -41,7 +41,7 @@ impl MenuIcon {
             | MenuIcon::PluginFile(..)
             | MenuIcon::Stroke(_)
             | MenuIcon::PluginButton(_)
-            | MenuIcon::PluginGutter(_) => SQUARE_ICON,
+            | MenuIcon::PluginNote(_) => SQUARE_ICON,
             MenuIcon::Folder | MenuIcon::Folders | MenuIcon::Server | MenuIcon::Writing(..) => {
                 MENU_ICON
             }
@@ -79,10 +79,10 @@ impl App {
             }
             MenuCommand::PluginContribution(i) => self.plugin_menu_icon(i).map(MenuIcon::Stroke),
             MenuCommand::PluginButton(i) => self.plugin_button_icon(i),
-            MenuCommand::PluginGutterItem(i) => self
-                .plugin_gutter_menu_icon(i)
+            MenuCommand::PluginNoteItem(i) => self
+                .plugin_note_menu_icon(i)
                 .filter(|entry| entry.icon.is_some())
-                .map(|_| MenuIcon::PluginGutter(i)),
+                .map(|_| MenuIcon::PluginNote(i)),
             // 块把手菜单里的各项：复制、剪切、粘贴、删除、插入块与转换的目标。
             MenuCommand::MarkdownBlock(op) => op.icon(),
             _ => None,
@@ -139,21 +139,21 @@ impl App {
             MenuIcon::PluginButton(index) => {
                 self.draw_plugin_button_icon(frame, index, Rect::new(x, y, w, h), clip);
             }
-            MenuIcon::PluginGutter(index) => {
-                use crate::app::plugins::code::gutter::GutterArt;
-                if let Some(entry) = self.plugin_gutter_menu_icon(index)
+            MenuIcon::PluginNote(index) => {
+                use crate::app::plugins::code::NoteArt;
+                if let Some(entry) = self.plugin_note_menu_icon(index)
                     && let Some(art) = &entry.icon
                 {
                     let color = tint.unwrap_or_else(|| entry.color.resolve(&self.palette));
                     let center = (x + w / 2.0, y + h / 2.0);
                     match art {
-                        GutterArt::Line(icons::Icon::Play) => {
+                        NoteArt::Line(icons::Icon::Play) => {
                             icons::play_solid(frame, center, color, clip);
                         }
-                        GutterArt::Line(icon) => {
+                        NoteArt::Line(icon) => {
                             icons::stroke(frame, *icon, center, color, clip);
                         }
-                        GutterArt::Svg(image) => {
+                        NoteArt::Svg(image) => {
                             const EDGE: f32 = 12.0;
                             let edge = (EDGE * frame.scale()).round().max(1.0) as u32;
                             if let Some(pixels) = image.coloured(self, edge, color) {

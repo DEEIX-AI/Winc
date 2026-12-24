@@ -699,8 +699,8 @@ pub(crate) enum TipPlace {
 
 /// 悬停提示左侧可选的图标及着色。
 pub(crate) type TipIcon = (
-    crate::app::plugins::code::gutter::GutterArt,
-    crate::app::plugins::code::gutter::GutterColor,
+    crate::app::plugins::code::NoteArt,
+    crate::app::plugins::code::NoteColor,
 );
 
 /// 最近一次绘制的悬停提示快照，供淡出动画复用。

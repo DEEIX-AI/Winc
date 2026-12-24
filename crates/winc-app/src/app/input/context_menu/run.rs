@@ -805,9 +805,9 @@ impl App {
                 MenuCommand::RunEdit => self.edit_run_configs(),
                 _ => {}
             },
-            MenuTarget::PluginGutter => {
-                if let MenuCommand::PluginGutterItem(index) = command {
-                    self.run_plugin_gutter_menu_item(index);
+            MenuTarget::PluginNote => {
+                if let MenuCommand::PluginNoteItem(index) = command {
+                    self.run_plugin_note_menu_item(index);
                 }
             }
             MenuTarget::SearchHistory(global) => match command {

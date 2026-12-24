@@ -56,7 +56,7 @@ impl App {
                 MenuLabel::plain(name)
             }
             MenuCommand::PluginButton(index) => MenuLabel::plain(&self.plugin_button_title(index)),
-            MenuCommand::PluginGutterItem(index) => self.plugin_gutter_menu_label(index),
+            MenuCommand::PluginNoteItem(index) => self.plugin_note_menu_label(index),
             MenuCommand::OpenWith(index) => MenuLabel::plain(&self.open_with_label(index)),
             MenuCommand::Language(index)
             | MenuCommand::UseLanguage(index)

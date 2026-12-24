@@ -8,7 +8,6 @@ use super::annotations::forget_notes;
 use super::colors::forget_colors;
 use super::decorations::Refresh;
 use super::editor::{describe, text_document};
-use super::gutter::forget_gutter_icons;
 use super::marks::forget_line_marks;
 use super::*;
 
@@ -406,7 +405,6 @@ impl App {
             {
                 forget_colors(&mut code.colors, id, plugin);
                 forget_line_marks(&mut code.line_marks, id, plugin);
-                forget_gutter_icons(&mut code.gutter_icons, id, plugin);
                 forget_notes(&mut code.notes, id, plugin);
                 code.charge(id);
             }
@@ -916,7 +914,6 @@ impl CodeProcesses {
             process.followed.remove(&id);
             forget_colors(&mut self.colors, id, plugin);
             forget_line_marks(&mut self.line_marks, id, plugin);
-            forget_gutter_icons(&mut self.gutter_icons, id, plugin);
             forget_notes(&mut self.notes, id, plugin);
         }
         let Some(doc) = doc.filter(|_| wanted) else {
@@ -947,7 +944,6 @@ impl CodeProcesses {
             doc.follow_plugin(link, &process.owner);
             forget_colors(&mut self.colors, id, plugin);
             forget_line_marks(&mut self.line_marks, id, plugin);
-            forget_gutter_icons(&mut self.gutter_icons, id, plugin);
             forget_notes(&mut self.notes, id, plugin);
             process.followed.insert(
                 id,
@@ -959,7 +955,6 @@ impl CodeProcesses {
                     source: work.check.as_deref().and_then(scope::Check::identity),
                     sent: VecDeque::from([sent]),
                     marked: None,
-                    gutter_marked: None,
                     annotated: None,
                     refresh: Refresh::Current,
                 },

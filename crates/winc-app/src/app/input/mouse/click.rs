@@ -64,7 +64,6 @@ impl App {
                 | Target::Placeholder(_)
                 | Target::Start(_)
                 | Target::HttpRun(_)
-                | Target::PluginGutter(_)
                 | Target::Status(_)
         ) {
             None
@@ -837,16 +836,6 @@ impl App {
             Target::Folded(line) => self.click_folded(line),
             Target::HttpRun(line) => {
                 self.send_http_request(Some(line));
-            }
-            Target::PluginGutter(line) => {
-                if let Some(&(button, _)) = self
-                    .hits
-                    .plugin_gutter_icons
-                    .iter()
-                    .find(|(_, l)| *l == line)
-                {
-                    self.click_plugin_gutter(line, button);
-                }
             }
             Target::PluginNote(key) => {
                 if !self.plugin_note_clicked(key) {

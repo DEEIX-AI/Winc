@@ -101,7 +101,6 @@ impl App {
             detected: false,
             install: None,
             plugin: None,
-            code_plugin: None,
             debug: false,
         };
         let start = RunStart {

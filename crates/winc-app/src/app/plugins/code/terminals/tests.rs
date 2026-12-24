@@ -67,3 +67,69 @@ fn terminals_are_reachable_only_by_their_owner() {
             .is_none()
     );
 }
+
+/// `winc/openTerminal` 支持缺省 `cwd`（默认本窗口工作区目录）以及启动前保存 `save`。
+#[test]
+fn open_terminal_supports_optional_cwd_and_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = winc_config::files::canonicalize(dir.path()).unwrap();
+    let file = root.join("package.json");
+    winc_backend::fs::write(&file, b"{\"scripts\":{\"dev\":\"echo ok\"}}\n").unwrap();
+
+    let config = Config {
+        terminal_enabled: Some(true),
+        ..Config::default()
+    };
+    let mut app = App::for_test(Editor::default(), config);
+    let _log = app.attach_recording_helper(&root);
+    app.plugins = Some(Box::default());
+    app.editor.workspace = Some(winc_editor::Workspace::open(&root).unwrap());
+    app.open_path(&file);
+    app.run(winc_editor::Command::Insert(" ".into()));
+    let doc_id = app.editor.active().unwrap().id;
+    assert!(app.editor.document(doc_id).unwrap().is_dirty());
+
+    let plugin = "acme.runner";
+    app.code_fake_grants(
+        plugin,
+        &[
+            Permission::AllFiles,
+            Permission::Invocation {
+                command: "echo".into(),
+                args: Vec::new(),
+            },
+        ],
+    );
+    app.code_fake_start(plugin, "test");
+
+    // Even with show:false, save:"file" requires a recent user interaction (-32004).
+    app.code_message(
+        plugin,
+        r#"{"jsonrpc":"2.0","id":1,"method":"winc/openTerminal","params":{"argv":["echo","hi"],"show":false,"save":"file"}}"#,
+    );
+    let reply = Json::parse(&app.code_fake_sent(plugin).pop().unwrap()).unwrap();
+    assert_eq!(
+        reply
+            .get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(Json::as_number),
+        Some(f64::from(super::super::editor::NO_INTERACTION))
+    );
+    assert!(app.editor.document(doc_id).unwrap().is_dirty());
+
+    // With interaction, optional cwd defaults to workspace root and save:"file" flushes the dirty doc.
+    app.code_interacted(plugin);
+    app.code_message(
+        plugin,
+        r#"{"jsonrpc":"2.0","id":2,"method":"winc/openTerminal","params":{"argv":["echo","hi"],"title":"dev","save":"file"}}"#,
+    );
+    let reply = Json::parse(&app.code_fake_sent(plugin).pop().unwrap()).unwrap();
+    assert_eq!(
+        reply
+            .get("result")
+            .and_then(|r| r.get("id"))
+            .and_then(Json::as_number),
+        Some(1.0)
+    );
+    assert!(!app.editor.document(doc_id).unwrap().is_dirty());
+}
