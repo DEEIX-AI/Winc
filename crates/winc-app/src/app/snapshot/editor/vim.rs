@@ -138,3 +138,62 @@ fn visual_line_keeps_fold_at_eof_closed() {
     assert!(app.editor.active().unwrap().folded().is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn rtl_shift_click_search() {
+    let (mut app, dir) = vim_app("rtl-click", "x sig_a sig_ab sig_a sig_a\n");
+    let t = app.layout.text;
+    let axis = app.metrics.text_x(t.x + TEXT_PAD);
+    let x = axis.x(app
+        .editor
+        .active()
+        .unwrap()
+        .col_to_x(0, 4, app.editor.active_tab_width()));
+    let y = t.y + app.fonts.line_height * 0.5;
+    app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    click(&mut app, (x, y));
+    app.pointer.modifiers = Default::default();
+    assert_eq!(head(&app), 15);
+    keys(&mut app, "n");
+    assert_eq!(head(&app), 21);
+    keys(&mut app, "N");
+    assert_eq!(head(&app), 15);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn rtl_shared_child_history() {
+    let (mut app, dir) = vim_app("rtl-history", "");
+    let child = dir.join("shared.f");
+    std::fs::write(&child, "target.sv\n").unwrap();
+    for name in ["left", "right"] {
+        let root = dir.join(name);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("top.f"), format!("-f {}\n", child.display())).unwrap();
+        std::fs::write(root.join("target.sv"), name).unwrap();
+    }
+    let settle = |app: &mut App| {
+        for _ in 0..200 {
+            app.poll_loads();
+            if !app.editor.active().unwrap().is_pending() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        paint(app);
+        app.track_navigation();
+    };
+    for name in ["left", "right"] {
+        app.open_path(&dir.join(name).join("top.f"));
+        settle(&mut app);
+        keys(&mut app, "gf");
+        settle(&mut app);
+        assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&child));
+    }
+    for cmd in ["<C-o>", "<C-o>", "<C-i>", "<C-o>", "gf"] {
+        keys(&mut app, cmd);
+        settle(&mut app);
+    }
+    assert_eq!(text(&app), "left");
+    std::fs::remove_dir_all(dir).unwrap();
+}

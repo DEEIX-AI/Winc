@@ -1209,6 +1209,7 @@ impl App {
             self.lsp_documents_changed();
             self.http.responses.remove(&doc.id);
             self.cancel_load(doc.id);
+            self.jumps.navigation.filelist_bases.remove(&doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);
             self.preview.latex.forget(doc.id);
@@ -1262,6 +1263,7 @@ impl App {
             }
             self.http.responses.remove(&doc.id);
             self.cancel_load(doc.id);
+            self.jumps.navigation.filelist_bases.remove(&doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);
             self.preview.latex.forget(doc.id);

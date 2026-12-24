@@ -874,6 +874,30 @@ impl App {
             return;
         }
 
+        // Keep Shift-selection in insert/visual mode and on non-word characters.
+        if shift
+            && !jump
+            && !alt
+            && l.text.contains(x, y)
+            && self.vim_mode() == Some(winc_vim::Mode::Normal)
+            && self
+                .vim_engine()
+                .is_some_and(|vim| vim.pending().is_empty() && !vim.is_operator_pending())
+            && let Some(pos) = self.pos_under(x, y)
+            && let Some(doc) = self.editor.active_mut()
+            && doc
+                .text()
+                .char_at(pos)
+                .is_some_and(|ch| movement::word_class(ch).is_word())
+        {
+            doc.record_cursors();
+            doc.collapse_selections();
+            doc.goal_cell = None;
+            doc.selection = Selection::new(pos, pos);
+            self.vim_feed("*");
+            return;
+        }
+
         // 在选中的文字上按下：可能要拖动这段文字，选区保留到开始拖动或松开时再定。
         if count == 1 && !shift && !l.gutter.contains(x, y) && self.press_on_selection(x, y) {
             self.start_text_drag(Drag::MoveText {

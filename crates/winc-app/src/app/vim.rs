@@ -4,6 +4,7 @@
 //! 上一次修改等各窗口共用的状态保存在进程内的 [`shared`] 中，首次使用时创建。
 
 mod command;
+mod filelist;
 mod host;
 mod keys;
 mod preview;

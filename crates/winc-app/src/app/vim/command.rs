@@ -662,29 +662,47 @@ impl App {
 
     /// `gf`：打开光标处的路径；不存在时提示。
     fn vim_open_file(&mut self) {
-        let word = self.editor.active().and_then(|doc| {
-            let text = doc.text();
-            let (line, col) = text.pos_to_line_col(doc.selection.head.min(text.end_pos()));
-            let content: Vec<char> = text.line_content(line).slice().chars().collect();
-            // 路径由字母、数字与常见的路径符号组成。
-            let part = |c: &char| c.is_alphanumeric() || "/\\._-~+".contains(*c);
-            let col = col.min(content.len().checked_sub(1)?);
-            if !part(&content[col]) {
-                return None;
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let text = doc.text();
+        let (line, col) = text.pos_to_line_col(doc.selection.head.min(text.end_pos()));
+        let content: Vec<char> = text.line_content(line).slice().chars().collect();
+        let inherited = self.jumps.navigation.filelist_bases.get(&doc.id);
+        let Some(target) = super::filelist::resolve(
+            &content,
+            col,
+            doc.path.as_deref(),
+            inherited.map(PathBuf::as_path),
+        ) else {
+            self.flash(t!("editor-vim-no-file"));
+            return;
+        };
+        let path = if target.path.is_absolute() {
+            target.path
+        } else {
+            self.vim_path(&target.path.to_string_lossy())
+        };
+        if target.directory && self.is_folder(&path) {
+            self.reveal_path(&path);
+            return;
+        }
+        if !self.may_be_file(&path) {
+            self.flash(t!("editor-vim-no-file"));
+            return;
+        }
+        self.track_navigation();
+        let previous = self.editor.active().map(|d| d.id);
+        self.open_path(&path);
+        if let Some(doc) = self.editor.active()
+            && Some(doc.id) != previous
+        {
+            let bases = &mut self.jumps.navigation.filelist_bases;
+            if let Some(base) = target.base {
+                bases.insert(doc.id, base);
+            } else {
+                bases.remove(&doc.id);
             }
-            let start = (0..=col)
-                .rev()
-                .take_while(|at| part(&content[*at]))
-                .last()?;
-            let end = (col..content.len())
-                .take_while(|at| part(&content[*at]))
-                .last()?;
-            Some(content[start..=end].iter().collect::<String>())
-        });
-        let path = word.map(|word| self.vim_path(&word));
-        match path.filter(|path| self.may_be_file(path)) {
-            Some(path) => self.open_path(&path),
-            None => self.flash(t!("editor-vim-no-file")),
         }
     }
 

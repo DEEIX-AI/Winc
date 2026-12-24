@@ -25,6 +25,7 @@ pub(in crate::app) const FAR: usize = 10;
 /// 去过的一个位置，按行列而不是字符偏移记录：前面的行被修改后，回来时仍大致在原处。
 #[derive(Debug, Clone, PartialEq)]
 struct Spot {
+    filelist_base: Option<PathBuf>,
     /// 文档的编号。
     id: DocumentId,
     /// 标签关闭后据此重新打开；未命名的文档关闭后无法回到。
@@ -40,6 +41,8 @@ struct Spot {
 /// 后退、前进使用的位置历史。
 #[derive(Debug, Default)]
 pub struct Navigation {
+    // A shared child tab can be reached from different filelist roots.
+    pub(in crate::app) filelist_bases: std::collections::HashMap<DocumentId, PathBuf>,
     /// 已记录的位置，按先后顺序排列。
     spots: Vec<Spot>,
     /// 当前所在项在 `spots` 中的下标。
@@ -112,7 +115,7 @@ impl Navigation {
         };
         let moved = (current.line, current.col) != (here.line, here.col);
         let forced = std::mem::take(&mut self.forced) && moved;
-        let left = current.id != here.id || forced;
+        let left = current.id != here.id || current.filelist_base != here.filelist_base || forced;
         // 在预览中跳转后光标留在原处：点在阅读位置附近同样不算跳转。
         let near = |line: usize| line.abs_diff(here.line) <= FAR;
         let far = !near(current.line) && !current.view.is_some_and(|line| near(line as usize));
@@ -169,7 +172,13 @@ impl App {
         let nav = &self.jumps.navigation;
         // 当前项仍是该文档、路径也没变（另存为不改版本号）：记下的就是现在的位置。
         let current = nav.spots.get(nav.current);
-        if nav.last == Some(key) && current.is_some_and(|s| s.id == doc.id && s.path == doc.path) {
+        if nav.last == Some(key)
+            && current.is_some_and(|s| {
+                s.id == doc.id
+                    && s.path == doc.path
+                    && s.filelist_base.as_ref() == nav.filelist_bases.get(&doc.id)
+            })
+        {
             // 光标没有移动：已标记的跳转没有发生。
             self.jumps.navigation.forced = false;
             self.track_reading();
@@ -180,6 +189,7 @@ impl App {
         let here = Spot {
             id: doc.id,
             path: doc.path.clone(),
+            filelist_base: self.jumps.navigation.filelist_bases.get(&doc.id).cloned(),
             line,
             col,
             view: None,
@@ -262,6 +272,12 @@ impl App {
             self.jumps.navigation.current = target;
             self.jumps.navigation.reading = None;
             if let Some(doc) = self.editor.active() {
+                let bases = &mut self.jumps.navigation.filelist_bases;
+                if let Some(base) = spot.filelist_base {
+                    bases.insert(doc.id, base);
+                } else {
+                    bases.remove(&doc.id);
+                }
                 self.jumps.navigation.spots[target].id = doc.id;
                 self.jumps.navigation.seen = Some((doc.id, doc.revision));
             }
