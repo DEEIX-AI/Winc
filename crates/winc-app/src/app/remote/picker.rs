@@ -470,6 +470,7 @@ impl App {
         self.finish_name_input();
         self.overlays.picker.log_choices = None;
         self.overlays.picker.tab_windows = None;
+        self.overlays.picker.provider = None;
         // 面板开着换阶段（从目录回到主机）：按换页过渡。
         if self.overlays.picker.open && self.overlays.picker.remote().is_some() {
             self.turn_card(Card::Picker);

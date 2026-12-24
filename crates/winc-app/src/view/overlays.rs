@@ -170,10 +170,11 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
                     t!("workspace-picker-provider-unavailable").to_owned()
                 }
                 ProviderPhase::Failed(ProviderFailure::Failed(_)) => String::new(),
-                ProviderPhase::Ready => {
-                    t!("workspace-picker-provider-count", count = app_mut.overlays.picker.hits.len())
-                        .to_owned()
-                }
+                ProviderPhase::Ready => t!(
+                    "workspace-picker-provider-count",
+                    count = app_mut.overlays.picker.hits.len()
+                )
+                .to_owned(),
             }
         } else if app_mut.overlays.picker.folders() {
             t!("workspace-picker-folders-new-window").to_owned()
