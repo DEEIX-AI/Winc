@@ -27,6 +27,7 @@ for (const [name, url, digest] of tools) {
   const file = resolve(directory, name);
   const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
   if (!existsSync(file) || hash(readFileSync(file)) !== digest) {
+    if (process.argv.includes("--offline")) throw new Error(`${name}: missing or invalid cached tool (offline)`);
     const headers = { Accept: "application/octet-stream" };
     if (token && new URL(url).hostname === "api.github.com") headers.Authorization = `Bearer ${token}`;
     const response = await fetch(url, { headers, signal: AbortSignal.timeout(120_000) });

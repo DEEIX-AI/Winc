@@ -21,23 +21,25 @@ install -m644 "$bundle/icons/winc.png" "$appdir/usr/share/icons/hicolor/256x256/
 install -m644 release/linux/winc.desktop "$appdir/usr/share/applications/winc.desktop"
 desktop-file-validate "$appdir/usr/share/applications/winc.desktop"
 
-# Keep the deb independent of AppImage's patched RPATHs and bundled libraries.
-deb="$workdir/deb"
-mkdir -p "$deb/DEBIAN" "$deb/usr/share/doc/winc" "$bundle/deb" "$bundle/appimage"
-cp -a "$appdir/usr" "$deb/"
-# File manager context menus and the winc:// link handler belong to the installed package only: the
-# AppImage installs nothing.
-install -m644 release/linux/winc-url-handler.desktop "$deb/usr/share/applications/"
-# The .winc-project type; the shared-mime-info trigger updates the database.
-install -Dm644 release/linux/winc.xml "$deb/usr/share/mime/packages/winc.xml"
-install -Dm644 crates/winc-app/assets/file-icons/project.svg \
-  "$deb/usr/share/icons/hicolor/scalable/mimetypes/application-x-winc-project.svg"
-desktop-file-validate "$deb/usr/share/applications/winc-url-handler.desktop"
-install -Dm644 release/linux/file-manager/winc-open-file.desktop release/linux/file-manager/winc-open-folder.desktop \
-  -t "$deb/usr/share/kio/servicemenus"
-install -Dm644 release/linux/file-manager/*.nemo_action -t "$deb/usr/share/nemo/actions"
-install -m644 LICENSE NOTICE "$deb/usr/share/doc/winc/"
-cat > "$deb/DEBIAN/control" <<EOF
+mkdir -p "$bundle/appimage"
+if [[ ${2:-} != --appimage-only ]]; then
+  # Keep the deb independent of AppImage's patched RPATHs and bundled libraries.
+  deb="$workdir/deb"
+  mkdir -p "$deb/DEBIAN" "$deb/usr/share/doc/winc" "$bundle/deb"
+  cp -a "$appdir/usr" "$deb/"
+  # File manager context menus and the winc:// link handler belong to the installed package only: the
+  # AppImage installs nothing.
+  install -m644 release/linux/winc-url-handler.desktop "$deb/usr/share/applications/"
+  # The .winc-project type; the shared-mime-info trigger updates the database.
+  install -Dm644 release/linux/winc.xml "$deb/usr/share/mime/packages/winc.xml"
+  install -Dm644 crates/winc-app/assets/file-icons/project.svg \
+    "$deb/usr/share/icons/hicolor/scalable/mimetypes/application-x-winc-project.svg"
+  desktop-file-validate "$deb/usr/share/applications/winc-url-handler.desktop"
+  install -Dm644 release/linux/file-manager/winc-open-file.desktop release/linux/file-manager/winc-open-folder.desktop \
+    -t "$deb/usr/share/kio/servicemenus"
+  install -Dm644 release/linux/file-manager/*.nemo_action -t "$deb/usr/share/nemo/actions"
+  install -m644 LICENSE NOTICE "$deb/usr/share/doc/winc/"
+  cat > "$deb/DEBIAN/control" <<EOF
 Package: winc
 Version: $deb_version
 Section: editors
@@ -50,7 +52,8 @@ Recommends: fonts-dejavu-core, poppler-utils
 Description: A lighter, faster desktop code editor
  A native Rust editor with its own rendering engine, Git integration and terminal.
 EOF
-dpkg-deb --root-owner-group --build "$deb" "$bundle/deb/$stem.deb"
+  dpkg-deb --root-owner-group --build "$deb" "$bundle/deb/$stem.deb"
+fi
 
 APPIMAGE_EXTRACT_AND_RUN=1 "$tools/linuxdeploy.AppImage" --appimage-extract-and-run \
   --appdir "$appdir" --executable "$appdir/usr/bin/winc" --executable "$appdir/usr/bin/winc-pty" \
