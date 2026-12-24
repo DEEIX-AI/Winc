@@ -38,8 +38,14 @@ impl App {
                 .repositories
                 .iter()
                 .all(|repo| self.git.commit.other_folds.contains(&(repo.clone(), None)));
-        let all_collapsed =
-            shown().all(|group| self.git.commit.group_collapsed(group)) && others_collapsed;
+        let rows = self.commit_other_rows();
+        let attention_shown = rows
+            .iter()
+            .any(|r| matches!(r, OtherRow::AttentionGroup(_)));
+        let attention_open = self.attention_repositories_open();
+        let all_collapsed = shown().all(|group| self.git.commit.group_collapsed(group))
+            && others_collapsed
+            && (!attention_shown || !attention_open);
         let all_expanded = shown().all(|group| !self.git.commit.group_collapsed(group))
             && self
                 .git
@@ -48,7 +54,8 @@ impl App {
                 .values()
                 .all(HashSet::is_empty)
             && self.git.commit.other_folds.is_empty()
-            && self.git.commit.other_collapsed_dirs.is_empty();
+            && self.git.commit.other_collapsed_dirs.is_empty()
+            && (!attention_shown || attention_open);
         let busy = self.git.branch.running.is_some();
         let mut entries = branch_menu(
             &self.git.remote_list,
@@ -379,6 +386,7 @@ impl App {
             let root = self.git.root.clone();
             self.git.commit.collapse_all(root.as_deref(), false);
             self.git.commit.other_folds.clear();
+            self.git.commit.attention_open = Some(true);
             self.git.commit.motion = None;
             self.git.commit.fold_motion = None;
             self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());
@@ -435,6 +443,7 @@ impl App {
                         .insert((repo.clone(), Some(group)));
                 }
             }
+            self.git.commit.attention_open = Some(false);
             self.git.commit.quiet_open = Some(false);
         }
         let root = self.git.root.clone();

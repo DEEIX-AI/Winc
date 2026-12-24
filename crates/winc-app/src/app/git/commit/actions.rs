@@ -1248,6 +1248,7 @@ impl App {
         self.git.commit.drafts = old.drafts;
         self.git.commit.generating = old.generating.carried();
         // 保留底部各组的展开状态和高度、卡片和「上一次提交」的显示比例：切换仓库后从原状态过渡。
+        self.git.commit.attention_open = old.attention_open;
         self.git.commit.quiet_open = old.quiet_open;
         self.git.commit.stashes = Drawer {
             motion: None,

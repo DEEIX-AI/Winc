@@ -515,6 +515,7 @@ git-commit-view-problem = { $problem }，请点击刷新按钮重试
 git-commit-view-loading = 正在读取仓库状态…
 git-commit-view-empty = 暂无待提交的更改
 git-commit-repository-current = 当前
+git-commit-group-attention = 待处理
 git-commit-group-quiet = 没有更改的仓库
 git-commit-empty-in-sync = 已与上游分支同步
 git-commit-empty-ahead = 比上游分支领先 { $count } 个提交

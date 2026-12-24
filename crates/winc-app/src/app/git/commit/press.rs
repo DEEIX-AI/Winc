@@ -69,6 +69,7 @@ impl App {
             CommitTarget::OtherFold(repo) => self.toggle_other_fold(Some(repo), None),
             CommitTarget::CurrentFold => self.toggle_other_fold(None, None),
             CommitTarget::CurrentRepository => self.set_focus(Focus::CommitList),
+            CommitTarget::AttentionRepositories => self.toggle_attention_repositories(),
             CommitTarget::QuietRepositories => self.toggle_quiet_repositories(),
             CommitTarget::CurrentCheck => {
                 let entries = self.git.status.iter().flat_map(|s| &s.entries);

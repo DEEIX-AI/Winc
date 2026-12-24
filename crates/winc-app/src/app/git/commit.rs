@@ -521,6 +521,8 @@ pub enum CommitTarget {
     CurrentFold,
     /// 多仓库时当前仓库标题行上的分支：展开分支选择面板。
     CurrentBranch,
+    /// 多仓库时「待处理」一组的标题行：展开或收起这一组。
+    AttentionRepositories,
     /// 多仓库时「没有更改的仓库」一组的标题行：展开或收起这一组。
     QuietRepositories,
     /// 勾选式下当前仓库标题行的勾选框：勾上或取消当前仓库的全部文件。
@@ -839,6 +841,8 @@ pub(crate) struct CommitState {
     other_folds: HashSet<(PathBuf, Option<others::OtherGroup>)>,
     /// 其他仓库更改树中收起的目录：仓库、分组、相对目录。
     other_collapsed_dirs: HashSet<(PathBuf, others::OtherGroup, PathBuf)>,
+    /// 「待处理」一组是否展开；未选过时为 `None`，见 [`App::attention_repositories_open`]。
+    pub(crate) attention_open: Option<bool>,
     /// 「没有更改的仓库」一组是否展开；未选过时为 `None`，见 [`App::quiet_repositories_open`]。
     pub(crate) quiet_open: Option<bool>,
     /// 其他仓库各行的缓存（见 [`App::commit_other_rows`]）。
@@ -1050,6 +1054,7 @@ impl Default for CommitState {
             carry_in: false,
             other_folds: HashSet::new(),
             other_collapsed_dirs: HashSet::new(),
+            attention_open: None,
             quiet_open: None,
             other_rows: Default::default(),
             head: None,

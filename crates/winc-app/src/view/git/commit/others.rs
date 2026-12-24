@@ -49,6 +49,9 @@ pub(super) fn draw_other_rows(
                 OtherRow::Quiet(repo) => {
                     draw_repository_row(app, frame, (list, band), repo, true, hits)
                 }
+                OtherRow::AttentionGroup(count) => {
+                    draw_attention_group(app, frame, (list, band), count, hits)
+                }
                 OtherRow::QuietGroup => draw_quiet_group(app, frame, (list, band), hits),
                 OtherRow::Group(repo, group) => {
                     draw_other_group(app, frame, (list, band), (repo, group), hits);
@@ -434,6 +437,29 @@ fn draw_branch_sync(
     track::draw(frame, app, (x + 8.0, band), &counts, clip, |side| {
         track::ink(p, side)
     });
+}
+
+/// 画「待处理」一组的标题行：折叠箭头、组名，右端是仓库数。点这一行展开或收起。
+fn draw_attention_group(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (list, band): (Rect, Rect),
+    count: usize,
+    hits: &mut Vec<(Rect, CommitTarget)>,
+) {
+    let p = &*app.palette;
+    let target = CommitTarget::AttentionRepositories;
+    shade_hovered(app, frame, (list, band), target);
+    let cy = band.y + COMMIT_ROW / 2.0;
+    let arrow = band.x + ARROW;
+    let open = app.attention_repositories_open();
+    let header = OtherRow::AttentionGroup(count);
+    let turn = app.other_fold_turn(header, open) * std::f32::consts::FRAC_PI_2;
+    icons::chevron_turned(frame, (arrow, cy), 6.0, turn, p.text_dim, list);
+    let title = t!("git-commit-group-attention");
+    ui_text_small(frame, app, arrow + ICON, band, title, p.text_muted, list);
+    draw_count_pill(app, frame, band, &count.to_string(), list);
+    hits.push((band.intersect(list), target));
 }
 
 /// 画「没有更改的仓库」一组的标题行：折叠箭头、组名，右端是仓库数。点这一行展开或收起。

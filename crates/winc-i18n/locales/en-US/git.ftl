@@ -642,6 +642,7 @@ git-commit-view-problem = { $problem }. Click Refresh to try again
 git-commit-view-loading = Reading repository status…
 git-commit-view-empty = Nothing to Commit
 git-commit-repository-current = Current
+git-commit-group-attention = Needs attention
 git-commit-group-quiet = Repositories Without Changes
 git-commit-empty-in-sync = Up to date with the upstream branch
 git-commit-empty-ahead = { $count ->

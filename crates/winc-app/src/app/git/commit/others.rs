@@ -1,8 +1,8 @@
 //! 「显示全部仓库」：打开的目录中有多个仓库时，有更改的仓库按仓库列表的顺序每个一节。
 //!
 //! 每节一行标题，当前仓库的改动列表排在它的标题下面。其他仓库的文件按组列出，可以折叠；
-//! 没有更改的仓库收在列表末尾的一组里。当前仓库与其他仓库按同一规则排列，切换仓库不改变各行的位置。
-//! 各行的内容取自后台读到的各仓库状态。
+//! 没有更改但需要处理的仓库单列一组，其余没有更改的仓库收在列表末尾的一组里。当前仓库与
+//! 其他仓库按同一规则排列，切换仓库不改变各行的位置。各行的内容取自后台读到的各仓库状态。
 
 use std::sync::PoisonError;
 
@@ -109,7 +109,9 @@ pub(crate) enum OtherRow {
     Repository(usize),
     /// 没有更改的另一个仓库：只有这一行，显示它的分支和与上游的差异。
     Quiet(usize),
-    /// 没有更改的各仓库一组的标题行；展开时其下每个仓库一行。
+    /// 没有更改但领先或落后上游的各仓库一组的标题行，值是该组的仓库数；始终展开。
+    AttentionGroup(usize),
+    /// 没有更改且与上游同步的各仓库一组的标题行；展开时其下每个仓库一行。
     QuietGroup,
     /// 另一个仓库里的一组：仓库的下标和组。
     Group(usize, OtherGroup),
@@ -153,6 +155,10 @@ pub(crate) struct OtherRowsKey {
     folds: HashSet<(PathBuf, Option<OtherGroup>)>,
     /// 当前仓库是否有更改。
     current_changed: bool,
+    /// 当前仓库没有更改但领先或落后上游。
+    current_attention: bool,
+    /// 用户选定的「待处理」一组的展开状态；未选过时为 `None`。
+    attention_open: Option<bool>,
     /// 用户选定的「没有更改的仓库」一组的展开状态；未选过时为 `None`。
     quiet_open: Option<bool>,
 }
@@ -161,6 +167,11 @@ pub(crate) struct OtherRowsKey {
 /// 仓库的文件分成「已暂存的更改」和「更改」两组。
 fn commits_staged(entry: &Entry) -> bool {
     entry.staged.is_some() && !entry.conflicted()
+}
+
+/// 仓库没有本地更改，但领先或落后上游：需要推送或拉取。
+fn needs_attention(status: &Status) -> bool {
+    status.entries.is_empty() && (status.ahead > 0 || status.behind > 0)
 }
 
 /// 将其他仓库一组的改动按目录排列，沿用当前仓库的紧凑目录和文件排序规则。
@@ -252,12 +263,15 @@ impl App {
         let version = self.git.summaries_version();
         let staging = commit.staging();
         let current_changed = self.current_changed();
+        let current_attention = self.current_needs_attention();
         let mut cache = commit.other_rows.borrow_mut();
         if let Some((key, rows)) = cache.as_ref()
             && key.version == version
             && key.layout == commit.layout
             && key.staging == staging
             && key.current_changed == current_changed
+            && key.current_attention == current_attention
+            && key.attention_open == commit.attention_open
             && key.quiet_open == commit.quiet_open
             && key.root == self.git.root
             && key.repositories == self.git.repositories
@@ -273,6 +287,8 @@ impl App {
             repositories: self.git.repositories.clone(),
             folds: commit.other_folds.clone(),
             current_changed,
+            current_attention,
+            attention_open: commit.attention_open,
             quiet_open: commit.quiet_open,
         };
         let rows = OtherRows(Some(Rc::new(self.build_other_rows())));
@@ -285,12 +301,23 @@ impl App {
         (self.git.status.as_ref()).is_some_and(|status| !status.entries.is_empty())
     }
 
+    /// 当前仓库没有更改但领先或落后上游。
+    fn current_needs_attention(&self) -> bool {
+        (self.git.status.as_ref()).is_some_and(needs_attention)
+    }
+
+    /// 「待处理」一组是否展开：没有选过时展开。
+    pub(crate) fn attention_repositories_open(&self) -> bool {
+        self.git.commit.attention_open.unwrap_or(true)
+    }
+
     /// 「没有更改的仓库」一组是否展开：没有选过时，只在所有仓库都没有更改时展开。
     pub(crate) fn quiet_repositories_open(&self, any_changed: bool) -> bool {
         self.git.commit.quiet_open.unwrap_or(!any_changed)
     }
 
-    /// 排出 [`App::commit_other_rows`] 的各行：先是有更改的仓库，之后是没有更改的仓库一组。
+    /// 排出 [`App::commit_other_rows`] 的各行：先是有更改的仓库，之后是待处理的仓库一组，
+    /// 最后是没有更改的仓库一组。
     ///
     /// 状态尚未读到的仓库暂时排在没有更改的一组里。
     pub(super) fn build_other_rows(&self) -> Vec<OtherRow> {
@@ -299,21 +326,33 @@ impl App {
         let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
         let folded = &self.git.commit.other_folds;
         let mut rows = Vec::new();
+        let mut attention = Vec::new();
         let mut quiet = Vec::new();
         let mut listed = false;
         for (i, repo) in self.git.repositories.iter().enumerate() {
             if Some(repo.as_path()) == root {
                 listed = true;
-                match self.current_changed() {
-                    true => rows.push(OtherRow::Current),
-                    false => quiet.push(OtherRow::Current),
+                if self.current_changed() {
+                    rows.push(OtherRow::Current);
+                } else if self.current_needs_attention() {
+                    attention.push(OtherRow::Current);
+                } else {
+                    quiet.push(OtherRow::Current);
                 }
                 continue;
             }
-            let Some(status) = summaries.get(repo).filter(|s| !s.entries.is_empty()) else {
+            let Some(status) = summaries.get(repo) else {
                 quiet.push(OtherRow::Quiet(i));
                 continue;
             };
+            if status.entries.is_empty() {
+                if needs_attention(status) {
+                    attention.push(OtherRow::Quiet(i));
+                } else {
+                    quiet.push(OtherRow::Quiet(i));
+                }
+                continue;
+            }
             rows.push(OtherRow::Repository(i));
             if folded.contains(&(repo.clone(), None)) {
                 continue;
@@ -366,6 +405,12 @@ impl App {
         }
         let others = rows.iter().any(|r| matches!(r, OtherRow::Repository(_)));
         let any_changed = others || self.current_changed();
+        if !attention.is_empty() {
+            rows.push(OtherRow::AttentionGroup(attention.len()));
+            if self.attention_repositories_open() {
+                rows.extend(attention);
+            }
+        }
         if !quiet.is_empty() {
             rows.push(OtherRow::QuietGroup);
             if self.quiet_repositories_open(any_changed) {
@@ -375,16 +420,24 @@ impl App {
         rows
     }
 
-    /// 返回没有更改的仓库数，以及是否另有仓库有更改。
+    /// 返回没有更改且与上游同步的仓库数，以及是否另有仓库有更改。
     pub(crate) fn quiet_repositories(&self) -> (usize, bool) {
         let root = self.git.root.as_deref();
         let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
-        let changed = |repo: &PathBuf| match Some(repo.as_path()) == root {
-            true => self.current_changed(),
-            false => summaries.get(repo).is_some_and(|s| !s.entries.is_empty()),
-        };
-        let changed = self.git.repositories.iter().filter(|r| changed(r)).count();
-        (self.git.repositories.len() - changed, changed > 0)
+        let mut quiet = 0;
+        let mut changed = 0;
+        for repo in &self.git.repositories {
+            let status = match Some(repo.as_path()) == root {
+                true => self.git.status.as_ref(),
+                false => summaries.get(repo),
+            };
+            match status {
+                Some(status) if !status.entries.is_empty() => changed += 1,
+                Some(status) if needs_attention(status) => {}
+                _ => quiet += 1,
+            }
+        }
+        (quiet, changed > 0)
     }
 
     /// 其他仓库中是否有仓库有更改。
@@ -394,6 +447,36 @@ impl App {
         (self.git.repositories.iter())
             .filter(|repo| Some(repo.as_path()) != root)
             .any(|repo| summaries.get(repo).is_some_and(|s| !s.entries.is_empty()))
+    }
+
+    /// 展开或收起「待处理」一组，并开始过渡。
+    pub(super) fn toggle_attention_repositories(&mut self) {
+        let before = self.commit_other_rows();
+        let open = self.attention_repositories_open();
+        self.git.commit.attention_open = Some(!open);
+        let after = self.commit_other_rows();
+        let count = after.len().abs_diff(before.len());
+        let expanding = !open;
+        let rows = if expanding { after } else { before };
+        self.git.commit.motion = None;
+        let parent = rows
+            .iter()
+            .position(|r| matches!(r, OtherRow::AttentionGroup(_)));
+        self.git.commit.fold_motion = match parent {
+            Some(parent) if count > 0 => {
+                self.clock(crate::app::animation::TREE_ANIMATION)
+                    .map(|clock| FoldMotion {
+                        rows,
+                        parent,
+                        count,
+                        height: count as f32 * COMMIT_ROW,
+                        expanding,
+                        clock,
+                    })
+            }
+            _ => None,
+        };
+        self.request_redraw();
     }
 
     /// 展开或收起「没有更改的仓库」一组，并开始过渡。
