@@ -192,6 +192,7 @@ git-repository-add-needs-folder = Open a folder with Git turned on first
 git-repository-add-not-found = Couldn’t add repository: “{ $path }” isn’t in a Git repository
 git-repository-added = Added repository “{ $name }”
 git-repository-removed = Removed repository “{ $name }” from the list
+git-ignored-repositories-invalid = Invalid git.ignoredRepositories patterns: { $patterns }
 git-op-canceled = Canceled { $what }
 git-question-sign-in = Sign In to { $host }
 git-question-unlock-key = Unlock SSH Key

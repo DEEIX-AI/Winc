@@ -55,6 +55,10 @@ impl App {
 
     /// 远端仓库先成批核对标记。仅核对时，确认有仓库消失才遍历目录。
     fn git_start_scan(&mut self, check_only: bool) {
+        let workspace = self.editor.workspace.as_ref();
+        self.git.ignored_repositories.retain(|folder, _| {
+            workspace.is_some_and(|ws| ws.folders().any(|root| root == folder))
+        });
         if let Some(cancel) = self.git.scan_running.take() {
             cancel.cancel();
         }
@@ -73,6 +77,7 @@ impl App {
         self.git.scan_running = Some(cancel.clone());
         let slot = Arc::clone(&self.git.scanned);
         let extra = self.extra_folders();
+        let ignored = self.git.ignored_repositories.clone();
         let added = self.git.edits.added.clone();
         let remote = winc_backend::is_remote(&dir);
         let mut known = Vec::new();
@@ -106,9 +111,9 @@ impl App {
             // 窗口模式下，界面线程只查根目录本身（`git_discover`），子目录和手动添加的仓库统一在后台查。
             let mut found = Vec::new();
             if remote || (has_window && depth == 0) {
-                found = git::find_repositories(&dir);
+                found = git::find_repositories(&dir, ignored.get(&dir));
                 for folder in &extra {
-                    for repo in git::find_repositories(folder) {
+                    for repo in git::find_repositories(folder, ignored.get(folder)) {
                         if !found.contains(&repo) {
                             found.push(repo);
                         }
@@ -120,9 +125,13 @@ impl App {
                 let present = added.into_iter().zip(present).filter(|(_, ok)| *ok);
                 found.extend(present.map(|(repo, _)| repo));
             }
-            found.extend(git::scan_repositories(&dir, depth, &cancel));
-            for folder in &extra {
-                found.extend(git::scan_repositories(folder, depth, &cancel));
+            for folder in std::iter::once(&dir).chain(&extra) {
+                found.extend(git::scan_repositories(
+                    folder,
+                    depth,
+                    &cancel,
+                    ignored.get(folder),
+                ));
             }
             if !cancel.is_cancelled() {
                 *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(ScannedRepositories {
@@ -299,7 +308,7 @@ impl App {
             let repos: Vec<PathBuf> = if has_window {
                 git::find_root(&folder).into_iter().collect()
             } else {
-                git::find_repositories(&folder)
+                git::find_repositories(&folder, self.git.ignored_repositories.get(&folder))
             };
             for repo in repos {
                 if !found.contains(&repo) {

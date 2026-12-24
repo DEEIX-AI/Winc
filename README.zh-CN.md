@@ -66,6 +66,8 @@ Winc 读作 /wɪŋk/，同 wink（眨眼）。
 
 图片、SVG 和 PDF 预览可按住 Ctrl（macOS 为 ⌘）滚动、双指捏合，或按 Ctrl/⌘ 加 `+`、`-`、`0` 缩放，鼠标所指的位置保持不动。放大后滚动或拖动查看，双击恢复适应窗口。
 
+要在 Git 视图中忽略参考目录下的仓库和单个旧项目，可在工作区目录的 `.winc/config.json` 中写入 `{"git":{"ignoredRepositories":["/reference/","/services/old-api/"]}}`。规则的写法同 `files.exclude`，相对于各工作区目录匹配，先应用用户规则，再应用项目规则。文件树和搜索仍可访问这些文件。可用「Git：添加仓库」手动加回匹配的仓库。
+
 要让某个项目的 Python 文件使用 Pyright，可在该目录的 `.winc/config.json` 中写入 `{"lsp":{"select":{"python":"pyright-langserver"}}}`。程序名从该语言已配置的命令中选，未配置命令时可选内置服务器。要使用项目自己环境中安装的服务器（`.venv`、`node_modules/.bin` 等），可将值写为 `"environment"`。首次启动选中的服务器时，Winc 会请你确认。名称无法识别时，Winc 自动改用默认服务器并显示警告。
 
 在「设置 › 插件 › 浏览」中从 Winc 官方获取插件列表。安装时，Winc 从 GitHub 下载列表指定的提交，校验所选插件的文件，仅安装这个插件。通过列表安装的插件按收录版本检查更新。

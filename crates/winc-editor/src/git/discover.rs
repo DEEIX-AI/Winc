@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use winc_search::Rules;
+
 use super::Entry;
 use crate::tools::shell::process::Cancel;
 
@@ -81,7 +83,7 @@ pub fn find_root(dir: &Path) -> Option<PathBuf> {
 /// 仓库，按名字排序。
 ///
 /// 只查文件系统，不运行 `git`。目录项很多时只看前一部分（`SCAN_ENTRIES`）。
-pub fn find_repositories(dir: &Path) -> Vec<PathBuf> {
+pub fn find_repositories(dir: &Path, ignored: Option<&Rules>) -> Vec<PathBuf> {
     // 只有目录（和可能指向目录的符号链接）才可能是仓库；各项的 `.git` 一次查完。
     let candidates: Vec<PathBuf> = winc_backend::fs::read_dir(dir)
         .into_iter()
@@ -90,6 +92,7 @@ pub fn find_repositories(dir: &Path) -> Vec<PathBuf> {
         .take(SCAN_ENTRIES)
         .filter(|entry| entry.kind.is_dir() || entry.kind.is_symlink())
         .map(|entry| entry.path())
+        .filter(|path| !ignored.is_some_and(|rules| rules.excludes(path, true)))
         .collect();
     let found = are_repositories(&candidates);
     let mut children: Vec<PathBuf> = (candidates.into_iter().zip(found))
@@ -108,7 +111,12 @@ pub fn find_repositories(dir: &Path) -> Vec<PathBuf> {
 /// 按层往下找，较浅的目录优先用完额度（`SCAN_DEEP_ENTRIES`）。找到仓库后继续查找其中的目录，
 /// 嵌套的仓库（不论是否为子模块）同样找到；跳过隐藏目录（含 `.git`）、依赖和构建产物目录
 /// （`SCAN_SKIPPED`），不跟随符号链接。取消时返回已找到的部分。
-pub fn scan_repositories(dir: &Path, depth: usize, cancel: &Cancel) -> Vec<PathBuf> {
+pub fn scan_repositories(
+    dir: &Path,
+    depth: usize,
+    cancel: &Cancel,
+    ignored: Option<&Rules>,
+) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut level = vec![dir.to_path_buf()];
     let mut budget = SCAN_DEEP_ENTRIES;
@@ -128,7 +136,10 @@ pub fn scan_repositories(dir: &Path, depth: usize, cancel: &Cancel) -> Vec<PathB
                 let name = entry.name.to_string_lossy();
                 let skipped = name.starts_with('.') || SCAN_SKIPPED.contains(&name.as_ref());
                 if !skipped && entry.kind.is_dir() {
-                    candidates.push(entry.path());
+                    let path = entry.path();
+                    if !ignored.is_some_and(|rules| rules.excludes(&path, true)) {
+                        candidates.push(path);
+                    }
                 }
             }
             // 这一个目录下各项的 `.git` 一次查完。

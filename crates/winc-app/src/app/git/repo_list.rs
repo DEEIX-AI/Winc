@@ -32,9 +32,90 @@ fn lexical(path: &Path) -> PathBuf {
 }
 
 impl App {
-    /// 仓库 `root` 是否被用户从列表中移除了。
+    pub(in crate::app) fn set_ignored_repositories(
+        &mut self,
+        folder: &Path,
+        project: Option<Vec<String>>,
+    ) {
+        let mut patterns = self
+            .config
+            .git_ignored_repositories
+            .clone()
+            .unwrap_or_default();
+        patterns.extend(project.unwrap_or_default());
+        let ignored = &mut self.git.ignored_repositories;
+        if ignored
+            .get(folder)
+            .and_then(winc_editor::Rules::patterns)
+            .unwrap_or_default()
+            == patterns
+        {
+            return;
+        }
+        if patterns.is_empty() {
+            ignored.remove(folder);
+        } else {
+            let (rules, invalid) = winc_editor::Rules::compile(folder, &patterns);
+            ignored.insert(folder.to_owned(), rules);
+            if !invalid.is_empty() {
+                self.notify(
+                    NoticeKind::Warning,
+                    t!(
+                        "git-ignored-repositories-invalid",
+                        patterns = invalid.join(", ")
+                    ),
+                );
+            }
+        }
+        if !self.git_enabled()
+            || !self
+                .editor
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| ws.folders().any(|root| root == folder))
+        {
+            return;
+        }
+        let removed: Vec<_> = self
+            .git
+            .repositories
+            .iter()
+            .filter(|repo| self.git_repository_removed(repo))
+            .cloned()
+            .collect();
+        if !removed.is_empty() {
+            self.drop_repositories(&removed);
+        }
+        self.git_scan_repositories();
+        self.git_refresh_status();
+        self.git_read_summaries();
+    }
+
     pub(in crate::app) fn git_repository_removed(&self, root: &Path) -> bool {
-        self.git.edits.removed.iter().any(|r| r == root)
+        if self.git.edits.removed.iter().any(|r| r == root) {
+            return true;
+        }
+        if self.git.ignored_repositories.is_empty()
+            || self.git.edits.added.iter().any(|r| r == root)
+        {
+            return false;
+        }
+        let Some(folder) = self
+            .editor
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.folder_of(root))
+        else {
+            return false;
+        };
+        self.git
+            .ignored_repositories
+            .get(folder)
+            .is_some_and(|rules| {
+                root.ancestors()
+                    .take_while(|path| *path != folder)
+                    .any(|path| rules.excludes(path, true))
+            })
     }
 
     /// 把 `found` 中尚未列出、未被移除的仓库加在列表末尾，返回是否加入了仓库。
@@ -212,16 +293,71 @@ impl App {
                 edits.removed.push(repo.clone());
             }
         });
-        self.git.repositories.retain(|r| r != root);
-        if self.git.root.as_deref() == Some(root) {
+        self.drop_repositories(&[root.to_path_buf()]);
+        let name = winc_editor::display_name(root).into_owned();
+        self.flash(t!("git-repository-removed", name = name));
+    }
+
+    fn drop_repositories(&mut self, removed: &[PathBuf]) {
+        self.git.repositories.retain(|repo| !removed.contains(repo));
+        if self
+            .git
+            .root
+            .as_ref()
+            .is_some_and(|root| removed.contains(root))
+        {
             let next = self.git.repositories.first().cloned();
             self.git_set_root(next);
         }
-        // 移除的仓库不再在文件树中显示状态，关联缓存一并清理。
-        self.git_forget_repositories(&[root.to_path_buf()]);
+        self.git_forget_repositories(removed);
         self.location_picker_refreshed();
-        let name = winc_editor::display_name(root).into_owned();
-        self.flash(t!("git-repository-removed", name = name));
         self.request_redraw();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn ignored_repositories_stay_out_of_discovery_until_explicitly_added() {
+    let dir = std::env::temp_dir().join(format!("winc-ignored-repos-{}", std::process::id()));
+    for name in ["reference/demo", "services/api", "archive"] {
+        let dot = dir.join(name).join(".git");
+        std::fs::create_dir_all(&dot).unwrap();
+        std::fs::write(dot.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    }
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    let config = winc_config::Config {
+        git_enabled: Some(true),
+        git_ignored_repositories: Some(vec!["/archive/".into()]),
+        ..Default::default()
+    };
+    let mut app = App::for_test(winc_editor::Editor::default(), config);
+    let path = winc_config::project_config_path(&root);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let ignore = |pattern: &str| {
+        let config = format!(r#"{{"git":{{"ignoredRepositories":["{pattern}"]}}}}"#);
+        std::fs::write(&path, config).unwrap();
+    };
+    ignore("/reference/");
+    app.register_exclude(&root);
+    app.editor.open_folder(&root).unwrap();
+    let ignored = app.git.ignored_repositories.get(&root);
+    let found = git::scan_repositories(&root, 2, &Cancel::default(), ignored);
+    assert_eq!(found, [root.join("services/api")]);
+    let demo = root.join("reference/demo");
+    assert!(!app.git_adopt_repositories([demo.clone()]));
+    app.git_follow_dir(&demo);
+    assert!(app.git.repositories.is_empty());
+    assert!(app.git_adopt_repositories(found));
+    ignore("/services/api/");
+    app.project_config_changed(&path);
+    app.git_take_scan();
+    assert_eq!(app.git.repositories, std::slice::from_ref(&demo));
+    ignore("/reference/");
+    app.project_config_changed(&path);
+    app.git_take_scan();
+    assert_eq!(app.git.repositories, [root.join("services/api")]);
+    assert_eq!(app.git.root, Some(root.join("services/api")));
+    app.git.edits.added.push(demo.clone());
+    assert!(app.git_adopt_repositories([demo]));
+    std::fs::remove_dir_all(dir).unwrap();
 }

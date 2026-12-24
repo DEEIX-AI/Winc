@@ -83,11 +83,12 @@ impl App {
 
     /// 按已知的项目配置为 `root` 登记规则，返回规则是否与之前不同。
     fn apply_exclude(&mut self, root: &Path) -> bool {
-        let (project, color) = if winc_backend::is_remote(root) {
+        let (project, color, ignored) = if winc_backend::is_remote(root) {
             let config = self.remote_project(root);
             (
                 config.and_then(|config| config.files_exclude.clone()),
                 config.and_then(|config| config.window_color),
+                config.and_then(|config| config.git_ignored_repositories.clone()),
             )
         } else {
             let started = self.lsp_enabled().then(std::time::SystemTime::now);
@@ -120,8 +121,11 @@ impl App {
                     );
                 }
             }
-            config.map_or((None, None), |c| (c.files_exclude, c.window_color))
+            config.map_or((None, None, None), |c| {
+                (c.files_exclude, c.window_color, c.git_ignored_repositories)
+            })
         };
+        self.set_ignored_repositories(root, ignored);
         let previous = match color {
             Some(rgb) => self.status.colors.insert(root.to_owned(), rgb),
             None => self.status.colors.remove(root),

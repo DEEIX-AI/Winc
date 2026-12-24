@@ -66,6 +66,8 @@ On touchscreens, tap to press buttons and place the caret, double-tap to select 
 
 Image, SVG, and PDF previews zoom with Ctrl (⌘ on macOS) and the wheel, a pinch, or Ctrl/⌘ with `+`, `-`, and `0`, keeping the point under the pointer in place. Scroll or drag to pan, and double-click to fit the window again.
 
+To keep example checkouts out of the Git view, put `{"git":{"ignoredRepositories":["/reference/","/services/old-api/"]}}` in the workspace folder’s `.winc/config.json`. Patterns use the same syntax as `files.exclude` and apply to directories under each workspace folder. Winc applies user patterns first, then project patterns. Files remain available in the tree and search. Use **Git: Add Repository** to include a matching repository explicitly.
+
 To use Pyright for Python in one project, put `{"lsp":{"select":{"python":"pyright-langserver"}}}` in that folder’s `.winc/config.json`. Choose a program name from the language’s configured commands, or from its built-in servers if no commands are configured. To use the server installed in the project’s own environment (`.venv`, `node_modules/.bin`, and similar), use `"environment"` as the value. Winc asks for confirmation before starting the selected server. If the name isn’t recognised, Winc falls back to the default server and shows a warning.
 
 Open **Settings › Plugins › Browse** to get the official Winc plugin list. Winc downloads the listed commit from GitHub, verifies the selected plugin’s files, and installs only that plugin. Updates follow the versions in the list.

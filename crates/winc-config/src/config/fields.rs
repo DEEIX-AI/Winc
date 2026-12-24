@@ -34,6 +34,36 @@ macro_rules! bool_field {
     };
 }
 
+macro_rules! patterns_field {
+    ($key:literal, $field:ident) => {
+        Field {
+            key: $key,
+            hint: Hint::Array,
+            read: |config, value, name, problems| {
+                let Some(items) = value.as_array() else {
+                    problems.push(t!("config-not-array", name = name));
+                    return;
+                };
+                let strings = items.iter().enumerate().filter_map(|(index, item)| {
+                    let problems = &mut problems.index(index);
+                    let text = item.as_str();
+                    if text.is_none() {
+                        problems.push(t!("config-item-not-string", name = name));
+                    }
+                    text.map(str::to_owned)
+                });
+                config.$field = Some(strings.collect());
+            },
+            write: |config| {
+                let patterns = config.$field.as_ref()?;
+                Some(Json::Array(
+                    patterns.iter().cloned().map(Json::String).collect(),
+                ))
+            },
+        }
+    };
+}
+
 /// 自动配对开关的读写规则，按字符组分别保存。
 macro_rules! auto_pair_field {
     ($group:ident) => {
@@ -167,6 +197,7 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
 ];
 
 pub(super) const PROJECT_SECTIONS: &[(&str, &[Field])] = &[
+    ("git", &[IGNORED_REPOSITORIES]),
     ("format", FORMAT),
     ("files", FILES),
     ("plugins", super::plugins::PROJECT_PLUGINS),
@@ -800,6 +831,9 @@ const TERMINAL: &[Field] = &[
     },
 ];
 
+const IGNORED_REPOSITORIES: Field =
+    patterns_field!("ignoredRepositories", git_ignored_repositories);
+
 /// `git` 一节。
 const GIT: &[Field] = &[
     bool_field!("enabled", git_enabled),
@@ -833,6 +867,7 @@ const GIT: &[Field] = &[
     bool_field!("confirmCommitAll", git_confirm_commit_all),
     bool_field!("combinedDiff", git_combined_diff),
     bool_field!("generateCommitMessage", git_generate_commit_message),
+    IGNORED_REPOSITORIES,
     Field {
         key: "repositoryScanDepth",
         hint: Hint::Number,
@@ -1195,31 +1230,7 @@ const KEYBOARD: &[Field] = &[
 pub(super) const FILES: &[Field] = &[
     bool_field!("trimTrailingWhitespace", files_trim_trailing_whitespace),
     bool_field!("insertFinalNewline", files_insert_final_newline),
-    Field {
-        key: "exclude",
-        hint: Hint::Array,
-        read: |config, value, name, problems| {
-            let Some(items) = value.as_array() else {
-                problems.push(t!("config-not-array", name = name));
-                return;
-            };
-            let strings = items.iter().enumerate().filter_map(|(index, item)| {
-                let problems = &mut problems.index(index);
-                let text = item.as_str();
-                if text.is_none() {
-                    problems.push(t!("config-item-not-string", name = name));
-                }
-                text.map(str::to_owned)
-            });
-            config.files_exclude = Some(strings.collect());
-        },
-        write: |config| {
-            let patterns = config.files_exclude.as_ref()?;
-            Some(Json::Array(
-                patterns.iter().cloned().map(Json::String).collect(),
-            ))
-        },
-    },
+    patterns_field!("exclude", files_exclude),
 ];
 
 /// `format` 一节，用户配置和项目配置共用。

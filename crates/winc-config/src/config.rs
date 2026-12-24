@@ -514,6 +514,8 @@ pub struct Config {
     /// 在打开的目录下查找仓库的层数，默认见 [`Config::REPOSITORY_SCAN_DEPTH`]，可用范围见
     /// [`Config::REPOSITORY_SCAN_DEPTH_RANGE`]。
     pub repository_scan_depth: Option<usize>,
+    /// 自动查找 Git 仓库时跳过的目录，写法同 `files.exclude`。
+    pub git_ignored_repositories: Option<Vec<String>>,
     /// 新建工作树的存放目录，按仓库分开：`<目录>/<仓库名>/<分支名>`。
     ///
     /// 开头的 `~/` 指仓库所在系统（本机或 WSL 发行版）中用户的主目录，相对路径相对于主工作树。
@@ -1302,7 +1304,7 @@ impl Config {
         out
     }
 
-    /// 读取 `root` 下的 `.winc/config.json`，采用格式化、文件及语言服务器的项目设置。
+    /// 读取 `root` 下的 `.winc/config.json`，采用允许在项目中配置的设置。
     /// 插件设置由 [`Config::load_project_plugins`] 读取。
     ///
     /// 文件不存在时返回 `None`；文件存在但无法读取或解析时仅返回问题，不提供配置。

@@ -60,8 +60,8 @@ fn incomplete_git_dir_without_head_is_not_a_repository() {
     assert_eq!(are_repositories(&[&dir, &incomplete]), vec![true, false]);
     assert_eq!(find_root(&incomplete), Some(dir.clone()));
     assert_eq!(find_root(&child), Some(dir.clone()));
-    assert_eq!(find_repositories(&dir), vec![dir.clone()]);
-    assert!(scan_repositories(&dir, 2, &Cancel::default()).is_empty());
+    assert_eq!(find_repositories(&dir, None), vec![dir.clone()]);
+    assert!(scan_repositories(&dir, 2, &Cancel::default(), None).is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

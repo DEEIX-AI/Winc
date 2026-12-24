@@ -346,6 +346,7 @@ pub(crate) struct GitState {
     followed: Option<DocumentId>,
     /// 用户对该目录仓库列表的调整：手动添加的仓库和从列表中移除的仓库。
     pub(crate) edits: winc_config::SessionRepositories,
+    ignored_repositories: HashMap<PathBuf, winc_editor::Rules>,
     /// 后台查找手动添加的仓库的结果，见 [`App::git_take_added`]。
     added: Arc<Mutex<Option<repo_list::Added>>>,
     /// 正在进行的增删行数统计，见 `line_counts` 模块。
@@ -526,6 +527,7 @@ impl Default for GitState {
             repositories: Vec::new(),
             followed: None,
             edits: Default::default(),
+            ignored_repositories: HashMap::new(),
             added: Arc::default(),
             line_counts_running: None,
             line_counts_serial: 0,

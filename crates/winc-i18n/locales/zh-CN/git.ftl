@@ -179,6 +179,7 @@ git-repository-add-needs-folder = 请先打开一个目录并开启 Git
 git-repository-add-not-found = 无法添加仓库：「{ $path }」不在 Git 仓库中
 git-repository-added = 已添加仓库「{ $name }」
 git-repository-removed = 已从列表中移除仓库「{ $name }」
+git-ignored-repositories-invalid = git.ignoredRepositories 中有无效的规则：{ $patterns }
 git-op-canceled = 已取消{ $what }
 git-question-sign-in = 登录 { $host }
 git-question-unlock-key = 解锁 SSH 私钥

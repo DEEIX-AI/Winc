@@ -73,12 +73,17 @@ fn project_configs_accept_format_and_file_settings_and_reject_editor_settings() 
         r#"{
                 "format": { "onSave": true, "commands": { "TypeScript": "biome format --stdin-file-path={file}" } },
                 "files": { "exclude": ["**/.vscode", 3] },
+                "git": { "ignoredRepositories": ["/reference/"] },
                 "editor": { "size": 30 }
             }"#,
         true,
     );
     let config = config.unwrap();
     assert_eq!(config.files_exclude, Some(vec!["**/.vscode".to_owned()]));
+    assert_eq!(
+        config.git_ignored_repositories,
+        Some(vec!["/reference/".to_owned()])
+    );
     assert_eq!(config.format_on_save, Some(true));
     assert_eq!(
         config.format_commands.get("typescript").map(String::as_str),
@@ -87,7 +92,7 @@ fn project_configs_accept_format_and_file_settings_and_reject_editor_settings() 
     assert_eq!(config.editor_size, None, "项目改不了编辑器的字号");
     let expected = [
         "files.exclude 中的项应为字符串，已忽略。实际值为 3",
-        "项目设置仅支持 format、files、plugins.active、lsp.servers、lsp.select 和 window.color，已忽略 editor",
+        "项目设置仅支持 format、files、git.ignoredRepositories、plugins.active、lsp.servers、lsp.select 和 window.color，已忽略 editor",
     ];
     assert_eq!(
         problems
