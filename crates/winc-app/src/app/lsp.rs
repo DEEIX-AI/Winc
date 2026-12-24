@@ -11,12 +11,12 @@ mod config_fix;
 mod configured;
 mod edits;
 mod failure;
-mod features;
+pub(in crate::app) mod features;
 pub(crate) mod hover;
 mod hub;
 mod inlays;
 mod install;
-mod manifest;
+pub(in crate::app) mod manifest;
 mod navigation;
 mod policy;
 mod probe;
@@ -59,6 +59,7 @@ use hub::{Delivery, Owner, Server};
 pub use install::{Install, Installed};
 pub(crate) use policy::Policy;
 pub(crate) use rename::RenameMarks;
+pub(in crate::app) use semantic::{LineToken, Shift, overlay, token_kind};
 
 /// 发出查找时的用户意图，等待读取项目配置时也保留原序号。
 #[derive(Clone, Copy)]
@@ -132,6 +133,8 @@ pub struct Probe {
     start: bool,
     /// 文件通过根目录外的导航结果打开，复用上级目录的服务器时须核对主机。
     navigated: bool,
+    /// 查找得到的根目录仅为无项目/仓库标记时退回的文件父目录。
+    fallback_root: bool,
     /// 各条命令的查找结果按配置顺序排列，Vue 的配套服务器追加在末尾。
     servers: Vec<Found>,
     /// 提供服务器的插件需要而找不到的程序，这时各条命令都不查找。
@@ -734,6 +737,7 @@ impl App {
         let owner = self.link.key;
         let mut elsewhere = std::collections::HashSet::new();
         let mut detached = Vec::new();
+        let mut hydrated = false;
         let probes = &self.lsp.probes;
         let policy = self.link.shared.lsp_policy(&self.state).borrow();
         let host = self.workspace_host();
@@ -828,11 +832,11 @@ impl App {
                 if let Some(text) = doc.attach_lsp(wake, caps.encoding, caps.sync.change) {
                     // 新接入的服务器同样要提供内联提示：作废按此前的服务器记下的请求。
                     self.lsp.inlays.forget(doc.id);
-                    hub.open(&key, (owner, doc.id), uri.clone(), language, text);
+                    let cached = hub.open(&key, (owner, doc.id), uri.clone(), language, text);
                     if caps.interactive.diagnostic.is_some() {
                         self.lsp.pull.opened(wake, doc.id, doc.revision);
                     }
-                    let sent = Sent {
+                    let mut sent = Sent {
                         uri,
                         server: wake,
                         version: 1,
@@ -843,6 +847,20 @@ impl App {
                         counts: (0, 0),
                         pulled: (0, 0),
                     };
+                    // 文档打开前服务器已缓存该文件的诊断且当前内容与磁盘一致时，立即回填，
+                    // 避免不重复推送 publishDiagnostics 的服务器打开后丢失波浪线与诊断计数。
+                    // 不写入 `diagnostic_version`，确保 `didOpen` 后服务器重新推送的版本不会被拒。
+                    if !doc.is_dirty()
+                        && let Some(diagnostics) = cached
+                        && doc.set_lsp_diagnostics(
+                            sent.server,
+                            sent.revision,
+                            diagnostics.items.clone(),
+                        )
+                    {
+                        sent.counts = counts(&diagnostics.items);
+                        hydrated = true;
+                    }
                     session.documents.insert(doc.id, sent);
                 }
             }
@@ -850,8 +868,11 @@ impl App {
         drop(hub);
         drop(policy);
         self.lsp.elsewhere = elsewhere;
-        if !detached.is_empty() {
+        if !detached.is_empty() || hydrated {
             self.lsp.bump_diagnostics();
+        }
+        if hydrated {
+            self.request_redraw();
         }
         for id in detached {
             self.forget_lsp_features(id);
@@ -921,7 +942,11 @@ impl App {
         for delivery in mail {
             match delivery {
                 Delivery::Changed(key) => {
-                    redraw |= active.is_some_and(|id| self.lsp.uses(id, &key));
+                    let resolved = self.resolve_waiting_lsp_origins(&key);
+                    redraw |= resolved || active.is_some_and(|id| self.lsp.uses(id, &key));
+                    if resolved {
+                        self.sync_lsp_documents();
+                    }
                     self.workspace_symbols_server_changed(&key);
                 }
                 Delivery::Detached { key, restart } => {

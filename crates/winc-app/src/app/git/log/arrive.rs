@@ -117,7 +117,8 @@ impl App {
                     generation,
                     result,
                     stream,
-                } => self.log_commits_arrived(doc, generation, result, stream),
+                    unmerged,
+                } => self.log_commits_arrived(doc, generation, result, stream, unmerged),
                 Loaded::Pinned {
                     doc,
                     generation,
@@ -328,11 +329,12 @@ impl App {
                     }
                 }
                 Loaded::Diff { request, .. } if request != self.git.log.diff_request => {}
-                // 等待结果期间关掉了那个仓库的日志：不在此处打开标签。
-                Loaded::Diff { source, .. } if !self.log_open_in(&source.root) => {}
+                // 等待结果期间关掉了那个仓库的日志或更换了目录：不在此处打开标签。
+                Loaded::Diff { source, .. } if !self.log_diff_open(&source) => {}
                 Loaded::Diff {
                     source,
                     file,
+                    line,
                     title,
                     view,
                     ..
@@ -367,8 +369,11 @@ impl App {
                         self.sync_log_files_panel();
                         self.reveal_log_files_selected();
                         self.relayout();
-                        self.clamp_scroll();
-                        self.land_diff_file();
+                        self.show_first_hunk(index);
+                        match line {
+                            Some(line) => self.land_diff_line(line),
+                            None => self.land_diff_file(),
+                        }
                     }
                     Err(e) => {
                         self.diff.land = None;
@@ -396,6 +401,7 @@ impl App {
         generation: u64,
         result: Result<Vec<Commit>, String>,
         stream: Option<RepositoryLog>,
+        unmerged: Option<std::collections::HashSet<String>>,
     ) {
         let Some(view) = self
             .git
@@ -406,6 +412,9 @@ impl App {
             return;
         };
         let arrival = view.finish(generation, result);
+        if matches!(arrival, Arrival::Applied { first: true }) {
+            view.unmerged = unmerged;
+        }
         // 结果已应用且尚未读取完毕时保留流，用于读取下一批；其余情况（作废、读取完毕、出错）移除。
         if let (Arrival::Applied { .. }, false, Some(stream)) = (arrival, view.complete, stream) {
             self.git.log.streams.insert(doc, (generation, stream));

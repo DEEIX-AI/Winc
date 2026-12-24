@@ -201,6 +201,9 @@ impl App {
         if old.ai_headers != self.config.ai_headers {
             self.refresh_ai_header_rows();
         }
+        if old.git_generate_commit_message != self.config.git_generate_commit_message {
+            self.sync_ai_commit_visibility();
+        }
         if old.remote_hosts != self.config.remote_hosts {
             self.refresh_host_rows();
         }
@@ -266,6 +269,7 @@ impl App {
         if terminal_position {
             self.terminal_position_changed();
         }
+        self.keep_one_aux_tab();
         // 模块关闭后它的那一页不再列出：设置停在该页时改到「模块」页。
         let page = self.settings.selected.page();
         if self.settings.open && !SettingsPage::listed(self.settings_modules()).any(|p| p == page) {

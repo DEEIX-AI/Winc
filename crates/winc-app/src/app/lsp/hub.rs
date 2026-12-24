@@ -265,6 +265,28 @@ impl Hub {
             .is_some_and(|server| server.users.contains(&owner) && server.live_or_restarting())
     }
 
+    /// 查找在 `root` 下运行或正在重启、且满足 `matches` 的兼容服务器（优先已在当前窗口使用的）。
+    pub(super) fn navigation_for_root(
+        &self,
+        root: &Path,
+        matches: impl Fn(&ServerKey) -> bool,
+        owner: Owner,
+    ) -> Option<Arc<ServerKey>> {
+        let mut fallback = None;
+        for (key, server) in &self.servers {
+            if key.root != root || !server.live_or_restarting() || !matches(key) {
+                continue;
+            }
+            if server.users.contains(&owner) {
+                return Some(Arc::clone(key));
+            }
+            if fallback.is_none() {
+                fallback = Some(Arc::clone(key));
+            }
+        }
+        fallback
+    }
+
     /// 选取根目录包含文件且层级最深的同命令服务器。
     pub(super) fn containing(&self, key: &ServerKey, path: &Path) -> Option<Arc<ServerKey>> {
         if self.servers.get(key).is_some_and(Server::live) {
@@ -641,6 +663,8 @@ impl Hub {
     }
 
     /// 以窗口 `owner` 的文档 `id` 向服务器打开 `uri`，并把 `owner` 记为使用者。
+    ///
+    /// 若服务器在文档打开前已发布过该 URI 的诊断，返回这份缓存供调用方立即回填到文档。
     pub(super) fn open(
         &mut self,
         key: &ServerKey,
@@ -648,16 +672,14 @@ impl Hub {
         uri: String,
         language: String,
         text: ropey::Rope,
-    ) {
-        let Some(server) = self.servers.get_mut(key) else {
-            return;
-        };
-        let Some(client) = &server.client else {
-            return;
-        };
+    ) -> Option<Diagnostics> {
+        let server = self.servers.get_mut(key)?;
+        let client = server.client.as_ref()?;
+        let cached = server.diagnostics.get(&uri).cloned();
         client.did_open(uri.clone(), language, 1, text);
         server.owners.insert(uri, (owner, id));
         self.join(key, owner);
+        cached
     }
 
     /// 返回后台缓存诊断的版本号，供文件树惰性缓存判断失效。
@@ -715,15 +737,17 @@ impl Hub {
         let server = self.servers.get_mut(key).filter(|s| !s.stopping)?;
         let edits = matches!(
             &request,
-            Request::Interactive(
-                InteractiveRequest::Execute(_)
-                    | InteractiveRequest::Actions { .. }
-                    | InteractiveRequest::ResolveAction(_)
-                    | InteractiveRequest::Rename { .. }
-            )
+            Request::Raw { .. }
+                | Request::Interactive(
+                    InteractiveRequest::Execute(_)
+                        | InteractiveRequest::Actions { .. }
+                        | InteractiveRequest::ResolveAction(_)
+                        | InteractiveRequest::Rename { .. }
+                )
         );
         let timeout = match &request {
-            Request::Interactive(
+            Request::Raw { .. }
+            | Request::Interactive(
                 InteractiveRequest::Execute(_)
                 | InteractiveRequest::Rename { .. }
                 | InteractiveRequest::Diagnostics(_)

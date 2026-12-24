@@ -237,6 +237,14 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("bracketPairColorization", bracket_pair_colorization),
     string_field!("wordSeparators", word_separators),
     Field {
+        key: "indentGuides",
+        hint: Hint::Bool,
+        read: |config, value, name, problems| {
+            config.indent_guides = read_bracket_guides(value, name, problems);
+        },
+        write: |config| config.indent_guides.map(bracket_guides_json),
+    },
+    Field {
         key: "bracketPairGuides",
         hint: Hint::Bool,
         read: |config, value, name, problems| {
@@ -324,6 +332,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("lineNumbers", line_numbers),
     bool_field!("statusBar", status_bar),
     bool_field!("fullTabNames", full_tab_names),
+    bool_field!("tabBarNavigation", tab_bar_navigation),
     bool_field!("closeTabOnDoubleClick", close_tab_on_double_click),
     bool_field!("renameOnTabClick", rename_on_tab_click),
     bool_field!("newFileOnDoubleClick", new_file_on_double_click),

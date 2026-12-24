@@ -19,8 +19,9 @@ pub use lsp::{
     validate_lsp_command,
 };
 pub use process::{
-    BackgroundExit, BackgroundOutput, Cancel, Feed, Kept, LISTING_LIMIT, PICKER_LISTING_LIMIT,
-    PLUGIN_TEXT_LIMIT, capture_background, capture_listing, capture_listing_with_limit,
+    BackgroundExit, BackgroundOutput, Cancel, Feed, Head, HeadOutput, Kept, LISTING_LIMIT,
+    PICKER_LISTING_LIMIT, PLUGIN_TEXT_LIMIT, capture_background, capture_head, capture_listing,
+    capture_listing_with_limit,
 };
 
 use std::ffi::{OsStr, OsString};
@@ -159,7 +160,7 @@ impl Shell {
     }
 
     /// 仅按给出的完整文件名查找 Windows 插件程序。
-    pub(crate) fn find_exact(&self, name: &str) -> Option<PathBuf> {
+    pub fn find_exact(&self, name: &str) -> Option<PathBuf> {
         let vars = self.vars();
         let path = path_value(&vars, true)?;
         exact_in_dirs(name, std::env::split_paths(path), is_executable)

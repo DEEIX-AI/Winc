@@ -1,5 +1,6 @@
 //! 辅助进程 `winc-pty`：启动、重启和停止，同步面板尺寸和配色，收它发来的帧和回滚缓冲。
 
+mod channel;
 pub(super) mod host_env;
 mod launch;
 
@@ -598,6 +599,8 @@ impl App {
             let target = t
                 .want_active
                 .unwrap_or(t.tab_count() + t.want.len().saturating_sub(1));
+            // 同时新建的标签共用一次读取的结果。
+            let base = winc_backend::local::environment();
             for (i, want) in std::mem::take(&mut t.want).into_iter().enumerate() {
                 t.next_id = t.next_id.wrapping_add(1);
                 let id = t.next_id;
@@ -656,9 +659,9 @@ impl App {
                 let (output, replay, record) = output.map_or((None, Vec::new(), None), |o| {
                     (Some(o.name), o.replay, Some(o.record))
                 });
-                let mut env = environment(prompt, &python, git_editor);
+                let mut env = environment(base.clone(), prompt, &python, git_editor);
                 apply_agent(&mut env);
-                client.send(&ToHelper::Spawn {
+                let spawn = ToHelper::Spawn {
                     tab: id,
                     program: launch.program,
                     args: launch.args,
@@ -671,7 +674,8 @@ impl App {
                     banner: Vec::new(),
                     replay,
                     record,
-                });
+                };
+                channel::start(client, launch.remote, spawn);
                 let mut typed = false;
                 if t.tab_count() == target
                     && let Some(bytes) = t.pending_input.take()
@@ -757,7 +761,7 @@ impl App {
                 }
                 t.next_id = t.next_id.wrapping_add(1);
                 let id = t.next_id;
-                client.send(&ToHelper::Spawn {
+                let spawn = ToHelper::Spawn {
                     tab: id,
                     program: start.launch.program,
                     args: start.launch.args,
@@ -770,7 +774,8 @@ impl App {
                     banner: start.banner,
                     replay: Vec::new(),
                     record: None,
-                });
+                };
+                channel::start(client, start.launch.remote, spawn);
                 let mut tab = TermTab::new(id, size);
                 tab.slack = slack;
                 tab.name = start.label;
@@ -1025,6 +1030,7 @@ impl App {
                     self.start_run(config);
                     return;
                 }
+                self.advance_compound_run(id, code);
                 // shell 正常退出（`exit`、⌃D）时关掉标签，不留一个等回车的空标签：POSIX shell
                 // 在无参 `exit` 或 ⌃D（EOF）时会沿用上一条命令（或启动脚本）的退出码，因此用户
                 // 已交互过的普通 shell 标签无论退出码如何都关闭；尚未输入就非零退出的（启动崩溃、
@@ -1077,6 +1083,8 @@ impl App {
                 }
                 self.notify(NoticeKind::Error, message);
             }
+            // 读线程已交给 `channel` 处理。
+            FromHelper::Remote { .. } => {}
         }
     }
 }
@@ -1108,6 +1116,7 @@ fn message_tab(message: &FromHelper) -> Option<u16> {
         | FromHelper::Process { tab, .. }
         | FromHelper::Exited { tab, .. }
         | FromHelper::Disconnected { tab }
-        | FromHelper::Failed { tab, .. } => Some(*tab),
+        | FromHelper::Failed { tab, .. }
+        | FromHelper::Remote { tab, .. } => Some(*tab),
     }
 }

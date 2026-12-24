@@ -23,6 +23,16 @@ impl App {
     pub(in crate::app) fn menu_check(&self, command: MenuCommand) -> Option<bool> {
         // 设置中的默认语言：当前的设置打勾。
         let target = self.overlays.context_menu.as_ref().map(|menu| &menu.target);
+        if let (Some(MenuTarget::PreviewProviders(_, _, selected)), MenuCommand::PageOption(i)) =
+            (target, command)
+        {
+            return Some(*selected == Some(i));
+        }
+        if let (Some(MenuTarget::PageSelect(_, _, _, selected)), MenuCommand::PageOption(i)) =
+            (target, command)
+        {
+            return Some(selected.map(usize::from) == Some(i));
+        }
         if let Some(&MenuTarget::MarkdownBlock(element, _)) = target {
             return match command {
                 MenuCommand::MarkdownBlock(BlockOp::Convert(want)) => {
@@ -75,7 +85,7 @@ impl App {
         }
         if let MenuCommand::MergeBlame(part) = command {
             let id = self.editor.active()?.id;
-            let panes = self.review_panes(id)?;
+            let panes = self.merge_panes_for(id)?;
             return Some(*panes.blamed.get(part)?);
         }
         if command == MenuCommand::ToggleBlame {
@@ -132,6 +142,12 @@ impl App {
         }
         if command == MenuCommand::CommitFix {
             return Some(self.state.commit_fix);
+        }
+        if command == MenuCommand::ToggleOpenEditors {
+            return Some(self.panels.open_editors.visible);
+        }
+        if command == MenuCommand::ToggleOutlineSection {
+            return Some(self.config.outline != Some(false));
         }
         if command == MenuCommand::TerminalMaximize {
             return Some(self.terminal.dock(self.terminal_action_dock()).maximized);
@@ -248,6 +264,7 @@ impl App {
             }
             MenuCommand::BracketGuides(setting, i) => {
                 let current = match setting {
+                    Setting::IndentGuides => self.indent_guides(),
                     Setting::BracketGuides => self.bracket_pair_guides(),
                     Setting::BracketGuidesHorizontal => self.bracket_pair_guides_horizontal(),
                     _ => return Some(false),

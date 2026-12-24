@@ -43,7 +43,7 @@ impl App {
         }
 
         if command.runs_in_plugins() {
-            return self.run_plugin_menu_item(menu.target, command);
+            return self.run_plugin_menu_item(menu, command);
         }
         // 选择器里的菜单选了一项：操作开始，选择器不再需要；取消时选择器留着。
         if matches!(
@@ -54,6 +54,33 @@ impl App {
         }
 
         match menu.target {
+            MenuTarget::PageCopy(doc, field) => {
+                if command == MenuCommand::Copy
+                    && self.page_visible(doc)
+                    && self.page_copy_target(doc) == Some(MenuTarget::PageCopy(doc, field))
+                {
+                    if field.is_some() {
+                        self.copy_field(false);
+                    } else {
+                        self.page_text_action(doc, false);
+                    }
+                }
+            }
+            MenuTarget::PreviewProviders(doc, choices, _) => {
+                if self.editor.active().is_some_and(|d| d.id == doc)
+                    && let MenuCommand::PageOption(i) = command
+                    && let Some((choice, _)) = choices.get(i)
+                {
+                    self.choose_plugin_preview(
+                        choice.as_ref().map(|(p, id)| (p.as_str(), id.as_str())),
+                    );
+                }
+            }
+            MenuTarget::PageSelect(doc, id, options, _) => {
+                if let MenuCommand::PageOption(index) = command {
+                    self.choose_page_option(doc, &id, &options, index);
+                }
+            }
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
             MenuTarget::Tab(id) => self.run_tab_command(command, id),
             MenuTarget::CommitFile(root, paths) => {
@@ -78,8 +105,11 @@ impl App {
                 MenuCommand::LogCherryPick if self.log_commits_pickable(&oids) => {
                     self.cherry_pick_commits(oids)
                 }
-                MenuCommand::LogSquashCommits if self.log_commits_squashable(&oids) => {
+                MenuCommand::LogSquashCommits if self.log_commits_rewritable(&oids) => {
                     self.start_squash_commits(oids)
+                }
+                MenuCommand::LogDropCommit if self.log_commits_rewritable(&oids) => {
+                    self.start_drop_commits(oids)
                 }
                 MenuCommand::LogCompareCommits => self.compare_log_commits(&oids),
                 _ => {}
@@ -91,7 +121,7 @@ impl App {
                 }
             }
             MenuTarget::SearchResult(path, m) => self.run_search_result_command(command, path, m),
-            MenuTarget::SearchDock(index) => self.run_docked_search_command(command, index),
+            MenuTarget::SearchDock(_) => self.run_docked_search_command(command),
             // 分支、储藏的下标按弹出菜单时的列表解释：菜单打开期间状态刷新后，
             // 最新列表中相同下标的项可能是另一个分支。
             MenuTarget::RebaseAction(row) => self.run_rebase_action_command(row, command),
@@ -142,6 +172,15 @@ impl App {
                 MenuCommand::CopyLinkUrl => {
                     if let Some(url) = link.and_then(|link| link.url) {
                         self.set_clipboard(url, false);
+                    }
+                }
+                MenuCommand::CopyPath
+                | MenuCommand::CopyRelativePath
+                | MenuCommand::OpenWithDefaultApp
+                | MenuCommand::Reveal
+                | MenuCommand::RevealInTree => {
+                    if let Some(path) = link.and_then(|link| link.path) {
+                        self.run_link_file_command(command, &path);
                     }
                 }
                 MenuCommand::Cut => self.copy(true),
@@ -229,6 +268,7 @@ impl App {
                     _ => {}
                 }
             }
+            MenuTarget::Blame(line) => self.run_blamed_line_command(command, *line),
             // 「逐行追溯」同时开关两侧。
             MenuTarget::DiffGutter(id) => {
                 if self.editor.active().map(|d| d.id) == Some(id) {
@@ -283,14 +323,14 @@ impl App {
                 MenuCommand::AddFolder => self.ask_add_folder(),
                 MenuCommand::RenameGroup => self.ask_rename_group(),
                 MenuCommand::SaveProjectAs | MenuCommand::SaveProject => self.ask_save_project(),
-                MenuCommand::ChangeProjectIcon => self.pick(Pick::ProjectIcon),
+                MenuCommand::ChangeProjectIcon => self.open_project_icon_picker(),
                 MenuCommand::ResetProjectIcon => self.reset_project_icon(),
-                MenuCommand::OpenProject => self.pick(Pick::OpenProject),
+                MenuCommand::OpenProject => self.choose_remote_or_pick(Pick::OpenProject),
                 MenuCommand::OpenGroup(i) => self.open_group(i),
                 MenuCommand::GroupFolder(i, j) => self.open_group_folder(i, j),
                 MenuCommand::OpenWslFolder(i) => {
                     if let Some(distro) = crate::system::wsl_distributions().get(i) {
-                        self.pick(Pick::WslFolder(distro.clone()));
+                        self.browse_wsl_distro(distro.clone());
                     }
                 }
                 MenuCommand::RemoteConnect | MenuCommand::RemoteOther => self.open_remote_picker(),
@@ -488,8 +528,8 @@ impl App {
             MenuTarget::DefaultShell => match command {
                 MenuCommand::DefaultShell(None) => self.set_terminal_shell(None),
                 MenuCommand::DefaultShell(Some(i)) => {
-                    if let Some(shell) = self.terminal.shells.get(i) {
-                        self.set_terminal_shell(Some(shell.command.clone()));
+                    if let Some(shell) = self.local_shells().into_iter().nth(i) {
+                        self.set_terminal_shell(Some(shell.command));
                     }
                 }
                 MenuCommand::DefaultShellCustom => {
@@ -673,8 +713,10 @@ impl App {
                 }
             }
             MenuTarget::TagOps(_) => {
-                if let MenuCommand::PickerTag(op, i) = command {
-                    self.run_picker_tag(op, i);
+                if let MenuCommand::PickerTag(op, i) = command
+                    && let Some(name) = menu.tags.get(i).cloned()
+                {
+                    self.run_picker_tag_named(op, name);
                 }
             }
             MenuTarget::Location(path, worktree) => match command {
@@ -770,7 +812,7 @@ impl App {
             },
             MenuTarget::NewTabContext => match command {
                 MenuCommand::NewUntitled => self.new_file(),
-                MenuCommand::OpenFile => self.pick(crate::app::Pick::Open),
+                MenuCommand::OpenFile => self.choose_remote_or_pick(crate::app::Pick::Open),
                 MenuCommand::OpenFolder => self.choose_folder_to_open(),
                 MenuCommand::NewEditorTerminal => self.new_editor_terminal(None),
                 MenuCommand::OpenRecentFile(i) => {
@@ -796,11 +838,17 @@ impl App {
                 MenuCommand::NewSshTerminal => self.open_terminal_host_picker(),
                 _ => {}
             },
-            MenuTarget::TreeTools => {
-                if let Some(tool) = tree_tool_of(command) {
-                    self.run_tree_tool(tool);
+            MenuTarget::TreeTools => match command {
+                MenuCommand::ToggleOpenEditors => self.toggle_open_editors_visible(),
+                MenuCommand::ToggleOutlineSection => {
+                    self.settings_toggle(winc_layout::Setting::Outline);
                 }
-            }
+                _ => {
+                    if let Some(tool) = tree_tool_of(command) {
+                        self.run_tree_tool(tool);
+                    }
+                }
+            },
             // 目录菜单的文件直接打开（`PopupRow::Entry`），片段与插件按钮菜单的命令在开头处理。
             MenuTarget::Folder | MenuTarget::Snippet(_) | MenuTarget::PluginOverflow => {}
         }
@@ -897,6 +945,8 @@ impl App {
                 }
             }
             MenuCommand::CommitCheck(on) => self.stage_paths(&[target], on),
+            MenuCommand::GitAddFile => self.stage_paths(&[target], true),
+            MenuCommand::GitCommitFile => self.commit_file(&target),
             MenuCommand::GitRollbackFile => self.confirm_commit_rollback(vec![target]),
             MenuCommand::NewFile | MenuCommand::NewFolder => {
                 // 右键时已选中了那一行（空白处则取消选中），新建的位置由选中的行决定。
@@ -1007,6 +1057,19 @@ impl App {
             MenuCommand::GoToDefinitionBeside => self.go_to_definition_beside(),
             MenuCommand::LspNavigate(kind) => self.go_to_lsp_symbol(kind),
             MenuCommand::OpenLink => self.open_caret_link(),
+            MenuCommand::CopyPath
+            | MenuCommand::CopyRelativePath
+            | MenuCommand::OpenWithDefaultApp
+            | MenuCommand::Reveal
+            | MenuCommand::RevealInTree => {
+                if let Some(path) = self
+                    .link_at_caret()
+                    .and_then(|link| link.url)
+                    .and_then(|url| self.resolve_link_path(&url))
+                {
+                    self.run_link_file_command(command, &path);
+                }
+            }
             MenuCommand::FindReferences => self.find_references(),
             MenuCommand::FindInFiles => {
                 self.run_action(Action::FindInFiles);
@@ -1072,6 +1135,11 @@ impl App {
             MenuCommand::Save => self.save_tab(id, false),
             MenuCommand::SaveAs => self.pick(Pick::SaveAs(id)),
             MenuCommand::Rename => self.open_tab_rename(id),
+            MenuCommand::CompareFiles => {
+                if let [left, right] = targets.as_slice() {
+                    self.compare_with_tab(*left, docs[*right].id);
+                }
+            }
             MenuCommand::CompareWithActive => self.compare_with_active(id),
             MenuCommand::CompareWithTab(i) => self.compare_with_tab(i, id),
             MenuCommand::FileHistory => {
@@ -1092,6 +1160,16 @@ impl App {
             MenuCommand::CommitCheck(on) => {
                 if let Some(path) = path {
                     self.stage_paths(&[path], on);
+                }
+            }
+            MenuCommand::GitAddFile => {
+                if let Some(path) = path {
+                    self.stage_paths(&[path], true);
+                }
+            }
+            MenuCommand::GitCommitFile => {
+                if let Some(path) = path {
+                    self.commit_file(&path);
                 }
             }
             MenuCommand::GitRollbackFile => {
@@ -1163,7 +1241,7 @@ impl App {
 
     /// 固定预览标签时使其成为普通标签。
     pub(in crate::app) fn pin_tabs(&mut self, indices: &[usize], pinned: bool) {
-        if pinned && self.preview_on_click() {
+        if pinned {
             for &index in indices {
                 self.keep_tab(index);
             }
@@ -1203,5 +1281,20 @@ impl App {
             ws.select_paths(&selection);
         }
         self.set_focus(Focus::Tree);
+    }
+
+    /// 执行指向本地/工作区文件的链接右键菜单命令。
+    fn run_link_file_command(&mut self, command: MenuCommand, path: &Path) {
+        match command {
+            MenuCommand::CopyPath => self.copy_path(path, false),
+            MenuCommand::CopyRelativePath => self.copy_path(path, true),
+            MenuCommand::OpenWithDefaultApp => self.open_with_default_app(path),
+            MenuCommand::Reveal => self.reveal_in_file_manager(path),
+            MenuCommand::RevealInTree => {
+                self.show_files();
+                self.reveal_path(path);
+            }
+            _ => {}
+        }
     }
 }

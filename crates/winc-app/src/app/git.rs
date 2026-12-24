@@ -151,7 +151,7 @@ struct Refs {
     /// 工作树列表；读取失败（`git` 版本过旧、超时）时为 `None`，保留此前的列表，
     /// 否则被占用的分支、窗口标题和新建工作树的存放位置都会出错。
     worktrees: Option<Vec<Worktree>>,
-    /// 仓库所在系统中用户的主目录（[`winc_editor::wsl::home_dir`]）。
+    /// 仓库所在系统中用户的主目录。
     home: Option<PathBuf>,
     /// 仓库所在系统中 `git` 的主、次版本号；读不出时为 `None`。
     version: Option<(u32, u32)>,
@@ -173,6 +173,83 @@ struct ScannedRepositories {
     /// 确认已不存在的已知仓库列表。
     missing: Vec<PathBuf>,
 }
+/// 多仓库「推送提交」对话框中的单个仓库条目。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushRepoEntry {
+    /// 仓库根目录。
+    pub root: PathBuf,
+    /// 展示名（仓库目录名）。
+    pub name: String,
+    /// 在工作区仓库列表中的下标（用于稳定着色）。
+    pub color_index: usize,
+    /// 当前本地分支名。
+    pub branch: String,
+    /// 推送目标远程名（如 `origin`）。
+    pub remote: String,
+    /// 推送目标分支名（如 `main`）。
+    pub target: String,
+    /// 该分支尚未设置上游，推送时需要 `-u` 发布。
+    pub publish: bool,
+    /// 会送出的提交预览。
+    pub commits: git::TransferPreview,
+    /// 是否勾选一并推送（有待推提交或待发布时默认勾选）。
+    pub checked: bool,
+}
+
+/// 判断仓库 `root` 的当前分支是否已设置上游跟踪分支。
+pub(in crate::app::git) fn repo_has_upstream(git: &winc_editor::git::Git, root: &Path) -> bool {
+    git.operate(
+        root,
+        &[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "@{upstream}",
+        ],
+    )
+    .is_ok()
+}
+
+impl PushRepoEntry {
+    /// 在后台读出工作区内仓库 `root` 的当前分支、推送目标和待推提交。
+    ///
+    /// 处于分离头指针或没有可用远程仓库时返回 `None`。
+    pub fn read(git: &winc_editor::git::Git, root: &Path, color_index: usize) -> Option<Self> {
+        let branch = git
+            .operate(root, &["symbolic-ref", "--short", "HEAD"])
+            .ok()?
+            .trim()
+            .to_owned();
+        if branch.is_empty() {
+            return None;
+        }
+        let (remote, target) = git.push_destination(root, None)?;
+        let publish = !repo_has_upstream(git, root);
+        let intent = if publish {
+            commit::PushIntent::Publish(remote.clone())
+        } else {
+            commit::PushIntent::Push
+        };
+        let dest = (remote.clone(), target.clone());
+        let outgoing = PushPreview::outgoing(&intent, Some(&dest));
+        let commits = git
+            .outgoing(root, outgoing, "HEAD", commit::PUSH_PREVIEW)
+            .unwrap_or_default();
+        let checked = commits.total > 0 || publish;
+        Some(Self {
+            name: winc_editor::display_name(root).into_owned(),
+            root: root.to_path_buf(),
+            color_index,
+            branch,
+            remote,
+            target,
+            publish,
+            commits,
+            checked,
+        })
+    }
+}
+
 /// 等着确认的推送：要做的推送、推送的源、会送出的提交和实际推到的目标。
 pub struct PushPreview {
     pub intent: commit::PushIntent,
@@ -183,6 +260,8 @@ pub struct PushPreview {
     /// 实际推到的（远程，目标），见 `Git::push_destination`；取不到时为 `None`，对话框按上游或
     /// 同名分支填写。
     pub destination: Option<(String, String)>,
+    /// 多仓库工作区中全部可推送仓库的统一列表（含当前仓库；单仓库或按提交/指定分支推送时为空）。
+    pub repos: Vec<PushRepoEntry>,
 }
 
 impl PushPreview {
@@ -193,6 +272,7 @@ impl PushPreview {
             source,
             commits: git::TransferPreview::default(),
             destination: None,
+            repos: Vec::new(),
         }
     }
 
@@ -235,6 +315,7 @@ impl PushPreview {
             source,
             commits,
             destination,
+            repos: Vec::new(),
         })
     }
 
@@ -431,9 +512,8 @@ pub(crate) struct GitState {
     authors_for: Option<String>,
     /// 已经读过 `git` 版本的仓库：每个仓库每次运行只读一次，不随每次刷新多运行一条命令。
     version_read: HashSet<PathBuf>,
-    /// 开着的 Git 输出标签已经显示到记录的第几个字节（见 `winc_editor::git::output_snapshot`）；
-    /// 标签里是「暂无输出」的说明时为 0。
-    pub output_shown: u64,
+    /// 输出标签的文档标识和已显示的字节数。
+    output_shown: Option<(DocumentId, u64)>,
     /// 分支选择器里改变过默认展开状态的目录：（是否远程，目录路径）。
     pub branch_folders: HashSet<(bool, String)>,
 }
@@ -511,7 +591,7 @@ impl Default for GitState {
             branch: Default::default(),
             merge: Default::default(),
             location_all: false,
-            output_shown: 0,
+            output_shown: None,
             push_preview: Arc::default(),
             transfer_commits: Arc::default(),
             clone_check: Arc::default(),
@@ -621,7 +701,11 @@ impl App {
     /// 是否被忽略以 `git` 上次给出的忽略列表为准（[`GitState::is_ignored`]）。该列表只含未跟踪的
     /// 路径，因此已跟踪的文件即使匹配忽略规则，其改动仍然触发刷新。不在列表中的新文件触发一次
     /// 刷新，之后即出现在列表中；`.gitignore` 自身不被忽略，其改动触发的刷新会得到新的列表。
-    pub(super) fn git_paths_changed(&mut self, changes: &winc_editor::Changes) {
+    pub(super) fn git_paths_changed(
+        &mut self,
+        changes: &winc_editor::Changes,
+        origin: Option<&Path>,
+    ) {
         let winc_editor::Changes {
             ref paths,
             rescan,
@@ -641,21 +725,38 @@ impl App {
             }
             return;
         }
-        if self.git_repositories_changed(changes) {
+        if self.git_repositories_changed(changes, origin) {
             self.git_rediscover_with(rescan || repository);
         }
         let Some(root) = self.git.root.as_deref() else {
             return;
         };
-        let others = self.git.other_repositories_of(paths, root);
-        if rescan || git {
-            self.git.others_wanted = true;
+        let overlaps = |repo: &Path, dir: &Path| repo.starts_with(dir) || dir.starts_with(repo);
+        let mut others = self.git.other_repositories_of(paths, root);
+        let refresh = if rescan || git {
+            if let Some(dir) = origin {
+                for repo in &self.git.repositories {
+                    if repo != root && overlaps(repo, dir) && !others.contains(repo) {
+                        others.push(repo.clone());
+                    }
+                }
+                overlaps(root, dir)
+            } else {
+                self.git.others_wanted = true;
+                true
+            }
+        } else {
+            false
+        };
+        if refresh {
             self.git.refs_wanted |= rescan || !git_index_only;
             self.git.config_wanted |= rescan || git_config;
             self.schedule_git_refresh();
-        } else if paths
-            .iter()
-            .any(|p| p.starts_with(root) && !self.git.is_ignored(p))
+        } else if !rescan
+            && !git
+            && paths
+                .iter()
+                .any(|p| p.starts_with(root) && !self.git.is_ignored(p))
         {
             self.schedule_git_refresh();
         }
@@ -1027,6 +1128,7 @@ impl App {
             }
             if refreshed {
                 self.refresh_git_diffs();
+                self.refresh_git_blame();
                 self.refresh_combined();
                 self.sync_index_texts();
                 self.prefill_merge_message();
@@ -1233,6 +1335,7 @@ impl App {
     /// 没有其他标签打开同一文件时，同时释放该文件在 `HEAD` 中的内容（基准）；日志都已关闭时，日志
     /// 的位置回到设置（见 [`App::settle_log_placement`]）。
     pub(super) fn forget_git_document(&mut self, id: DocumentId, path: Option<&Path>) {
+        self.git.output_shown = self.git.output_shown.filter(|&(doc, _)| doc != id);
         self.git.blame.forget(id);
         self.git.log.forget(id);
         self.settle_log_placement();

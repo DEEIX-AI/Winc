@@ -48,6 +48,7 @@ mod scroll;
 mod selection;
 pub(crate) mod slash;
 pub(crate) mod suggest;
+mod table;
 mod targets;
 pub(crate) mod toolbar;
 mod viewer;
@@ -216,8 +217,12 @@ pub(crate) struct MarkdownPreview {
     pub toggled: HashSet<u64>,
     /// 刚点击的折叠块标题的地址：只重排其所在的块。
     pub toggled_now: Option<String>,
-    /// 点击 `其他.md#标题` 打开的文档与目标标题：该文档排版完成后滚动到该标题。
-    pub pending_anchor: Option<(DocumentId, String)>,
+    /// 点击 `其他.md#标题` 打开的文档与目标标题：该文档排版完成后滚动到该标题。在同一文档内跳转
+    /// 时另有跳转前的阅读位置（见 [`App::markdown_top_line`]）。
+    pub pending_anchor: Option<(DocumentId, String, Option<f32>)>,
+    /// 后退、前进要回到的文档和阅读位置：排版完成后预览滚动到该处，见
+    /// [`App::scroll_to_pending_reading`]。
+    reading: Option<(DocumentId, f32)>,
     /// 最近一次横向滚动的表格：（顶层块序号，块中表格的序号），见 `view::markdown` 的
     /// `Laid::hscroll`。
     pub last_table: Option<(usize, usize)>,
@@ -258,8 +263,8 @@ pub(crate) struct MarkdownPreview {
     pub catch_up: scroll::CatchUp,
     /// 点击过的标题在正文中的底色：标题的序号与淡出的时钟。
     pub toc_flash: Option<(usize, crate::app::animation::Clock)>,
-    /// 跳转到的脚注或脚注引用在正文中的底色：范围（上边缘和高度，相对内容顶部，逻辑像素）与
-    /// 淡出的时钟。
+    /// 跳转到的标题、脚注或脚注引用在正文中的底色：范围（上边缘和高度，相对内容顶部，逻辑像素）
+    /// 与淡出的时钟。
     pub anchor_flash: Option<((f32, f32), crate::app::animation::Clock)>,
     /// 全屏查看中的图；未打开全屏查看时为 `None`。
     pub diagram: Option<DiagramView>,
@@ -448,6 +453,7 @@ impl Default for MarkdownPreview {
             toggled: HashSet::new(),
             toggled_now: None,
             pending_anchor: None,
+            reading: None,
             toc_fade: None,
             toc_rest: None,
             copied: None,
@@ -543,66 +549,10 @@ impl MarkdownPreview {
         }
     }
 
-    /// 是否有可释放的图片像素或解码原图。
-    pub(crate) fn has_reclaimable_bitmaps(&self) -> bool {
-        self.images.values().any(|slot| {
-            matches!(
-                slot,
-                ImageSlot::Ready {
-                    picture,
-                    pixels,
-                    drawing,
-                    ..
-                } if drawing.is_empty() && (picture.is_some() || !pixels.is_empty())
-            )
-        })
-    }
-
-    /// 释放不需要的图片数据：`shown` 是绘制范围内的图片，`wanted` 是其中还缺显示大小像素的图片。
-    ///
-    /// 排版只需要图片的宽高，绘制只需要显示大小的像素。不在绘制范围内的图片释放像素和解码后
-    /// 的图片；在绘制范围内、像素已经齐全的图片只释放解码后的图片。占用的内存因此只取决于
-    /// 屏幕上的图片，与文档中图片的数量无关；图片再次进入绘制范围时重新读取。
-    pub(crate) fn release_images(&mut self, shown: &[PathBuf], wanted: &[PathBuf]) {
-        for (path, slot) in &mut self.images {
-            let ImageSlot::Ready {
-                picture,
-                pixels,
-                drawing,
-                ..
-            } = slot
-            else {
-                continue;
-            };
-            // 正在后台绘制的图片保持不变：绘制的结果仍然要采用。
-            if !drawing.is_empty() {
-                continue;
-            }
-            if !shown.contains(path) {
-                pixels.clear();
-                *picture = None;
-            } else if !wanted.contains(path) {
-                *picture = None;
-            }
-        }
-    }
-
-    /// 释放已缓存的图片像素与解码原图，保留图片尺寸与排版结果；再次绘制时按视口重新读取。
-    pub(crate) fn release_bitmaps(&mut self) {
-        self.release_images(&[], &[]);
-    }
-
-    /// 丢弃已读取的图片（联网设置改变时调用）：下次绘制时重新排版并重新读取。
-    pub fn forget_images(&mut self) {
-        self.images.clear();
-        self.urls.clear();
-        self.images_version += 1;
-    }
-
     /// 将预览切换为文档 `doc`（不再显示预览时为 `None`）。
     ///
     /// 释放上一个文档的解析结果、排版和图片，再次显示时重新解析和排版；滚动位置保留。约 1 MB 的
-    /// 文档，这些合计约 10 MB；单张解码后的图片最多约 26 MB（2560 × 2560 RGBA），
+    /// 文档，这些合计约 10 MB。单张解码后的图片最多约 64 MB（长截图），
     /// 网络图片再次预览时从磁盘缓存读取。
     fn reset(&mut self, doc: Option<DocumentId>) {
         self.leave_book();
@@ -719,7 +669,7 @@ impl App {
                     let fresh = !self.preview.markdown.scrolls.contains_key(&id)
                         && !matches!(
                             self.preview.markdown.pending_anchor,
-                            Some((target, _)) if target == id
+                            Some((target, ..)) if target == id
                         );
                     self.begin_book(path, fresh);
                 }
@@ -964,6 +914,7 @@ impl App {
     /// 滚动到该标题。
     fn open_markdown_file(&mut self, path: &Path, url: &str, lsp_source: Option<LspSource>) {
         let source = self.editor.active().map(|d| (d.id, d.preview_mode()));
+        let from = self.markdown_top_line();
         let count = self.editor.documents.len();
         let anchor = url
             .split_once('#')
@@ -982,7 +933,10 @@ impl App {
             }
             match anchor {
                 Some(anchor) if shown_area(app).is_none() => drop(app.go_to_heading(&anchor)),
-                Some(anchor) => app.preview.markdown.pending_anchor = Some((id, anchor)),
+                Some(anchor) => {
+                    let from = from.filter(|_| source.is_some_and(|(source, _)| source == id));
+                    app.preview.markdown.pending_anchor = Some((id, anchor, from));
+                }
                 None => {}
             }
         });
@@ -1144,21 +1098,21 @@ impl App {
         let old = doc.preview_mode();
         self.preview.markdown.followed = None;
         self.preview.markdown.editing = None;
+        self.preview.markdown.reading = None;
         if old == mode || !doc.preview_kind().is_some_and(PreviewKind::typeset) {
             return None;
         }
         if mode == PreviewMode::Preview {
             self.preview.markdown.align = Some(doc.id);
+            // 开始编辑之前预览不画选区：收为选区终点处的光标，输入不会替换看不见的文字。
+            if let Some(doc) = self.editor.active_mut() {
+                doc.collapse_selections();
+                doc.selection = winc_core::Selection::point(doc.selection.head);
+            }
             return None;
         }
-        let laid = self.preview.markdown.layout.as_ref()?;
-        (old == PreviewMode::Preview && self.preview.markdown.doc == Some(doc.id)).then(|| {
-            let (scroll, lines) = (self.preview.markdown.scroll(), &self.preview.markdown.lines);
-            match lines {
-                Some(map) => map.source_of(f64::from(laid.line_of_y(scroll, map.count))) as f32,
-                None => laid.line_of_y(scroll, doc.text().line_count()),
-            }
-        })
+        self.markdown_top_line()
+            .filter(|_| old == PreviewMode::Preview)
     }
 }
 
@@ -1176,7 +1130,7 @@ pub(super) fn preview_line(
 }
 
 /// 返回显示行 `row` 对应的原文行号（小数：自动换行折成多段的行按段数等分）。
-pub(super) fn text_line(doc: &winc_editor::Document, row: f64) -> f32 {
+pub(in crate::app) fn text_line(doc: &winc_editor::Document, row: f64) -> f32 {
     let row = row.max(0.0);
     let (line, part) = doc.line_and_part(row as usize);
     let rows = doc.rows_of(line).max(1) as f64;

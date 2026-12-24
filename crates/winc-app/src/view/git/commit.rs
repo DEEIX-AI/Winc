@@ -84,7 +84,7 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
     let width = message_area(app, Rect::new(row.x, 0.0, row.w, 0.0)).w;
     let focused = app.focus == Focus::CommitMessage;
     let mut field = std::mem::take(&mut app.git.commit.message);
-    let wrap = wrap_area_field(app, frame, width, &mut field, focused);
+    let wrap = wrap_ui_area(app, frame, width, &mut field, focused);
     app.git.commit.message = field;
     app.set_commit_message_lines(wrap.lines());
     // 底行的勾选框、按钮和「撤销」按文字宽度排：先量好，排版时就用上了。
@@ -157,7 +157,7 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
     draw_history(app, frame, &parts, &mut hits);
     // 提交历史一组的滚动条贴在组内各行的右边，放得下时没有。
     if let Some(rows) = app.history_rows_area() {
-        let scroll = drawn_scroll(app.git.commit.history.scroll);
+        let scroll = drawn_scroll(app.git.commit.history.drawer.scroll);
         let content = app.history_max_scroll() + rows.h;
         let track = rows.intersect(app.layout.sidebar);
         draw_scrollbar(
@@ -941,7 +941,7 @@ fn draw_card(
         t!("git-commit-message-placeholder", key = key)
     };
     let caret = frame.within(rect, |frame| {
-        draw_area_field(app, frame, area, &mut field, wrap, &placeholder, focused)
+        draw_ui_area(app, frame, area, &mut field, wrap, &placeholder, focused)
     });
     app.git.commit.message = field;
     let clip = panel.intersect(card);

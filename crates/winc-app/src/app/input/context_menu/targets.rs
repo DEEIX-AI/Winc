@@ -6,7 +6,7 @@ impl App {
     /// 返回右键点击的最近列表条目。
     pub(super) fn recent_context_target(&self, x: f32, y: f32) -> Option<MenuTarget> {
         let entry = if self.overlays.picker.open {
-            if !self.overlays.picker.folders {
+            if !self.overlays.picker.folders() {
                 return self.snippet_context_target(x, y);
             }
             let parts = crate::app::workspace::picker::picker_parts(self, self.layout.picker);
@@ -65,6 +65,7 @@ impl App {
         if self.search_dialog.stale {
             return None;
         }
+        self.search_dialog.picked = true;
         self.search_dialog_select(index);
         self.set_focus(Focus::SearchDock);
         Some(index)

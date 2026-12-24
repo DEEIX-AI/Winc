@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use winc_config::plugin::PickerProviderMode;
 use winc_editor::format::Cancel;
 
+use super::picker::PickerMode;
 use super::*;
 use crate::app::input::palette::{matched, needle, rate};
 use crate::app::plugins::picker_providers::{
@@ -89,24 +90,11 @@ impl App {
     /// 清空除选取器之外的列表模式，使面板只显示当前选取器或文件列表。
     fn reset_picker_modes(&mut self) {
         let picker = &mut self.overlays.picker;
-        picker.places = None;
+        picker.mode = PickerMode::Text;
         picker.log_choices = None;
-        picker.branch_rows = None;
-        picker.location_rows = None;
-        picker.folders = false;
-        picker.recent_files = false;
-        picker.languages = false;
-        picker.wsl_distros = false;
         picker.tab_windows = None;
-        picker.snippets = false;
-        picker.python = None;
-        picker.notices = false;
-        picker.vim_list = None;
-        picker.remote = None;
         picker.compare_file = None;
-        picker.goto = None;
-        picker.recent = 0;
-        picker.default = None;
+        picker.provider = None;
     }
 
     /// 开始一次加载或查询，并更新面板的选取器状态。
