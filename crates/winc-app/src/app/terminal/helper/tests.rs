@@ -149,7 +149,7 @@ fn a_folder_on_a_remote_host_opens_ssh_into_it() {
                 "22022",
                 "me@devbox",
                 "--",
-                r"cd '/srv/it'\''s here' && exec $SHELL -l",
+                r#"cd '/srv/it'\''s here' && exec /bin/sh -c ': "${COLORTERM=truecolor}"; export COLORTERM; exec "$@"' winc $SHELL -l"#,
             ]
         );
         assert_eq!(cwd, "");
@@ -158,7 +158,14 @@ fn a_folder_on_a_remote_host_opens_ssh_into_it() {
     let plain = winc_backend::Target::new("devbox").unwrap();
     let root = winc_backend::virtual_path(&plain, b"/");
     let (_, args, _) = launched(None, root.to_str().unwrap(), false);
-    assert_eq!(args[3..], ["devbox", "--", "cd '/' && exec $SHELL -l"]);
+    assert_eq!(
+        args[3..],
+        [
+            "devbox",
+            "--",
+            r#"cd '/' && exec /bin/sh -c ': "${COLORTERM=truecolor}"; export COLORTERM; exec "$@"' winc $SHELL -l"#,
+        ]
+    );
 }
 
 #[test]

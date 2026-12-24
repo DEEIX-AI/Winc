@@ -5,14 +5,31 @@ use winc_backend::Target;
 use winc_backend::remote::{self, PATH_REFERENCE};
 use winc_pty::scripts::single_quoted;
 
-/// 在远端命令 `start`（以 `exec ` 开头，由 POSIX 写法的 shell 或 csh、fish 解释）中加上主机
-/// `target` 的变量：改为经 `env` 设置变量后再运行原来的程序。没有变量时原样返回。
+/// 在远端终端的启动命令 `start`（以 `exec ` 开头，由 POSIX 写法的 shell 或 csh、fish 解释）中
+/// 加上主机 `target` 的变量。SSH 主机上的终端在 `COLORTERM` 未设置时声明支持真彩色。
 pub(in crate::app::terminal) fn with_posix_env(start: String, target: &Target) -> String {
-    let words = posix_env_words(target, &[]);
-    match start.strip_prefix("exec ") {
-        Some(rest) if !words.is_empty() => format!("exec env{words} {rest}"),
-        _ => start,
+    posix_start(start, &remote::env(target), target.is_ssh())
+}
+
+/// 对于 SSH 终端，由 `sh` 补上缺失的真彩色声明，不依赖登录 shell 的语法或 SSH 服务端的环境
+/// 变量转发设置。随后经 `env` 设置主机的变量：用户设置的值（含空值）优先，也不会被 `sh` 过滤。
+fn posix_start(start: String, host: &[(String, String)], ssh: bool) -> String {
+    const TRUECOLOR: &str = r#": "${COLORTERM=truecolor}"; export COLORTERM; exec "$@""#;
+    let Some(rest) = start.strip_prefix("exec ") else {
+        return start;
+    };
+    let mut command = match ssh {
+        true => format!("exec /bin/sh -c {} winc ", single_quoted(TRUECOLOR)),
+        false => "exec ".to_owned(),
+    };
+    let words = posix_words(host, &[]);
+    if !words.is_empty() {
+        command.push_str("env");
+        command.push_str(&words);
+        command.push(' ');
     }
+    command.push_str(rest);
+    command
 }
 
 /// 返回交给 `env` 的各个 `名=值` 参数，每个前面有一个空格：先是主机 `target` 的变量，再是
@@ -88,4 +105,71 @@ pub(in crate::app::terminal) fn powershell_env(
         line.push_str(&format!("${{env:{escaped}}} = {}; ", quote(value)));
     }
     line
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// SSH 声明支持真彩色，但不覆盖远端已有的值或用户为主机设置的值。
+    #[test]
+    fn ssh_terminal_advertises_truecolor_only_when_unset() {
+        let start =
+            String::from(r#"exec /bin/sh -c 'printf "%s|%s|" "${COLORTERM-unset}" "$TERM"'"#);
+        for (ssh, inherited, configured, expected) in [
+            (true, None, None, "truecolor"),
+            (true, Some("24bit"), None, "24bit"),
+            (true, Some(""), None, ""),
+            (true, Some("24bit"), Some(""), ""),
+            (true, Some("truecolor"), Some("x'y $HOME"), "x'y $HOME"),
+            (false, None, None, "unset"),
+        ] {
+            let host = configured
+                .map(|value| vec![("COLORTERM".to_owned(), value.to_owned())])
+                .unwrap_or_default();
+            let command = posix_start(start.clone(), &host, ssh);
+            let mut shell = std::process::Command::new("/bin/sh");
+            shell
+                .args(["-c", &command])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("TERM", "xterm-256color");
+            if let Some(value) = inherited {
+                shell.env("COLORTERM", value);
+            }
+            let output = shell.output().unwrap();
+            assert!(output.status.success(), "{command}: {:?}", output.stderr);
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                format!("{expected}|xterm-256color|"),
+            );
+        }
+    }
+
+    /// 不符合 shell 变量名规则的设置也必须按原文交给终端中的程序。
+    #[test]
+    fn ssh_terminal_preserves_host_environment() {
+        let host = [
+            ("foo-bar".to_owned(), "x'y $HOME".to_owned()),
+            ("hello.world".to_owned(), String::new()),
+            ("PATH".to_owned(), "/custom/bin".to_owned()),
+        ];
+        let command = posix_start("exec /usr/bin/env".to_owned(), &host, true);
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &command])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{command}: {:?}", output.stderr);
+        let text = String::from_utf8_lossy(&output.stdout);
+        for expected in [
+            "foo-bar=x'y $HOME",
+            "hello.world=",
+            "PATH=/custom/bin",
+            "COLORTERM=truecolor",
+        ] {
+            assert!(text.lines().any(|line| line == expected), "{text}");
+        }
+    }
 }
