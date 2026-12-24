@@ -195,6 +195,8 @@ pub struct Vim {
     confirm: Option<substitute::Confirm>,
     /// 是否正在逐行执行 `:g` 的命令。
     in_global: bool,
+    /// 是否正在代插件回放按键：禁用宏回放与 Ex 命令行。
+    sandboxed: bool,
     /// 命令行中正在执行的是否为以 `|` 分隔的最后一条命令。
     ex_last: bool,
     /// 等待映射的后续按键期间保存的按键，以及各按键是否已显示在文本里。
@@ -232,6 +234,7 @@ impl Default for Vim {
             failed: false,
             confirm: None,
             in_global: false,
+            sandboxed: false,
             ex_last: true,
             mapped: Vec::new(),
         }
@@ -378,6 +381,16 @@ impl Vim {
     pub fn cancel_pending(&mut self) {
         self.parser.reset();
         self.mapped.clear();
+    }
+
+    /// 中止当前正在录制的宏并丢弃已录按键。
+    pub fn abort_recording(&mut self) {
+        self.recording = None;
+    }
+
+    /// 打开或关闭沙盒模式：插件经 `winc/sendKeys` 送入按键时启用，禁用宏回放与 Ex 命令行。
+    pub fn set_sandboxed(&mut self, on: bool) {
+        self.sandboxed = on;
     }
 
     /// 回到普通模式并结束未完成的撤销分组；切换文档之前对原文档调用。
@@ -984,6 +997,7 @@ impl Vim {
                 self.repeat_substitute(shared, host, action == Action::RepeatSubstituteAll);
             }
             Action::Definition
+            | Action::Keyword
             | Action::SearchFiles
             | Action::OpenFile
             | Action::TabNext
@@ -997,7 +1011,7 @@ impl Vim {
                     None => self.failed = true,
                 }
             }
-            Action::Later | Action::ExMode | Action::Keyword | Action::UndoLine => {
+            Action::Later | Action::ExMode | Action::UndoLine => {
                 self.error(host, Message::Unsupported);
             }
         }
@@ -1009,6 +1023,7 @@ impl Vim {
         let step = isize::try_from(number.unwrap_or(1)).unwrap_or(isize::MAX);
         let command = match action {
             Action::Definition => AppCommand::Definition,
+            Action::Keyword => AppCommand::Hover,
             Action::SearchFiles => AppCommand::SearchFiles,
             Action::OpenFile => AppCommand::OpenFile,
             Action::Focus(focusing) => AppCommand::Focus(focusing),

@@ -428,8 +428,12 @@ impl App {
         found
     }
 
-    /// 执行 Vim 层交给应用的命令。
+    /// 执行 Vim 层交给应用的命令，插件输入的按键不能执行的命令（见 [`App::code_refuses_vim`]）
+    /// 除外。
     pub(super) fn vim_run_app(&mut self, command: AppCommand) {
+        if self.code_refuses_vim(&command) {
+            return;
+        }
         let active = self.editor.active().map(|doc| doc.id);
         match command {
             AppCommand::Write { path: None, .. } => self.vim_save(),
@@ -491,6 +495,7 @@ impl App {
             }
             AppCommand::List(listing) => self.vim_show_list(listing),
             AppCommand::Definition => self.go_to_definition(),
+            AppCommand::Hover => self.show_lsp_hover(),
             AppCommand::SearchFiles => _ = self.run_action(Action::FindInFiles),
             AppCommand::OpenFile => self.vim_open_file(),
             AppCommand::NoHighlight => {
@@ -909,6 +914,14 @@ impl App {
             .collect()
     }
 
+    /// 丢弃未完成的按键和等待后续按键的映射，之后不会因超时再执行。
+    pub(in crate::app) fn vim_drop_pending(&mut self) {
+        if let Some(state) = &mut self.vim {
+            state.vim.cancel_pending();
+            state.map_deadline = None;
+        }
+    }
+
     /// 按键处理之后调用：状态机在等待映射的后续按键时记下超时的时刻。
     pub(super) fn vim_await_mapping(&mut self) {
         let wait = (shared().options.timeoutlen)
@@ -950,7 +963,7 @@ impl App {
 }
 
 /// 返回英文名或当前界面语言中的名称为 `name` 的命令，英文名优先，不区分大小写，不计末尾的省略号。
-fn named_action(name: &str) -> Option<Action> {
+pub(in crate::app) fn named_action(name: &str) -> Option<Action> {
     let plain = |name: &str| name.trim().trim_end_matches(['…', '.']).to_lowercase();
     let name = plain(name);
     let find = |of: fn(Action) -> &'static str| {

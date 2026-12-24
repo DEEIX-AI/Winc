@@ -170,6 +170,8 @@ impl App {
             MenuTarget::AuxTab(tab)
         } else if self.outline_header_context_target(x, y) {
             MenuTarget::OutlineHeader
+        } else if self.section_header_at(x, y).is_some() {
+            MenuTarget::SectionHeader
         } else if self.layout.open_editors.contains(x, y)
             && let Some(
                 crate::app::OpenEditorTarget::Row(id) | crate::app::OpenEditorTarget::Close(id),
@@ -682,7 +684,12 @@ impl App {
             ]
             .into_iter()
             .map(|position| MenuEntry::Item(MenuCommand::MoveOutline(position), true))
+            .chain([
+                MenuEntry::Separator,
+                MenuEntry::Item(MenuCommand::ToggleOutline, true),
+            ])
             .collect(),
+            MenuTarget::SectionHeader => vec![MenuEntry::Item(MenuCommand::ToggleOutline, true)],
             // 块把手菜单：作用在被点击把手的那个单元上。
             MenuTarget::MarkdownBlock(element, _) => block_menu(self, *element),
             MenuTarget::TerminalTab(id) => vec![
@@ -1483,8 +1490,7 @@ impl App {
                     let _ = proxy.send_event(UserEvent::NativeMenuClosed(id));
                 }
             });
-            if !shown && self.overlays.native_menu == Some(id) {
-                self.overlays.native_menu = None;
+            if !shown && self.overlays.end_native_menu(id) {
                 self.end_pane_hold_after_press();
             }
         }

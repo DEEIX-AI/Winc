@@ -257,6 +257,8 @@ pub struct Hits {
     pub(crate) http_runs: Vec<(Rect, usize)>,
     /// 插件注册的行号栏图标的位置和行号（从 0 起）。
     pub(crate) plugin_gutter_icons: Vec<(Rect, usize)>,
+    /// 编辑区中插件标注的行尾文字和行号栏图标的位置，只含有提示或可以点击的。
+    pub(crate) plugin_notes: Vec<(Rect, crate::app::plugins::code::NoteKey)>,
 }
 
 impl Hits {
@@ -346,6 +348,7 @@ impl Hits {
             tab_switch,
             http_runs,
             plugin_gutter_icons,
+            plugin_notes,
         } = self;
         lsp_diagnostics.clear();
         inlays.clear();
@@ -430,5 +433,6 @@ impl Hits {
         tab_switch.clear();
         http_runs.clear();
         plugin_gutter_icons.clear();
+        plugin_notes.clear();
     }
 }

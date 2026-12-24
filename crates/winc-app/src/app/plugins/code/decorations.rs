@@ -1,4 +1,4 @@
-//! 窗口内的颜色和行标记共用字节限额，优先回收最早更新的不可见文档。
+//! 窗口内的颜色、行标记和标注共用字节限额，优先回收最早更新的不可见文档。
 
 use super::*;
 
@@ -42,7 +42,8 @@ impl CodeProcesses {
             + self
                 .gutter_icons
                 .get(&id)
-                .map_or(0, gutter::GutterIcons::bytes);
+                .map_or(0, gutter::GutterIcons::bytes)
+            + self.notes.get(&id).map_or(0, annotations::Notes::bytes);
         if bytes != 0 {
             b.serial += 1;
             b.charges.insert(id, (b.serial, bytes + 512));
@@ -81,12 +82,14 @@ impl CodeProcesses {
             let colors = self.colors.remove(&victim);
             let marks = self.line_marks.remove(&victim);
             let gutter_icons = self.gutter_icons.remove(&victim);
+            let notes = self.notes.remove(&victim);
             for (name, process) in &mut self.running {
                 if (colors
                     .as_ref()
                     .is_some_and(|list| list.iter().any(|c| c.belongs(name)))
                     || marks.as_ref().is_some_and(|m| m.contains(name))
-                    || gutter_icons.as_ref().is_some_and(|g| g.contains(name)))
+                    || gutter_icons.as_ref().is_some_and(|g| g.contains(name))
+                    || notes.as_ref().is_some_and(|n| n.contains(name)))
                     && let Some(followed) = process.followed.get_mut(&victim)
                 {
                     followed.refresh = Refresh::Evicted;

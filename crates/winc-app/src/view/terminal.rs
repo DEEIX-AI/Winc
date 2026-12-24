@@ -86,7 +86,7 @@ fn draw_aux_drop(app: &App, frame: &mut Frame<'_>) {
         let area = area.inset(6.0, 6.0);
         frame.rect_clipped(area, RADIUS_ISLAND - 4.0, p.drop_target, area);
     }
-    let (card, icon_x, cy) = super::draw_move_card(app, frame, tabs::aux_label(tab));
+    let (card, icon_x, cy) = super::draw_move_card(app, frame, tabs::aux_label(app, tab));
     icons::panel(frame, (icon_x + 6.0, cy), true, p.text_muted, card);
 }
 
@@ -222,28 +222,19 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
             Vec::new()
         };
     }
-    if app.docked_search_shown() {
-        let dock = app.aux_tab_dock(crate::app::AuxTab::Result(None));
-        frame.with_opacity(dock_fade(app, dock), |frame| {
-            workspace::search_dialog::draw_dock(app, frame);
-        });
-    }
-    if app.outline_tab_shown() {
-        let dock = app.aux_tab_dock(crate::app::AuxTab::Outline);
-        frame.with_opacity(dock_fade(app, dock), |frame| {
-            workspace::outline::draw_outline(app, frame);
-        });
-    }
-    if app.debug_tab_shown() {
-        let dock = app.aux_tab_dock(crate::app::AuxTab::Debug);
-        frame.with_opacity(dock_fade(app, dock), |frame| {
-            debug::draw(app, frame);
-        });
-    }
-    if app.problems_tab_shown() {
-        let dock = app.aux_tab_dock(crate::app::AuxTab::Problems);
-        frame.with_opacity(dock_fade(app, dock), |frame| {
-            problems::draw(app, frame);
+    for dock in Dock::ALL {
+        let Some(tab) = app.shown_aux_tab_in(dock) else {
+            continue;
+        };
+        frame.with_opacity(dock_fade(app, dock), |frame| match tab {
+            crate::app::AuxTab::Result(_) => workspace::search_dialog::draw_dock(app, frame),
+            crate::app::AuxTab::Outline => workspace::outline::draw_outline(app, frame),
+            crate::app::AuxTab::Page(doc) => {
+                let area = app.dock_page_area();
+                super::plugin_page::draw_panel(app, frame, doc, area);
+            }
+            crate::app::AuxTab::Debug => debug::draw(app, frame),
+            crate::app::AuxTab::Problems => problems::draw(app, frame),
         });
     }
     // 分栏之间的分隔线，悬停或拖动时加深。
@@ -465,16 +456,16 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
                 .iter()
                 .take_while(|(start, _)| start.line <= number);
             for (i, &(start, end)) in (first..).zip(here) {
-                let color = if find.current == Some(i) {
-                    p.search_current
-                } else {
-                    p.search_match
-                };
                 let from = if start.line == number { start.col } else { 0 };
                 let to = if end.line == number {
                     end.col
                 } else {
                     usize::from(tab.size.cols)
+                };
+                let color = if find.current == Some(i) {
+                    p.search_current
+                } else {
+                    p.search_match
                 };
                 marks.push((from, to, color));
             }
@@ -1343,7 +1334,7 @@ fn draw_find_marks(
     };
     let step = (find.matches.len() / MAX_MARKS).max(1);
     for at in (0..find.matches.len()).step_by(step) {
-        mark(frame, at, p.search_current);
+        mark(frame, at, p.search_ruler);
     }
     if let Some(current) = find.current.filter(|&i| i < find.matches.len()) {
         mark(frame, current, p.accent);

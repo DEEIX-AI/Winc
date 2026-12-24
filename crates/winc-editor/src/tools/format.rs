@@ -219,7 +219,7 @@ pub struct Plan {
 impl Plan {
     /// 为格式化 `file` 创建计划：使用 `configured`（设置里写的命令），没有写则自动选择工具。
     ///
-    /// `root` 是打开的目录，命令中的相对路径从该目录起算。
+    /// `root` 是打开的目录，命令中的相对路径从该目录起算，`{winc-dir}` 替换为存放 winc 的目录。
     /// 逐级检查项目中的文件，应在后台线程调用。
     ///
     /// # Errors
@@ -290,10 +290,13 @@ impl Plan {
         let dir = file.parent().unwrap_or(Path::new("/"));
         let home = command_home(command, file);
         let mut args = command::split(command, home.as_deref()).map_err(FormatError::Failed)?;
+        let place = ToolPlace::of(file);
+        if !plugin {
+            command::expand_winc_dir(&mut args, &place)?;
+        }
         let Some(name) = args.first_mut().filter(|name| !name.is_empty()) else {
             return Err(FormatError::Failed(t!("format-command-empty").to_owned()));
         };
-        let place = ToolPlace::of(file);
         let exact_program = plugin && place.windows_programs();
         if exact_program {
             *name = winc_config::plugin::windows_program(name).into_owned();
@@ -986,7 +989,7 @@ impl Formatter {
         // 工具收到的内容统一为 LF，使只用 CR 换行的旧文件不会被当作一整行；输出再转换回文件
         // 原有的换行符。`old` 留着和输出比较；送去格式化的输入直接移交给写标准输入的线程。
         let old = job.text.to_string();
-        let unified = unify_newlines(&old, "\n");
+        let unified = crate::normalize_newlines(&old, "\n");
         let range = plan.range.as_ref().filter(|_| plan.fragment);
         let fragment = range.map(|range| Fragment::cut(&unified, range));
         // 只交出所选内容时留着全文，输出放回原处时要用。
@@ -1078,7 +1081,7 @@ impl Formatter {
         };
 
         let formatted = if eslint {
-            eslint_output(&formatted, &unify_newlines(&old, "\n"), &tool)?
+            eslint_output(&formatted, &crate::normalize_newlines(&old, "\n"), &tool)?
         } else {
             formatted
         };
@@ -1086,7 +1089,7 @@ impl Formatter {
         let joined =
             (fragment.zip(whole)).map(|(fragment, whole)| fragment.join(&whole, formatted));
         let formatted = joined.as_deref().unwrap_or(formatted);
-        let new = unify_newlines(formatted, job.line_ending.as_str());
+        let new = crate::normalize_newlines(formatted, job.line_ending.as_str());
         let changes = diff::line_changes(&old, &new);
         let lines = changes
             .iter()
@@ -1220,19 +1223,6 @@ fn eslint_output(json: &str, input: &str, tool: &str) -> Result<String, FormatEr
         return Err(FormatError::Failed(message));
     }
     Ok(input.to_owned())
-}
-
-/// 把 `\r\n`、`\r`、`\n` 都换成 `ending`。
-fn unify_newlines<'a>(text: &'a str, ending: &str) -> Cow<'a, str> {
-    if !text.contains('\r') && ending == "\n" {
-        return Cow::Borrowed(text);
-    }
-    let unified = text.replace("\r\n", "\n").replace('\r', "\n");
-    Cow::Owned(if ending == "\n" {
-        unified
-    } else {
-        unified.replace('\n', ending)
-    })
 }
 
 fn line_count(text: &str) -> usize {
