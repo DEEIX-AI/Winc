@@ -1252,8 +1252,8 @@
           "enum": ["terminal", "background"]
         },
         "stdin": {
-          "description": "Text sent on standard input. Background commands only.",
-          "enum": ["none", "selection", "document"]
+          "description": "Background commands only. selection and document send plain text. selectionJson sends the primary selection. codeBlockJson sends the nonempty closed Markdown fence body at the primary caret, without fence lines or container prefixes. Both JSON modes require manual invocation and send {kind, file, language, range, text}. kind is selection or codeBlock. file is the host path or null. language is the document language or the fence language (null if omitted). range.start and range.end have one-based line and Unicode scalar column in the source. end is exclusive.",
+          "enum": ["none", "selection", "document", "selectionJson", "codeBlockJson"]
         },
         "output": {
           "description": "Where standard output goes after success. Background commands only. Use replaceSelectionAndKeep to keep the replacement text selected.",

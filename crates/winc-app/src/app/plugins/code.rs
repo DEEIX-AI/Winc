@@ -42,6 +42,7 @@ use super::pages::{PageEvent, PageNode, PageState, PageTree};
 use super::*;
 
 pub(crate) use asks::{FilesAsk, PluginPick};
+pub(super) use editor::point;
 pub(crate) use process::{CodeStarted, launching_plugins, wait_plugin_launches};
 pub(crate) use saving::PageLimit;
 pub(in crate::app::plugins) use spec::PageIcon;

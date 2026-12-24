@@ -60,8 +60,19 @@ pub enum CommandStdin {
     None,
     /// 当前文档的主选区。
     Selection,
+    /// 主选区及其来源，以 JSON 发送。
+    SelectionJson,
+    /// Markdown 主光标所在的围栏代码块及其来源，以 JSON 发送。
+    CodeBlockJson,
     /// 当前文档的全部文本。
     Document,
+}
+
+impl CommandStdin {
+    /// 是否需要非空主选区。
+    pub fn needs_selection(self) -> bool {
+        matches!(self, Self::Selection | Self::SelectionJson)
+    }
 }
 
 /// 插件命令成功退出后标准输出的去向。
@@ -204,6 +215,8 @@ impl Command {
             None | Some("none") => CommandStdin::None,
             Some(_) if terminal => return Err(Issue::from(Reason::OnlyBackground).at("stdin")),
             Some("selection") => CommandStdin::Selection,
+            Some("selectionJson") => CommandStdin::SelectionJson,
+            Some("codeBlockJson") => CommandStdin::CodeBlockJson,
             Some(_) => CommandStdin::Document,
         };
         let output = match item.get("output") {
@@ -346,11 +359,14 @@ impl Command {
         ) {
             return Err(at(Reason::SaveConflict("output", self.output_name())));
         }
-        if self.stdin == CommandStdin::Selection {
-            return Err(at(Reason::SaveConflict(
-                "stdin",
-                "\"selection\"".to_owned(),
-            )));
+        let interactive = match self.stdin {
+            CommandStdin::Selection => Some("selection"),
+            CommandStdin::SelectionJson => Some("selectionJson"),
+            CommandStdin::CodeBlockJson => Some("codeBlockJson"),
+            CommandStdin::None | CommandStdin::Document => None,
+        };
+        if let Some(name) = interactive {
+            return Err(at(Reason::SaveConflict("stdin", quoted(name))));
         }
         if self.fields().any(|text| {
             references(text).any(|(_, reference)| {
