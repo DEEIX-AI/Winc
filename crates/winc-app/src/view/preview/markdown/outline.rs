@@ -26,6 +26,19 @@ pub(super) fn has_outline(parsed: &winc_preview::markdown::Markdown) -> bool {
         == 2
 }
 
+/// 标题指示条四周的悬停范围（逻辑像素）。
+const BAR_HIT_PAD: f32 = 8.0;
+
+/// 指示条左边缘，按行号栏和拖动把手让出后的正文位置计算。
+fn bar_x(area: Rect, left: f32) -> f32 {
+    (left - TOC_GAP - TOC_CURRENT).max(area.x + TOC_X)
+}
+
+/// 未钉住目录、没有行号和拖动把手时，指示条悬停范围的右边缘。
+pub(super) fn bars_right(area: Rect, left: f32) -> f32 {
+    bar_x(area, left) + TOC_CURRENT + BAR_HIT_PAD
+}
+
 /// 标题指示条和列表里一条横线的颜色与粗细：已经读过的各节用次要色，当前所在的一节用强调色并
 /// 加粗，还没读到的用更淡的颜色，像阅读进度。
 fn toc_dash(p: &Palette, i: usize, current: Option<usize>) -> (Color, f32) {
@@ -123,7 +136,7 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
     } else {
         0.0
     };
-    let x0 = (laid.left - numbers - TOC_GAP - TOC_CURRENT - handle_room).max(area.x + TOC_X);
+    let x0 = bar_x(area, laid.left - numbers - handle_room);
     let y0 = area.y + pad;
     let left = laid.left;
     let width = laid.key.width;
@@ -218,7 +231,12 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
         frame.rect_clipped(Rect::new(x0, y, len, thick), thick / 2.0, color, area);
     }
     let bars_h = (shown.max(1) - 1) as f32 * step + TOC_BAR;
-    let bars = Rect::new(x0 - 8.0, y0 - 8.0, TOC_CURRENT + 16.0, bars_h + 16.0);
+    let bars = Rect::new(
+        x0 - BAR_HIT_PAD,
+        y0 - BAR_HIT_PAD,
+        TOC_CURRENT + 2.0 * BAR_HIT_PAD,
+        bars_h + 2.0 * BAR_HIT_PAD,
+    );
 
     let mut hits = Vec::new();
     if let Some(w) = card_w.filter(|_| open) {

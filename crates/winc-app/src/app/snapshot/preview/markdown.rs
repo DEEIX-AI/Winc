@@ -294,3 +294,63 @@ fn pinned_toc_prevents_wide_table_left_bleed() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn wide_front_matter_stays_clear_of_outline_hit_area() {
+    use crate::app::preview::markdown::TocTarget;
+    use winc_typeset::Item;
+
+    let md = "\
+---
+name: demo-tool
+description: A description long enough to make its column wide across the entire preview with any of the available fonts
+version: 1.0.0
+author: someone
+tags: [alpha, beta, gamma]
+related_skills: [demo-one, demo-two]
+---
+
+# demo-tool
+
+## First section
+";
+    let (mut app, dir) = live_doc("md-front-matter-toc", md);
+    app.panels.sidebar.visible = false;
+    app.config.markdown_line_numbers = Some(false);
+    app.config.markdown_size = Some(20.0);
+    app.state.markdown_toc_pinned = false;
+    paint(&mut app);
+
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let table = laid.blocks[0]
+        .block
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Table { rect, .. } => Some(rect),
+            _ => None,
+        })
+        .unwrap();
+    let (bars, _) = app
+        .hits
+        .markdown_toc
+        .iter()
+        .find(|(_, target)| *target == TocTarget::Bars)
+        .unwrap();
+    // 表格仍可向两侧延伸，但不能占用指示条的悬停范围。
+    let table_left = laid.left + table.x;
+    assert!(table_left >= bars.right());
+    assert!(table_left < laid.left);
+    assert!(table_left + table.w > laid.left + laid.key.width);
+    let bleed = laid.key.bleed;
+
+    // 关闭目录后释放左侧留白，不影响表格右侧可用的留白。
+    app.config.markdown_outline = Some(false);
+    paint(&mut app);
+    let without_outline = app.preview.markdown.layout.as_ref().unwrap().key.bleed;
+    assert!(app.hits.markdown_toc.is_empty());
+    assert!(without_outline.0 > bleed.0);
+    assert_eq!(without_outline.1, bleed.1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -168,13 +168,17 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         (left, width) = drag_view::make_room(numbers, (left, width), floor, area.right() - pad);
     }
     app.hits.markdown_numbers = numbers;
-    // 比正文宽的表格占用两侧留白，左侧让出行号、拖动把手和钉住的标题列表；标题指示条浮在
-    // 表格之上。设置为限制在正文宽度以内时不占用留白。
+    // 比正文宽的表格占用两侧留白，左侧让出行号、拖动把手、钉住的标题列表或标题指示条的悬停
+    // 范围。设置为限制在正文宽度以内时不占用留白。
     let fit = app.config.markdown_fit_tables == Some(true);
     let bleed = match !fit && has_tables(&parsed) {
         true => {
             let left_bleed = if numbers > 0.0 || handles || pinned {
                 0.0
+            } else if outline {
+                let floor = (area.x + pad).max(outline::bars_right(area, left));
+                // 表格左移的距离按整像素取整，向下取整留白以免进入悬停范围。
+                (left - floor).floor().max(0.0)
             } else {
                 (left - (area.x + pad)).max(0.0)
             };
