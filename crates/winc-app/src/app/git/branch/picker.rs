@@ -791,6 +791,7 @@ impl App {
         };
         self.overlays.picker.log_choices = choices;
         self.overlays.picker.tab_windows = None;
+        self.overlays.picker.provider = None;
         self.overlays.picker.default = None;
         self.set_focus(Focus::Picker);
         self.picker_refresh();

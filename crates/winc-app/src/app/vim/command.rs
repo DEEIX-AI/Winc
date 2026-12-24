@@ -788,6 +788,7 @@ impl App {
         self.finish_name_input();
         self.overlays.picker.log_choices = None;
         self.overlays.picker.tab_windows = None;
+        self.overlays.picker.provider = None;
         self.overlays.picker.mode = crate::app::workspace::picker::PickerMode::Vim(VimList {
             kind: listing,
             rows,

@@ -18,6 +18,7 @@ impl App {
         picker.mode = crate::app::workspace::picker::PickerMode::Notices;
         picker.log_choices = None;
         picker.tab_windows = None;
+        picker.provider = None;
         picker.open = true;
         picker.doc = self.editor.active().map(|d| d.id);
         picker.input.set_text("");

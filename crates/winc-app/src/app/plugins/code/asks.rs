@@ -366,6 +366,7 @@ impl App {
         picker.compare_file = None;
         picker.log_choices = None;
         picker.tab_windows = None;
+        picker.provider = None;
         picker.mode = crate::app::workspace::picker::PickerMode::Plugin(PluginPick {
             plugin: plugin.to_owned(),
             token,

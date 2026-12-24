@@ -163,6 +163,12 @@ impl App {
     /// `true`；否则清除离开的前缀模式并返回 `false`，由普通文件/命令列表处理。
     pub(in crate::app) fn picker_provider_refresh(&mut self) -> bool {
         let input = self.overlays.picker.input.text().to_owned();
+        // 内置前缀（`>` 命令、`@` 符号、`#` 工作区符号、`:` 位置）优先于插件选取器：输入以
+        // 其中之一开头时离开选取器，包括经专用目标打开、不随输入切换的选取器。
+        if self.overlays.picker.provider.is_some() && builtin_prefix(&input) {
+            self.overlays.picker.provider = None;
+            return false;
+        }
         if let Some(state) = &self.overlays.picker.provider
             && !state.sticky
         {
@@ -333,6 +339,12 @@ impl App {
     }
 }
 
+/// 输入开头是否为内置前缀：`>` 命令、`@` 符号、`#` 工作区符号、`:` 位置。插件选取器的触发
+/// 前缀不能以这些字符开头（见 `valid_trigger`），以其中之一开头的输入属于内置列表，选取器让位。
+fn builtin_prefix(input: &str) -> bool {
+    matches!(input.chars().next(), Some('>' | '@' | '#' | ':'))
+}
+
 /// 按 Winc 快速打开相同的规则过滤 load 模式的候选项：在标题与说明中查找，连续匹配优先，
 /// 其次按顺序分散匹配。查询为空时保持原顺序。
 fn filter_provider_items(items: &[ProviderItem], query: &str) -> Vec<usize> {
@@ -386,5 +398,17 @@ mod tests {
         let detail_hits = filter_provider_items(&items, "orders");
         assert_eq!(detail_hits, [1]);
         assert!(filter_provider_items(&items, "zzz").is_empty());
+    }
+
+    #[test]
+    fn builtin_prefixes_take_priority_over_provider_queries() {
+        // 四个内置前缀都让选取器让位，包括只有前缀本身。
+        for input in [">", ">cmd", "@", "@sym", "#", "#sym", ":", ":12"] {
+            assert!(builtin_prefix(input), "{input:?}");
+        }
+        // 空输入、普通文字和插件触发前缀仍属于选取器（`api:` 的开头是 `a`）。
+        for input in ["", "?all", "plain", "api:query"] {
+            assert!(!builtin_prefix(input), "{input:?}");
+        }
     }
 }

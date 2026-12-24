@@ -11,6 +11,7 @@ pub(super) mod loading;
 mod new_files;
 mod panes;
 pub(super) mod picker;
+mod picker_provider;
 mod places;
 mod project;
 pub(super) mod search;
