@@ -9,14 +9,21 @@ SetCompressor /SOLID lzma
 !include "Sections.nsh"
 !include "FileFunc.nsh"
 
-Name "Winc"
+!ifdef WINC_LOCAL_FORK
+  !define PRODUCT_LABEL "Winc (MaNan93 Fork)"
+  !define PACKAGE_PUBLISHER "MaNan93"
+!else
+  !define PRODUCT_LABEL "Winc"
+  !define PACKAGE_PUBLISHER "DEEIX"
+!endif
+Name "${PRODUCT_LABEL}"
 OutFile "${OUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\winc"
 InstallDirRegKey HKCU "Software\DEEIX\winc" "InstallDir"
 Icon "${SOURCE}\winc.ico"
 UninstallIcon "${SOURCE}\winc.ico"
 VIProductVersion "${VIVERSION}"
-VIAddVersionKey /LANG=1033 "ProductName" "Winc"
+VIAddVersionKey /LANG=1033 "ProductName" "${PRODUCT_LABEL}"
 VIAddVersionKey /LANG=1033 "FileDescription" "Winc installer"
 VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "DEEIX"
@@ -619,9 +626,9 @@ Section "Winc" SEC_MAIN
   !insertmacro UpdateUserPath "Add"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "Software\DEEIX\winc" "InstallDir" "$INSTDIR"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\winc" "DisplayName" "Winc"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\winc" "DisplayName" "${PRODUCT_LABEL}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\winc" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\winc" "Publisher" "DEEIX"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\winc" "Publisher" "${PACKAGE_PUBLISHER}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\winc" "DisplayIcon" "$INSTDIR\winc.ico"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\winc" "UninstallString" '$\"$INSTDIR\uninstall.exe$\"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\winc" "QuietUninstallString" '$\"$INSTDIR\uninstall.exe$\" /S'

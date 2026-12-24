@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('installers', 'portable')][string]$Phase,
+    [Parameter(Mandatory)][ValidateSet('installers', 'portable', 'nsis')][string]$Phase,
     [string]$Target = 'x86_64-pc-windows-msvc'
 )
 $ErrorActionPreference = 'Stop'
@@ -7,13 +7,27 @@ $targets = @{
     'x86_64-pc-windows-msvc'  = @{ Platform = 'windows-x64'; WixArch = 'x64'; WslServer = 'winc-server-Linux-x86_64' }
     'aarch64-pc-windows-msvc' = @{ Platform = 'windows-arm64'; WixArch = 'arm64'; WslServer = 'winc-server-Linux-aarch64' }
 }
+# A local x64 MinGW build uses the same installer payload as MSVC.
+if ($Phase -eq 'nsis' -and $Target -eq 'x86_64-pc-windows-gnu') {
+    $targets[$Target] = $targets['x86_64-pc-windows-msvc']
+}
 $targetInfo = $targets[$Target]
 if (-not $targetInfo) { throw "unsupported Windows target: $Target" }
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $version = (& node "$PSScriptRoot/../common/version.mjs").Trim()
 if ($LASTEXITCODE -ne 0) { throw 'cannot read the VERSION file' }
-$config = Get-Content "$env:RUNNER_TEMP/build-config.json" -Raw | ConvertFrom-Json
-if ($config.version -ne $version) { throw 'build configuration does not match the VERSION file' }
+if ($Phase -eq 'nsis') {
+    # Local unsigned installer. No release environment, signing keys or WiX required.
+    Push-Location $root
+    try {
+        $msiVersion = & node --input-type=module -e 'import {msiVersion,version} from "./release/common/config.mjs"; console.log(msiVersion(version()))'
+        if ($LASTEXITCODE -ne 0) { throw 'cannot determine installer version' }
+    } finally { Pop-Location }
+} else {
+    $config = Get-Content "$env:RUNNER_TEMP/build-config.json" -Raw | ConvertFrom-Json
+    if ($config.version -ne $version) { throw 'build configuration does not match the VERSION file' }
+    $msiVersion = $config.msiVersion
+}
 $release = "$root/target/$Target/release"
 $bundle = "$release/bundle"
 $stage = "$bundle/stage"
@@ -54,13 +68,21 @@ New-Item -ItemType Directory -Force "$stage/nsis", "$stage/msi", "$bundle/nsis",
 [IO.File]::WriteAllText("$stage/msi/winc-installation", "msi`n")
 $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
 $wix = "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin"
-if (-not (Test-Path $makensis) -or -not (Test-Path "$wix/candle.exe")) { throw 'NSIS 3.11 and WiX 3.14.1 are required' }
-$numericVersion = (($config.msiVersion.Split('.') + @('0', '0', '0', '0'))[0..3] -join '.')
+if ($Phase -eq 'nsis') {
+    if (-not (Test-Path $makensis)) { $makensis = (Get-Command makensis.exe -ErrorAction Stop).Source }
+} elseif (-not (Test-Path $makensis) -or -not (Test-Path "$wix/candle.exe")) { throw 'NSIS 3.11 and WiX 3.14.1 are required' }
+$numericVersion = (($msiVersion.Split('.') + @('0', '0', '0', '0'))[0..3] -join '.')
 $nsis = "$bundle/nsis/$stem-setup.exe"
 $nsisArgs = @('/V2', '/INPUTCHARSET', 'UTF8', "/DVERSION=$version", "/DVIVERSION=$numericVersion", "/DSOURCE=$stage", "/DWSL_SERVER=$wslServer", "/DOUT_FILE=$nsis")
-if ($env:WINDOWS_CERTIFICATE_THUMBPRINT) { $nsisArgs += "/DSIGN_SCRIPT=$PSScriptRoot/sign.ps1" }
+if ($Phase -eq 'nsis') { $nsisArgs += '/DWINC_LOCAL_FORK' }
+elseif ($env:WINDOWS_CERTIFICATE_THUMBPRINT) { $nsisArgs += "/DSIGN_SCRIPT=$PSScriptRoot/sign.ps1" }
 & $makensis @nsisArgs "$root/release/windows/installer.nsi"
 if ($LASTEXITCODE -ne 0) { throw "makensis failed with $LASTEXITCODE" }
+
+if ($Phase -eq 'nsis') {
+    Write-Output $nsis
+    return
+}
 
 # WiX's license dialog consumes RTF; escape the plain-text license without a new dependency.
 $license = (Get-Content "$root/LICENSE" -Raw).Replace('\', '\\').Replace('{', '\{').Replace('}', '\}').Replace("`r", '').Replace("`n", '\par ')
