@@ -865,7 +865,7 @@ pub fn editor_menu(
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
-    let capacity = 16
+    let capacity = 18
         + 2 * usize::from(selected)
         + usize::from(markdown)
         + navigation.size_hint().1.unwrap_or(0);
@@ -888,7 +888,13 @@ pub fn editor_menu(
     if selected {
         menu.push(Item(FormatSelection, editable));
     }
-    menu.push(Item(Fix, editable));
+    // JSON 转换不依赖扩展名。因超长行而只读的大文件仅允许转换全文。
+    let json = if selected { editable } else { formattable };
+    menu.extend([
+        Item(PrettyPrintJson, json),
+        Item(MinifyJson, json),
+        Item(Fix, editable),
+    ]);
     // 有选区时比较选中部分，菜单项的文字随之改变。
     let clipboard = match selected {
         true => CompareSelectionWithClipboard,

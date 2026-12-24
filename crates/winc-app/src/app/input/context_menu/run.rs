@@ -1,5 +1,6 @@
 //! 执行菜单里选中的命令。
 
+use winc_core::transform::JsonLayout;
 use winc_editor::panes::Axis;
 
 use super::*;
@@ -1046,6 +1047,8 @@ impl App {
             MenuCommand::PastePlain => self.paste_plain(),
             MenuCommand::Format => self.format_active(),
             MenuCommand::FormatSelection => self.format_selection(),
+            MenuCommand::PrettyPrintJson => self.reformat_json(JsonLayout::Pretty),
+            MenuCommand::MinifyJson => self.reformat_json(JsonLayout::Compact),
             MenuCommand::Fix => self.fix_active(),
             MenuCommand::CompareWithClipboard | MenuCommand::CompareSelectionWithClipboard => {
                 self.compare_with_clipboard()

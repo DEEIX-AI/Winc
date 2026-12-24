@@ -457,6 +457,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::CompareWithPrevious => t!("menu-compare-with-previous"),
         MenuCommand::CompareWithActive => t!("menu-compare-with-active-tab"),
         MenuCommand::FormatSelection => t!("cmd-format-selection"),
+        MenuCommand::PrettyPrintJson => t!("cmd-pretty-print-json"),
+        MenuCommand::MinifyJson => t!("cmd-minify-json"),
         MenuCommand::Fix => t!("cmd-fix"),
         MenuCommand::ToolAuto => t!("format-tool-auto"),
         MenuCommand::ToolPreset(i) => PRESETS.get(i).map_or("", |p| p.name),
