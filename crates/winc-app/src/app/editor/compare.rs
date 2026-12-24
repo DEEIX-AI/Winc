@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use ropey::Rope;
-use winc_editor::diff_view::{BlameSource, DiffSide, DiffView};
+use winc_editor::diff_view::{BlameSource, BlameVersion, DiffSide, DiffView};
 use winc_editor::format::Cancel;
 use winc_editor::{Document, Encoding, LARGE_FILE, PreviewKind};
 use winc_i18n::t;
@@ -49,6 +49,8 @@ struct Right {
 /// 后台比较好的结果。
 struct Compared {
     reference: Reference,
+    /// 手动刷新时替换原来的差异，不打开新标签。
+    refresh: Option<(DocumentId, u64)>,
     /// 比较的是否为选中部分。
     selection: bool,
     /// 文档的名字，用于标签标题和提示。
@@ -60,11 +62,18 @@ struct Compared {
 /// 与其他内容比较的后台任务的结果通道：发送端交给工作线程，接收端由界面线程轮询。
 pub(crate) struct Comparing {
     results: (Sender<Compared>, Receiver<Compared>),
+    /// 同一标签连续刷新时只采用最新一次的结果。
+    sequence: u64,
+    refreshing: std::collections::HashMap<DocumentId, u64>,
 }
 
 impl Default for Comparing {
     fn default() -> Self {
-        Comparing { results: channel() }
+        Comparing {
+            results: channel(),
+            sequence: 0,
+            refreshing: Default::default(),
+        }
     }
 }
 
@@ -169,6 +178,7 @@ impl App {
             };
             let _ = sender.send(Compared {
                 reference: Reference::Branch(label),
+                refresh: None,
                 selection: false,
                 name,
                 view,
@@ -205,10 +215,57 @@ impl App {
         rev: String,
         label: String,
     ) {
+        self.load_branch_file(root, path, rev, label, None);
+    }
+
+    /// 单文件分支比较保留着完整的引用名；提交号、本地分支和标签不属于远程比较。
+    pub(in crate::app) fn remote_file_source(&self, id: DocumentId) -> Option<&BlameSource> {
+        Self::remote_branch_source(self.editor.document(id)?.diff.as_deref()?)
+    }
+
+    pub(in crate::app) fn remote_branch_source(view: &DiffView) -> Option<&BlameSource> {
+        let source = view.old.blame.as_ref()?;
+        matches!(&source.version, BlameVersion::Commit(rev) if rev.starts_with("refs/remotes/"))
+            .then_some(source)
+    }
+
+    pub(in crate::app) fn refresh_branch_file(&mut self, id: DocumentId, root: &Path) {
+        let Some(source) = self.remote_file_source(id).filter(|s| s.root == root) else {
+            return;
+        };
+        let BlameVersion::Commit(rev) = &source.version else {
+            return;
+        };
+        let Some(view) = self.editor.document(id).and_then(|d| d.diff.as_deref()) else {
+            return;
+        };
+        self.load_branch_file(
+            root.to_owned(),
+            source.path.clone(),
+            rev.clone(),
+            view.old.title.clone(),
+            Some(id),
+        );
+    }
+
+    fn load_branch_file(
+        &mut self,
+        root: PathBuf,
+        path: PathBuf,
+        rev: String,
+        label: String,
+        refresh: Option<DocumentId>,
+    ) {
         let Some((name, right_title, right_buffer, language)) = self.prepare_file_compare(&path)
         else {
             return;
         };
+        let refresh = refresh.map(|id| {
+            let compares = &mut self.caches.compares;
+            compares.sequence += 1;
+            compares.refreshing.insert(id, compares.sequence);
+            (id, compares.sequence)
+        });
         let sender = self.caches.compares.results.0.clone();
         let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_git(UserEvent::Compared, move |tool| {
@@ -228,6 +285,7 @@ impl App {
                 });
             let _ = sender.send(Compared {
                 reference: Reference::Branch(label),
+                refresh,
                 selection: false,
                 name,
                 view,
@@ -338,6 +396,7 @@ impl App {
             let view = compare(left, right, language, &name, indent_heuristic);
             let compared = Compared {
                 reference,
+                refresh: None,
                 selection,
                 name,
                 view,
@@ -349,6 +408,13 @@ impl App {
     /// 收下后台比较好的结果：内容相同时提示，否则在差异标签中打开并定位到第一处改动。
     pub(in crate::app) fn poll_compares(&mut self) {
         while let Ok(compared) = self.caches.compares.results.1.try_recv() {
+            if let Some((id, request)) = compared.refresh {
+                let pending = &mut self.caches.compares.refreshing;
+                if pending.get(&id) != Some(&request) {
+                    continue;
+                }
+                pending.remove(&id);
+            }
             let name = compared.name.as_str();
             let view = match compared.view {
                 Ok(view) => view,
@@ -357,6 +423,24 @@ impl App {
                     continue;
                 }
             };
+            if let Some((id, _)) = compared.refresh {
+                // 读取期间可能关掉或复用了标签。保留滚动、选区与尚未保存的右侧缓冲区。
+                let Some(doc) = self.editor.document(id) else {
+                    continue;
+                };
+                if doc.diff.as_ref().and_then(|v| v.old.blame.as_ref()) != view.old.blame.as_ref() {
+                    continue;
+                }
+                let title = doc.title.clone().unwrap_or_default();
+                if let Some(index) = self.editor.replace_diff(id, &title, view) {
+                    self.sync_diff_source(index);
+                    if self.editor.active == Some(index) {
+                        self.clamp_scroll();
+                    }
+                    self.request_redraw();
+                }
+                continue;
+            }
             if view.is_identical() {
                 self.flash(match (&compared.reference, compared.selection) {
                     (Reference::Clipboard, true) => {

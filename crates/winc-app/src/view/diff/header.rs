@@ -127,12 +127,14 @@ pub(super) fn draw_header(
     let combined = app.diff_combinable().then_some(DiffTarget::Combined);
     let combined_on = app.config.git_combined_diff == Some(true);
     let text_only = |targets: [DiffTarget; 2]| targets.into_iter().filter(|_| view.image.is_none());
+    let refresh = app.diff_refresh_root(view).map(|_| DiffTarget::Refresh);
     let targets = combined
         .into_iter()
         .chain(text_only([DiffTarget::Layout, DiffTarget::Collapse]))
         .chain(files)
         .chain(text_only([DiffTarget::Next, DiffTarget::Previous]))
-        .chain(open);
+        .chain(open)
+        .chain(refresh);
     for target in targets {
         let rect = Rect::new(right - BUTTON, y, BUTTON, BUTTON);
         right = rect.x - 2.0;
@@ -146,6 +148,7 @@ pub(super) fn draw_header(
         );
         let c = center(rect);
         match target {
+            DiffTarget::Refresh => icons::refresh(frame, c, p.text_muted, rect),
             DiffTarget::Previous => {
                 icons::chevron(frame, c, 8.0, Direction::Up, p.text_muted, rect)
             }

@@ -615,6 +615,7 @@ git-log-filter-author = 作者
 git-log-filter-file = 文件 { $path }
 git-log-clear-filter = 清除筛选
 git-log-refreshing = 正在刷新…
+git-refresh-fetch-failed = 未能获取远程更新，仍显示本地结果。
 git-log-refreshed = 已刷新日志
 git-log-loading = 正在读取…
 git-log-commit-count = { $count }{ $more } 个提交

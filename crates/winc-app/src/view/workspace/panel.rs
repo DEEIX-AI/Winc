@@ -1229,6 +1229,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 None => app.hits.diff.iter().find(|(_, t)| *t == target)?.0,
             };
             let label = match target {
+                DiffTarget::Refresh => with_key(t!("git-log-refresh"), Some(Action::GitRefreshLog)),
                 DiffTarget::Previous => with_key(
                     t!("workspace-tip-previous-change"),
                     Some(Action::PreviousDifference),

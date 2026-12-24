@@ -291,10 +291,20 @@ impl App {
     pub(crate) fn reload_log(&mut self, id: DocumentId) {
         self.git.log.seek.take_if(|(doc, _)| *doc == id);
         let active = self.log_doc().is_some_and(|doc| doc.id == id);
+        // 编辑区里从远程分支比较打开差异后，原日志标签虽然在后台也要恢复选中的提交。
+        let preview = self.git.log.seek.is_none()
+            && self
+                .git
+                .log
+                .tree
+                .as_ref()
+                .is_some_and(|t| t.source.branch_log == Some(id));
         if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
             let selected = view.selected_key();
             view.reset();
-            if active && let Some(key) = selected {
+            if (active || preview)
+                && let Some(key) = selected
+            {
                 // HEAD 切换后旧提交可能不可达，恢复选择时最多读到上次已经加载的那一批。
                 let limit = if view.query.branches.iter().any(|b| b == "HEAD") {
                     view.commits.len()
@@ -307,14 +317,26 @@ impl App {
         }
     }
 
-    /// 刷新当前日志标签并重读仓库状态（提交、分支、工作树与未提交的更改），不访问远程仓库。
+    /// 手动刷新先读取本地日志和仓库状态，再按设置获取当前仓库的远程更新。
     pub(in crate::app) fn refresh_log(&mut self) {
+        let target = self.log_doc().and_then(|doc| {
+            let view = doc.log.as_deref()?;
+            if let Some(compare) = &view.compare
+                && !self.compares_remote_branch(compare)
+            {
+                return None;
+            }
+            Some((doc.id, view.selected_root()?.to_owned()))
+        });
         if let Some(id) = self.log_doc().map(|d| d.id) {
             self.git.log.refreshing = Some(id);
             self.reload_log(id);
         }
         // 列表上方的未提交更改、分支筛选与侧栏工作树来自仓库状态，因此同时刷新仓库状态。
         self.git_refresh();
+        if let Some((id, root)) = target {
+            self.fetch_on_refresh(id, root);
+        }
     }
 
     /// 在当前仓库的 `HEAD` 或分支变化后重新读取它已打开的日志标签。

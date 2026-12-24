@@ -214,6 +214,7 @@ impl Setting {
             | Setting::GitCommitHistory
             | Setting::GitLineCounts
             | Setting::GitAutoFetch
+            | Setting::GitFetchOnRefresh
             | Setting::GitLogAllBranches
             | Setting::GitTree
             | Setting::GitStagingArea

@@ -304,8 +304,14 @@ impl App {
                     doc,
                     request,
                     revision,
+                    refresh,
                     result,
                 } => {
+                    let preview = self
+                        .git
+                        .log
+                        .preview
+                        .filter(|&id| refresh && self.remote_preview_log(id) == Some(doc));
                     let Some(view) = self
                         .log_document_mut(doc)
                         .and_then(|d| d.log.as_deref_mut())
@@ -318,9 +324,14 @@ impl App {
                         Ok(compare) => {
                             view.compare_request += 1;
                             view.compare = Some(*compare);
-                            view.details_scroll = 0.0;
-                            self.git.log.file = None;
+                            if !refresh {
+                                view.details_scroll = 0.0;
+                                self.git.log.file = None;
+                            }
                             self.git.log.waiting = None;
+                            if let Some(id) = preview {
+                                self.open_log_file_of(doc, 0, Some(id));
+                            }
                         }
                         Err(error) => self.notify(
                             NoticeKind::Error,
@@ -333,6 +344,7 @@ impl App {
                 Loaded::Diff { source, .. } if !self.log_diff_open(&source) => {}
                 Loaded::Diff {
                     source,
+                    refresh,
                     file,
                     line,
                     title,
@@ -350,6 +362,20 @@ impl App {
                             subject: source.subject.clone(),
                             detail: source.detail.clone(),
                         });
+                        if let Some(id) = refresh {
+                            if self.git.log.preview == Some(id)
+                                && self.editor.replace_diff(id, &title, *view).is_some()
+                            {
+                                let scroll = self.git.log.files.scroll;
+                                self.select_log_diff(source, file);
+                                self.git.log.files.scroll = scroll;
+                                if self.editor.active().is_some_and(|d| d.id == id) {
+                                    self.sync_log_files_panel();
+                                    self.clamp_scroll();
+                                }
+                            }
+                            continue;
+                        }
                         let editable = self.bind_diff_worktree_path(&mut view);
                         // 上一个文件的三栏审阅先交还差异，标签才能按差异标签复用。
                         self.end_merge_review();
@@ -487,10 +513,16 @@ impl App {
         // 保留详情：仍是同一提交时（刷新、`HEAD` 变化）无需重新读取，详情一栏不闪烁。
         let failed = view.error.is_some();
         let active = self.log_doc().is_some_and(|d| d.id == doc);
-        if let Some(row) = row
-            && active
-        {
-            self.select_log_row(row);
+        if let Some(row) = row {
+            if active {
+                self.select_log_row(row);
+            } else if found.is_some()
+                && let Some(view) = self
+                    .log_document_mut(doc)
+                    .and_then(|d| d.log.as_deref_mut())
+            {
+                view.selected = Some(row);
+            }
         }
         if self.git.log.refreshing == Some(doc) {
             self.git.log.refreshing = None;

@@ -193,6 +193,8 @@ pub(crate) struct DiffCross {
 /// 差异标签中的可点击目标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffTarget {
+    /// 重新读取远程分支并刷新比较。
+    Refresh,
     /// 「合并差异视图」开关：打开后换成「未提交的更改」，停在这个文件。
     Combined,
     /// 上一处改动。
@@ -407,6 +409,7 @@ impl App {
     /// 处理差异标签中 `target` 的点击。
     pub(super) fn press_diff(&mut self, target: DiffTarget) {
         match target {
+            DiffTarget::Refresh => self.refresh_remote_diff(),
             DiffTarget::Previous => self.jump_difference(false),
             DiffTarget::Next => self.jump_difference(true),
             DiffTarget::PreviousFile => self.step_diff_file(false),

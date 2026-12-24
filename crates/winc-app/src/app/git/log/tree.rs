@@ -14,6 +14,8 @@ pub(crate) struct LogDiffTree {
     pub(super) source: Arc<LogDiffSource>,
     /// 当前打开的文件在 `source.files` 中的下标。
     pub(super) selected: usize,
+    /// 这次显示对应的请求序号。切换文件期间不再刷新上一个文件。
+    pub(super) request: u64,
 }
 
 /// 文件栏的默认宽度（逻辑像素）：文件名、目录和增删统计在一行里写得下。
@@ -45,7 +47,7 @@ impl App {
     /// 在差异标签中打开当前文件列表中的第 `file` 个文件（在后台读取）。
     pub(in crate::app) fn open_log_diff_file(&mut self, file: usize) {
         if let Some(tree) = &self.git.log.tree {
-            self.load_log_diff(Arc::clone(&tree.source), file);
+            self.load_log_diff(Arc::clone(&tree.source), file, None);
         }
     }
 
@@ -64,6 +66,7 @@ impl App {
         self.git.log.tree = Some(LogDiffTree {
             source,
             selected: file,
+            request: self.git.log.diff_request,
         });
     }
 

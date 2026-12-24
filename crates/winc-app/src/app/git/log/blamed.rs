@@ -23,6 +23,7 @@ impl App {
             let path = root.join(&file.path);
             let name = winc_editor::display_name(&path);
             let mut source = LogDiffSource {
+                branch_log: None,
                 root,
                 old: None,
                 worktree: false,
@@ -64,6 +65,7 @@ impl App {
             });
             let _ = sender.send(Loaded::Diff {
                 request,
+                refresh: None,
                 source: Arc::new(source),
                 file: at,
                 line: Some(line.saturating_sub(1) as usize),

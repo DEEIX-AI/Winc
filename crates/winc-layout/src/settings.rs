@@ -414,6 +414,8 @@ pub enum Setting {
     GitLineCounts,
     /// 定时在后台获取（`git.autoFetch`）。
     GitAutoFetch,
+    /// 手动刷新时获取远程更新（`git.fetchOnRefresh`）。
+    GitFetchOnRefresh,
     /// Git 历史默认列出全部分支。
     GitLogAllBranches,
     /// 提交视图的更改列表按目录排成树；记在状态文件里，与「⋯」菜单中的是同一个开关。

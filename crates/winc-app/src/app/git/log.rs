@@ -366,6 +366,8 @@ enum Loaded {
     /// 与输入的版本 `revision` 比较的结果：两侧已按先后排好，文件已取回。
     CompareRevision {
         doc: DocumentId,
+        /// 刷新现有比较时保留详情的滚动位置，同时更新从这里打开的差异。
+        refresh: bool,
         /// 发起时的 `LogView::compare_request`。
         request: u64,
         revision: String,
@@ -375,6 +377,8 @@ enum Loaded {
     Diff {
         /// 发起读取时的请求序号，与 `LogState::diff_request` 不同时结果已过时。
         request: u64,
+        /// 刷新时只替换这个差异标签，不切换标签。
+        refresh: Option<DocumentId>,
         /// 文件所属的提交或比较。
         source: Arc<LogDiffSource>,
         /// 文件在 `source.files` 中的下标。
@@ -396,6 +400,8 @@ enum Loaded {
 /// 从日志打开的差异所属的提交或比较。
 #[derive(PartialEq, Eq)]
 pub(in crate::app) struct LogDiffSource {
+    /// 分支比较所在的日志标签。即使提交号相同，固定提交间的差异也不跟随分支移动。
+    branch_log: Option<DocumentId>,
     /// 所在仓库的根目录。
     root: PathBuf,
     /// 旧的一侧的提交；根提交没有父提交，为 `None`。
@@ -955,12 +961,12 @@ impl App {
     /// 打开选中提交中第 `i` 个改动文件的差异：左侧为第一个父提交中的版本，右侧为该提交中的版本。
     fn open_log_file(&mut self, i: usize) {
         if let Some(log) = self.log_doc().filter(|d| d.log.is_some()) {
-            self.open_log_file_of(log.id, i);
+            self.open_log_file_of(log.id, i, None);
         }
     }
 
     /// 打开日志标签 `log` 中选中提交（或比较）的第 `i` 个改动文件的差异。
-    fn open_log_file_of(&mut self, log: DocumentId, i: usize) {
+    fn open_log_file_of(&mut self, log: DocumentId, i: usize, refresh: Option<DocumentId>) {
         let Some(root) = self
             .log_document(log)
             .and_then(|d| d.log.as_deref()?.selected_root())
@@ -978,6 +984,7 @@ impl App {
                     format!("{}…{}", short(&compare.from), short(&compare.to))
                 };
                 return Some(LogDiffSource {
+                    branch_log: self.compares_remote_branch(compare).then_some(log),
                     root: root.clone(),
                     old: Some(compare.from.clone()),
                     new: compare.to.clone(),
@@ -996,6 +1003,7 @@ impl App {
             let details = view.details.as_ref().filter(|d| d.matches(commit))?;
             // 恰有两个父提交的合并：两个父提交都改过的文件打开成三栏审阅。
             Some(LogDiffSource {
+                branch_log: None,
                 root: root.clone(),
                 old: details.base.clone(),
                 new: commit.oid.clone(),
@@ -1011,12 +1019,43 @@ impl App {
         }) else {
             return;
         };
-        self.diff.land = None;
-        self.load_log_diff(Arc::new(source), i);
+        if refresh.is_none() {
+            self.diff.land = None;
+        }
+        self.load_log_diff(Arc::new(source), i, refresh);
     }
 
-    fn load_log_diff(&mut self, source: Arc<LogDiffSource>, i: usize) {
-        let Some(file) = source.files.get(i) else {
+    fn load_log_diff(
+        &mut self,
+        source: Arc<LogDiffSource>,
+        mut i: usize,
+        refresh: Option<DocumentId>,
+    ) {
+        let mut unchanged = None;
+        if let Some(id) = refresh {
+            // 刷新后文件顺序可能变了。比较已无差异时仍读取原路径，不往改动列表里添加文件。
+            let Some(path) = self
+                .editor
+                .document(id)
+                .and_then(|d| d.diff.as_ref()?.file_path())
+            else {
+                return;
+            };
+            i = source
+                .files
+                .iter()
+                .position(|f| f.path == path)
+                .unwrap_or(0);
+            if source.files.is_empty() {
+                unchanged = Some(CommitFile {
+                    path: path.to_owned(),
+                    from: None,
+                    change: winc_editor::git::Change::Modified,
+                    lines: None,
+                });
+            }
+        }
+        let Some(file) = source.files.get(i).or(unchanged.as_ref()) else {
             return;
         };
         let name = winc_editor::display_name(&file.path);
@@ -1026,12 +1065,23 @@ impl App {
         let sender = self.git.log.results.0.clone();
         let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_git(UserEvent::GitLog, move |tool| {
-            let view = match tool {
-                Ok(git) => prepare_log_file(&git, &source, i, indent_heuristic),
-                Err(e) => Err(unusable(&e)),
-            };
+            let view = tool
+                .map_err(|e| unusable(&e))
+                .and_then(|git| match unchanged {
+                    Some(file) => commit_diff(
+                        &git,
+                        &source.root,
+                        source.old.as_deref(),
+                        &source.new,
+                        &file,
+                        indent_heuristic,
+                    )
+                    .map(|view| Prepared::Diff(Box::new(view))),
+                    None => prepare_log_file(&git, &source, i, indent_heuristic),
+                });
             let _ = sender.send(Loaded::Diff {
                 request,
+                refresh,
                 source,
                 file: i,
                 line: None,

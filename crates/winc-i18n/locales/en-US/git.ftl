@@ -766,6 +766,7 @@ git-log-filter-author = Author
 git-log-filter-file = File { $path }
 git-log-clear-filter = Clear Filter
 git-log-refreshing = Refreshing…
+git-refresh-fetch-failed = Couldn’t fetch remote updates. Showing local results.
 git-log-refreshed = Log refreshed
 git-log-loading = Loading…
 git-log-commit-count = { $count ->

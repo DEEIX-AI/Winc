@@ -160,11 +160,20 @@ impl App {
         let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
             return;
         };
-        let Some((id, request)) = self.log_doc_mut().and_then(|doc| {
-            let view = doc.log.as_deref_mut()?;
-            view.compare_request += 1;
-            Some((doc.id, view.compare_request))
-        }) else {
+        if let Some(id) = self.log_doc().map(|doc| doc.id) {
+            self.load_revision_comparison(id, root, commit, revision, false);
+        }
+    }
+
+    fn load_revision_comparison(
+        &mut self,
+        id: DocumentId,
+        root: PathBuf,
+        commit: String,
+        revision: String,
+        refresh: bool,
+    ) {
+        let Some(request) = self.next_comparison(id) else {
             return;
         };
         let sender = self.git.log.results.0.clone();
@@ -192,6 +201,7 @@ impl App {
             });
             let _ = sender.send(Loaded::CompareRevision {
                 doc: id,
+                refresh,
                 request,
                 revision,
                 result: result.map(Box::new),
@@ -238,12 +248,19 @@ impl App {
         if self.active_log_root() != Some(&root) {
             self.set_log_repositories(vec![root.clone()]);
         }
-        // 尚未返回的比较作废：连续换对象或交换两方时以最后一次为准。
-        let Some((id, request)) = self.log_doc_mut().and_then(|doc| {
-            let view = doc.log.as_deref_mut()?;
-            view.compare_request += 1;
-            Some((doc.id, view.compare_request))
-        }) else {
+        if let Some(id) = self.log_doc().map(|d| d.id) {
+            self.load_branch_comparison(id, root, sides, false);
+        }
+    }
+
+    fn load_branch_comparison(
+        &mut self,
+        id: DocumentId,
+        root: PathBuf,
+        sides: BranchSides,
+        refresh: bool,
+    ) {
+        let Some(request) = self.next_comparison(id) else {
             return;
         };
         let sender = self.git.log.results.0.clone();
@@ -266,11 +283,115 @@ impl App {
             });
             let _ = sender.send(Loaded::CompareRevision {
                 doc: id,
+                refresh,
                 request,
                 revision,
                 result: result.map(Box::new),
             });
         });
+    }
+
+    /// 尚未返回的比较作废：连续换对象或交换两方时以最后一次为准。
+    fn next_comparison(&mut self, id: DocumentId) -> Option<u64> {
+        let view = self.log_document_mut(id)?.log.as_deref_mut()?;
+        view.compare_request += 1;
+        Some(view.compare_request)
+    }
+
+    /// 「与指定版本比较」也能输入远程分支名。同名本地分支或标签优先，避免无关的网络请求。
+    fn remote_revision<'a>(&self, compare: &'a Compare) -> Option<(&'a str, &'a str)> {
+        let (commit, name) = match (&compare.from_name, &compare.to_name) {
+            (Some(name), None) => (&compare.to, name),
+            (None, Some(name)) => (&compare.from, name),
+            _ => return None,
+        };
+        let mut matches = self.git.branches.iter().filter(|b| &b.name == name);
+        let remote = name.starts_with("refs/remotes/")
+            || (matches.next().is_some_and(|b| b.remote)
+                && matches.next().is_none()
+                && !self.git.tags.contains(name));
+        remote.then_some((commit, name))
+    }
+
+    pub(super) fn compares_remote_branch(&self, compare: &Compare) -> bool {
+        compare
+            .branches
+            .as_ref()
+            .is_some_and(|s| s.other.starts_with("refs/remotes/"))
+            || self.remote_revision(compare).is_some()
+    }
+
+    /// 日志中打开的差异只有仍对应原来的远程分支比较时才随它更新。
+    pub(super) fn remote_preview_log(&self, id: DocumentId) -> Option<DocumentId> {
+        if self.git.log.preview != Some(id) {
+            return None;
+        }
+        let tree = self.git.log.tree.as_ref()?;
+        if tree.request != self.git.log.diff_request {
+            return None;
+        }
+        let log = tree.source.branch_log?;
+        let view = self.log_document(log)?.log.as_deref()?;
+        self.log_details_shown_file(view)?;
+        self.compares_remote_branch(view.compare.as_ref()?)
+            .then_some(log)
+    }
+
+    /// 当前差异来自文件与远程分支的比较，或从日志的远程分支比较打开。
+    pub(crate) fn remote_diff_root(&self) -> Option<&Path> {
+        self.diff_refresh_root(self.editor.active()?.diff.as_deref()?)
+    }
+
+    /// 绘制标题栏时差异暂时从文档中取出，直接用正在绘制的视图。
+    pub(crate) fn diff_refresh_root<'a>(&'a self, view: &'a DiffView) -> Option<&'a Path> {
+        if let Some(source) = Self::remote_branch_source(view) {
+            return Some(&source.root);
+        }
+        self.remote_preview_log(self.editor.active()?.id)?;
+        Some(&self.git.log.tree.as_ref()?.source.root)
+    }
+
+    pub(in crate::app) fn refresh_remote_diff(&mut self) {
+        if let Some(root) = self.remote_diff_root().map(Path::to_owned)
+            && let Some(id) = self.editor.active().map(|d| d.id)
+        {
+            self.fetch_on_refresh(self.remote_preview_log(id).unwrap_or(id), root);
+        }
+    }
+
+    /// 获取期间可以切换或关闭标签，不重新打开已关闭的比较。
+    pub(in crate::app::git) fn refresh_branch_comparison(&mut self, id: DocumentId, root: &Path) {
+        if self.remote_file_source(id).is_some() {
+            self.refresh_branch_file(id, root);
+            return;
+        }
+        let Some(view) = self.log_document(id).and_then(|d| d.log.as_deref()) else {
+            return;
+        };
+        let Some(compare) = view
+            .compare
+            .as_ref()
+            .filter(|_| view.selected_root() == Some(root))
+        else {
+            return;
+        };
+        if let Some(sides) = &compare.branches
+            && sides.other.starts_with("refs/remotes/")
+        {
+            let mut sides = sides.clone();
+            if self.git.root.as_deref() == Some(root) {
+                sides.current = self.current_branch_label();
+            }
+            self.load_branch_comparison(id, root.to_owned(), sides, true);
+        } else if let Some((commit, revision)) = self.remote_revision(compare) {
+            self.load_revision_comparison(
+                id,
+                root.to_owned(),
+                commit.to_owned(),
+                revision.to_owned(),
+                true,
+            );
+        }
     }
 
     /// 返回日志中正在进行的分支比较的两方。
