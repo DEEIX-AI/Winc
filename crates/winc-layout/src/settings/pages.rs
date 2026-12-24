@@ -458,6 +458,7 @@ impl SettingsPage {
                             S::GitConfirmCommitAll,
                             S::GitTree,
                             S::GitLineCounts,
+                            S::GitDirectoryLineCounts,
                             S::GitCommitHistory,
                         ],
                     ),
@@ -805,7 +806,7 @@ impl Setting {
             | S::GitConfirmPush
             | S::GitAutoFetch
             | S::GitLogAllBranches => SettingsPage::Git,
-            S::GitCommitHistory | S::GitLineCounts => SettingsPage::Git,
+            S::GitCommitHistory | S::GitLineCounts | S::GitDirectoryLineCounts => SettingsPage::Git,
             S::GitRememberCredentials
             | S::GitTrustAllRepositories
             | S::GitTrustedRepo(_)

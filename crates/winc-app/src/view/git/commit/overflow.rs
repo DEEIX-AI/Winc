@@ -54,8 +54,13 @@ pub(in crate::view) fn commit_overflow(app: &App, frame: &mut Frame<'_>) -> Opti
         return None;
     }
     let band = Rect::new(list.x + 8.0, y, list.w - 16.0, COMMIT_ROW);
-    let home = row_actions(app, &rows, row).map(|t| actions_home(band, t.len(), 0.0));
-    let text_end = home.map_or(band.right() - 6.0, |home| home.first.x - 4.0);
+    let tail = row_tail(app, frame, &rows, row);
+    let home = row_actions(app, &rows, row).map(|t| actions_home(band, t.len(), tail));
+    let text_end = match home {
+        Some(home) => home.first.x - 4.0,
+        None if tail > 0.0 => stat_right(band, tail),
+        None => band.right() - 6.0,
+    };
     let text = row_text(app, status, root, (&rows, row))?;
     let end = name_end(app, frame, &text, band);
     if end <= text_end {
@@ -88,6 +93,21 @@ pub(super) fn row_actions(app: &App, rows: &CommitRows, row: usize) -> Option<Ro
         CommitRow::File { index, .. } => Some(file_row_actions(app, rows.group_of(row), *index)),
         CommitRow::Dir { group, .. } => dir_row_actions(app, *group, row),
         CommitRow::Group(_) => None,
+    }
+}
+
+/// Return the trailing count-pill width reserved at the right edge of `row` (0 when directory
+/// counts are disabled or for file rows).
+fn row_tail(app: &App, frame: &mut Frame<'_>, rows: &CommitRows, row: usize) -> f32 {
+    if !app.git_directory_line_counts_shown() {
+        return 0.0;
+    }
+    match rows.get(row) {
+        Some(CommitRow::Dir { group, dir, .. }) => {
+            let count = rows.dir(*group, dir).len().to_string();
+            count_tail(app, frame, &count)
+        }
+        _ => 0.0,
     }
 }
 
@@ -143,8 +163,9 @@ pub(in crate::view) fn draw_commit_overflow(app: &App, frame: &mut Frame<'_>) {
     }
     let band = Rect::new(list.x + 8.0, y, list.w - 16.0, COMMIT_ROW);
     let x = band.x + text.offset;
+    let tail = row_tail(app, frame, &rows, row);
     let actions = row_actions(app, &rows, row).map(|targets| {
-        let home = actions_home(band, targets.len(), 0.0);
+        let home = actions_home(band, targets.len(), tail);
         (actions_after(app, home, x + view.width), targets)
     });
     let right = match actions {

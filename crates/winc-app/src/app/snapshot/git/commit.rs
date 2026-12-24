@@ -159,3 +159,52 @@ fn a_refresh_during_a_fold_drops_the_outdated_rows() {
     paint(&mut app);
     assert!(app.git.commit.motion.is_none());
 }
+
+/// Per-directory line counts can only be configured while `git.lineCounts` is enabled, and
+/// disabling the parent setting disables the child without losing its stored preference.
+#[test]
+fn directory_line_counts_setting_follows_parent_line_counts() {
+    let dir = search_folder("git-dir-line-counts-setting");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Git);
+
+    // Default state: Line Counts on, per-directory line counts off and editable.
+    assert!(app.switch_on(Setting::GitLineCounts));
+    assert!(app.setting_editable(Setting::GitDirectoryLineCounts));
+    assert!(!app.switch_on(Setting::GitDirectoryLineCounts));
+    assert!(!app.git_directory_line_counts_shown());
+
+    // Enable per-directory line counts while parent is enabled.
+    app.settings_toggle(Setting::GitDirectoryLineCounts);
+    assert!(app.switch_on(Setting::GitDirectoryLineCounts));
+    assert!(app.git_directory_line_counts_shown());
+    assert_eq!(app.config.git_directory_line_counts, Some(true));
+
+    // Disable parent Line Counts: child becomes disabled and non-configurable via all inputs.
+    app.settings_toggle(Setting::GitLineCounts);
+    assert!(!app.setting_editable(Setting::GitDirectoryLineCounts));
+    assert!(!app.switch_on(Setting::GitDirectoryLineCounts));
+    assert!(!app.git_directory_line_counts_shown());
+
+    app.settings.selected = Setting::GitDirectoryLineCounts;
+    app.settings_toggle(Setting::GitDirectoryLineCounts);
+    app.settings_activate();
+    app.settings_step(true);
+    app.settings_step(false);
+    assert!(!app.switch_on(Setting::GitDirectoryLineCounts));
+    assert_eq!(app.config.git_directory_line_counts, Some(true));
+
+    // Re-enabling parent Line Counts restores editability and the saved preference.
+    app.settings_toggle(Setting::GitLineCounts);
+    assert!(app.setting_editable(Setting::GitDirectoryLineCounts));
+    assert!(app.switch_on(Setting::GitDirectoryLineCounts));
+    assert!(app.git_directory_line_counts_shown());
+
+    // Config serialization round-trip.
+    let json = app.config.to_json();
+    let (parsed, problems) = Config::parse(&json);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.git_directory_line_counts, Some(true));
+    let _ = std::fs::remove_dir_all(dir);
+}

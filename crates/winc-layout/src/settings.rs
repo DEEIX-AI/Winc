@@ -414,6 +414,8 @@ pub enum Setting {
     GitCommitHistory,
     /// 提交视图中的增删行数（`git.lineCounts`）。
     GitLineCounts,
+    /// Recursive per-directory line counts in the commit view (`git.directoryLineCounts`).
+    GitDirectoryLineCounts,
     /// 定时在后台获取（`git.autoFetch`）。
     GitAutoFetch,
     /// Git 历史默认列出全部分支。

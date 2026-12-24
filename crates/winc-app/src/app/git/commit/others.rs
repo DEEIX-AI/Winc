@@ -129,15 +129,39 @@ pub(crate) enum OtherRow {
     TreeFile(usize, usize, OtherGroup, usize),
 }
 
+/// Recursive file count and optional `(added, removed)` line total for one directory row in
+/// another repository.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct OtherDirSummary {
+    pub files: usize,
+    pub lines: Option<(usize, usize)>,
+}
+
+/// Cached rows and optional recursive per-directory summaries for other repositories.
+#[derive(Debug, Default)]
+pub(super) struct OtherRowsData {
+    pub(super) rows: Vec<OtherRow>,
+    dir_summaries: HashMap<usize, OtherDirSummary>,
+}
+
 /// 绘制和折叠动画共用的行快照。不列出其他仓库时无需分配。
 #[derive(Debug, Clone, Default)]
-pub(crate) struct OtherRows(Option<Rc<Vec<OtherRow>>>);
+pub(crate) struct OtherRows(Option<Rc<OtherRowsData>>);
+
+impl OtherRows {
+    /// Return the recursive file count and line totals for the directory at `row`, when computed.
+    pub(crate) fn dir_summary(&self, row: usize) -> Option<OtherDirSummary> {
+        self.0
+            .as_deref()
+            .and_then(|data| data.dir_summaries.get(&row).copied())
+    }
+}
 
 impl Deref for OtherRows {
     type Target = [OtherRow];
 
     fn deref(&self) -> &Self::Target {
-        self.0.as_deref().map_or(&[], Vec::as_slice)
+        self.0.as_deref().map_or(&[], |data| data.rows.as_slice())
     }
 }
 
@@ -150,6 +174,8 @@ pub(crate) struct OtherRowsKey {
     root: Option<PathBuf>,
     /// 是否暂存区视图（分组不同）。
     staging: bool,
+    /// Whether per-directory line totals are enabled for directory rows.
+    dir_line_counts: bool,
     /// 列表、树形、排序、紧凑目录及目录折叠状态的版本。
     layout: u64,
     /// 仓库列表。
@@ -169,6 +195,10 @@ fn commits_staged(entry: &Entry) -> bool {
 }
 
 /// 将其他仓库一组的改动按目录排列，沿用当前仓库的紧凑目录和文件排序规则。
+///
+/// When `dir_summaries` is `Some`, accumulates recursive file counts and `(added, removed)` line
+/// totals for each directory row in a single bottom-up pass and returns `(files, added, removed)`.
+#[allow(clippy::too_many_arguments)]
 fn push_other_level<'a>(
     commit: &CommitState,
     status: &Status,
@@ -177,7 +207,11 @@ fn push_other_level<'a>(
     items: Vec<(usize, &'a Path)>,
     depth: usize,
     out: &mut Vec<OtherRow>,
-) {
+    mut dir_summaries: Option<&mut HashMap<usize, OtherDirSummary>>,
+) -> (usize, usize, usize) {
+    let staging = commit.staging();
+    let staged_group = group == OtherGroup::Staged;
+    let (mut total_files, mut total_added, mut total_removed) = (0usize, 0usize, 0usize);
     let mut files = Vec::new();
     let mut dirs: BTreeMap<NaturalName<'a>, Vec<(usize, &'a Path)>> = BTreeMap::new();
     for (index, path) in items {
@@ -206,28 +240,69 @@ fn push_other_level<'a>(
             .map(|p| p.as_os_str().to_string_lossy())
             .collect::<Vec<_>>()
             .join("/");
+        let row_index = out.len();
         out.push(OtherRow::Dir(repo, group, full.clone(), label, depth));
-        if !commit
-            .other_collapsed_dirs
-            .contains(&(root.to_path_buf(), group, full.clone()))
-        {
-            push_other_level(
-                commit,
-                status,
-                (repo, root, group),
-                &full,
-                sub,
-                depth + 1,
-                out,
+        let (count, added, removed) =
+            if !commit
+                .other_collapsed_dirs
+                .contains(&(root.to_path_buf(), group, full.clone()))
+            {
+                push_other_level(
+                    commit,
+                    status,
+                    (repo, root, group),
+                    &full,
+                    sub,
+                    depth + 1,
+                    out,
+                    dir_summaries.as_deref_mut(),
+                )
+            } else if dir_summaries.is_some() {
+                let (mut a, mut r) = (0usize, 0usize);
+                for &(index, _) in &sub {
+                    if let Some(entry) = status.entries.get(index)
+                        && let Some((da, dr)) =
+                            status.line_counts.of_entry(entry, staging, staged_group)
+                    {
+                        a += da;
+                        r += dr;
+                    }
+                }
+                (sub.len(), a, r)
+            } else {
+                (0, 0, 0)
+            };
+        if let Some(summaries) = dir_summaries.as_deref_mut() {
+            summaries.insert(
+                row_index,
+                OtherDirSummary {
+                    files: count,
+                    lines: (added > 0 || removed > 0).then_some((added, removed)),
+                },
             );
         }
+        total_files += count;
+        total_added += added;
+        total_removed += removed;
     }
     commit.sort_files(status, &mut files);
+    if dir_summaries.is_some() {
+        total_files += files.len();
+        for &(index, _) in &files {
+            if let Some(entry) = status.entries.get(index)
+                && let Some((da, dr)) = status.line_counts.of_entry(entry, staging, staged_group)
+            {
+                total_added += da;
+                total_removed += dr;
+            }
+        }
+    }
     out.extend(
         files
             .into_iter()
             .map(|(index, _)| OtherRow::TreeFile(repo, index, group, depth)),
     );
+    (total_files, total_added, total_removed)
 }
 
 impl App {
@@ -256,12 +331,14 @@ impl App {
         let commit = &self.git.commit;
         let version = self.git.summaries_version();
         let staging = commit.staging();
+        let dir_line_counts = self.git_directory_line_counts_shown();
         let current_changed = self.current_active();
         let mut cache = commit.other_rows.borrow_mut();
         if let Some((key, rows)) = cache.as_ref()
             && key.version == version
             && key.layout == commit.layout
             && key.staging == staging
+            && key.dir_line_counts == dir_line_counts
             && key.current_changed == current_changed
             && key.quiet_open == commit.quiet_open
             && key.root == self.git.root
@@ -274,13 +351,14 @@ impl App {
             version,
             root: self.git.root.clone(),
             staging,
+            dir_line_counts,
             layout: commit.layout,
             repositories: self.git.repositories.clone(),
             folds: commit.other_folds.clone(),
             current_changed,
             quiet_open: commit.quiet_open,
         };
-        let rows = OtherRows(Some(Rc::new(self.build_other_rows())));
+        let rows = OtherRows(Some(Rc::new(self.build_other_rows(dir_line_counts))));
         *cache = Some((key, rows.clone()));
         rows
     }
@@ -298,18 +376,23 @@ impl App {
     /// 排出 [`App::commit_other_rows`] 的各行：先是有更改或待同步的仓库，之后是没有更改的仓库一组。
     ///
     /// 状态尚未读到的仓库暂时排在没有更改的一组里。
-    pub(super) fn build_other_rows(&self) -> Vec<OtherRow> {
+    pub(super) fn build_other_rows(&self, count_dirs: bool) -> OtherRowsData {
         let root = self.git.root.as_deref();
         let staging = self.git.commit.staging();
         let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
         let folded = &self.git.commit.other_folds;
         let mut rows = Vec::new();
+        let mut dir_summaries = HashMap::new();
         let mut quiet = Vec::new();
-        let mut listed = false;
+        // Place the current repository first before it appears in `repositories` so directory row
+        // indices recorded in `dir_stats` never shift.
+        let listed = root.is_some_and(|r| self.git.repositories.iter().any(|p| p.as_path() == r));
+        if !listed {
+            rows.push(OtherRow::Current);
+        }
         let mut any_active = false;
         for (i, repo) in self.git.repositories.iter().enumerate() {
             if Some(repo.as_path()) == root {
-                listed = true;
                 if self.current_active() {
                     any_active = true;
                     rows.push(OtherRow::Current);
@@ -374,13 +457,10 @@ impl App {
                         files,
                         0,
                         &mut rows,
+                        count_dirs.then_some(&mut dir_summaries),
                     );
                 }
             }
-        }
-        // 当前仓库不在仓库列表里（刚打开、还没查找完）时排在最前。
-        if !listed {
-            rows.insert(0, OtherRow::Current);
         }
         if !quiet.is_empty() {
             rows.push(OtherRow::QuietGroup);
@@ -388,7 +468,10 @@ impl App {
                 rows.extend(quiet);
             }
         }
-        rows
+        OtherRowsData {
+            rows,
+            dir_summaries,
+        }
     }
 
     /// 返回没有更改且无需同步的仓库数，以及是否另有仓库有更改或待同步。

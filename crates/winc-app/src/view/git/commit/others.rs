@@ -61,44 +61,18 @@ pub(super) fn draw_other_rows(
                     draw_other_file(app, frame, (list, band), (repo, entry, side, 0), hits);
                 }
                 OtherRow::Dir(repo, group, ref dir, ref label, depth) => {
-                    let target = CommitTarget::OtherDir(i);
-                    let staged = (app.git.commit.staging()).then_some(group == OtherGroup::Staged);
-                    let actions = other_dir_actions(i, staged);
-                    let hovered = app.pointer.hover == Hover::Commit(target)
-                        || matches!(app.pointer.hover, Hover::Commit(t) if actions.holds(t));
-                    if hovered {
-                        let shade = Rect::new(band.x, band.y + 1.0, band.w, band.h - 2.0);
-                        frame.rect_clipped(shade, RADIUS_ROW, app.palette.hover, list);
-                    }
-                    let cy = band.y + COMMIT_ROW / 2.0;
-                    let arrow = band.x + ARROW + (depth + 1) as f32 * INDENT;
-                    let open = !app.other_dir_folded(repo, group, dir);
-                    icons::chevron_turned(
-                        frame,
-                        (arrow, cy),
-                        6.0,
-                        f32::from(u8::from(open)) * std::f32::consts::FRAC_PI_2,
-                        app.palette.text_dim,
-                        list,
-                    );
-                    let icon_x = arrow + check_gap(app) + ICON;
-                    icons::folder(
-                        frame,
-                        (icon_x, (cy - 6.0).round()),
-                        open,
-                        app.palette.folder,
-                        list,
-                    );
-                    let text_x = icon_x + icons::FOLDER_WIDTH + LABEL_GAP;
-                    let strip = hovered.then(|| actions_home(band, actions.len(), 0.0));
-                    let end = strip.map_or(band.right() - 6.0, |s| s.first.x - 4.0);
-                    let room = (end - text_x).max(0.0);
-                    let parts = dir_parts(app, frame, label, Some(room));
-                    draw_dir_parts(app, frame, (text_x, band), &parts, |_| 1.0, "", list);
-                    if let Some(strip) = strip {
-                        draw_row_actions(app, frame, (strip, actions), list, hits);
-                    }
-                    hits.push((band.intersect(list), target));
+                    let summary = layout.rows.dir_summary(i);
+                    let dir_row = OtherDirRow {
+                        row: i,
+                        repo,
+                        group,
+                        dir,
+                        label,
+                        depth,
+                        count: summary.map(|s| s.files),
+                        stats: summary.and_then(|s| s.lines),
+                    };
+                    draw_other_dir(app, frame, (list, band), dir_row, hits);
                 }
                 OtherRow::TreeFile(repo, entry, group, depth) => {
                     let side = app
@@ -694,6 +668,101 @@ fn draw_other_file(
         let reach = NAME_FADE.min(room);
         let edge = Rect::new(text_end - reach, band.y, reach, COMMIT_ROW);
         frame.within(clip, |frame| fade(app, frame, edge, solid, false));
+    }
+    hits.push((band.intersect(list), target));
+}
+
+/// Directory row parameters for another repository in the commit list.
+struct OtherDirRow<'a> {
+    row: usize,
+    repo: usize,
+    group: OtherGroup,
+    dir: &'a Path,
+    label: &'a str,
+    depth: usize,
+    count: Option<usize>,
+    stats: Option<(usize, usize)>,
+}
+
+/// Draw a directory row in another repository's change tree, including its recursive file count
+/// and line counts when `git.directoryLineCounts` is active and the row is not hovered.
+fn draw_other_dir(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (list, band): (Rect, Rect),
+    item: OtherDirRow<'_>,
+    hits: &mut Vec<(Rect, CommitTarget)>,
+) {
+    let p = &*app.palette;
+    let target = CommitTarget::OtherDir(item.row);
+    let staged = (app.git.commit.staging()).then_some(item.group == OtherGroup::Staged);
+    let actions = other_dir_actions(item.row, staged);
+    let hovered = app.pointer.hover == Hover::Commit(target)
+        || matches!(app.pointer.hover, Hover::Commit(t) if actions.holds(t));
+    if hovered {
+        let shade = Rect::new(band.x, band.y + 1.0, band.w, band.h - 2.0);
+        frame.rect_clipped(shade, RADIUS_ROW, p.hover, list);
+    }
+    let show_dir_counts = app.git_directory_line_counts_shown();
+    let count = item
+        .count
+        .filter(|_| show_dir_counts)
+        .map(|n| n.to_string());
+    let tail = count.as_deref().map_or(0.0, |c| count_tail(app, frame, c));
+    if let Some(count) = &count {
+        draw_count_pill(app, frame, band, count, list);
+    }
+    let cy = band.y + COMMIT_ROW / 2.0;
+    let arrow = band.x + ARROW + (item.depth + 1) as f32 * INDENT;
+    let open = !app.other_dir_folded(item.repo, item.group, item.dir);
+    icons::chevron_turned(
+        frame,
+        (arrow, cy),
+        6.0,
+        f32::from(u8::from(open)) * std::f32::consts::FRAC_PI_2,
+        p.text_dim,
+        list,
+    );
+    let icon_x = arrow + check_gap(app) + ICON;
+    icons::folder(frame, (icon_x, (cy - 6.0).round()), open, p.folder, list);
+    let text_x = icon_x + icons::FOLDER_WIDTH + LABEL_GAP;
+    let strip = hovered.then(|| actions_home(band, actions.len(), tail));
+    let stat = (strip.is_none() && show_dir_counts)
+        .then(|| {
+            let min_room = dir_label_width(app, frame, item.label).min(STAT_NAME_MIN);
+            LineStatLayout::place(
+                app,
+                frame,
+                item.stats,
+                (text_x, min_room, stat_right(band, tail)),
+            )
+        })
+        .flatten();
+    let end = match (strip, &stat, count.is_some()) {
+        (Some(s), _, _) => s.first.x - 4.0,
+        (None, Some(stat), _) => stat.text_end(),
+        (None, None, true) => stat_right(band, tail),
+        (None, None, false) => band.right() - 6.0,
+    };
+    let clip = Rect::new(list.x, band.y, (end - list.x).max(0.0), COMMIT_ROW).intersect(list);
+    let room = (end - text_x).max(0.0);
+    let parts = dir_parts(app, frame, item.label, Some(room));
+    let drawn_end = draw_dir_parts(app, frame, (text_x, band), &parts, |_| 1.0, "", clip);
+    if drawn_end > end + 0.5 {
+        let solid = if hovered {
+            crate::view::workspace::panel::over(p.sidebar_bg, p.hover)
+        } else {
+            p.sidebar_bg
+        };
+        let reach = NAME_FADE.min(room);
+        let edge = Rect::new(end - reach, band.y, reach, COMMIT_ROW);
+        frame.within(clip, |frame| fade(app, frame, edge, solid, false));
+    }
+    if let Some(stat) = &stat {
+        stat.draw(app, frame, band, 1.0, list);
+    }
+    if let Some(strip) = strip {
+        draw_row_actions(app, frame, (strip, actions), list, hits);
     }
     hits.push((band.intersect(list), target));
 }

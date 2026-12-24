@@ -869,6 +869,7 @@ const GIT: &[Field] = &[
     },
     bool_field!("commitHistory", git_commit_history),
     bool_field!("lineCounts", git_line_counts),
+    bool_field!("directoryLineCounts", git_directory_line_counts),
     bool_field!("autoFetch", git_auto_fetch),
     bool_field!("logAllBranches", git_log_all_branches),
     Field {

@@ -205,6 +205,9 @@ impl App {
         if old.git_generate_commit_message != self.config.git_generate_commit_message {
             self.sync_ai_commit_visibility();
         }
+        if old.git_line_counts != self.config.git_line_counts {
+            self.apply_git_line_counts();
+        }
         if old.remote_hosts != self.config.remote_hosts {
             self.refresh_host_rows();
         }

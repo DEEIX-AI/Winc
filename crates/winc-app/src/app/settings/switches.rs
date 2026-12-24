@@ -103,6 +103,7 @@ impl App {
             Setting::GitInlineBlame => self.config.git_inline_blame != Some(false),
             Setting::GitCommitHistory => self.config.git_commit_history == Some(true),
             Setting::GitLineCounts => self.config.git_line_counts != Some(false),
+            Setting::GitDirectoryLineCounts => self.git_directory_line_counts_shown(),
             Setting::GitAutoFetch => self.config.git_auto_fetch == Some(true),
             Setting::GitLogAllBranches => self.config.git_log_all_branches != Some(false),
             Setting::GitGenerateCommitMessage => {
@@ -162,6 +163,9 @@ impl App {
     }
 
     pub(super) fn settings_set_switch(&mut self, setting: Setting, on: bool) {
+        if !self.setting_editable(setting) {
+            return;
+        }
         if !on && matches!(setting, Setting::PluginsModule) {
             self.after_page_messages(None, None, |app| {
                 app.apply_switch(Setting::PluginsModule, false)
@@ -319,6 +323,7 @@ impl App {
             Setting::GitInlineBlame => self.config.git_inline_blame = Some(on),
             Setting::GitCommitHistory => self.config.git_commit_history = Some(on),
             Setting::GitLineCounts => self.config.git_line_counts = Some(on),
+            Setting::GitDirectoryLineCounts => self.config.git_directory_line_counts = Some(on),
             Setting::GitAutoFetch => self.config.git_auto_fetch = Some(on),
             Setting::GitLogAllBranches => self.config.git_log_all_branches = Some(on),
             Setting::GitGenerateCommitMessage => {

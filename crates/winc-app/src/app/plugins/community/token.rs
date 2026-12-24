@@ -178,11 +178,15 @@ impl App {
         }
     }
 
-    /// 设置项 `row` 是否可以编辑：插件设置按插件的状态，系统凭据存储不可用时「GitHub 令牌」和
-    /// 模型服务的密钥不可编辑，其余设置项总是可以。
+    /// Return whether setting `row` can be modified: plugin values follow plugin state,
+    /// per-directory Git line counts require `git.lineCounts` to be enabled, and credential-backed
+    /// secrets require an available system credential store.
     pub(crate) fn setting_editable(&self, row: Setting) -> bool {
         if matches!(row, Setting::PluginValue(..)) {
             return self.plugin_value_editable(row);
+        }
+        if row == Setting::GitDirectoryLineCounts {
+            return self.git_line_counts_shown();
         }
         AppSecret::of(row)
             .is_none_or(|secret| self.app_secret_state(secret) != SecretState::Unavailable)

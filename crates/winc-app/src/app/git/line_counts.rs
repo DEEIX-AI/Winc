@@ -11,6 +11,17 @@ impl App {
         self.config.git_line_counts != Some(false)
     }
 
+    /// Whether recursive per-directory line counts are shown (`git.directoryLineCounts`, default
+    /// false). Always false while `git.lineCounts` is disabled.
+    pub(crate) fn git_directory_line_counts_shown(&self) -> bool {
+        self.git_line_counts_shown() && self.config.git_directory_line_counts == Some(true)
+    }
+
+    /// Monotonic version of the current repository's `status.line_counts`.
+    pub(crate) fn git_line_counts_version(&self) -> u64 {
+        self.git.line_counts_version
+    }
+
     /// 在后台统计当前仓库状态中各文件的增删行数，完成后由 [`Self::git_take_line_counts`] 采用。
     ///
     /// 提交视图不在侧栏中时不统计，切换到提交视图时再统计（见 [`App::set_sidebar_view`]）。
@@ -65,6 +76,7 @@ impl App {
             && status.line_counts != counts
         {
             status.line_counts = counts;
+            self.git.line_counts_version += 1;
             self.request_redraw();
         }
     }

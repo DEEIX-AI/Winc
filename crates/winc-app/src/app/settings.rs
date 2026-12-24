@@ -612,6 +612,7 @@ impl App {
         if let Some(&(setting, _)) = reset
             && layout.row(setting).is_some()
             && !(layout.searching && matches!(setting, Setting::PluginValue(..)))
+            && self.setting_editable(setting)
         {
             return Some(SettingsPart::Reset(setting));
         }
@@ -633,7 +634,7 @@ impl App {
                 setting @ (Setting::PluginValue(..) | Setting::GithubToken | Setting::AiApiKey),
             )
             | SettingsPart::Action(setting @ Setting::PluginValue(..))
-            | SettingsPart::Switch(setting @ Setting::PluginValue(..))
+            | SettingsPart::Switch(setting)
             | SettingsPart::Browse(setting @ Setting::PluginValue(..))
                 if !self.setting_editable(setting) =>
             {
@@ -1167,6 +1168,9 @@ impl App {
         let setting = self.settings.selected;
         self.settings.keyboard = true;
         if self.settings_searching() && setting.page() == SettingsPage::Plugins {
+            return;
+        }
+        if !self.setting_editable(setting) {
             return;
         }
 

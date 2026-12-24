@@ -777,28 +777,7 @@ pub(super) fn file_line_stats(
     staging: bool,
     staged_group: bool,
 ) -> Option<(usize, usize)> {
-    match (staging, staged_group) {
-        (true, true) => status.line_counts.staged_of(entry),
-        (true, false) => status.line_counts.unstaged_of(entry),
-        (false, _) => status.line_counts.whole_of(entry),
-    }
-}
-
-/// 汇总一组文件的文本增删行数；全部无文本行变更时返回 `None`。
-pub(super) fn group_line_stats<'a>(
-    status: &Status,
-    entries: impl IntoIterator<Item = &'a Entry>,
-    staging: bool,
-    staged_group: bool,
-) -> Option<(usize, usize)> {
-    let (mut added, mut removed) = (0usize, 0usize);
-    for entry in entries {
-        if let Some((a, r)) = file_line_stats(status, entry, staging, staged_group) {
-            added += a;
-            removed += r;
-        }
-    }
-    (added > 0 || removed > 0).then_some((added, removed))
+    status.line_counts.of_entry(entry, staging, staged_group)
 }
 
 /// 返回行尾 `+N −M` 的右边缘横坐标（逻辑像素），与 [`actions_home`] 中悬停按钮的右边缘对齐。

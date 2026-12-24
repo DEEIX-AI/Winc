@@ -63,6 +63,21 @@ impl LineCounts {
             (false, false) => None,
         }
     }
+
+    /// Return the text line counts for `entry` in the given commit-view mode (`staging`) and group
+    /// (`staged_group`). Returns `None` for conflicted, binary, or zero-diff entries.
+    pub fn of_entry(
+        &self,
+        entry: &Entry,
+        staging: bool,
+        staged_group: bool,
+    ) -> Option<(usize, usize)> {
+        match (staging, staged_group) {
+            (true, true) => self.staged_of(entry),
+            (true, false) => self.unstaged_of(entry),
+            (false, _) => self.whole_of(entry),
+        }
+    }
 }
 
 /// 未跟踪文件的行数缓存，按绝对路径索引，供 [`Git::line_counts`] 只重新统计有变化的文件。

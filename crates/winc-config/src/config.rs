@@ -497,6 +497,9 @@ pub struct Config {
     pub git_commit_history: Option<bool>,
     /// 是否在提交视图中显示各文件和各组的增删行数，默认为是。
     pub git_line_counts: Option<bool>,
+    /// Whether to show recursive per-directory line counts in the commit view; defaults to false
+    /// and applies only while `git.lineCounts` is enabled.
+    pub git_directory_line_counts: Option<bool>,
     /// 是否定时在后台获取远程仓库的更新，默认为否：获取会连接远程，需要认证的远程可能每次都
     /// 要求操作。
     pub git_auto_fetch: Option<bool>,

@@ -234,8 +234,8 @@ fn draw_group_row(
         let strip = actions_home(band, actions.len(), tail);
         draw_row_actions(app, frame, (strip, actions), list, hits);
     } else if group != CommitGroup::Conflicts && app.git_line_counts_shown() {
-        let entries = members.iter().filter_map(|&idx| status.entries.get(idx));
-        let stats = group_line_stats(status, entries, r.staging, group == CommitGroup::Staged);
+        let stats =
+            rows.members_line_stats(status, members, app.git_line_counts_version(), r.staging);
         if let Some(stat) = LineStatLayout::place(
             app,
             frame,
@@ -279,7 +279,6 @@ fn draw_dir_row(
         ..
     } = *r;
     let cy = y + COMMIT_ROW / 2.0;
-    // 组标题已经写了文件数，展开后每个文件都看得见，每层再写一遍是重复信息。
     let level = depth + 1;
     let hovered = (y..y + COMMIT_ROW).contains(&app.mouse().1)
         && matches!(
@@ -292,12 +291,15 @@ fn draw_dir_row(
                     | CommitTarget::Sticky(r, _)
             ) if r == i
         );
+    // 多选时下面的文件都选中了：画成选中状态。
+    let members = rows.dir(group, dir);
+    let show_dir_counts = app.git_directory_line_counts_shown();
+    let count = show_dir_counts.then(|| members.len().to_string());
+    let tail = count.as_deref().map_or(0.0, |c| count_tail(app, frame, c));
     let targets = dir_row_actions(app, group, i);
     let actions = targets
         .filter(|_| hovered)
-        .map(|t| actions_home(band, t.len(), 0.0));
-    // 多选时下面的文件都选中了：画成选中状态。
-    let members = rows.dir(group, dir);
+        .map(|t| actions_home(band, t.len(), tail));
     // 选中的文件比目录下面的少时不可能都选中，不必逐个查。
     let is_selected = multi
         && !members.is_empty()
@@ -307,9 +309,25 @@ fn draw_dir_row(
             .all(|&m| app.commit_dir_member_selected(rows, group, m, &status.entries[m]));
     let icon_x = r.check_x(app, level) + ICON;
     let text_x = icon_x + icons::FOLDER_WIDTH + LABEL_GAP;
-    let text_end = actions.map_or(text_clip.right(), |strip| {
-        (strip.first.x - 4.0).min(text_clip.right())
-    });
+    let stat = (actions.is_none() && !wanted && group != CommitGroup::Conflicts && show_dir_counts)
+        .then(|| {
+            let stats =
+                rows.members_line_stats(status, members, app.git_line_counts_version(), r.staging);
+            let min_room = dir_label_width(app, frame, name).min(STAT_NAME_MIN);
+            LineStatLayout::place(
+                app,
+                frame,
+                stats,
+                (text_x, min_room, stat_right(band, tail)),
+            )
+        })
+        .flatten();
+    let text_end = match (actions, &stat, count.is_some()) {
+        (Some(strip), _, _) => (strip.first.x - 4.0).min(text_clip.right()),
+        (None, Some(stat), _) => stat.text_end().min(text_clip.right()),
+        (None, None, true) => stat_right(band, tail).min(text_clip.right()),
+        (None, None, false) => text_clip.right(),
+    };
     let room = (!wanted).then(|| (text_end - text_x).max(0.0));
     let parts = dir_parts(app, frame, name, room);
     let width = parts_width(app, frame, &parts, true);
@@ -328,7 +346,11 @@ fn draw_dir_row(
         row_color(p, is_selected, focused, hovered || full.is_some())
     };
     if let Some(color) = color {
-        r.fill(frame, color, retracting);
+        r.fill(
+            frame,
+            color,
+            retracting && text_x + view.width > text_clip.right(),
+        );
     }
     let open = !app.git.commit.dir_collapsed(group, dir);
     chevron(
@@ -364,9 +386,35 @@ fn draw_dir_row(
         "",
         name_clip,
     );
+    // Fade out a single long directory segment that cannot fold further before the trailing stats
+    // or file count pill.
+    let content = parts_width(app, frame, &parts, true);
+    let reach = NAME_FADE * stage(view.progress, FADE_FROM, 1.0);
+    if !wanted && text_x + content > name_end + 0.5 && reach > 0.0 {
+        let mut solid = p.sidebar_bg;
+        if app.commit_shows_others() {
+            solid = crate::view::workspace::panel::over(solid, others::current_fill(app));
+        }
+        if let Some(color) = color {
+            solid = crate::view::workspace::panel::over(solid, color);
+        }
+        let edge = Rect::new(name_end - reach, y, reach, COMMIT_ROW);
+        frame.within(name_clip, |frame| fade(app, frame, edge, solid, false));
+    }
     if let (Some(home), Some(targets)) = (actions, targets) {
         let strip = r.strip(app, home, text_x + view.width);
         draw_row_actions(app, frame, (strip, targets), r.action_clip(), hits);
+    }
+    if full.is_none() {
+        let opacity = if retracting { view.progress } else { 1.0 };
+        if let Some(stat) = &stat {
+            stat.draw(app, frame, band, opacity, list);
+        }
+        if let Some(count) = &count {
+            frame.with_opacity(opacity, |frame| {
+                draw_count_pill(app, frame, band, count, list);
+            });
+        }
     }
     if let Some(spill) = spill {
         // 显示全名的这一行覆盖列表右边的滚动条（见 `draw_commit_overflow`）：行底色右边到

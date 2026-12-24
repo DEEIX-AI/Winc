@@ -214,6 +214,7 @@ impl Setting {
             | Setting::GitInlineBlame
             | Setting::GitCommitHistory
             | Setting::GitLineCounts
+            | Setting::GitDirectoryLineCounts
             | Setting::GitAutoFetch
             | Setting::GitLogAllBranches
             | Setting::GitTree

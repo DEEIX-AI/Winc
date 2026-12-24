@@ -176,6 +176,7 @@ impl Setting {
             }
             Setting::GitCommitHistory => Some(t!("settings-git-commit-history-desc")),
             Setting::GitLineCounts => Some(t!("settings-git-line-counts-desc")),
+            Setting::GitDirectoryLineCounts => Some(t!("settings-git-directory-line-counts-desc")),
             Setting::GitAutoFetch => Some(t!("settings-git-auto-fetch-desc")),
             Setting::GitLogAllBranches => Some(t!("settings-git-log-all-branches-desc")),
             Setting::GitTree => Some(t!("settings-git-tree-desc")),

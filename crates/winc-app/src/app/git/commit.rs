@@ -268,11 +268,23 @@ pub(crate) struct CommitRows {
     /// 组、目录行的勾选框（见 [`CommitRows::members_state`]）：（勾选的版本，按那一段在
     /// `members` 里的位置记下的结果）。
     states: RefCell<MemberStates>,
+    /// Cached prefix sums of `(added, removed)` over `members` (see
+    /// [`CommitRows::members_line_stats`]).
+    line_stats: RefCell<Option<MemberLineStats>>,
 }
 
 /// [`CommitRows::members_state`] 的缓存：勾选的版本，以及按那一段在 `members` 里的
 /// （起点，长度）记下的勾选状态。
 type MemberStates = (u64, HashMap<(usize, usize), Option<bool>>);
+
+/// Cached prefix sums of `(added, removed)` across `CommitRows::members`, keyed by the line-count
+/// version and staging mode.
+#[derive(Debug)]
+struct MemberLineStats {
+    version: u64,
+    staging: bool,
+    prefix: Vec<(usize, usize)>,
+}
 
 impl CommitRows {
     /// 列表里的全部文件：（所在的组，`Status::entries` 的下标），按组的顺序、组内按列表中的
@@ -334,6 +346,58 @@ impl CommitRows {
             .1
             .entry((offset, members.len()))
             .or_insert_with(compute)
+    }
+
+    /// Return the recursive `(added, removed)` line totals for `members` (a slice from
+    /// [`Self::group`] or [`Self::dir`]). Builds a prefix sum across all groups once per
+    /// `(version, staging)` so each group and directory lookup runs in `O(1)`.
+    pub fn members_line_stats(
+        &self,
+        status: &Status,
+        members: &[usize],
+        version: u64,
+        staging: bool,
+    ) -> Option<(usize, usize)> {
+        if members.is_empty() {
+            return None;
+        }
+        let offset = (members.as_ptr() as usize - self.members.as_ptr() as usize)
+            / std::mem::size_of::<usize>();
+        let end = offset + members.len();
+        let mut cache = self.line_stats.borrow_mut();
+        let stale = cache
+            .as_ref()
+            .is_none_or(|c| c.version != version || c.staging != staging);
+        if stale {
+            let mut prefix = Vec::with_capacity(self.members.len() + 1);
+            prefix.push((0, 0));
+            let (mut added, mut removed) = (0usize, 0usize);
+            for (group, range) in &self.groups {
+                let staged_group = *group == CommitGroup::Staged;
+                let conflicts = *group == CommitGroup::Conflicts;
+                for &idx in &self.members[range.clone()] {
+                    if !conflicts
+                        && let Some(entry) = status.entries.get(idx)
+                        && let Some((a, r)) =
+                            status.line_counts.of_entry(entry, staging, staged_group)
+                    {
+                        added += a;
+                        removed += r;
+                    }
+                    prefix.push((added, removed));
+                }
+            }
+            *cache = Some(MemberLineStats {
+                version,
+                staging,
+                prefix,
+            });
+        }
+        let prefix = &cache.as_ref()?.prefix;
+        let &(a0, r0) = prefix.get(offset)?;
+        let &(a1, r1) = prefix.get(end)?;
+        let (added, removed) = (a1 - a0, r1 - r0);
+        (added > 0 || removed > 0).then_some((added, removed))
     }
 
     /// 排组 `group` 的标题行。
@@ -1108,5 +1172,145 @@ impl Default for CommitState {
             hits_generation: 0,
             results: channel(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winc_editor::git::{Change, LineCounts};
+
+    fn entry(root: &Path, rel: &str, staged: Option<Change>, unstaged: Option<Change>) -> Entry {
+        Entry {
+            path: root.join(rel),
+            from: None,
+            staged,
+            unstaged,
+            is_dir: false,
+            is_submodule: false,
+        }
+    }
+
+    #[test]
+    fn directory_line_stats_aggregate_recursively_across_modes_and_folds() {
+        let root = Path::new("/repo");
+        let mut status = Status {
+            entries: vec![
+                entry(
+                    root,
+                    "src/a/one.rs",
+                    Some(Change::Modified),
+                    Some(Change::Modified),
+                ),
+                entry(root, "src/a/sub/two.rs", None, Some(Change::Modified)),
+                entry(root, "src/b/three.rs", Some(Change::Added), None),
+                entry(root, "src/bin/icon.png", None, Some(Change::Modified)),
+                entry(root, "src/a/conflict.rs", None, Some(Change::Conflicted)),
+                entry(root, "root.rs", None, Some(Change::Modified)),
+            ],
+            line_counts: LineCounts {
+                staged: HashMap::from([
+                    (root.join("src/a/one.rs"), (2, 1)),
+                    (root.join("src/b/three.rs"), (5, 0)),
+                ]),
+                unstaged: HashMap::from([
+                    (root.join("src/a/one.rs"), (3, 4)),
+                    (root.join("src/a/sub/two.rs"), (7, 2)),
+                    (root.join("root.rs"), (1, 1)),
+                ]),
+                combined: HashMap::from([(root.join("src/a/one.rs"), (4, 3))]),
+            },
+            ..Status::default()
+        };
+
+        // Checkbox mode: whole-file net stats, recursive across subdirectories, excluding binaries
+        // and conflicts, unaffected by collapsing a directory.
+        let mut commit = CommitState::default();
+        commit.set_flat(false);
+        commit.set_compact(false);
+        let rows = commit.build_rows(&status, root);
+        let dir = |g, p| rows.members_line_stats(&status, rows.dir(g, Path::new(p)), 1, false);
+        assert_eq!(dir(CommitGroup::Changes, "src"), Some((16, 5)));
+        assert_eq!(dir(CommitGroup::Changes, "src/a"), Some((11, 5)));
+        assert_eq!(dir(CommitGroup::Changes, "src/a/sub"), Some((7, 2)));
+        assert_eq!(dir(CommitGroup::Changes, "src/b"), Some((5, 0)));
+        assert_eq!(dir(CommitGroup::Changes, "src/bin"), None);
+        assert_eq!(rows.dir(CommitGroup::Changes, Path::new("src")).len(), 4);
+        assert_eq!(rows.dir(CommitGroup::Changes, Path::new("src/a")).len(), 2);
+        assert_eq!(
+            rows.dir(CommitGroup::Changes, Path::new("src/a/sub")).len(),
+            1
+        );
+        assert_eq!(
+            rows.members_line_stats(&status, rows.group(CommitGroup::Changes), 1, false),
+            Some((17, 6))
+        );
+
+        commit.toggle_dir(CommitGroup::Changes, PathBuf::from("src/a"));
+        let collapsed = commit.build_rows(&status, root);
+        assert_eq!(
+            collapsed.members_line_stats(
+                &status,
+                collapsed.dir(CommitGroup::Changes, Path::new("src/a")),
+                1,
+                false
+            ),
+            Some((11, 5))
+        );
+        assert_eq!(
+            collapsed.members_line_stats(
+                &status,
+                collapsed.dir(CommitGroup::Changes, Path::new("src")),
+                1,
+                false
+            ),
+            Some((16, 5))
+        );
+
+        // Staging area mode: staged and unstaged groups aggregate their own sides separately.
+        commit.set_staging(true);
+        let staged_rows = commit.build_rows(&status, root);
+        assert_eq!(
+            staged_rows.members_line_stats(
+                &status,
+                staged_rows.dir(CommitGroup::Staged, Path::new("src")),
+                1,
+                true
+            ),
+            Some((7, 1))
+        );
+        assert_eq!(
+            staged_rows.members_line_stats(
+                &status,
+                staged_rows.dir(CommitGroup::Staged, Path::new("src/a")),
+                1,
+                true
+            ),
+            Some((2, 1))
+        );
+        assert_eq!(
+            staged_rows.members_line_stats(
+                &status,
+                staged_rows.dir(CommitGroup::Changes, Path::new("src/a")),
+                1,
+                true
+            ),
+            Some((10, 6))
+        );
+
+        // Bumping the version invalidates the prefix-sum cache.
+        status
+            .line_counts
+            .unstaged
+            .insert(root.join("src/a/sub/two.rs"), (20, 0));
+        assert_eq!(
+            staged_rows.members_line_stats(
+                &status,
+                staged_rows.dir(CommitGroup::Changes, Path::new("src/a")),
+                2,
+                true
+            ),
+            Some((23, 4))
+        );
     }
 }

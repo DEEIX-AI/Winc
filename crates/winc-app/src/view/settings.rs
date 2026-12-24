@@ -352,8 +352,12 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         if row.row.bottom() < body.y || row.row.y > body.bottom() {
             continue;
         }
-        let row_caret = if !layout.searching && !app.setting_editable(row.setting) {
-            frame.with_opacity(0.65, |frame| draw_row(app, frame, row, body, false))
+        let dimmed = !app.setting_editable(row.setting)
+            && !(layout.searching && matches!(row.setting, Setting::PluginValue(..)));
+        let row_caret = if dimmed {
+            frame.with_opacity(0.65, |frame| {
+                draw_row(app, frame, row, body, layout.searching)
+            })
         } else {
             draw_row(app, frame, row, body, layout.searching)
         };

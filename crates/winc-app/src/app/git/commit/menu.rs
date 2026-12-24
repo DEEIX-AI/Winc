@@ -406,7 +406,7 @@ impl App {
             // 扫描其他仓库中的所有目录，以便之后单独展开仓库时其子目录仍保持折叠。
             let saved_folds = std::mem::take(&mut self.git.commit.other_folds);
             let saved_dirs = std::mem::take(&mut self.git.commit.other_collapsed_dirs);
-            let all = self.build_other_rows();
+            let all = self.build_other_rows(false).rows;
             self.git.commit.other_folds = saved_folds;
             self.git.commit.other_collapsed_dirs = saved_dirs;
             for row in all {

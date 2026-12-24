@@ -354,6 +354,9 @@ pub(crate) struct GitState {
     line_counts_serial: u64,
     /// 后台统计完成的增删行数：（代数，结果）。
     line_counts_done: Arc<Mutex<Option<(u64, winc_editor::git::LineCounts)>>>,
+    /// Monotonic counter bumped whenever the current repository's `status.line_counts` changes,
+    /// used to invalidate cached per-group and per-directory line totals on [`CommitRows`].
+    pub(in crate::app) line_counts_version: u64,
     /// 各仓库未跟踪文件的行数缓存：统计增删行数时只重新读取有变化的未跟踪文件。
     untracked_lines: Arc<winc_editor::git::UntrackedLines>,
     /// 上次查找嵌套仓库时的（状态的代数，各仓库状态的版本），见
@@ -532,6 +535,7 @@ impl Default for GitState {
             line_counts_running: None,
             line_counts_serial: 0,
             line_counts_done: Arc::default(),
+            line_counts_version: 0,
             untracked_lines: Arc::default(),
             nested_seen: (u64::MAX, u64::MAX),
             summaries: Arc::default(),
