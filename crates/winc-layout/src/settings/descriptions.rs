@@ -162,6 +162,7 @@ impl Setting {
             Setting::FileAssociations => Some(t!("settings-file-associations-desc")),
             Setting::DefaultApps => Some(t!("settings-default-apps-desc")),
             Setting::OpenConfig => Some(t!("settings-open-config-desc")),
+            Setting::OpenProjectConfig => Some(t!("settings-open-project-config-desc")),
             Setting::ExportSettings => Some(t!("settings-export-desc")),
             Setting::ImportSettings => Some(t!("settings-import-desc")),
             Setting::GitConfirmPush => Some(t!("settings-git-confirm-push-desc")),

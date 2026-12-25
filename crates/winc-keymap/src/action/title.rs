@@ -29,6 +29,7 @@ impl Action {
             Settings => t!("cmd-settings"),
             ExportSettings => t!("cmd-export-settings"),
             OpenConfigFile => t!("cmd-open-config"),
+            OpenProjectConfigFile => t!("cmd-open-project-config"),
             ImportSettings => t!("cmd-import-settings"),
             ReleaseNotes => t!("cmd-release-notes"),
             RecentNotices => t!("cmd-recent-notices"),

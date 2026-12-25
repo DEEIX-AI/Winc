@@ -30,6 +30,7 @@ impl Action {
             Settings => "shezhi sz",
             ExportSettings => "daochushezhi dcsz",
             OpenConfigFile => "dakaiquanjupeizhiwenjian dkqjpzwj",
+            OpenProjectConfigFile => "dakaixiangmupeizhiwenjian dkxmpzwj",
             ImportSettings => "daorushezhi drsz",
             ReleaseNotes => "gengxinrizhi gxrz",
             RecentNotices => "zuijindetishi zjdts",

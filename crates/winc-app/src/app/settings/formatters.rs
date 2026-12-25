@@ -816,6 +816,7 @@ impl App {
             _ if setting.is_text_field() => return self.settings_start_editing(setting),
             Setting::Updates => return self.settings_check_updates(),
             Setting::OpenConfig => return self.open_global_config(),
+            Setting::OpenProjectConfig => return self.open_project_config(),
             Setting::DefaultApps => {
                 if let Err(e) = crate::shell_integration::open_default_apps() {
                     let message = t!("settings-link-open-failed", error = e.to_string());

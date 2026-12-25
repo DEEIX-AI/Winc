@@ -45,6 +45,8 @@ pub enum Action {
     ExportSettings,
     /// 打开全局配置文件（`config.json`）。
     OpenConfigFile,
+    /// 打开当前项目的配置文件（`.winc/config.json`），文件不存在时先创建。
+    OpenProjectConfigFile,
     ImportSettings,
     ReleaseNotes,
     RecentNotices,

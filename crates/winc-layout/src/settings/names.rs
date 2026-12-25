@@ -230,6 +230,7 @@ impl Setting {
             | S::CancelTheme => return None,
             S::ExplorerMenu | S::FileAssociations | S::DefaultApps => return None,
             S::OpenConfig
+            | S::OpenProjectConfig
             | S::ExportSettings
             | S::ImportSettings
             | S::InstallPlugin
@@ -523,6 +524,7 @@ impl Setting {
             Setting::FileAssociations => t!("settings-file-associations"),
             Setting::DefaultApps => t!("settings-default-apps"),
             Setting::OpenConfig => t!("settings-open-config"),
+            Setting::OpenProjectConfig => t!("settings-open-project-config"),
             Setting::ExportSettings => t!("settings-export"),
             Setting::ImportSettings => t!("settings-import"),
             Setting::KeySearch => t!("settings-key-search"),

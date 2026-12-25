@@ -20,6 +20,7 @@ cmd-jump-history = Show Jump History
 cmd-settings = Settings
 cmd-export-settings = Export Settings…
 cmd-open-config = Open Global Config File
+cmd-open-project-config = Open Project Config File
 cmd-import-settings = Import Settings…
 cmd-release-notes = Release Notes
 cmd-recent-notices = Recent Notices

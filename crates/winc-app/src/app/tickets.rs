@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 /// 各键最近一次发出的任务的代号。
+#[derive(Debug)]
 pub(crate) struct Tickets<K> {
     /// 下一个代号；在所有键之间递增，不复用。
     next: u64,

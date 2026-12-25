@@ -37,16 +37,46 @@ use winc_syntax::Language;
 
 use super::editor::format::{host_command, task_commands, task_commands_mut};
 use super::input::context_menu::{MenuTarget, menu_below, tool_setting as tool_setting_of};
+use super::tickets::Tickets;
 use super::*;
 use crate::credentials::AppSecret;
 use winc_keymap::{Os, Stroke};
 use winc_layout::{KeyRows, KeysLayout, Listed, SettingsText, SettingsView, theme_tile};
+
+/// 后台创建项目配置文件的结果：目录、请求代号，以及配置文件路径或失败原因。
+#[derive(Debug)]
+struct ProjectConfigReady {
+    root: PathBuf,
+    ticket: u64,
+    result: Result<PathBuf, String>,
+}
+
+/// 后台创建项目配置文件的状态：各目录最近一次请求的代号与结果通道。
+#[derive(Debug)]
+struct ProjectConfigTask {
+    tickets: Tickets<PathBuf>,
+    results: (
+        std::sync::mpsc::Sender<ProjectConfigReady>,
+        std::sync::mpsc::Receiver<ProjectConfigReady>,
+    ),
+}
+
+impl Default for ProjectConfigTask {
+    fn default() -> Self {
+        Self {
+            tickets: Tickets::default(),
+            results: std::sync::mpsc::channel(),
+        }
+    }
+}
 
 /// 设置浮层的状态。
 #[derive(Debug, Default)]
 pub struct SettingsState {
     /// 独立设置窗口所依据的编辑窗口和目录，用于按实际主机检查和安装语言服务器。
     pub(crate) lsp_context: Option<(crate::winc::WindowKey, PathBuf)>,
+    /// 后台创建项目配置文件的状态。
+    project_config: ProjectConfigTask,
     /// 上次打开导入菜单时找到的 VS Code 配色主题。
     pub(crate) theme_sources: Vec<winc_theme::vscode::Source>,
     /// 保存前只在外观页绘制这套配色。
@@ -307,6 +337,7 @@ impl App {
         use crate::winc::EditorRequest as Request;
         match request {
             Request::OpenFile(path) => self.open_path(&path),
+            Request::OpenProjectConfig => self.open_project_config(),
             Request::PluginDoc(folder, kind) => self.open_plugin_doc(&folder, kind),
             Request::Output(title, text) => self.show_output_tab(&title, &text),
             Request::PluginLog(plugin, text) => self.show_plugin_log_text(&plugin, &text),
@@ -345,6 +376,71 @@ impl App {
             self.save_config();
         }
         self.open_from_settings(path);
+    }
+
+    /// 打开项目配置文件（`.winc/config.json`）；独立设置窗口交给最近活跃的主编辑窗口，浮层模式
+    /// 直接处理。
+    pub(in crate::app) fn open_project_config(&mut self) {
+        if self.is_settings_window() {
+            self.hand_to_editor(crate::winc::EditorRequest::OpenProjectConfig);
+        } else {
+            self.open_project_config_here();
+        }
+    }
+
+    /// 在当前窗口打开当前项目目录的配置文件；文件尚未创建时先在后台创建，完成后打开。
+    fn open_project_config_here(&mut self) {
+        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+            self.notify(
+                NoticeKind::Warning,
+                t!("workspace-project-config-no-project"),
+            );
+            return;
+        };
+        let task = &mut self.settings.project_config;
+        let ticket = task.tickets.issue(root.clone());
+        let sender = task.results.0.clone();
+        self.spawn_blocking_then(UserEvent::ProjectConfigReady, move || {
+            let result = winc_config::ensure_project_config(&root).map_err(|e| e.to_string());
+            let _ = sender.send(ProjectConfigReady {
+                root,
+                ticket,
+                result,
+            });
+        });
+    }
+
+    /// 收取后台准备好的项目配置文件：目录已切换或已有更新请求时丢弃，成功时打开，失败时
+    /// 说明原因。
+    pub(in crate::app) fn poll_project_config(&mut self) {
+        while let Ok(ready) = self.settings.project_config.results.1.try_recv() {
+            if !self
+                .settings
+                .project_config
+                .tickets
+                .redeem(&ready.root, ready.ticket)
+            {
+                continue;
+            }
+            if self.editor.root() != Some(ready.root.as_path()) {
+                continue;
+            }
+            match ready.result {
+                Ok(path) => self.open_from_settings(path),
+                Err(error) => {
+                    let path = winc_config::project_config_path(&ready.root);
+                    let name = winc_editor::display_name(&path);
+                    self.notify(
+                        NoticeKind::Error,
+                        t!(
+                            "workspace-project-config-create-failed",
+                            name = name,
+                            error = error
+                        ),
+                    );
+                }
+            }
+        }
     }
 
     /// 同步设置页依赖运行态的动态列表（如已信任 Git 仓库），并使设置布局缓存失效。

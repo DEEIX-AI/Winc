@@ -764,6 +764,7 @@ impl App {
             | UserEvent::TreeScanned
             | UserEvent::RunConfigsLoaded
             | UserEvent::ProjectConfigRead
+            | UserEvent::ProjectConfigReady
             | UserEvent::ProjectIconRead
             | UserEvent::TabsResolved(..)
             | UserEvent::TabsPrepared

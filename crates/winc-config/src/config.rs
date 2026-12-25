@@ -1459,5 +1459,26 @@ pub fn project_config_path(root: &Path) -> PathBuf {
     root.join(".winc").join("config.json")
 }
 
+/// 返回项目 `root` 的项目配置文件路径；文件不存在时创建 `.winc` 目录和内容为 `{}` 的
+/// 配置文件，已有文件不覆盖。
+///
+/// # Errors
+///
+/// 创建目录或写入文件失败时返回对应的 `std::io::Error`。
+pub fn ensure_project_config(root: &Path) -> std::io::Result<PathBuf> {
+    let path = project_config_path(root);
+    if winc_backend::fs::exists(&path) {
+        return Ok(path);
+    }
+    if let Some(dir) = path.parent() {
+        winc_backend::fs::create_dir_all(dir)?;
+    }
+    match winc_backend::fs::create_new(&path, b"{}\n") {
+        Ok(()) => Ok(path),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(path),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(test)]
 mod tests;

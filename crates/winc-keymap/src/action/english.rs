@@ -27,6 +27,7 @@ impl Action {
             Settings => "Settings",
             ExportSettings => "Export Settings",
             OpenConfigFile => "Open Global Config File",
+            OpenProjectConfigFile => "Open Project Config File",
             ImportSettings => "Import Settings",
             ReleaseNotes => "Release Notes",
             RecentNotices => "Recent Notices",

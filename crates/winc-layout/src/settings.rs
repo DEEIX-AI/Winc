@@ -576,6 +576,8 @@ pub enum Setting {
     DefaultApps,
     /// 把配置文件导出为一个文件。
     OpenConfig,
+    /// 打开当前项目的配置文件（`.winc/config.json`），文件不存在时先创建。
+    OpenProjectConfig,
     /// 导出设置。
     ExportSettings,
     /// 用导出的文件替换当前的配置。

@@ -31,6 +31,8 @@ pub enum LspSettingsAction {
 pub enum EditorRequest {
     /// 打开可编辑的文件。
     OpenFile(PathBuf),
+    /// 打开当前项目的配置文件（`.winc/config.json`），文件不存在时先创建。
+    OpenProjectConfig,
     /// 在只读标签中打开插件目录中的说明文件或更新日志。
     PluginDoc(PathBuf, winc_layout::PluginDoc),
     /// 打开只读的输出标签：标题、正文。

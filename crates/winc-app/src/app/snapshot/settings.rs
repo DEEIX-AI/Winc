@@ -135,3 +135,32 @@ fn palette_shortcuts_outline_toggle_and_open_global_config() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn open_project_config_creates_and_opens_the_projects_config() {
+    use winc_keymap::Action;
+
+    let dir = search_folder("open-project-config");
+    let mut app = app_with(&dir, false);
+    let config = dir.join(".winc").join("config.json");
+
+    app.run_action(Action::OpenProjectConfigFile);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "{}\n");
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(config.as_path())
+    );
+
+    std::fs::write(&config, r#"{"files":{"exclude":["Debug/**"]}}"#).unwrap();
+    app.run_action(Action::OpenProjectConfigFile);
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        r#"{"files":{"exclude":["Debug/**"]}}"#
+    );
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(config.as_path())
+    );
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
