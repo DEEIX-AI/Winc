@@ -142,7 +142,7 @@ impl App {
         let parts = self.diff_parts(view);
         let visible = f64::from(parts.body.h / self.fonts.line_height);
         let rows = view.rows[side].len();
-        let top = view.row_under(side, doc.scroll_line.max(0.0), visible, 0.0);
+        let top = view.side_scroll(side, doc.scroll_line.max(0.0), visible) as usize;
         (top..rows)
             .find_map(|row| view.line_at(side, row))
             .or_else(|| {

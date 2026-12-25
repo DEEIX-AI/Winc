@@ -218,6 +218,13 @@ fn aligned_side_by_side_diff_routes_edits_and_survives_refreshes() {
         type_beside_left_line(&mut app, 53, "/*hit52*/").as_deref(),
         Some("/*hit52*/    if v_52 == 52 { call_52(); }")
     );
+    // 点击右侧留空处靠近 `v_4` 的位置，写入上面的 `v_4`，不写入留空之下的 `v_50`。
+    app.set_active_scroll(0.0);
+    paint(&mut app);
+    assert_eq!(
+        type_beside_left_line(&mut app, 8, "/*hit4*/").as_deref(),
+        Some("/*hit4*/    if v_4 == 4 { call_4(); }")
+    );
 
     // 保存、Git 暂存刷新及切换合并差异/单栏再切回后，对齐设置与同行定位依然保持。
     assert!(app.run_action(Action::SaveWithoutFormatting));
