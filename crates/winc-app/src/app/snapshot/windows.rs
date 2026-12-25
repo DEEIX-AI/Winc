@@ -289,6 +289,43 @@ fn tabs_moved_to_a_new_window_keep_unsaved_changes_and_undo() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 启动视图为「新建文件」时，「移到新窗口」替换启动时的未命名文件，不留下空白文档。
+#[test]
+fn tabs_moved_to_a_new_window_replace_the_startup_file() {
+    let (mut winc, a, _, dir) = two_windows("windows-tab-move-startup");
+    let app = winc.app(a);
+    app.new_file();
+    app.run(Command::Insert("草稿".into()));
+    let draft = app.editor.active().unwrap().id;
+    app.open_context_menu(MenuTarget::Tab(draft), (0.0, 0.0));
+    app.run_menu_command(MenuCommand::MoveToNewWindow);
+
+    let (requests, _) = winc.settle_for_test();
+    let [Request::MoveToNewWindow(from, handoff)] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(*from, a);
+
+    let c = winc.add_detached(blank_app(false));
+    winc.app(c).config.startup_view = Some(winc_config::StartupView::NewFile);
+    winc.app(c).show_startup_view();
+    assert!(winc.app(c).startup_file_index().is_some());
+    winc.app(c).adopt_documents(handoff.take());
+
+    let app = winc.app(c);
+    assert_eq!(app.editor.tab_count(), 1);
+    assert!(app.startup_file_index().is_none());
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text_range(0, usize::MAX)
+            .unwrap(),
+        "草稿"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 选定目标之后目标窗口才打开同一文件时，原文档留在来源窗口，草稿仍可移入。
 #[test]
 fn moving_tabs_checks_the_live_target_and_keeps_duplicates() {
