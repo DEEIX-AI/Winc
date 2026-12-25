@@ -75,15 +75,23 @@ impl Cache {
         false
     }
 
+    /// 淘汰不再使用的图块，返回剩余额度是否足够放入 `tile`。
+    pub(super) fn room(&mut self, tile: Tile) -> bool {
+        while self.bytes + tile.bytes() > CACHE || self.items.len() >= 512 {
+            if !self.evict() {
+                return false;
+            }
+        }
+        true
+    }
+
     /// 可见集合占满预算时拒绝预取，避免正在使用的图块互相逐出。
     pub fn insert(&mut self, tile: Tile, pixels: Pixels) -> bool {
         if self.items.contains_key(&tile) {
             return true;
         }
-        while self.bytes + tile.bytes() > CACHE || self.items.len() >= 512 {
-            if !self.evict() {
-                return false;
-            }
+        if !self.room(tile) {
+            return false;
         }
         self.bytes += tile.bytes();
         self.age.push_back(tile);
@@ -113,9 +121,14 @@ impl Cache {
 
     /// 关闭视图时一并归还字节额度。
     pub fn forget(&mut self, snapshot: u64) {
-        self.age.retain(|t| t.snapshot != snapshot);
+        self.discard(|t| t.snapshot == snapshot);
+    }
+
+    /// 删除符合条件的图块并归还字节额度。
+    pub(super) fn discard(&mut self, gone: impl Fn(&Tile) -> bool) {
+        self.age.retain(|t| !gone(t));
         self.items.retain(|t, _| {
-            if t.snapshot == snapshot {
+            if gone(t) {
                 self.bytes -= t.bytes();
                 false
             } else {
@@ -136,17 +149,80 @@ pub(super) struct Demand {
 /// 按绘制顺序记录页底和缓存中的图块。
 pub(super) type Scene = Vec<(Option<Tile>, Rect)>;
 
+/// 等待新版本的可见图块全部就绪的最长时间，超过后新版本有一个图块就绪即替换旧画面。
+const HOLD: Duration = Duration::from_secs(1);
+
+/// 新版本就绪前继续显示的旧画面。
+pub(super) struct Held {
+    pub scene: Scene,
+    /// 绘制旧画面时的视口和像素比例。
+    area: Rect,
+    dpr: f32,
+    /// 新版本首次排版后的横向位置、纵向位置和缩放比例。
+    start: Option<(f64, f64, f64)>,
+    /// 等待期间视口有过滚动、缩放或尺寸变化。
+    moved: bool,
+    /// 停止等待全部可见图块的时刻，到期后为 `None`。
+    pub until: Option<Instant>,
+}
+
+impl Held {
+    pub fn new(scene: Scene, port: &Port) -> Self {
+        Self {
+            scene,
+            area: port.area,
+            dpr: port.dpr,
+            start: None,
+            moved: false,
+            until: Some(Instant::now() + HOLD),
+        }
+    }
+
+    /// 记录视口的变化，返回旧画面随滚动平移的距离，对齐到物理像素。
+    pub fn follow(&mut self, port: &Port) -> (f32, f32) {
+        // 首页上方的留白变化时内容保持在原位，不算滚动。
+        let now = (port.x, port.y - port.head, port.scale);
+        let start = *self.start.get_or_insert(now);
+        if self.area != port.area || self.dpr != port.dpr || start.2 != now.2 {
+            self.moved = true;
+            return (0., 0.);
+        }
+        let snap = |d: f64| (d as f32 * port.dpr).round() / port.dpr;
+        let shift = (snap(start.0 - now.0), snap(start.1 - now.1));
+        self.moved |= shift != (0., 0.);
+        shift
+    }
+
+    /// 是否继续显示旧画面，`any` 表示新版本已有可见的图块。
+    pub fn wait(&self, raster: &Raster, any: bool) -> bool {
+        raster.waiting && !raster.broken && (!any || !self.moved && self.until.is_some())
+    }
+
+    /// 又有新版本时继续等待，新版本的滚动范围改变位置不算滚动。
+    pub fn restart(&mut self) {
+        if !self.moved {
+            self.start = None;
+        }
+    }
+}
+
 impl Cache {
-    /// 仅重绘缓存仍持有的图块。
-    pub(super) fn replay(&mut self, scene: &Scene, mut paint: impl FnMut(Rect, Paint<'_>)) {
+    /// 仅重绘缓存仍持有的图块，整个画面平移 `shift`。
+    pub(super) fn replay(
+        &mut self,
+        scene: &Scene,
+        shift: (f32, f32),
+        mut paint: impl FnMut(Rect, Option<&Pixels>),
+    ) {
         for &(tile, r) in scene {
+            let r = Rect::new(r.x + shift.0, r.y + shift.1, r.w, r.h);
             if let Some(t) = tile {
                 if let Some(entry) = self.items.get_mut(&t) {
                     entry.used = self.frame;
-                    paint(r, Paint::Pixels(&entry.pixels));
+                    paint(r, Some(&entry.pixels));
                 }
             } else {
-                paint(r, Paint::Page);
+                paint(r, None);
             }
         }
     }
@@ -160,6 +236,10 @@ pub(super) struct Raster {
     pub unsupported: std::collections::HashSet<usize>,
     pub wanted: Vec<Demand>,
     pub failed: Vec<(Tile, Instant)>,
+    /// 最近绘制的窗格中有尚未就绪的可见图块。
+    waiting: bool,
+    /// 最近绘制的窗格中有无法绘制的可见图块。
+    broken: bool,
     ready: Vec<(Tile, Rect)>,
 }
 
@@ -234,6 +314,36 @@ impl Views {
 }
 
 impl Mount {
+    /// 图块是否仍在某个窗格保留的旧画面中。
+    pub(super) fn holds(&self, tile: &Tile) -> bool {
+        std::iter::once(&self.port)
+            .chain(self.parked.iter().map(|p| &p.1))
+            .filter_map(|p| p.fallback.as_ref())
+            .any(|old| old.scene.iter().any(|s| s.0.as_ref() == Some(tile)))
+    }
+
+    /// 归还已停止显示的旧画面 `old` 中旧版本图块的额度，其他窗格仍在显示的除外。
+    pub(super) fn release(&self, old: &Held, cache: &mut Cache) {
+        let gone: std::collections::HashSet<Tile> = (old.scene.iter())
+            .filter_map(|s| s.0)
+            .filter(|t| t.snapshot != self.snapshot && !self.holds(t))
+            .collect();
+        cache.discard(|t| gone.contains(t));
+    }
+
+    /// 停止显示各窗格保留的旧画面。
+    pub(super) fn release_all(&mut self, cache: &mut Cache) {
+        for i in 0..=self.parked.len() {
+            let port = match i {
+                0 => &mut self.port,
+                _ => &mut self.parked[i - 1].1,
+            };
+            if let Some(old) = port.fallback.take() {
+                self.release(&old, cache);
+            }
+        }
+    }
+
     /// 先收集命中的图块，再按覆盖范围选择要绘制的分辨率。
     pub fn raster(
         &mut self,
@@ -265,6 +375,7 @@ impl Mount {
             port.stable = exact
         }
         raster.local.clear();
+        (raster.waiting, raster.broken) = (false, false);
         port.scene.clear();
         port.visible.clear();
         let mut drawn = 0;
@@ -312,6 +423,7 @@ impl Mount {
                     }
                     sharp_start = ready.len();
                     if port.settle.is_some() {
+                        raster.waiting |= seen;
                         complete = false;
                         continue;
                     }
@@ -363,7 +475,15 @@ impl Mount {
                         if pass == 0 && !coarse_only {
                             fallback = Some(tile)
                         }
-                        if pass == 1 || raster.failed.iter().any(|(t, _)| *t == tile) {
+                        let failed = raster.failed.iter().any(|(t, _)| *t == tile);
+                        if visible && (pass == 2 || pass == 0 && coarse_only) {
+                            if failed || !self.spec.raster && raster.unsupported.contains(&i) {
+                                raster.broken = true;
+                            } else {
+                                raster.waiting = true;
+                            }
+                        }
+                        if pass == 1 || failed {
                             continue;
                         }
                         let distance = (dst.x + dst.w / 2. - clip.x - clip.w / 2.).abs()

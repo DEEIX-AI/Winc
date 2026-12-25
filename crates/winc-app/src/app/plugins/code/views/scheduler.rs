@@ -300,15 +300,7 @@ impl Views {
                 Json::object([("view", number(m.view))]),
             );
         }
-        for port in std::iter::once(&m.port).chain(m.parked.iter().map(|p| &p.1)) {
-            if let Some(t) = port
-                .fallback
-                .as_ref()
-                .and_then(|s| s.iter().find_map(|s| s.0))
-            {
-                self.cache.forget(t.snapshot);
-            }
-        }
+        m.release_all(&mut self.cache);
         self.vectors.forget(m.snapshot);
         self.cache.forget(m.snapshot);
         self.layers.forget(m.snapshot);
@@ -746,7 +738,7 @@ impl Views {
                         m.text = Default::default();
                         m.raster = Default::default();
                     } else if m.live.is_some() {
-                        m.publish(app, &job, &mut self.cache);
+                        m.publish(app, &job, &mut self.cache, &book);
                     }
                     if let Some((tools, history)) = m.spec.tools.clone().zip(book.history) {
                         // 新会话的批注版本从排版结果开始，不能沿用已释放会话的版本。
@@ -883,16 +875,9 @@ impl Views {
                     self.vectors.insert(m.snapshot, index, page);
                 }
                 (Answer::Pixels(px), Kind::Tile(d)) => {
-                    if !self.cache.insert(d.tile, px) {
-                        job.log_rejection(app, t!("plugin-view-invalid"));
-                        m.raster.reject(d.tile, Instant::now());
-                        app.request_redraw();
-                        return;
-                    }
-                    m.raster.wanted.retain(|t| t.tile != d.tile);
-                    if !m.shown
-                        || m.book.as_ref().is_none_or(|book| {
-                            !std::iter::once(&m.port)
+                    let visible = m.shown
+                        && m.book.as_ref().is_some_and(|book| {
+                            std::iter::once(&m.port)
                                 .chain(m.parked.iter().map(|p| &p.1))
                                 .any(|port| {
                                     if !port.shown {
@@ -904,8 +889,22 @@ impl Views {
                                         .intersect(port.clip);
                                     hit.w > 0. && hit.h > 0.
                                 })
-                        })
-                    {
+                        });
+                    // 额度不足以同时容纳新旧两个版本时，放弃保留的旧画面。
+                    if visible && !self.cache.room(d.tile) {
+                        for other in &mut self.mounts {
+                            other.release_all(&mut self.cache);
+                        }
+                    }
+                    let m = &mut self.mounts[at];
+                    if !self.cache.insert(d.tile, px) {
+                        job.log_rejection(app, t!("plugin-view-invalid"));
+                        m.raster.reject(d.tile, Instant::now());
+                        app.request_redraw();
+                        return;
+                    }
+                    m.raster.wanted.retain(|t| t.tile != d.tile);
+                    if !visible {
                         return;
                     }
                 }
@@ -980,6 +979,16 @@ impl Views {
                 if let Some(at) = port.settle {
                     if at <= now {
                         port.settle = None;
+                        app.request_redraw()
+                    } else {
+                        due(at)
+                    }
+                }
+                if let Some(old) = &mut port.fallback
+                    && let Some(at) = old.until
+                {
+                    if at <= now {
+                        old.until = None;
                         app.request_redraw()
                     } else {
                         due(at)

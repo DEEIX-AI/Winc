@@ -135,8 +135,8 @@ pub(super) struct Port {
     pub shown: bool,
     /// 本次排版的可见画面。
     pub scene: tiles::Scene,
-    /// 首个新图块就绪前保留的旧画面。
-    pub fallback: Option<tiles::Scene>,
+    /// 新版本就绪前保留的旧画面。
+    pub fallback: Option<tiles::Held>,
     /// 最近一次缩放结束后的像素比例。
     pub stable: f64,
     /// 缩放期间可复用的图块比例。

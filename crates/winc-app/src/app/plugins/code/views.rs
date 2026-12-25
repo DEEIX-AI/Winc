@@ -739,29 +739,27 @@ impl App {
         let scroll = m.port.y as f32;
         let max = m.port.max;
         page.view.sync_offset(id, scroll, max, false);
+        let picture = book.picture;
+        let mut put = |r, p: Option<&winc_preview::image::Pixels>| {
+            draw(r, p.map_or(Paint::Page { picture }, Paint::Pixels))
+        };
         let replacing = m.port.fallback.is_some();
         m.raster(&mut views.cache, |_, r, p| {
             if !replacing {
-                draw(r, p.map_or(Paint::Page, Paint::Pixels))
+                put(r, p)
             }
         });
         m.visible.extend_from_slice(&m.port.visible);
         m.raster.collect();
-        if let Some(scene) = &m.port.fallback {
-            if m.port.scene.iter().all(|s| s.0.is_none())
-                && m.raster.failed.is_empty()
-                && !m.raster.local.is_empty()
-            {
-                views.cache.replay(scene, draw);
+        if let Some(mut old) = m.port.fallback.take() {
+            let shift = old.follow(&m.port);
+            if old.wait(&m.raster, m.port.scene.iter().any(|s| s.0.is_some())) {
+                views.cache.replay(&old.scene, shift, put);
+                m.port.fallback = Some(old);
                 return Some((scroll, max, Status::Ready));
             }
-            if let Some(t) = scene.iter().find_map(|s| s.0)
-                && m.parked.iter().all(|(_, p)| p.fallback.is_none())
-            {
-                views.cache.forget(t.snapshot);
-            }
-            m.port.fallback = None;
-            views.cache.replay(&m.port.scene, &mut draw);
+            m.release(&old, &mut views.cache);
+            views.cache.replay(&m.port.scene, (0., 0.), put);
         }
         m.highlights(&mut views.layers, |r, a, b| draw(r, Paint::Mark(a, b)));
         Some((
