@@ -338,6 +338,11 @@ impl ApplicationHandler<UserEvent> for App {
         }
         #[cfg(not(target_os = "macos"))]
         window.set_visible(true);
+        // X11 上有的窗口管理器忽略窗口显示之前的最大化请求，显示之后再请求一次。
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if frame.is_some_and(|(frame, _)| frame.maximized) {
+            window.set_maximized(true);
+        }
         if std::mem::take(&mut self.opening.fullscreen) {
             self.enter_fullscreen();
         }
