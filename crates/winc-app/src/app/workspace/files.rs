@@ -182,7 +182,10 @@ impl App {
 
         // 被拖动的标签最后绘制、压在其他标签之上，因此从后向前查找，先判断被拖动的标签。
         let hit = self.hits.tabs.iter().rev().find(|h| h.tab.contains(x, y))?;
-        Some((hit.index, hit.close.inset(-2.0, -2.0).contains(x, y)))
+        Some((
+            hit.index,
+            self.tab_close_button_visible() && hit.close.inset(-2.0, -2.0).contains(x, y),
+        ))
     }
 
     pub(in crate::app) fn open_preloaded_path(&mut self, path: &Path, opened: winc_editor::Opened) {
@@ -245,6 +248,10 @@ impl App {
     /// 设置中是否启用了双击关闭标签（`editor.closeTabOnDoubleClick`）。
     pub(in crate::app) fn close_tab_on_double_click(&self) -> bool {
         self.config.close_tab_on_double_click == Some(true)
+    }
+
+    pub(crate) fn tab_close_button_visible(&self) -> bool {
+        self.config.tab_action_close_visibility != Some(false)
     }
 
     /// 返回前台窗格中预览标签的序号。没有预览标签，或者它不在前台窗格、已固定、已关闭或已修改时

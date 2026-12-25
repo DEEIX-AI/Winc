@@ -22,6 +22,14 @@ fn auto_save_reads_its_values_and_the_old_switch() {
     assert!(!problems.is_empty());
 }
 
+#[test]
+fn tab_action_close_visibility_round_trips_as_a_boolean() {
+    let (config, problems) = Config::parse(r#"{"editor":{"tabActionCloseVisibility":false}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(config.tab_action_close_visibility, Some(false));
+    assert_eq!(Config::parse(&config.to_json()).0, config);
+}
+
 /// 映射中一项写错时只略过该项，其余各项仍然读入，之后修改这个映射时不会被删去。
 #[test]
 fn a_malformed_entry_does_not_discard_the_rest_of_its_map() {
