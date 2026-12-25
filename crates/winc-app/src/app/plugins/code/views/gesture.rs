@@ -118,7 +118,7 @@ impl EditorState {
             index,
             mark,
             input,
-            paint: Default::default(),
+            layout: Default::default(),
         }));
     }
     fn finish(&mut self, mut d: DragInk) -> bool {

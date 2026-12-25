@@ -81,23 +81,7 @@ pub(super) fn draw(
         let focused = app.focus == Focus::PageField
             && app.keyboard_page() == Some(paint.doc)
             && !paint.background;
-        app.paint_ink(view, frame, |app, frame, rect, clip, input, cache| {
-            cache.with_view(input, paint.background, |cache, input| {
-                cache.used = false;
-                cache.measure(
-                    app,
-                    frame,
-                    (rect.w - 2. * DIALOG_FIELD_INSET).max(1.),
-                    input,
-                    focused,
-                    Some(true),
-                );
-                if cache.wrapping() {
-                    app.request_redraw();
-                }
-                draw_input(app, frame, (input, cache), "", (rect, clip, clip), focused)
-            })
-        })
+        app.paint_ink(view, frame, (focused, paint.background));
     }
     let (scroll, max, status) = state.unwrap_or((0., 0., Status::Failed));
     if !matches!(status, Status::Ready) {
