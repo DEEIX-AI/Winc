@@ -10,7 +10,9 @@ use cpui_render::Font;
 use super::code::{code_line, code_runs};
 use super::rich::{TONE_PAD, lay_rich};
 use super::*;
-use crate::app::plugins::pages::{MAX_BOX, NodeKind, Nodes, PageNode, link_key, tabs_key};
+use crate::app::plugins::pages::{
+    MAX_BOX, NodeKind, Nodes, PageNode, link_key, tab_title, tabs_key, title_mark,
+};
 use winc_theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W, DIALOG_FIELD_H};
 
 /// 同一排相邻两个按钮之间的间距（逻辑像素）。
@@ -878,10 +880,7 @@ impl Flow<'_> {
         }
         let key: Arc<str> = Arc::from(&*tabs_key(node.id.as_ref(), path));
         let open = self.view.open_child(&key, *accordion, *selected, count);
-        let title = |at: usize| match titles.get(at).filter(|title| !title.trim().is_empty()) {
-            Some(title) => title.clone(),
-            None => (at + 1).to_string(),
-        };
+        let title = |at: usize| tab_title(titles, at).into_owned();
         let mut top = y;
         if *accordion {
             let cursor = open
@@ -891,10 +890,12 @@ impl Flow<'_> {
                 if at > 0 {
                     top += HEAD_GAP;
                 }
+                let title = title(at);
                 let kind = RowKind::AccordionHead {
                     key: Arc::clone(&key),
                     index: at as u16,
-                    title: title(at),
+                    mark: title_mark(&key, count, &title),
+                    title,
                     open: open == Some(at),
                     cursor: cursor == at,
                 };
@@ -927,6 +928,7 @@ impl Flow<'_> {
                 (left, line) = (0.0, line + TAB_H);
             }
             list.push(TabTitle {
+                mark: title_mark(&key, count, &text),
                 text,
                 x: left,
                 y: line,

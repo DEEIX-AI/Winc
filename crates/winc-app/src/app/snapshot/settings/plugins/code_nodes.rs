@@ -558,3 +558,59 @@ fn tree_click_never_lands_on_another_item() {
     assert!(tree_events(&mut app).is_empty());
     delete_for_test(&dir).unwrap();
 }
+
+/// 按住期间插件更新页面时，松开仍点击按下的控件，不点击已换掉、禁用或移到指针下的控件。
+#[test]
+fn page_clicks_follow_the_pressed_control_across_updates() {
+    let (mut app, dir) = page_app("plugin-page-click-update");
+    let button = |id: &str, off: bool| {
+        let fields = [("id", text(id)), ("disabled", Json::Bool(off))];
+        node("button", &[&fields[..], &[("text", text("Run"))]].concat())
+    };
+    let tabs = |titles: [&str; 2]| {
+        let child = node("text", &[("text", text("body"))]);
+        let fields = [
+            ("id", text("tabs")),
+            ("titles", Json::Array(titles.map(text).to_vec())),
+            ("children", Json::Array(vec![child.clone(), child])),
+        ];
+        node("tabs", &fields)
+    };
+    let stream = node("text", &[("text", text("more"))]);
+    // 前后的内容、按下的命中范围、松开后发出的消息。
+    let run = || button("run", false);
+    let cases = [
+        (run(), vec![run(), stream], 0, Some("winc/click")),
+        (run(), vec![button("run", true)], 0, None),
+        (run(), vec![button("other", false)], 0, None),
+        (
+            tabs(["a", "b"]),
+            vec![tabs(["a", "b"]), run()],
+            1,
+            Some("winc/change"),
+        ),
+        (tabs(["a", "b"]), vec![tabs(["b", "c"])], 1, None),
+    ];
+    for (at, (before, after, index, expected)) in cases.into_iter().enumerate() {
+        for redrawn in [false, true] {
+            render_nodes(&mut app, vec![before.clone()]);
+            paint(&mut app);
+            let rect = app.hits.plugin_page[index].0;
+            app.pointer.mouse = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+            app.code_fake_sent("acme.a");
+            app.on_mouse_down(MouseButton::Left);
+            render_nodes(&mut app, after.clone());
+            if redrawn {
+                paint(&mut app);
+            }
+            app.on_mouse_up(MouseButton::Left);
+            app.flush_page_inputs();
+            let messages = sent_messages(&mut app);
+            let method = (messages.iter())
+                .filter_map(|message| message.get("method")?.as_str())
+                .find(|name| matches!(*name, "winc/click" | "winc/change"));
+            assert_eq!(method, expected, "case {at}, redrawn {redrawn}");
+        }
+    }
+    delete_for_test(&dir).unwrap();
+}

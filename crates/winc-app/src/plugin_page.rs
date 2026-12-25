@@ -124,6 +124,8 @@ pub(crate) struct ListItem {
 pub(crate) struct TabTitle {
     /// 标题文字。
     pub text: String,
+    /// 标题的标识，见 [`crate::app::plugins::pages::title_mark`]。
+    pub mark: u64,
     /// 左边的位置（逻辑像素）。
     pub x: f32,
     /// 上沿的位置（逻辑像素），标题放不下一排时换到下一排。
@@ -269,6 +271,8 @@ pub(crate) enum RowKind {
         index: u16,
         /// 标题文字。
         title: String,
+        /// 标题的标识，见 [`crate::app::plugins::pages::title_mark`]。
+        mark: u64,
         /// 这个子节点是否打开。
         open: bool,
         /// 键盘是否作用于这个子节点，焦点在折叠面板上时它显示焦点。

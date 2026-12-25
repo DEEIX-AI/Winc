@@ -54,7 +54,7 @@ impl App {
                 return None;
             }
             row = self.page_tree_row(index, at);
-            Some(self.page_hit_at(index, at)?)
+            Some(self.page_hit_at(index, at)?.1)
         } else if let Target::BarButton(id) = target {
             if !Self::bar_button_waits(id) {
                 return None;
@@ -98,14 +98,16 @@ impl App {
                 if press.row.is_some() {
                     // 按下时已选中并告知插件，插件可能随即重绘页面，只核对是否仍为同一项。
                     now.row == press.row
-                } else if press.page.is_some() {
-                    now.page == press.page
+                } else if let Some(page) = &press.page {
+                    now.page.is_some_and(|now| now.same_control(page))
                 } else {
                     now.target == press.target
                 }
             })
         };
-        if same(press.at) && same(self.pointer.mouse) {
+        // 按住期间页面更新可能移动控件，只核对松开处是否仍为按下的控件。
+        let moved = press.page.is_some() && press.row.is_none();
+        if (moved || same(press.at)) && same(self.pointer.mouse) {
             self.mouse_pressed(MouseButton::Left);
             self.settle_tree();
         }

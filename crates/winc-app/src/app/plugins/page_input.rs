@@ -18,7 +18,8 @@ use std::sync::Arc;
 use winc_editor::{DocumentId, Reading};
 use winit::keyboard::{Key, NamedKey};
 
-use super::pages::{PageAction, PageEvent, PageState, Reveal};
+use super::pages::controls::Widget;
+use super::pages::{PageAction, PageEvent, PageState, Reveal, text_mark};
 use super::*;
 use crate::app::input::keyboard::is_modifier;
 use crate::plugin_page::page_pad;
@@ -42,16 +43,16 @@ pub(crate) enum HitKind {
     Toggle,
     /// 下拉菜单。
     Dropdown,
-    /// 选项序号。
-    Option(u16),
+    /// 选项序号和文字的散列。
+    Option(u16, u64),
     /// 滑块未裁剪的轨道。
     Slider(Rect),
     /// 播放或暂停。
     Play,
     /// 切换重复播放。
     Repeat,
-    /// 标签组中第几个子节点的标题。
-    Tab(u16),
+    /// 标签组中第几个子节点的标题，以及标题的标识，见 [`super::pages::title_mark`]。
+    Tab(u16, u64),
     /// 树形列表的一行，值为所示的项在本帧各行中的序号。
     TreeRow(usize),
     /// Markdown 折叠块的标题，`id` 保存含开合标识的内部地址。
@@ -82,6 +83,17 @@ pub(crate) struct PageHit {
     pub tip: Option<Arc<str>>,
 }
 
+impl PageHit {
+    /// 两次绘制的命中是否为同一个控件，不比较位置、内容版本和提示。按序号区分的种类带有内容的
+    /// 散列，序号相同而内容不同时不算同一个。
+    pub(in crate::app) fn same_control(&self, other: &Self) -> bool {
+        self.doc == other.doc
+            && self.id == other.id
+            && self.kind == other.kind
+            && self.url == other.url
+    }
+}
+
 /// 按原始逻辑坐标保存的图片热点组。
 #[derive(Debug, Clone)]
 pub(crate) struct ImageHit {
@@ -94,7 +106,7 @@ pub(crate) struct ImageHit {
 }
 
 impl App {
-    /// 当前页面的命中版本，内容、显示状态或滚动位置变化后旧命中范围失效。
+    /// 当前页面的命中版本，内容、显示状态或滚动位置变化后与旧命中范围的版本不同。
     pub(crate) fn page_hit_stamp(&self, doc: DocumentId) -> (u64, u64, u64, u32) {
         let Some(page) = self.plugin_page(doc) else {
             return (0, 0, 0, 0);
@@ -112,20 +124,29 @@ impl App {
         )
     }
 
-    /// 只在图片可见区域内按显示比例换算热点。
+    /// 返回本帧第 `index` 个命中范围在指针处所指的控件。页面更新后尚未重绘时，按标识核对屏幕上
+    /// 的控件，已去掉或禁用的控件不可点击，但仍挡住下面的容器。
     pub(in crate::app) fn page_hit_at(
         &self,
         index: usize,
-        (x, y): (f32, f32),
+        at: (f32, f32),
     ) -> Option<(Rect, PageHit)> {
-        let (clip, hit) = self.hits.plugin_page.get(index)?;
-        // 树形列表的行按项的标识核对，内容更新后仍有效。
-        let row = matches!(hit.kind, HitKind::TreeRow(_))
-            && (self.plugin_page(hit.doc))
-                .is_some_and(|page| matches!(page.state, PageState::Ready(_)));
-        if !row && hit.stamp != self.page_hit_stamp(hit.doc) {
-            return None;
+        let (rect, mut hit) = self.drawn_page_hit(index, at)?;
+        if hit.stamp != self.page_hit_stamp(hit.doc) {
+            let page = self.plugin_page(hit.doc)?;
+            if !matches!(page.state, PageState::Ready(_)) {
+                return None;
+            }
+            if !page.still_clickable(&hit) {
+                hit.kind = HitKind::Inert;
+            }
         }
+        Some((rect, hit))
+    }
+
+    /// 只在图片可见区域内按显示比例换算热点。
+    fn drawn_page_hit(&self, index: usize, (x, y): (f32, f32)) -> Option<(Rect, PageHit)> {
+        let (clip, hit) = self.hits.plugin_page.get(index)?;
         let HitKind::Image(i) = hit.kind else {
             return Some((*clip, hit.clone()));
         };
@@ -157,6 +178,37 @@ impl App {
                 })
                 .map(|hit| (rect, hit))
         })
+    }
+}
+
+impl super::pages::PluginPage {
+    /// 旧命中 `hit` 所指的控件是否仍显示在当前内容中并可以点击。树形列表的行和批注工具在执行时
+    /// 核对，输入框的坐标只对绘制时的内容有效。
+    fn still_clickable(&self, hit: &PageHit) -> bool {
+        let id = &*hit.id;
+        match hit.kind {
+            HitKind::Link if hit.url.is_some() => true,
+            HitKind::Button | HitKind::Region | HitKind::Link | HitKind::Hotspot => {
+                self.accepts_action(&PageEvent::Click(id.to_owned()))
+            }
+            HitKind::Option(at, mark) => {
+                self.action_of(id) == Some(PageAction::Control)
+                    && matches!(
+                        self.widget(id),
+                        Some(Widget::Select { options, .. })
+                            if options.get(usize::from(at)).map(|text| text_mark(text)) == Some(mark)
+                    )
+            }
+            HitKind::Toggle
+            | HitKind::Dropdown
+            | HitKind::Slider(_)
+            | HitKind::Play
+            | HitKind::Repeat => self.action_of(id) == Some(PageAction::Control),
+            HitKind::Tab(at, mark) => self.tab_mark(id, at) == Some(mark),
+            HitKind::Anim(_) => self.action_of(id) == Some(PageAction::Anim),
+            HitKind::Ink(..) | HitKind::TreeRow(_) | HitKind::Details(_) => true,
+            HitKind::Field(_) | HitKind::Inert | HitKind::Image(_) => false,
+        }
     }
 }
 
@@ -388,11 +440,11 @@ impl App {
             }
             HitKind::Toggle
             | HitKind::Dropdown
-            | HitKind::Option(_)
+            | HitKind::Option(..)
             | HitKind::Slider(_)
             | HitKind::Play
             | HitKind::Repeat => self.click_control(doc, &id, kind, rect),
-            HitKind::Tab(at) => self.click_page_tab(doc, &id, at),
+            HitKind::Tab(at, _) => self.click_page_tab(doc, &id, at),
             HitKind::TreeRow(at) => {
                 if let Some((item, _)) = self.hits.page_items.get(at).cloned() {
                     self.click_tree_item(doc, &id, &item);

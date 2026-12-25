@@ -1206,13 +1206,14 @@ fn draw_row(
             key,
             index,
             title,
+            mark,
             open,
             cursor,
         } => tabs::draw_head(
             app,
             frame,
             paint,
-            (key, *index, title, *open, *cursor),
+            (key, (*index, *mark), title, *open, *cursor),
             rect,
         ),
     }
