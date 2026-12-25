@@ -446,6 +446,8 @@ pub enum UserEvent {
     GitCommitTodo(bool),
     /// 暂存全部更改的确认框：暂存并提交（第一项为 `true`）或取消；第二项为勾选了「不再询问」。
     GitCommitStageAll(bool, bool),
+    /// 没有冲突标记的冲突文件的确认框：按工作区里的版本提交这些文件，或取消（`None`）。
+    GitCommitUnmarked(Option<Vec<PathBuf>>),
     /// 提示框中确认发布、推送或同步当前分支；为 `true` 时勾选了「不再询问」。
     GitPushConfirmed(crate::app::git::commit::PushIntent, bool),
     /// 推送的确认框里选了「查看提交」：打开 Git 日志。
@@ -558,6 +560,8 @@ pub enum UserEvent {
     ProjectConfigReady,
     /// 后台检查完刚打开的配置文档。
     ConfigChecked(DocumentId, Box<settings::diagnostics::Checked>),
+    /// 后台重新读取了用户配置文件。
+    ConfigReread(Box<settings::diagnostics::Reread>),
     /// 后台读好了恢复标签要用的备份和文件信息。
     TabsPrepared,
     /// 状态文件读写完毕：本窗口请求号、状态及成功时的共享许可序号。
@@ -747,6 +751,11 @@ enum Drag {
     SplitDivider {
         start: f32,
         first: f32,
+    },
+    /// 拖动 Markdown 钉住目录的右边缘：按下时的横坐标、目录当时的宽度（逻辑像素）。
+    MarkdownTocDivider {
+        start: f32,
+        size: f32,
     },
     /// 拖动编辑区窗格之间的第 `index` 道分隔线。
     PaneDivider {
