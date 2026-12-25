@@ -52,15 +52,20 @@ pub(crate) fn joined_matches(
     if limit == 0 {
         return out;
     }
+    // 匹配按位置递增，同一起始行只查找一次行尾和缩进。长行上可能有数万处匹配。
+    let (mut line_end, mut indent) = (0, 0);
     matcher.scan_joined(text, starts, |m| {
-        let line_end = memchr::memchr(b'\n', &text.as_bytes()[m.line_byte..])
-            .map_or(text.len(), |at| m.line_byte + at);
+        if m.line_byte >= line_end {
+            line_end = memchr::memchr(b'\n', &text.as_bytes()[m.line_byte..])
+                .map_or(text.len(), |at| m.line_byte + at);
+            indent = indentation(&text[m.line_byte..line_end]);
+        }
         let line = &text[m.line_byte..line_end];
         let (s, e) = (
             m.bytes.0 - m.line_byte,
             m.bytes.1.min(line_end) - m.line_byte,
         );
-        let (preview, highlight) = preview(line, s, e);
+        let (preview, highlight) = preview(line, indent, s, e);
         let start = starts[m.line];
         out.push(LineMatch {
             line: m.line,
@@ -114,11 +119,14 @@ pub(crate) fn collect(
     // 不会反复计数：`byte` 处的字符列是 `col`。
     let bytes = line.as_bytes();
     let (mut byte, mut col) = (0, 0);
+    // 只在这一行有匹配时计算缩进。
+    let mut indent = None;
 
     matcher.find_all(line, |s, e| {
         let start = col + count_chars(&bytes[byte..s]);
         (byte, col) = (e, start + count_chars(&bytes[s..e]));
-        let (preview, highlight) = preview(line, s, e);
+        let indent = *indent.get_or_insert_with(|| indentation(line));
+        let (preview, highlight) = preview(line, indent, s, e);
         out.push(LineMatch {
             line: index,
             cols: start..col,
@@ -134,16 +142,20 @@ pub(crate) fn collect(
     })
 }
 
-/// 返回匹配所在的预览文本，以及匹配在预览中的字节范围。
+/// 行首空白的字节数。
+fn indentation(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+/// 返回匹配所在的预览文本，以及匹配在预览中的字节范围。`indent` 是行首空白的字节数。
 ///
 /// `start`、`end` 是匹配在 `line` 中的字节范围。预览去掉行首空白；匹配之前超过
 /// [`PREVIEW_BEFORE`] 个字符时截去前面的部分并以「…」代替；总长有上限（[`PREVIEW_CHARS`]）。
 ///
 /// # Panics
 ///
-/// `start` 或 `end` 不在 `line` 的字符边界上时 panic。
-fn preview(line: &str, start: usize, end: usize) -> (String, Range<usize>) {
-    let indent = line.len() - line.trim_start().len();
+/// `indent`、`start` 或 `end` 不在 `line` 的字符边界上时 panic。
+fn preview(line: &str, indent: usize, start: usize, end: usize) -> (String, Range<usize>) {
     let start = start.max(indent);
     let end = end.max(start);
 

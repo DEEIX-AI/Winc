@@ -101,3 +101,37 @@ fn joined_empty_matches_use_document_offsets_without_duplicates() {
         ]
     );
 }
+
+#[test]
+fn joined_previews_follow_the_start_line_of_each_match() {
+    let options = Options {
+        case_sensitive: true,
+        whole_word: false,
+        regex: true,
+    };
+    let matcher = Matcher::new(r"甲|乙\n丙|乙|丙", options).unwrap();
+    let (text, starts) = crate::lines::joined_text("\u{3000}甲甲\n\t乙乙\r\n丙丙");
+    let matches = crate::lines::joined_matches(&matcher, &text, &starts, 10);
+    let actual: Vec<_> = matches
+        .iter()
+        .map(|m| {
+            (
+                m.line,
+                m.cols.clone(),
+                m.preview.as_str(),
+                m.highlight.clone(),
+            )
+        })
+        .collect();
+    // 跨行匹配的列范围包含 CRLF 和下一行的首字，预览只标出起始行上的部分。
+    assert_eq!(
+        actual,
+        [
+            (0, 1..2, "甲甲", 0..3),
+            (0, 2..3, "甲甲", 3..6),
+            (1, 1..2, "乙乙", 0..3),
+            (1, 2..6, "乙乙", 3..6),
+            (2, 1..2, "丙丙", 3..6),
+        ]
+    );
+}
