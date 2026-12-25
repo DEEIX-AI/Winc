@@ -267,6 +267,12 @@ impl Clipboard {
                 .system()
                 .and_then(|system| system.get().file_list().ok())
                 .unwrap_or_default();
+            #[cfg(target_os = "macos")]
+            let files = if files.is_empty() {
+                crate::macos::pasteboard_vscode_files()
+            } else {
+                files
+            };
             #[cfg(all(unix, not(target_os = "macos")))]
             let files = files.into_iter().map(strip_uri_list_cr).collect();
             files

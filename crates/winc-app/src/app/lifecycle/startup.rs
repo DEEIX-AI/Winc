@@ -126,7 +126,7 @@ impl App {
                 minimap: Default::default(),
                 max_scroll_x: None,
                 line_widths: ((winc_editor::DocumentId(0), 0, 0, 0), Default::default()),
-                ruler_cache: None,
+                ruler_cache: std::collections::HashMap::new(),
                 word_cache: std::collections::HashMap::new(),
                 highlight_pending: false,
                 brace_cache: std::collections::HashMap::new(),
@@ -177,6 +177,7 @@ impl App {
                 outline: OutlineState::default(),
                 open_editors: Default::default(),
                 sections: Default::default(),
+                sizes_due: false,
             },
             scroll: crate::app::scroll::ScrollState {
                 bars: Scrollbars::default(),
@@ -228,6 +229,7 @@ impl App {
             disk: crate::app::workspace::DiskState {
                 watcher: None,
                 extra_watchers: Vec::new(),
+                doc_watchers: Vec::new(),
                 restoring: None,
                 prepared: Arc::default(),
                 starting: Vec::new(),
@@ -308,7 +310,6 @@ impl App {
         if needs_rescan {
             app.rescan_tree(|_| {});
         }
-        app.load_changelists_from_state();
         app.prepare_remote_servers(true);
         app.refresh_project_icon();
         app

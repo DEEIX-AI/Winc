@@ -442,8 +442,10 @@ impl App {
         let head = doc.selection.head;
         let mut chars = rope.chars_at(head);
         let mut start = head;
+        // Shell 变量名前的 `$` 不属于名称，候选也不含它。
+        let name = |ch| identifier_char(ch) && (ch != '$' || language != "shell");
         for _ in 0..PREFIX_CHARS {
-            if !chars.prev().is_some_and(identifier_char) {
+            if !chars.prev().is_some_and(name) {
                 break;
             }
             start -= 1;
@@ -908,6 +910,7 @@ impl App {
                 && doc.readonly_reason().is_none()
         })?;
         let rope = doc.text().rope()?.clone();
+        let line_ending = doc.line_ending;
         let main = match item.text_edit {
             Some(CompletionEdit::Replace(edit)) => Some(edit),
             Some(CompletionEdit::InsertReplace {
@@ -939,7 +942,7 @@ impl App {
             let at = origin.additional(edit.range)?;
             combined.push(protocol_edit(&rope, encoding, at, edit.new_text)?);
         }
-        let other = edits::changes(&rope, encoding, combined.clone())?;
+        let other = edits::changes(&rope, encoding, line_ending, combined.clone())?;
         if snippet {
             if allow_clipboard {
                 self.insert_code_snippet(&inserted, Some(span.clone()), other)?;
@@ -956,15 +959,17 @@ impl App {
         }
         let shift: isize = other
             .iter()
-            .filter(|change| change.start < span.start)
+            .filter(|change| change.start <= span.start)
             .map(|change| {
                 change.inserted.chars().count() as isize - change.removed.chars().count() as isize
             })
             .sum();
+        let inserted =
+            winc_editor::normalize_newlines(&inserted, line_ending.as_str()).into_owned();
         let (inserted, caret) = without_placeholder(inserted, doc.highlighter.language());
         let target = span.start + caret;
         combined.push(protocol_edit(&rope, encoding, span.clone(), inserted)?);
-        let changes = edits::changes(&rope, encoding, combined)?;
+        let changes = edits::changes(&rope, encoding, line_ending, combined)?;
         let after = Selection::point(target.saturating_add_signed(shift));
         doc.apply(Transaction::new(
             changes,
@@ -1071,7 +1076,7 @@ impl App {
             let at = map_through(&resolving.accepted, rope, &since, at)?;
             edits.push(protocol_edit(rope, encoding, at, edit.new_text)?);
         }
-        let changes = edits::changes(rope, encoding, edits)?;
+        let changes = edits::changes(rope, encoding, doc.line_ending, edits)?;
         if changes.is_empty() {
             return None;
         }

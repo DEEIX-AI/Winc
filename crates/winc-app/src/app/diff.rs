@@ -13,7 +13,10 @@ mod files;
 mod find;
 mod fold;
 mod geometry;
-pub(crate) use geometry::{DiffHScroll, diff_parts, diff_top, replaces_hunks};
+use geometry::diff_entry_in;
+pub(crate) use geometry::{
+    DiffHScroll, DiffLayout, diff_body_height, diff_parts, diff_top, replaces_hunks,
+};
 mod image;
 mod navigate;
 mod open;
@@ -22,7 +25,7 @@ pub(in crate::app) use pointer::DragView;
 mod split;
 mod sticky;
 mod transfer;
-pub(super) use transfer::{ClosedCompareSide, Transfers};
+pub(super) use transfer::{ClosedCompareSide, Transfers, leave_closed, with_line_ending};
 
 use crate::app::scroll::set_scroll_line;
 use std::path::Path;
@@ -63,17 +66,28 @@ pub(crate) const DIFF_FILES_MIN: f32 = 200.0;
 const DIFF_ARROWS: f32 = 22.0;
 /// 单栏时行号右边放置勾选框的列宽（逻辑像素），用于按块提交时勾选每处改动。
 const DIFF_CHECKS: f32 = 22.0;
-/// 并排时两侧行号外侧一栏的宽度（逻辑像素）：靠文字一侧是折叠箭头（宽 [`DIFF_GUTTER_PAD`]），
-/// 靠行号一侧是「»」或改动勾选框（见 [`crate::icons::LINE_BUTTON`]），两侧各留 1。
-const DIFF_SPLIT_BUTTONS: f32 = DIFF_GUTTER_PAD + crate::icons::LINE_BUTTON + 2.0;
+/// 并排时两侧行号外侧折叠箭头的列宽，以及无行勾选框时行号内侧留白的最小宽度（逻辑像素）。
+const DIFF_SPLIT_FOLD: f32 = 8.0;
+/// 并排时两侧行号外侧一栏的宽度（逻辑像素）：靠文字一侧是折叠箭头（宽 [`DIFF_SPLIT_FOLD`]），
+/// 靠行号一侧是「»」或改动勾选框（见 [`crate::icons::LINE_BUTTON`]）。
+const DIFF_SPLIT_BUTTONS: f32 = DIFF_SPLIT_FOLD + crate::icons::LINE_BUTTON;
 /// 并排时行号与外侧按钮之间的空白（逻辑像素）。
-const DIFF_SPLIT_NUMBER_GAP: f32 = 4.0;
-/// 并排时行号栏中行勾选框的宽度（逻辑像素）：容纳边长 11 的勾选框和两侧各 3 的留白。
-const DIFF_LINE_CHECK: f32 = 18.0;
+const DIFF_SPLIT_NUMBER_GAP: f32 = 2.0;
+/// 并排时行号栏中行勾选框的宽度（逻辑像素）：容纳边长 11 的勾选框和两侧留白。
+const DIFF_LINE_CHECK: f32 = 14.0;
 /// 两侧行号之间连接改动的连接带宽度（逻辑像素）。
-const DIFF_RIBBON: f32 = 24.0;
-/// 行号左右各留的空白（逻辑像素）。
-pub(crate) const DIFF_GUTTER_PAD: f32 = 10.0;
+const DIFF_RIBBON: f32 = 18.0;
+/// 单栏时行号左右各留的空白（逻辑像素）。
+const DIFF_GUTTER_PAD: f32 = 10.0;
+
+/// 差异行号栏中折叠与重折叠箭头槽的宽度（逻辑像素）：单栏与并排各自使用对应留白。
+pub(crate) fn diff_fold_pad(unified: bool) -> f32 {
+    if unified {
+        DIFF_GUTTER_PAD
+    } else {
+        DIFF_SPLIT_FOLD
+    }
+}
 /// 单栏时加减号列的宽度（字符宽度的倍数）：一个字符宽度加少量间距。
 const DIFF_SIGN_CELLS: f32 = 1.5;
 /// 文字和文字区边缘之间的空白（逻辑像素）。
@@ -138,6 +152,8 @@ pub(crate) struct Rediffed {
     tab_revision: u64,
     /// 所属的差异标签。
     id: DocumentId,
+    /// 右侧跟随的文档。
+    document: DocumentId,
     /// 右侧的文件：「未提交的更改」标签里按它找到是哪一段。
     path: std::path::PathBuf,
     /// 比较时的左侧；采用结果前据此确认左侧未变。
@@ -472,13 +488,7 @@ impl App {
 
     /// 返回差异标签在提交视图中对应的条目；不在提交视图中（没有改动、模块关闭）时为 `None`。
     pub(crate) fn diff_entry(&self, view: &DiffView) -> Option<&winc_editor::git::Entry> {
-        let path = view.repo_path.as_deref()?;
-        self.git
-            .status
-            .as_ref()?
-            .entries
-            .iter()
-            .find(|e| e.path == path && !e.is_dir && !e.is_submodule)
+        diff_entry_in(view, self.git.status.as_ref())
     }
 
     /// 暂存或取消暂存第 `hunk` 处改动：已全部暂存时取消暂存，否则暂存其余的部分。
@@ -647,6 +657,7 @@ impl App {
             return;
         };
         let source = &self.editor.documents[source];
+        let document = source.id;
         let (revision, dirty, encoding) = (source.revision, source.is_dirty(), source.encoding);
         let Some(rope) = source.text().rope().cloned() else {
             return;
@@ -693,6 +704,7 @@ impl App {
             let _ = sender.send(Rediffed {
                 tab_revision,
                 id,
+                document,
                 path,
                 old,
                 new: rope,
@@ -711,6 +723,9 @@ impl App {
         self.poll_pair_rediffs();
         while let Ok(done) = self.diff.rediff.results.1.try_recv() {
             self.diff.rediff.running.remove(&done.id);
+            if self.editor.document(done.document).is_none() {
+                continue;
+            }
             // 「未提交的更改」中一段的差异只在换进标签时才挂在文档上，平时按文件找到那一段。
             let tab = (self.editor.document(done.id)).filter(|d| d.revision == done.tab_revision);
             let Some(in_tab) = tab.map(|d| d.diff.is_some()) else {
@@ -724,8 +739,8 @@ impl App {
             let Some(view) = view else {
                 continue;
             };
-            // 比较期间左侧已变化（`HEAD` 变化、标签内容被替换）、缩进启发式开关已变，或已应用
-            // 更新的结果时，丢弃该结果。
+            // 比较期间右侧的文档已关闭、左侧已变化（`HEAD` 变化、标签内容被替换）、缩进启发式开关
+            // 已变，或已应用更新的结果时，丢弃该结果。
             if view.source.is_some_and(|s| s >= done.revision)
                 || view.old.text != done.old
                 || done.compared.indent_heuristic() != view.indent_heuristic()
@@ -805,21 +820,32 @@ impl App {
         if resizing && wrap && view.is_wrapping() {
             return true;
         }
-        let parts = diff_parts(editor, view, cell, self.diff.split_share);
+        let layout = DiffLayout::for_view(
+            cell,
+            self.diff.split_share,
+            self.config.line_numbers != Some(false),
+            view,
+            self.git.status.as_ref(),
+            self.git.commit.staging(),
+        );
+        let parts = diff_parts(editor, view, layout);
         let cols = parts.wrap_columns(cell);
 
-        // 按屏幕上右侧最上方的显示行定位：两侧在视图中线对齐，该行不一定是由滚动位置换算出的行。
+        // 按屏幕上最上方的显示行定位（见 `top_side`）：两侧在视图中线对齐时，该行不一定是由滚动位置
+        // 换算出的行。
         let visible = f64::from(parts.body.h / line_height);
-        let row = view.side_scroll(RIGHT, doc.scroll_line.max(0.0), visible);
-        let (top, part) = match view.rows[RIGHT].get(row.floor() as usize) {
+        let pos = doc.scroll_line.max(0.0);
+        let side = top_side(view, pos);
+        let row = view.side_scroll(side, pos, visible);
+        let (top, part) = match view.rows[side].get(row.floor() as usize) {
             Some(SideRow::Line { line, part, .. }) => (*line, *part),
             Some(SideRow::Fold { lines, .. }) => (lines.start, 0),
             None => (usize::MAX, 0),
         };
         if view.set_wrap(wrap.then_some((cols, tab_width))) {
-            let part = part.min(view.breaks(RIGHT, top).rows().saturating_sub(1));
-            let first = view.row_of_new(top) + part;
-            let row = view.pos_of_top(RIGHT, first as f64 + row.fract(), visible);
+            let part = part.min(view.breaks(side, top).rows().saturating_sub(1));
+            let first = view.row_of(side, top) + part;
+            let row = view.pos_of_top(side, first as f64 + row.fract(), visible);
             let wrapping = view.is_wrapping();
             set_scroll_line(doc, row);
             if wrapping {
@@ -883,14 +909,14 @@ impl App {
         let row = view.row_of_col(side, line, caret_col) as f64;
         let at = view.pos_of(side, row);
         let covered = sticky > 0.0
-            && if view.is_unified() {
+            && if view.shares_scroll() {
                 at < doc.scroll_line + sticky
             } else {
                 row < view.side_scroll(side, doc.scroll_line, pane_height) + sticky
             };
         let wrapping = view.is_wrapping();
         if covered {
-            let row = if view.is_unified() {
+            let row = if view.shares_scroll() {
                 (at - sticky).max(0.0)
             } else {
                 view.pos_of_top(side, (row - sticky).max(0.0), pane_height)
@@ -1027,26 +1053,46 @@ impl App {
         }
     }
 
-    /// 使所有已打开和之后打开的差异按设置（`diffInline`）显示。
+    /// 使所有已打开和之后打开的差异按设置（`diffInline`、`diffAlignUnchanged`）显示。
     ///
-    /// 各标签顶部的行保持在顶部；已跳转到的改动仍为当前段。
+    /// 各标签顶部的行保持在顶部；已跳转到的改动仍为当前段。「未提交的更改」只跟随 `diffInline`。
     pub(in crate::app) fn apply_diff_layout(&mut self) {
         let on = self.config.diff_inline == Some(true);
+        let aligned = self.config.diff_align_unchanged == Some(true);
+        let relaid = self.editor.diff_unified != on;
         self.editor.diff_unified = on;
-        let visible = f64::from(self.layout.editor.h / self.fonts.line_height);
+        self.editor.diff_aligned = aligned;
         for doc in &mut self.editor.documents {
             let Some(view) = doc.diff.as_deref_mut() else {
                 continue;
             };
-            let row = view.side_scroll(RIGHT, doc.scroll_line.max(0.0), visible);
+            let height = diff_body_height(self.layout.editor, view).max(self.fonts.line_height);
+            let visible = f64::from(height / self.fonts.line_height);
+            let pos = doc.scroll_line.max(0.0);
+            let side = if aligned || view.is_aligned() {
+                view.side_at(pos)
+            } else {
+                RIGHT
+            };
+            let row = view.side_scroll(side, pos, visible);
+            let side_by_side = !on && !view.is_unified();
             view.set_unified(on);
-            let scroll = view.pos_of_top(RIGHT, row, visible);
+            view.aligned = aligned;
+            // 两种并排排版的滚动位置含义相同：这一行在原位置仍位于顶部时不换算，另一侧也留在原处。
+            let held = side_by_side && (view.side_scroll(side, pos, visible) - row).abs() < 1e-6;
+            let scroll = if held {
+                pos
+            } else {
+                view.pos_of_top(side, row, visible)
+            };
             if let Some((hunk, _)) = view.focus {
                 view.focus = Some((hunk, scroll));
             }
             set_scroll_line(doc, scroll);
         }
-        self.apply_combined_layout(on);
+        if relaid {
+            self.apply_combined_layout(on);
+        }
         self.relayout();
         self.clamp_scroll();
         self.request_redraw();
@@ -1086,6 +1132,18 @@ fn edits_text(event: &super::input::keyboard::EditorKey, control: bool) -> bool 
                     .text
                     .is_some_and(|t| !t.is_empty() && !t.contains(char::is_control))
         }
+    }
+}
+
+/// 返回排版改变前后用来定位顶部内容的一侧，使这一侧顶部的行留在顶部。
+///
+/// 通常为右侧。两侧按改动对齐时，较长的删除旁边右侧留空，顶部只有左侧的行，此时为左侧：按右侧的
+/// 下一行定位会越过整段删除。
+pub(super) fn top_side(view: &DiffView, pos: f64) -> usize {
+    if view.is_aligned() {
+        view.side_at(pos)
+    } else {
+        RIGHT
     }
 }
 

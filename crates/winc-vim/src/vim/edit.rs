@@ -12,7 +12,7 @@ use crate::register::{Content, Kind, Source};
 use crate::text;
 
 /// 返回次数，未输入时为 1。
-fn times(command: Command) -> usize {
+pub(super) fn times(command: Command) -> usize {
     command
         .count
         .map_or(1, |n| usize::try_from(n).unwrap_or(usize::MAX))
@@ -109,7 +109,10 @@ impl Vim {
         for _ in 0..count {
             match text::next_in_line(text, end) {
                 Some(next) => end = next,
-                None => return,
+                None => {
+                    self.failed = true;
+                    return;
+                }
             }
         }
         let (inserted, after) = if with == '\r' {
@@ -160,6 +163,7 @@ impl Vim {
             }
         }
         if end == cursor {
+            self.failed = true;
             return;
         }
         let old = text.substring(cursor, end);
@@ -194,12 +198,15 @@ impl Vim {
         let text = host.text();
         let cursor = self.caret(host);
         let line = text::line_of(text, cursor);
+        shared.by_line = Some((line, line));
         let count = times(command).max(2);
         let available = text::last_line(text) - line + 1;
         // 最后一行上不能合并：次数大于 2 时光标移到行首。次数超出时合并到最后一行。
         if count > available && (count <= 2 || available < 2) {
             if count > 2 {
                 self.settle(host, text.line_start(line));
+            } else {
+                self.failed = true;
             }
             return;
         }
@@ -247,14 +254,12 @@ impl Vim {
         let stay_after = matches!(action, Action::PasteAfterMove | Action::PasteBeforeMove);
 
         if let Some(visual) = self.visual {
-            self.paste_over(
-                shared,
-                host,
-                command,
-                &content,
-                visual,
-                action == Action::PasteBefore,
-            );
+            let keep = action == Action::PasteBefore;
+            if visual.kind == VisualKind::Block {
+                self.paste_over_block(shared, host, command, &content, visual, keep);
+            } else {
+                self.paste_over(shared, host, command, &content, visual, keep);
+            }
             return;
         }
 
@@ -263,7 +268,9 @@ impl Vim {
         let line = text::line_of(text, cursor);
         match content.kind {
             Kind::Blockwise(width) => {
-                let Some((first, after)) = self.paste_block(host, &content, width, count, before)
+                let at = (line, super::block::paste_column(host, cursor, before));
+                let Some((first, after)) =
+                    self.paste_block(host, &content, width, count, cursor, at)
                 else {
                     return;
                 };
@@ -383,8 +390,7 @@ impl Vim {
         visual: super::Visual,
         keep_registers: bool,
     ) {
-        // 按块的选区按其覆盖的整行处理。
-        let linewise = visual.kind != VisualKind::Char;
+        let linewise = visual.kind == VisualKind::Line;
         let range = operator::visual_region(host, visual.anchor, visual.cursor, linewise, false);
         let text = host.text();
         let (from, to) = match range.region {

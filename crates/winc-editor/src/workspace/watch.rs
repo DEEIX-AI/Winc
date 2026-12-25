@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use notify::event::EventKind;
-use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
+use notify::{ErrorKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 /// 一批变化最多记录的路径数（个）。
 ///
@@ -36,6 +36,8 @@ pub struct Changes {
     ///
     /// 这些路径不在 `paths` 里。
     pub git: bool,
+    /// `git` 为 `true` 时，上述变化各自所在的 `.git` 或公共 Git 目录。
+    pub git_dirs: Vec<PathBuf>,
     /// 本批 Git 通知中只有索引变化，无需重读分支、储藏和标签。
     pub git_index_only: bool,
     /// 某个 `.git` 本身是否变了（新建、删除仓库）；为 `true` 时 `git` 同样为 `true`。
@@ -56,14 +58,21 @@ impl Changes {
 
 #[derive(Default)]
 struct Pending {
+    /// 只监视根目录这一层的直接子项（工作区外已打开文件的父目录）：不做 Git 或排除规则过滤。
+    shallow: bool,
     track_root_entries: bool,
     root_entries_changed: bool,
     paths: HashSet<PathBuf>,
     rescan: bool,
     git: Option<GitChange>,
+    /// `git` 记录的变化所在的 Git 目录。
+    git_dirs: HashSet<PathBuf>,
     repository: bool,
     /// 是否超出了系统允许的监视数量且尚未告知用户。
     limit: bool,
+    /// 本机的系统监视器是否超出过系统允许的监视数量，或已因出错而停止：有的目录没有监视，
+    /// 通知不完整。
+    limited: bool,
     /// 在打开的目录之外另外监视的公共 Git 目录。
     git_dir: Option<PathBuf>,
     /// 当前工作树自己的 Git 目录（主工作树为 `<repo>/.git`，附属工作树为
@@ -76,6 +85,20 @@ struct Pending {
 impl Pending {
     /// 记录发生变化的路径 `paths`（`base` 是打开的目录）。
     fn add_paths(&mut self, base: &Path, paths: impl IntoIterator<Item = PathBuf>) {
+        if self.shallow {
+            if !self.rescan {
+                for path in paths {
+                    if path == base || path.parent() == Some(base) {
+                        self.paths.insert(path);
+                    }
+                }
+                if self.paths.len() > MAX_PATHS {
+                    self.paths.clear();
+                    self.rescan = true;
+                }
+            }
+            return;
+        }
         // 已经要重新扫描时不再记录路径（反正用不上），只看 `.git` 是否变化。
         for path in paths {
             if self.track_root_entries && (path == base || path.parent() == Some(base)) {
@@ -86,9 +109,15 @@ impl Pending {
                 .is_some_and(|dir| path.parent() == Some(dir) && path.ends_with("config"));
             if outside_config {
                 self.git = Some(GitChange::Config);
+                self.git_dirs.extend(self.git_dir.clone());
             } else if let Some(change) = git_state(&path, self.own_git_dir.as_deref()) {
                 self.git = self.git.max(Some(change));
                 self.repository |= path.file_name() == Some(std::ffi::OsStr::new(".git"));
+                if let Some(dir) = path.ancestors().find(|dir| dir.ends_with(".git"))
+                    && !self.git_dirs.contains(dir)
+                {
+                    self.git_dirs.insert(dir.to_path_buf());
+                }
             } else if (self.git_dir.as_ref()).is_some_and(|dir| path.starts_with(dir)) {
                 // 公共 Git 目录里的其他文件不是打开的目录里的东西。
             } else if !self.rescan && !hidden(base, &path) {
@@ -97,6 +126,16 @@ impl Pending {
         }
         if self.paths.len() > MAX_PATHS {
             self.paths.clear();
+            self.rescan = true;
+        }
+    }
+
+    /// 记下本机的系统监视器超出了系统允许的监视数量。只在第一次时告知用户并要求重新扫描：此后
+    /// 每新建一批目录都会再次超出。
+    fn limit_reached(&mut self) {
+        if !self.limited {
+            self.limited = true;
+            self.limit = true;
             self.rescan = true;
         }
     }
@@ -146,21 +185,53 @@ impl Watcher {
     /// 有变化时在后台线程上调用 `wake`，同一批变化只调用一次。`root` 位于 WSL 发行版中时优先使用
     /// 发行版内的监视程序；程序不存在或无法启动时使用系统监视器，[`Watcher::reliable`] 为假。
     ///
+    /// 子目录超出系统允许的监视数量时返回不监视任何目录的监视器，不调用 `wake`，由
+    /// [`Watcher::take_limit`] 告知。
+    ///
     /// # Errors
     ///
     /// 系统无法创建监视器或无法监视该目录时返回 `notify::Error`。
     pub fn start(root: &Path, wake: impl Fn() + Send + Sync + 'static) -> notify::Result<Watcher> {
+        Self::start_with(root, false, wake)
+    }
+
+    /// 仅非递归监视 `root` 这一层的直接子项（不跟随子目录，不做排除规则过滤），用于追踪工作区外
+    /// 已打开文件的外部修改；其余同 [`Watcher::start`]。
+    ///
+    /// # Errors
+    ///
+    /// 系统无法创建监视器或无法监视该目录时返回 `notify::Error`。
+    pub fn start_shallow(
+        root: &Path,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> notify::Result<Watcher> {
+        Self::start_with(root, true, wake)
+    }
+
+    fn start_with(
+        root: &Path,
+        shallow: bool,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> notify::Result<Watcher> {
         let wake = Arc::new(wake);
+        let initial_pending = || {
+            Arc::new(Mutex::new(Pending {
+                shallow,
+                ..Pending::default()
+            }))
+        };
         // 远端主机上的目录由服务进程在那台主机上监视，经连接报告。须在后台线程上调用：
         // 界面线程不发出远端的请求。
         if let Some(at) = winc_backend::locate(root) {
-            let exec = winc_backend::remote::Exec::this_server()
-                .arg("watch")
-                .arg(&at.path);
+            let mut exec = winc_backend::remote::Exec::this_server().arg("watch");
+            if shallow {
+                exec = exec.arg("--shallow");
+            }
+            let exec = exec.arg(&at.path).keep_stdin();
             let running = winc_backend::remote::spawn(root, &exec).map_err(notify::Error::io)?;
             let target = at.target;
             let to_local = move |path: &str| winc_backend::virtual_path(&target, path.as_bytes());
-            let pending = Arc::new(Mutex::new(Pending::default()));
+            let pending = initial_pending();
             let (shared, base) = (Arc::clone(&pending), root.to_path_buf());
             let record = move |report| {
                 if distro::apply(&shared, &base, report) {
@@ -174,7 +245,7 @@ impl Watcher {
                 inner: Inner::Distro(helper.map_err(notify::Error::io)?),
             });
         }
-        let pending = Arc::new(Mutex::new(Pending::default()));
+        let pending = initial_pending();
         let shared = Arc::clone(&pending);
         let base = root.to_path_buf();
         // `root` 是符号链接时，有的系统按它指向的真实路径报告变化：换回链接下的路径，文件树
@@ -186,10 +257,6 @@ impl Watcher {
         let home =
             std::env::home_dir().and_then(|home| winc_config::files::canonicalize(home).ok());
         let wide = (real.as_deref()).is_some_and(|real| is_wide(root, real, home.as_deref()));
-        let mode = match wide {
-            true => RecursiveMode::NonRecursive,
-            false => RecursiveMode::Recursive,
-        };
 
         // 不跟随符号链接：文件树不展开链接到的目录，监视它们只会多占监视名额；链接指向上级
         // 目录时还会把整个上级目录树都监视上。
@@ -211,7 +278,14 @@ impl Watcher {
                         };
                         pending.add_paths(&base, event.paths.into_iter().map(below));
                     }
-                    Err(_) => pending.rescan = true,
+                    Err(error) if matches!(error.kind, ErrorKind::MaxFilesWatch) => {
+                        pending.limit_reached();
+                    }
+                    Err(_) => {
+                        // Windows 上读取通知出错后不再监视该目录。
+                        pending.limited |= cfg!(windows);
+                        pending.rescan = true;
+                    }
                 }
                 if pending.wake_due() {
                     drop(pending);
@@ -220,7 +294,17 @@ impl Watcher {
             },
             config,
         )?;
-        inner.watch(&watched, mode)?;
+        let watching = match shallow || wide {
+            true => inner.watch(&watched, RecursiveMode::NonRecursive),
+            false => winc_watch::watch_tree(&mut inner, &watched),
+        };
+        match watching {
+            Err(error) if matches!(error.kind, ErrorKind::MaxFilesWatch) => {
+                let mut pending = pending.lock().unwrap_or_else(PoisonError::into_inner);
+                (pending.limited, pending.limit) = (true, true);
+            }
+            watching => watching?,
+        }
         Ok(Watcher {
             root: root.to_path_buf(),
             pending,
@@ -253,10 +337,14 @@ impl Watcher {
 
     /// 变化通知是否可靠：为假时调用方应在窗口获得焦点时自行重新检查。
     ///
-    /// 远端监视程序开始监视之前和退出之后都没有通知。
+    /// 远端监视程序开始监视之前和退出之后都没有通知，本机超出系统允许的监视数量之后或 Windows 上
+    /// 监视出错之后通知不完整。
     pub fn reliable(&self) -> bool {
         match &self.inner {
-            Inner::System(_) => true,
+            Inner::System(_) => {
+                let pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+                !pending.limited
+            }
             Inner::Distro(helper) => helper.live(),
         }
     }
@@ -291,7 +379,7 @@ impl Watcher {
                     let _ = inner.unwatch(&old);
                 }
                 if let Some(dir) = dir
-                    && inner.watch(dir, RecursiveMode::Recursive).is_err()
+                    && winc_watch::watch_tree(inner, dir).is_err()
                 {
                     let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
                     pending.git_dir = None;
@@ -357,6 +445,7 @@ impl Watcher {
         paths.sort();
         let rescan = std::mem::take(&mut pending.rescan);
         let git = pending.git.take();
+        let git_dirs = pending.git_dirs.drain().collect();
         let repository = std::mem::take(&mut pending.repository);
         let root_entries_changed = std::mem::take(&mut pending.root_entries_changed);
         pending.woken = false;
@@ -365,6 +454,7 @@ impl Watcher {
                 paths,
                 rescan,
                 git: git.is_some(),
+                git_dirs,
                 git_index_only: git == Some(GitChange::Index),
                 repository,
                 git_config: git == Some(GitChange::Config),

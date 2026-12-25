@@ -160,49 +160,92 @@ pub(crate) fn url_across(rows: &[&Line], row: usize, col: usize) -> Option<(usiz
 
 /// 一串字里的网址：（起始下标，结束下标，网址）。
 ///
-/// 认 `http://`、`https://`、`file://` 开头的，到空白、
-/// 引号、尖括号为止；末尾的标点和没配对的右括号不算。
+/// 认 `http://`、`https://`、`file://` 开头的，到空白、引号、尖括号、全角/中文标点或
+/// 未配对的右括号为止；网址内部成对的 `()`、`[]`、`{}` 保留，末尾句末标点不算。
 fn scan_urls(text: &[char]) -> Vec<(usize, usize, String)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < text.len() {
         let rest = &text[i..];
-        let starts = ["https://", "http://", "file://"]
-            .iter()
-            .any(|p| rest.iter().take(p.len()).copied().eq(p.chars()));
-        if !starts || (i > 0 && text[i - 1].is_alphanumeric()) {
+        let scheme = ["https://", "http://", "file://"]
+            .into_iter()
+            .find(|p| rest.iter().take(p.len()).copied().eq(p.chars()));
+        let Some(scheme) = scheme else {
+            i += 1;
+            continue;
+        };
+        if i > 0 && text[i - 1].is_alphanumeric() {
             i += 1;
             continue;
         }
         let mut end = i;
-        while end < text.len()
-            && !text[end].is_whitespace()
-            && !matches!(text[end], '"' | '\'' | '<' | '>' | '`')
-        {
+        let (mut parens, mut brackets, mut braces) = (0usize, 0usize, 0usize);
+        while end < text.len() {
+            let c = text[end];
+            if is_url_stop(c) {
+                break;
+            }
+            match c {
+                '(' => parens += 1,
+                ')' => {
+                    if parens == 0 {
+                        break;
+                    }
+                    parens -= 1;
+                }
+                '[' => brackets += 1,
+                ']' => {
+                    if brackets == 0 {
+                        break;
+                    }
+                    brackets -= 1;
+                }
+                '{' => braces += 1,
+                '}' => {
+                    if braces == 0 {
+                        break;
+                    }
+                    braces -= 1;
+                }
+                _ => {}
+            }
             end += 1;
         }
         while let Some(&last) = text[i..end].last() {
-            let unmatched = |open: char, close: char| {
-                last == close
-                    && text[i..end].iter().filter(|&&c| c == close).count()
-                        > text[i..end].iter().filter(|&&c| c == open).count()
-            };
-            if matches!(last, '.' | ',' | ';' | ':' | '!' | '?')
-                || unmatched('(', ')')
-                || unmatched('[', ']')
-            {
+            if matches!(last, '.' | ',' | ';' | ':' | '!' | '?') {
                 end -= 1;
             } else {
                 break;
             }
         }
-        let url: String = text[i..end].iter().collect();
-        if url.len() > 8 {
+        if end > i + scheme.len() {
+            let url: String = text[i..end].iter().collect();
             out.push((i, end, url));
         }
         i = end.max(i + 1);
     }
     out
+}
+
+/// 网址不会包含这些字符：空白、控制字符、引号、尖括号、全角/中文标点及中英文弯引号。
+fn is_url_stop(c: char) -> bool {
+    c.is_whitespace()
+        || c.is_control()
+        || matches!(
+            c,
+            '"' | '\''
+                | '<'
+                | '>'
+                | '`'
+                | '\u{2018}'..='\u{201F}'
+                | '\u{2026}'
+                | '\u{3000}'..='\u{303F}'
+                | '\u{FE30}'..='\u{FE4F}'
+                | '\u{FF01}'..='\u{FF0F}'
+                | '\u{FF1A}'..='\u{FF20}'
+                | '\u{FF3B}'..='\u{FF40}'
+                | '\u{FF5B}'..='\u{FF65}'
+        )
 }
 
 fn trim_dots(text: &[char], start: usize, mut end: usize) -> usize {
@@ -212,7 +255,7 @@ fn trim_dots(text: &[char], start: usize, mut end: usize) -> usize {
     end
 }
 
-/// 路径后面紧跟着的行号和列号：`:3:5`、`:3`、`(3,5)`、`(3)`。
+/// 路径后面紧跟着的行号和列号：`:3:5`、`:3`、`(3,5)`、`(3)`、`#L3`、`#L3C5`、`#L3-L8`。
 ///
 /// 返回（行，列，到哪里为止）。
 pub(super) fn position(text: &[char], at: usize) -> Option<(usize, Option<usize>, usize)> {
@@ -248,6 +291,21 @@ pub(super) fn position(text: &[char], at: usize) -> Option<(usize, Option<usize>
                 }
                 _ => None,
             }
+        }
+        '#' => {
+            let mut stop = at + 1;
+            while stop < text.len()
+                && (text[stop].is_ascii_alphanumeric() || matches!(text[stop], '-' | '_'))
+            {
+                stop += 1;
+            }
+            if stop == at + 1 {
+                return None;
+            }
+            let fragment: String = text[at + 1..stop].iter().collect();
+            let pos = winc_editor::goto::parse_anchor(&fragment)?;
+            let line = usize::try_from(pos.line).ok()?;
+            Some((line, pos.col, stop))
         }
         _ => None,
     }

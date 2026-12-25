@@ -363,7 +363,7 @@ impl App {
             crate::app::Drag::DiffSelectRead { side, unit, .. } => (side, unit != SelectUnit::Line),
             _ => return false,
         };
-        let parts = diff_parts(area, view, self.metrics.cell, self.diff.split_share);
+        let parts = self.diff_parts_in(area, view);
         let bars = DiffHScroll::of(
             &parts,
             view,

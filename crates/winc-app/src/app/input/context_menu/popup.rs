@@ -138,6 +138,15 @@ pub(crate) struct PopupLevel {
     pub loading: Option<(PathBuf, bool)>,
 }
 
+impl PopupLevel {
+    /// 换上各行 `rows`，清除按原来的各行记下的位置，下一次绘制时重新记下。
+    fn set_rows(&mut self, rows: Vec<PopupRow>) {
+        self.rows = rows;
+        self.row_rects.clear();
+        self.cell_rects.clear();
+    }
+}
+
 /// 窗口内绘制的菜单。
 #[derive(Debug, Clone)]
 pub(crate) struct PopupMenu {
@@ -198,20 +207,46 @@ impl PopupMenu {
         }
     }
 
-    /// 换上第一级菜单的各行：收起子菜单，停留的一行超出范围时取消，正在筛选时按新的各行重新筛选。
-    pub(crate) fn replace_rows(&mut self, rows: Vec<PopupRow>) {
+    /// 换上第一级菜单的各行：收起子菜单，正在筛选时按新的各行重新筛选。
+    ///
+    /// 停留的一行按名称找到新的位置（名称相同的几行再比较小字），不再列出时取消停留，正在筛选时
+    /// 改为停在第一个能选的行上。指针 `(x, y)` 就在停留的一行上时位置不变，与点击的一行一致。
+    pub(crate) fn replace_rows(&mut self, rows: Vec<PopupRow>, (x, y): (f32, f32)) {
+        fn label(row: &PopupRow) -> Option<&MenuLabel> {
+            match row {
+                PopupRow::Item { label, .. } => Some(label),
+                _ => None,
+            }
+        }
         self.pressed = None;
+        let hover = self.levels[0].hover;
+        let kept = hover
+            .filter(|_| self.hit(x, y) != Some((0, hover)))
+            .and_then(|row| label(self.levels[0].rows.get(row)?))
+            .cloned();
+        let find = |rows: &[PopupRow]| {
+            let kept = kept.as_ref()?;
+            let named = |row: &PopupRow| {
+                row.selectable() && label(row).is_some_and(|l| l.title == kept.title)
+            };
+            let same = |row: &PopupRow| label(row).is_some_and(|l| l.subtitle == kept.subtitle);
+            (rows.iter().position(|row| named(row) && same(row)))
+                .or_else(|| rows.iter().position(named))
+        };
         self.levels.truncate(1);
         let level = &mut self.levels[0];
-        level.hover = level
-            .hover
-            .filter(|&row| rows.get(row).is_some_and(PopupRow::selectable));
         if self.query.is_empty() {
-            level.rows = rows;
+            level.hover = match kept {
+                Some(_) => find(&rows),
+                None => hover.filter(|&row| rows.get(row).is_some_and(PopupRow::selectable)),
+            };
+            level.set_rows(rows);
         } else {
             self.all = Some(rows);
             let query = std::mem::take(&mut self.query);
             self.set_query(query);
+            let level = &mut self.levels[0];
+            level.hover = find(&level.rows).or(level.hover);
         }
     }
 
@@ -262,7 +297,7 @@ impl PopupMenu {
         };
         self.query = query;
         let level = &mut self.levels[0];
-        level.rows = rows;
+        level.set_rows(rows);
         level.scroll = 0.0;
         level.hover = level.rows.iter().position(PopupRow::selectable);
     }
@@ -522,7 +557,7 @@ impl App {
                 level.loading.as_ref().is_some_and(|(path, _)| *path == dir)
             };
             if let Some(level) = popup.levels.iter_mut().find(waiting) {
-                level.rows = entry_rows(entries);
+                level.set_rows(entry_rows(entries));
                 level.loading = None;
             }
         }

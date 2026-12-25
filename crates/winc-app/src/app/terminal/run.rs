@@ -65,6 +65,8 @@ pub(crate) struct RunEntry {
     pub plugin: Option<Box<crate::app::plugins::PluginCommand>>,
     /// 由调试模块启动，与同名的项目配置区分。
     pub debug: bool,
+    /// 由代码插件经 `winc/openTerminal` 打开，不是任何运行配置，也不能再次运行。
+    pub code: bool,
 }
 
 impl RunEntry {
@@ -78,12 +80,16 @@ impl RunEntry {
         self.install.is_none()
             && self.plugin.is_none()
             && !self.debug
+            && !self.code
             && self.folder == folder
             && self.config.name == name
     }
 
     /// 是否与 `entry` 是同一个项目配置，或同一个由调试模块启动的命令。
     fn matches(&self, entry: &Self) -> bool {
+        if self.code || entry.code {
+            return false;
+        }
         if self.debug && entry.debug {
             return self.folder == entry.folder && self.config.name == entry.config.name;
         }
@@ -206,6 +212,7 @@ fn load_folders(folders: &[PathBuf]) -> (Vec<RunEntry>, Vec<DebugEntry>, Vec<Con
             install: None,
             plugin: None,
             debug: false,
+            code: false,
         }));
         debug.extend(debugs.into_iter().map(|config| DebugEntry {
             folder: folder.clone(),
@@ -276,7 +283,8 @@ fn shell_kind(program: &[u8]) -> ShellKind {
 /// 给参数加上 `kind` 对应的 shell 的引号，使它按原样传给程序。
 ///
 /// PowerShell 中的参数一律写成单引号字符串：未加引号的 `,` 构成数组，`@` 开头是展开，`--%`
-/// 之后不再解析。以 `=` 开头的参数也加引号，zsh 会把未加引号的 `=name` 换成程序的路径。
+/// 之后不再解析。旧版本会改变的参数另有写法，见 [`powershell_native`]。以 `=` 开头的参数也加引号，
+/// zsh 会把未加引号的 `=name` 换成程序的路径。
 fn quote(arg: &str, kind: ShellKind) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c);
     if kind != ShellKind::PowerShell
@@ -290,12 +298,19 @@ fn quote(arg: &str, kind: ShellKind) -> String {
         ShellKind::Posix | ShellKind::Wsl => format!("'{}'", arg.replace('\'', r"'\''")),
         ShellKind::Fish => format!("'{}'", fish_single(arg)),
         ShellKind::Nu => format!("\"{}\"", nu_double(arg)),
+        ShellKind::PowerShell
+            if arg.is_empty()
+                || arg.contains('"')
+                || arg.ends_with('\\') && arg.contains(char::is_whitespace) =>
+        {
+            powershell_native(arg)
+        }
         ShellKind::PowerShell => format!("'{}'", powershell_single(arg)),
         ShellKind::Cmd => format!("\"{}\"", msvcrt_quoted(arg)),
     }
 }
 
-/// 返回 cmd 双引号内表示 `text` 的写法。程序按 Microsoft C 运行库的规则拆分命令行：`"` 前的
+/// 返回命令行的双引号内表示 `text` 的写法。程序按 Microsoft C 运行库的规则拆分命令行：`"` 前的
 /// 一串 `\` 要加倍才表示自身，包括结尾的右引号之前的那一串。`"` 本身写成 `""`。
 fn msvcrt_quoted(text: &str) -> String {
     let mut quoted = String::with_capacity(text.len() + 2);
@@ -319,6 +334,18 @@ fn msvcrt_quoted(text: &str) -> String {
     }
     quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
     quoted
+}
+
+/// 返回 PowerShell 中把参数 `arg` 原样传给程序的写法，用于旧版本会改变的参数。
+///
+/// PowerShell 7.3 起按原样传递参数，`$PSNativeCommandArgumentPassing` 为真。更早的版本丢弃空参数，
+/// 不转义 `"` 和含空白的参数结尾的 `\`，参数要先写成程序拆分命令行时的写法。由运行命令行的
+/// PowerShell 选择写法。Windows 上 7.3 起的版本对 `.cmd`、`.bat` 等文件和 `cmd` 等少数程序仍丢弃
+/// 空参数，不转义 `"`，这里不处理。
+fn powershell_native(arg: &str) -> String {
+    let plain = powershell_single(arg);
+    let escaped = powershell_single(&msvcrt_quoted(arg));
+    format!("$(if($PSNativeCommandArgumentPassing){{'{plain}'}}else{{'\"{escaped}\"'}})")
 }
 
 /// 返回 PowerShell 单引号内表示 `text` 的写法：PowerShell 把 `'` 与 U+2018 至 U+201B 都当作
@@ -345,13 +372,34 @@ fn nu_double(text: &str) -> String {
 }
 
 /// 拼出交给 shell 的命令行：命令加上加了引号的参数。
+///
+/// cmd 把未加引号的程序名中的 `/` 当作选项的开头，以 `./` 或 `../` 开头的程序名改用 `\`。
 fn command_line(config: &RunConfig, kind: ShellKind) -> String {
     let mut line = config.command.clone();
+    if kind == ShellKind::Cmd && (line.starts_with("./") || line.starts_with("../")) {
+        let end = line.find(char::is_whitespace).unwrap_or(line.len());
+        line.replace_range(..end, &line[..end].replace('/', "\\"));
+    }
+    let script = kind == ShellKind::PowerShell && names_powershell_script(&config.command);
     for arg in &config.args {
         line.push(' ');
-        line.push_str(&quote(arg, kind));
+        match script {
+            true => line.push_str(&format!("'{}'", powershell_single(arg))),
+            false => line.push_str(&quote(arg, kind)),
+        }
     }
     line
+}
+
+/// 命令 `command` 运行的是否是 `.ps1` 脚本。脚本在 PowerShell 内执行，参数不经命令行拆分，各版本都
+/// 按原样收到。
+fn names_powershell_script(command: &str) -> bool {
+    let command = command.trim_start_matches(|c: char| c == '&' || c.is_whitespace());
+    let program = match command.chars().next() {
+        Some(quote @ ('\'' | '"')) => command[1..].split(quote).next(),
+        _ => command.split_whitespace().next(),
+    };
+    program.is_some_and(|program| program.to_ascii_lowercase().ends_with(".ps1"))
 }
 
 /// 返回启动方式 `launch` 使用的 shell 的类别。
@@ -443,6 +491,7 @@ fn run_launch_mode(
             "/C".into(),
             format!("\"{line}\""),
         ],
+        ShellKind::Cmd if windows => vec!["/S".into(), "/C".into(), format!("\"{line}\"")],
         ShellKind::Cmd => vec!["/C".into(), line],
         ShellKind::Wsl => {
             let script = if terminal {
@@ -476,7 +525,8 @@ fn run_launch_mode(
         }
     };
     launch.args.extend(args.into_iter().map(String::into_bytes));
-    if plugin && windows && kind == ShellKind::Cmd {
+    // cmd 不识别 `\"`，命令行原样传递，不按参数的规则加引号。
+    if windows && kind == ShellKind::Cmd {
         let index = launch.args.len() - 1;
         launch
             .args
@@ -688,8 +738,8 @@ impl App {
         }
     }
 
-    /// 配置 `entry` 的标签中程序还在运行时返回（标签在第几栏，在那一栏中的下标）。
-    fn running_config(&self, entry: &RunEntry) -> Option<(usize, usize)> {
+    /// 配置 `entry` 的程序还在运行时返回（终端在第几栏，终端的编号），终端可以是拆分出的。
+    fn running_config(&self, entry: &RunEntry) -> Option<(usize, u16)> {
         if self.terminal.crashed {
             return None;
         }
@@ -697,8 +747,8 @@ impl App {
             tab.ended.is_none() && tab.run.as_ref().is_some_and(|run| run.matches(entry))
         };
         (0..self.terminal.group_count()).find_map(|at| {
-            let index = self.terminal.group_tabs(at).iter().position(running)?;
-            Some((at, index))
+            let mut panes = self.terminal.group_tabs(at).iter().flat_map(TermTab::panes);
+            Some((at, panes.find(|tab| running(tab))?.id))
         })
     }
 
@@ -746,6 +796,7 @@ impl App {
                         install: None,
                         plugin: None,
                         debug: false,
+                        code: false,
                     })
                     .collect()
             })
@@ -891,13 +942,19 @@ impl App {
         };
         if let Some(stage) = next_stage {
             for sub in stage {
-                self.start_run(sub);
+                self.start_run_as(sub, false);
             }
         }
     }
 
-    /// 启动 `entry`：还在运行时先停止，退出后再启动；已退出的标签被新标签替换。
+    /// 按用户的操作启动 `entry`，见 [`App::start_run_as`]。
     pub(in crate::app) fn start_run(&mut self, entry: RunEntry) {
+        self.start_run_as(entry, true);
+    }
+
+    /// 启动 `entry`：还在运行时先停止，退出后再启动；已退出的标签被新标签替换。`asked` 为假时
+    /// 不是用户刚刚要求的（停止之后重新启动、复合任务的下一阶段），不切换编辑区的标签。
+    pub(super) fn start_run_as(&mut self, entry: RunEntry, asked: bool) {
         if entry.install.is_some() && (!self.lsp_enabled() || !self.terminal_enabled()) {
             return;
         }
@@ -927,29 +984,39 @@ impl App {
                 }
             })
         };
-        let column = (0..self.terminal.group_count())
-            .find(|&at| self.terminal.group_tabs(at).iter().any(has));
-        if let Some(at) = column {
+        // 还在运行的优先于已退出的。
+        let find = |running: bool| {
+            (0..self.terminal.group_count()).find_map(|at| {
+                (self.terminal.group_tabs(at).iter().flat_map(TermTab::panes))
+                    .find(|pane| has(pane) && pane.ended.is_none() == running)
+                    .map(|pane| (at, pane.id, running))
+            })
+        };
+        let old = find(true).or_else(|| find(false));
+        if let Some((at, ..)) = old
+            && (asked || self.terminal.editor_at(at).is_none())
+        {
             self.focus_terminal_group(at);
         }
-        let t = &mut self.terminal;
-        let old = (t.tabs.iter().enumerate())
-            .find(|(_, tab)| has(tab))
-            .map(|(index, tab)| (index, tab.id, tab.ended.is_none()));
-        if let Some((index, id, true)) = old {
-            t.active = index;
+        if let Some((_, id, true)) = old {
+            if let Some(index) = self.terminal.index_of(id) {
+                self.activate_terminal_tab(index);
+            }
             if entry.install.is_some() {
-                self.reveal_run_panel();
+                self.reveal_run_panel(Some(id), asked);
                 return;
             }
-            t.tabs[index].rerun = true;
-            // 退出后按这一次的配置启动：配置文件在运行期间可能已修改。
-            t.tabs[index].run = Some(entry);
+            let t = &mut self.terminal;
+            if let Some(tab) = t.by_id(id) {
+                tab.rerun = true;
+                // 退出后按这一次的配置启动：配置文件在运行期间可能已修改。
+                tab.run = Some(entry);
+            }
             if let Some(client) = &t.client {
                 client.send(&ToHelper::Stop { tab: id });
             }
             self.drop_other_tab_state();
-            self.reveal_run_panel();
+            self.reveal_run_panel(Some(id), asked);
             return;
         }
         // 运行配置不经过交互式 shell 的集成脚本，不涉及 Python 环境的加载。
@@ -997,26 +1064,41 @@ impl App {
         };
         let banner = banner(shown, kind.unwrap_or(launch_kind(&launch, cfg!(windows))));
         let label = self.run.label(&entry);
+        let replaces = old.map(|(_, id, _)| id);
         self.terminal.run_queue.push(RunStart {
             entry,
             launch,
             env,
             banner,
             label,
-            replaces: old.map(|(_, id, _)| id),
+            replaces,
             reserved: None,
             instance: None,
             quiet: false,
         });
-        self.reveal_run_panel();
+        self.reveal_run_panel(replaces, asked);
     }
 
-    /// 显示终端面板并启动辅助进程。焦点留在原处，不打断正在进行的编辑。
-    fn reveal_run_panel(&mut self) {
-        self.ensure_terminal_panel_group();
-        self.reveal_terminal_dock(super::Dock::Primary);
-        self.set_terminal_open(true);
-        self.hide_aux_tab(super::Dock::Primary);
+    /// 显示终端 `old` 所在的面板并启动辅助进程，`old` 不存在时显示默认面板，在编辑区中时切到它的
+    /// 标签，不动面板。`switch` 为假时编辑区的标签也不动。面板中的终端不取得焦点，不打断正在进行
+    /// 的编辑。
+    fn reveal_run_panel(&mut self, old: Option<u16>, switch: bool) {
+        let at = (old.and_then(|id| self.terminal.group_of(id)))
+            .unwrap_or_else(|| self.ensure_terminal_panel_group());
+        match self.terminal.editor_at(at) {
+            Some(document) if switch && !self.terminal.group_shown(at) => {
+                let focus = self.focus;
+                self.focus_editor_terminal_document(document);
+                self.set_focus(focus);
+            }
+            Some(_) => {}
+            None => {
+                let dock = self.terminal.group_dock(at);
+                self.reveal_terminal_dock(dock);
+                self.set_dock_open(dock, true);
+                self.hide_aux_tab(dock);
+            }
+        }
         if self.terminal.height <= 0.0 {
             self.terminal.height = super::DEFAULT_HEIGHT;
         }
@@ -1049,17 +1131,17 @@ impl App {
 
     /// 停止单个运行配置对应的终端标签。
     fn stop_single_config(&mut self, entry: &RunEntry) {
-        let Some((at, index)) = self.running_config(entry) else {
+        let Some((at, id)) = self.running_config(entry) else {
             return;
         };
         self.with_terminal_group(at, |app| {
             let t = &mut app.terminal;
-            t.tabs[index].rerun = false;
-            t.tabs[index].stopped = true;
+            if let Some(tab) = t.by_id(id) {
+                tab.rerun = false;
+                tab.stopped = true;
+            }
             if let Some(client) = &t.client {
-                client.send(&ToHelper::Stop {
-                    tab: t.tabs[index].id,
-                });
+                client.send(&ToHelper::Stop { tab: id });
             }
         });
     }
@@ -1115,6 +1197,7 @@ impl App {
         if run.install.is_some()
             || run.plugin.is_some()
             || run.debug
+            || run.code
             || !self
                 .run
                 .list
@@ -1247,20 +1330,12 @@ impl App {
         }
     }
 
-    /// 替换已退出的旧标签：新标签放回旧标签的位置，旧标签的终端随之关闭。
-    pub(super) fn retire_run_tabs(&mut self, replaced: Vec<(u16, u16)>) {
-        for (new, old) in replaced {
-            let t = &mut self.terminal;
-            let (Some(from), Some(to)) = (t.index_of(new), t.index_of(old)) else {
-                continue;
-            };
-            if let Some(client) = &t.client {
+    /// 关闭已被新终端换下的旧终端 `replaced`。
+    pub(super) fn retire_run_tabs(&mut self, replaced: Vec<u16>) {
+        for old in replaced {
+            if let Some(client) = &self.terminal.client {
                 client.send(&ToHelper::Close { tab: old });
             }
-            let tab = t.tabs.remove(from);
-            let to = if from < to { to - 1 } else { to };
-            t.tabs[to] = tab;
-            t.active = to;
             self.forget_terminal_tab(old);
         }
     }

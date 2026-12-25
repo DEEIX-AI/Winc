@@ -85,6 +85,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         | MenuCommand::PluginPick(_) => "",
         MenuCommand::PickPluginFolder => t!("settings-plugin-pick-folder"),
         MenuCommand::PickPluginArchive => t!("settings-plugin-pick-archive"),
+        MenuCommand::PluginCategory(category) => winc_layout::plugin_category_label(category),
         MenuCommand::InstallPluginGit => t!("settings-plugin-install-git"),
         MenuCommand::PickDevelopmentPluginFolder => t!("settings-plugin-install-development"),
         MenuCommand::NewPlugin => t!("settings-plugin-new"),
@@ -197,6 +198,13 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::GitAddFile => t!("menu-git-add"),
         MenuCommand::GitCommitFile => t!("menu-git-commit-file"),
         MenuCommand::GitRollbackFile => t!("menu-git-roll-back"),
+        MenuCommand::GitResolveConflict(winc_editor::git::ConflictSide::Ours) => {
+            t!("git-conflict-use-current")
+        }
+        MenuCommand::GitResolveConflict(winc_editor::git::ConflictSide::Theirs) => {
+            t!("git-conflict-use-incoming")
+        }
+        MenuCommand::GitMarkResolved => t!("git-merge-mark-resolved"),
         MenuCommand::GitStashFiles => t!("menu-git-stash-files"),
         MenuCommand::CommitChangelistNew => t!("git-changelist-new"),
         MenuCommand::CommitChangelistRename => t!("git-changelist-rename"),

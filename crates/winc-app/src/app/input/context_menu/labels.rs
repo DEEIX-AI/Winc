@@ -46,14 +46,36 @@ impl App {
                     .unwrap_or_default(),
             ),
             MenuCommand::CommitChangelistMove(Some(id)) => {
-                let name = self
-                    .git
-                    .root
-                    .as_deref()
+                // 列表的编号只在所属的仓库中有效，按菜单所指文件的仓库查找。
+                let root = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
+                    Some(MenuTarget::CommitFile(root, _)) => Some(root),
+                    _ => self.git.root.as_ref(),
+                };
+                let name = root
                     .and_then(|r| self.git.commit.repo_changelists(r))
                     .and_then(|c| c.list(id))
                     .map_or("", |l| l.name.as_str());
                 MenuLabel::plain(name)
+            }
+            MenuCommand::GitResolveConflict(side) => {
+                let root = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
+                    Some(MenuTarget::CommitFile(root, _)) => Some(root.as_path()),
+                    _ => self.git.root.as_deref(),
+                };
+                let targets = root
+                    .and_then(|r| self.status_in(r, winc_editor::git::Status::conflict_targets))
+                    .unwrap_or([None, None]);
+                let title = match side {
+                    winc_editor::git::ConflictSide::Ours => match targets[0].as_deref() {
+                        Some(target) => t!("git-conflict-use-current-target", target = target),
+                        None => t!("git-conflict-use-current").to_owned(),
+                    },
+                    winc_editor::git::ConflictSide::Theirs => match targets[1].as_deref() {
+                        Some(target) => t!("git-conflict-use-incoming-target", target = target),
+                        None => t!("git-conflict-use-incoming").to_owned(),
+                    },
+                };
+                MenuLabel::plain(&title)
             }
             MenuCommand::PluginButton(index) => MenuLabel::plain(&self.plugin_button_title(index)),
             MenuCommand::PluginNoteItem(index) => self.plugin_note_menu_label(index),

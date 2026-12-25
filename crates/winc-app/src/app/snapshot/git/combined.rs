@@ -134,12 +134,7 @@ fn sections_stage_and_edit_like_the_diff_tab() {
     // 点在第一行的文字上放下只读光标，键入一个字时才打开 `src/main.rs`，字写进它的文档。
     paint(&mut app);
     let (area, _) = app.combined_section_area(main).unwrap();
-    let parts = crate::app::diff_parts(
-        area,
-        view(&app, main),
-        app.metrics.cell,
-        app.diff.split_share,
-    );
+    let parts = app.diff_parts_in(area, view(&app, main));
     let text = parts.panes[RIGHT].text;
     let at = (text.x + 8.0, text.y + app.fonts.line_height / 2.0);
     click(&mut app, at);
@@ -169,7 +164,7 @@ fn the_current_section_follows_its_file_across_refreshes() {
     app.set_active_scroll(app.combined_heads()[i]);
     paint(&mut app);
     let (area, _) = app.combined_section_area(i).unwrap();
-    let parts = crate::app::diff_parts(area, view(&app, i), app.metrics.cell, app.diff.split_share);
+    let parts = app.diff_parts_in(area, view(&app, i));
     let text = parts.panes[RIGHT].text;
     let at = (text.x + 8.0, text.y + app.fonts.line_height / 2.0);
     click(&mut app, at);
@@ -197,12 +192,7 @@ fn buffered_input_returns_only_to_its_combined_section() {
     let section = section_of(&app, "src/main.rs");
     paint(&mut app);
     let (area, _) = app.combined_section_area(section).unwrap();
-    let parts = crate::app::diff_parts(
-        area,
-        view(&app, section),
-        app.metrics.cell,
-        app.diff.split_share,
-    );
+    let parts = app.diff_parts_in(area, view(&app, section));
     let text = parts.panes[RIGHT].text;
     let at = (text.x + 8.0, text.y + app.fonts.line_height / 2.0);
     click(&mut app, at);
@@ -258,12 +248,7 @@ fn ime_commit_stays_with_its_combined_diff_section() {
         app.set_active_scroll(app.combined_heads()[section]);
         paint(app);
         let (area, _) = app.combined_section_area(section).unwrap();
-        let parts = crate::app::diff_parts(
-            area,
-            view(app, section),
-            app.metrics.cell,
-            app.diff.split_share,
-        );
+        let parts = app.diff_parts_in(area, view(app, section));
         let text = parts.panes[RIGHT].text;
         let at = (text.x + 8.0, text.y + app.fonts.line_height / 2.0);
         click(app, at);

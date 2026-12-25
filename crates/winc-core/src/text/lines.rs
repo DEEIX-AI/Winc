@@ -69,13 +69,45 @@ impl LineEnding {
             }
         }
 
-        if crlf > lf && crlf >= cr {
-            LineEnding::CrLf
-        } else if cr > lf && cr > crlf {
-            LineEnding::Cr
-        } else {
-            LineEnding::Lf
+        pick_ending(lf, crlf, cr)
+    }
+
+    /// 统计字符串前 1000 个换行符（`\r\n`、`\r`、`\n`），返回出现次数最多的一种。
+    ///
+    /// 直接扫描 `text.as_bytes()`，无需构造 [`Rope`]。没有换行符时返回 `LF`。
+    pub fn detect_str(text: &str) -> LineEnding {
+        let (mut lf, mut crlf, mut cr) = (0usize, 0usize, 0usize);
+        let bytes = text.as_bytes();
+        let mut i = 0;
+
+        while i < bytes.len() && lf + crlf + cr < 1000 {
+            match bytes[i] {
+                b'\r' => {
+                    if bytes.get(i + 1) == Some(&b'\n') {
+                        crlf += 1;
+                        i += 1;
+                    } else {
+                        cr += 1;
+                    }
+                }
+                b'\n' => lf += 1,
+                _ => {}
+            }
+            i += 1;
         }
+
+        pick_ending(lf, crlf, cr)
+    }
+}
+
+/// 根据各类换行符的计数选出多数行尾风格；没有换行符或平局时偏向 `LF`。
+fn pick_ending(lf: usize, crlf: usize, cr: usize) -> LineEnding {
+    if crlf > lf && crlf >= cr {
+        LineEnding::CrLf
+    } else if cr > lf && cr > crlf {
+        LineEnding::Cr
+    } else {
+        LineEnding::Lf
     }
 }
 
@@ -91,6 +123,28 @@ fn ending_of(line: RopeSlice<'_>) -> usize {
         '\n' if len >= 2 && line.char(len - 2) == '\r' => 2,
         '\n' | '\r' => 1,
         _ => 0,
+    }
+}
+
+fn is_line_break(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\r' | '\x0b' | '\x0c' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// 两段字符序列的长度，以及各换行符的位置与种类是否完全一致。
+pub fn same_line_breaks(
+    mut old: impl Iterator<Item = char>,
+    mut new: impl Iterator<Item = char>,
+) -> bool {
+    loop {
+        match (old.next(), new.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y))
+                if is_line_break(x) == is_line_break(y) && (!is_line_break(x) || x == y) => {}
+            _ => return false,
+        }
     }
 }
 

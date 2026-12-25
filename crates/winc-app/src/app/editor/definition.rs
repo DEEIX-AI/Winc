@@ -486,13 +486,19 @@ impl App {
         let path = doc.path.clone().unwrap_or_default();
         let relative = self.relative_name();
         let name_len = filter.name_len();
-        let mut items: Vec<Place> = found
-            .into_iter()
-            .zip(keep)
-            .filter(|&((at, _), keep)| keep && at != line)
-            .map(|((at, col), _)| local_place(&path, &relative, text, at, col, name_len))
-            .collect();
-        merge_lines(&mut items);
+        // 同一行的几处合并成一项，预览只取一次。
+        let mut items: Vec<Place> = Vec::new();
+        let kept = found.into_iter().zip(keep);
+        for ((at, col), _) in kept.filter(|&((at, _), keep)| keep && at != line) {
+            if let Some(last) = items.last_mut().filter(|last| last.line == at)
+                && let (Some(first), Some(mark)) = (last.col, last.marks.first())
+            {
+                let start = mark.start + (col - first);
+                last.marks.push(start..start + name_len);
+            } else {
+                items.push(local_place(&path, &relative, text, at, col, name_len));
+            }
+        }
         let name = filter.name();
         match items.len() {
             0 => self.hint_at_name(t!("editor-usages-not-found", name = name.as_str())),
@@ -767,13 +773,22 @@ impl App {
 
     /// 在旁边窗格打开 `place` 所在的文件并选中其中的名字 `name`。
     pub(in crate::app) fn open_place_beside(&mut self, place: &Place, name: &str) {
+        // 未命名文档中的一处只属于当前窗格的这个标签。
+        if place.path.as_os_str().is_empty() {
+            return self.open_place(place, name);
+        }
         self.in_side_pane(|app| app.open_place(place, name));
     }
 
     /// 打开 `place` 所在的文件，并选中其中的名字 `name`；服务器给出的范围跨行时只放光标。
     ///
-    /// 当前是差异、`place` 在其右侧的文件中时，光标移到该处，差异随之滚动，不离开差异。
+    /// 当前是差异、`place` 在其右侧的文件中时，光标移到该处，差异随之滚动，不离开差异。`place`
+    /// 没有路径时位于当前的未命名文档中，直接跳转。
     pub(in crate::app) fn open_place(&mut self, place: &Place, name: &str) {
+        if place.path.as_os_str().is_empty() && place.protocol_range.is_none() {
+            self.jump_to(place.line, place.col.unwrap_or(0), name.chars().count());
+            return;
+        }
         if self.diff_shows(&place.path) {
             let (here, name) = (place.clone(), name.to_owned());
             let moved = self

@@ -132,7 +132,10 @@ fn restored_remote_tabs_wait_for_the_shell_setup() {
     assert_eq!(started(&app).len(), 1);
     drop(setup);
     app.relayout();
-    assert_eq!(started(&app)[1], "cd '/srv' && exec $SHELL -l");
+    assert_eq!(
+        started(&app)[1],
+        "cd '/srv' && exec env 'COLORTERM=truecolor' $SHELL -l"
+    );
     drop(app);
     std::fs::remove_dir_all(dir).unwrap();
 }

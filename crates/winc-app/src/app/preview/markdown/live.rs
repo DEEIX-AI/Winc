@@ -39,11 +39,14 @@ impl App {
     /// 其余的键返回 `false`，交给编辑区按普通编辑处理（输入、删除、←→、⌘↑↓ 等都作用于文档）。
     pub(super) fn live_key(&mut self, key: &Key, cmd: bool, area: cpui_render::Rect) -> bool {
         self.parse_markdown_inline();
+        // Windows 上以左 `Ctrl`+`Alt` 输入字符时 `cmd` 已为假，这时的 `Alt` 属于字符输入（见 `App::types_altgr`）。
+        let alt = self.pointer.modifiers.alt_key()
+            && !(cfg!(windows) && !cmd && self.pointer.modifiers.control_key());
         // 刚打开预览尚未点击或输入进入编辑态时，方向键、翻页键与 Home/End 直接按当前视口滚动，
         // 不显示光标也不展开 Markdown 源码。
         if !self.live_editing()
             && !self.pointer.modifiers.shift_key()
-            && !self.pointer.modifiers.alt_key()
+            && !alt
             && self.scroll_markdown_key(key, cmd, area, false)
         {
             return true;
@@ -77,7 +80,7 @@ impl App {
         if self.live_table_key(key, cmd) {
             return true;
         }
-        if cmd || self.pointer.modifiers.alt_key() {
+        if cmd || alt {
             return false;
         }
         use winc_preview::markdown::cells::Step;
@@ -182,10 +185,8 @@ impl App {
             "right" => Change::Align(Align::Right),
             "none" => Change::Align(Align::None),
             "delete" => {
-                // 删除表格后面的换行，避免留下空行。
-                let end = text.trim_end().len();
-                let (new, at) = (text[end..].trim_start_matches('\n').to_owned(), 0);
-                return self.replace_live_text(leaf.start, &text, &new, leaf.start + at);
+                let rest = replace::after_table_removal(rope, &leaf, &text);
+                return self.replace_live_text(leaf.start, &text, rest, leaf.start);
             }
             _ => return false,
         };
@@ -507,7 +508,9 @@ impl App {
         } else {
             from - edit.before
         };
-        let b = (to + edit.after).min(rope.len_bytes());
+        // 修改包含行末的换行时换到下一行的行首，`\r\n` 整个替换。
+        let joined = (edit.after > after.len()).then(|| rope.line_to_byte(to_line + 1));
+        let b = joined.unwrap_or(to + edit.after);
         // 有序列表中续出一项：其后同一层各项的序号顺延，与新增的一项在同一次修改中完成，
         // 撤销一步即可恢复。
         let item = edit.text.rsplit('\n').next().unwrap_or_default();
@@ -773,7 +776,7 @@ impl App {
                     let from = if above > 0 && ["```", "~~~", "$$"].contains(&last.trim_start()) {
                         rope.line_end(above - 1)
                     } else if let Some(cell) = last.strip_suffix('|') {
-                        from - (last.chars().count() - cell.trim_end().chars().count())
+                        rope.line_to_char(above) + cell.trim_end().chars().count()
                     } else {
                         from
                     };

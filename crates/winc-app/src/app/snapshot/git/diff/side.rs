@@ -319,3 +319,76 @@ fn deferred_diff_input_is_discarded_on_caret_move_or_text_change() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// 关闭行号时并排差异收起双侧行号列且保留勾选/撤回交互，只读对比不预留提交勾选框列宽。
+#[test]
+fn side_by_side_diff_reclaims_hidden_line_numbers_and_readonly_columns() {
+    use winc_editor::diff_view::{DiffSide, DiffView, LEFT};
+
+    let Some((mut app, root)) = git_app("diff-compact-middle", true) else {
+        return;
+    };
+    let file = winc_editor::canonical_path(&root.join("src/main.rs"));
+    app.open_path(&file);
+    assert!(app.run_action(Action::GitShowChanges));
+    paint(&mut app);
+
+    let code_width =
+        |parts: &crate::app::DiffParts| parts.panes[LEFT].text.w + parts.panes[RIGHT].text.w;
+    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let with_numbers = app.diff_parts(view);
+    assert!(with_numbers.line_checks[LEFT].w > 0.0);
+    assert!(with_numbers.line_checks[RIGHT].w > 0.0);
+    assert!(with_numbers.revert_x < with_numbers.panes[LEFT].gutter.x);
+    assert!(with_numbers.include_x > with_numbers.panes[RIGHT].gutter.right());
+
+    app.config.line_numbers = Some(false);
+    app.relayout();
+    paint(&mut app);
+    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let without_numbers = app.diff_parts(view);
+    assert!(
+        code_width(&without_numbers) > code_width(&with_numbers),
+        "关闭行号应扩大并排差异代码区宽度"
+    );
+    assert!(without_numbers.panes[LEFT].gutter.w > 0.0);
+    assert!(without_numbers.panes[RIGHT].gutter.w > 0.0);
+    // 关闭行号后改动勾选框依然可命中且能正常切换提交勾选状态。
+    let include_hit = app
+        .hits
+        .diff
+        .iter()
+        .find(|(_, target)| matches!(target, crate::app::DiffTarget::Include(0)))
+        .map(|(rect, _)| (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0))
+        .expect("关闭行号后仍应保留改动勾选框命中区域");
+    let entry = app
+        .git
+        .status
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .find(|e| e.path.ends_with("src/main.rs"))
+        .unwrap()
+        .clone();
+    let before_state = app.git.commit.file_state(&entry);
+    click(&mut app, include_hit);
+    assert_ne!(app.git.commit.file_state(&entry), before_state);
+
+    // 只读对比（无 repo_path）不预留逐行勾选列与右侧勾选按钮列。
+    app.config.line_numbers = Some(true);
+    let language = winc_syntax::detect("main.rs");
+    let readonly = DiffView::new(
+        DiffSide::new("old", "a\nb\n", None, language),
+        DiffSide::new("new", "a\nc\n", None, language),
+    );
+    let ro_parts = app.diff_parts(&readonly);
+    assert_eq!(ro_parts.line_checks[LEFT].w, 0.0);
+    assert_eq!(ro_parts.line_checks[RIGHT].w, 0.0);
+    assert!(
+        code_width(&ro_parts) > code_width(&with_numbers),
+        "只读对比不应预留提交勾选框列宽"
+    );
+
+    std::fs::remove_dir_all(root).unwrap();
+}

@@ -76,11 +76,14 @@ pub(crate) struct DiskState {
     pub(in crate::app) watcher: Option<winc_editor::Watcher>,
     /// 各个附加目录的文件监视器。
     pub(in crate::app) extra_watchers: Vec<winc_editor::Watcher>,
+    /// 工作区外已打开文件所在父目录的非递归监视器（仅用于同步对应文档的外部修改）。
+    pub(in crate::app) doc_watchers: Vec<winc_editor::Watcher>,
     /// 正在后台读取备份、等着恢复标签的目录；读好的内容由 `App::poll_prepared_tabs` 取走。
     pub(in crate::app) restoring: Option<PathBuf>,
     pub(in crate::app) prepared: session::PreparedTabs,
-    /// 正在后台启动监视的目录，和启动的结果（失败时为 `None`），见 `App::poll_watchers`。
-    pub(in crate::app) starting: Vec<PathBuf>,
+    /// 正在后台启动监视的目录（路径、是否仅非递归监视），和启动的结果（失败时为 `None`），
+    /// 见 `App::poll_watchers`。
+    pub(in crate::app) starting: Vec<(PathBuf, bool)>,
     pub(in crate::app) started: watch::Started,
     /// 打开的目录属于一组目录，但这个窗口单独打开了它，没有恢复附加的目录。
     pub(in crate::app) solo: bool,
@@ -151,4 +154,6 @@ pub(crate) struct Panels {
     pub open_editors: open_editors::OpenEditorsState,
     /// 大纲下面的插件收缩栏。
     pub(crate) sections: crate::app::plugins::section_pages::Sections,
+    /// 状态文件中的大小已经改变，等拖动结束后采用。
+    pub(in crate::app) sizes_due: bool,
 }

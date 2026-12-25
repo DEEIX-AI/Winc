@@ -19,11 +19,46 @@ pub fn connection_state(target: &Target) -> Option<(u64, bool)> {
 /// 进程中已建立的连接，按连接目标登记。
 pub(super) static CONNECTIONS: Mutex<Option<HashMap<Target, Arc<Connection>>>> = Mutex::new(None);
 
+/// 正在建立的连接所用的 `ssh` 主机，每个 [`Connecting`] 一项。
+static CONNECTING: Mutex<Vec<Target>> = Mutex::new(Vec::new());
+
+/// 一次正在建立的连接，从登录之前持有到 [`register`] 之后：其间不结束它可能复用的 `ssh`。
+#[derive(Debug)]
+pub struct Connecting(Option<Target>);
+
+impl Connecting {
+    /// 记下开始建立到 `target` 的连接。
+    pub fn begin(target: &Target) -> Self {
+        let host = target.ssh_target();
+        let mut all = CONNECTING.lock().unwrap_or_else(PoisonError::into_inner);
+        all.extend(host.clone());
+        Self(host)
+    }
+}
+
+impl Drop for Connecting {
+    fn drop(&mut self) {
+        let mut all = CONNECTING.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = all.iter().position(|host| Some(host) == self.0.as_ref()) {
+            all.swap_remove(at);
+        }
+    }
+}
+
+/// 是否正在建立经 `ssh` 主机 `host` 的连接。
+pub(super) fn connecting_to(host: &Target) -> bool {
+    let all = CONNECTING.lock().unwrap_or_else(PoisonError::into_inner);
+    all.contains(host)
+}
+
 /// 登记到 `target` 的连接，此后该目标的虚拟路径经它访问；已有的连接被替换并断开，经它的
 /// 端口转发随之停止。
 /// 返回弱引用，供只属于这条连接的后台任务使用，不延长连接的寿命。
 pub fn register(target: Target, connection: Connection) -> std::sync::Weak<Connection> {
     forward::stop_forwards(Some(&target));
+    if let Some(host) = target.ssh_target() {
+        let _ = connection.link.ssh_host.set(host);
+    }
     let connection = Arc::new(connection);
     let registered = Arc::downgrade(&connection);
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -88,6 +123,18 @@ pub fn is_stalled(target: &Target) -> bool {
         .and_then(|all| all.get(target))
         .is_some_and(|connection| {
             !connection.link.closed() && connection.link.stalled.load(Ordering::Relaxed)
+        })
+}
+
+/// 是否有保存已把内容全部发给 `target`，而 20 秒后仍没有结果：对端的磁盘多半没有响应。连接本身
+/// 可能仍在应答其他请求，[`is_stalled`] 此时为假。保存有了结果后随即为假。
+pub fn is_save_overdue(target: &Target) -> bool {
+    let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    (connections.as_ref())
+        .and_then(|all| all.get(target))
+        .is_some_and(|connection| {
+            let waiting = connection.link.waiting.lock();
+            waiting.unwrap_or_else(PoisonError::into_inner).overdue > 0
         })
 }
 

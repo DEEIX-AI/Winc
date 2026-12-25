@@ -403,6 +403,19 @@ impl App {
             }
             return;
         };
+        if entry.file
+            && entry.config.adapter == "python"
+            && let Some(file) = target.as_deref()
+            && self
+                .editor
+                .workspace
+                .as_ref()
+                .and_then(|ws| ws.folder_of(file))
+                .is_none()
+            && let Some(root) = launch::python_project_root(file, None)
+        {
+            entry.folder = root;
+        }
         entry.target = target;
         let config = &entry.config;
         // 没有窗口（测试）时无法询问。
@@ -483,6 +496,16 @@ impl App {
             && self.debug_enabled()
         {
             self.open_debug_session(entry);
+        }
+    }
+
+    /// 开始调试之前的构建所在的终端已关闭或断开时，不再等待它退出。
+    pub(in crate::app) fn drop_lost_debug_build(&mut self) {
+        if let Some((entry, name)) = &self.debug.building
+            && !self.run_tab_pending(&entry.folder, name)
+        {
+            self.debug.building = None;
+            self.request_redraw();
         }
     }
 

@@ -274,18 +274,25 @@ fn shifting_a_list_preserves_blank_lines_and_selection_history() {
 
 #[test]
 fn pinned_toc_prevents_wide_table_left_bleed() {
-    let md = "# Heading 1\n\n## Heading 2\n\n| A | B | C | D | E | F |\n| --- | --- | --- | --- | --- | --- |\n| 1111111111 | 2222222222 | 3333333333 | 4444444444 | 5555555555 | 6666666666 |\n";
+    let md = "---\nname: agent\ndescription: A long YAML front matter value that renders as a wide metadata table at the top of the document.\n---\n\n# Heading 1\n\n## Heading 2\n\n| A | B | C | D | E | F |\n| --- | --- | --- | --- | --- | --- |\n| 1111111111 | 2222222222 | 3333333333 | 4444444444 | 5555555555 | 6666666666 |\n";
     let (mut app, dir) = live_doc("md-pinned-toc-bleed", md);
     app.panels.sidebar.visible = false;
     app.config.markdown_line_numbers = Some(false);
 
-    // 未钉住目录时，宽表格可向两侧留白延伸。
+    // 关闭大纲指示条且无行号、块手柄时，宽表格与 YAML 头信息表格可向两侧留白延伸。
+    app.config.markdown_outline = Some(false);
     app.state.markdown_toc_pinned = false;
     paint(&mut app);
     let bleed = app.preview.markdown.layout.as_ref().unwrap().key.bleed;
     assert!(bleed.0 > 0.0 && bleed.1 > 0.0);
 
-    // 钉住目录后，目录紧贴正文左侧，宽表格不再向左延伸以免与目录重叠，右侧仍可延伸。
+    // 显示大纲指示条（无论是否钉住目录）时，指示条紧贴正文左侧，表格不再向左延伸以免重叠，右侧仍可延伸。
+    app.config.markdown_outline = None;
+    paint(&mut app);
+    let bleed = app.preview.markdown.layout.as_ref().unwrap().key.bleed;
+    assert_eq!(bleed.0, 0.0);
+    assert!(bleed.1 > 0.0);
+
     app.state.markdown_toc_pinned = true;
     paint(&mut app);
     let bleed = app.preview.markdown.layout.as_ref().unwrap().key.bleed;

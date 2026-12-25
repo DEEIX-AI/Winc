@@ -106,8 +106,7 @@ impl Adapter {
             let quote = if python.contains(' ') { "\"" } else { "" };
             return format!("{quote}{python}{quote} -m pip install debugpy");
         }
-        let windows = winc_backend::host_path::from_windows_text(&host_text(folder)).is_some();
-        match windows {
+        match on_windows(folder) {
             false => self.install,
             // 远端 Windows 主机的主目录无法得知，命令安装的位置不会被查找。
             true if winc_backend::is_remote(folder) => "",
@@ -115,6 +114,11 @@ impl Adapter {
         }
         .to_owned()
     }
+}
+
+/// 目录 `folder` 是否在 Windows 主机上。
+fn on_windows(folder: &Path) -> bool {
+    winc_backend::host_path::from_windows_text(&host_text(folder)).is_some()
 }
 
 /// 返回路径 `path` 在其所在主机上的写法，Windows 主机上为带盘符的路径。
@@ -218,6 +222,9 @@ pub(super) fn launch_arguments(adapter: &Adapter, entry: &DebugEntry) -> Option<
     }
     if !entry.config.attach {
         (arguments.entry("cwd".into())).or_insert_with(|| Json::String(host_text(folder)));
+        if adapter.python {
+            add_python_import_roots(&mut arguments, folder, entry.target.as_deref());
+        }
     }
     if adapter.env_list
         && let Some(env) = arguments.get_mut("env")
@@ -237,6 +244,124 @@ pub(super) fn launch_arguments(adapter: &Adapter, entry: &DebugEntry) -> Option<
     arguments.insert("request".into(), Json::String(request.into()));
     (arguments.entry("name".into())).or_insert_with(|| Json::String(entry.config.name.clone()));
     Some(Json::Object(arguments).compact())
+}
+
+/// `winc_lsp::root_markers("python")` 之外，Python 调试额外识别的锁文件与虚拟环境目录。
+const PYTHON_EXTRA_MARKERS: &[&str] = &["uv.lock", ".venv", "venv"];
+
+/// 从 Python 脚本 `target` 向上查找项目根目录；给出 `ceiling` 时不越过该工作区目录，且在远端路径
+/// 不可于界面线程阻塞查询时跳过磁盘探测。
+pub(super) fn python_project_root(target: &Path, ceiling: Option<&Path>) -> Option<PathBuf> {
+    if winc_backend::is_remote(target) && !winc_backend::remote::may_block() {
+        return None;
+    }
+    let home = std::env::home_dir();
+    let markers = winc_lsp::root_markers("python");
+    for dir in target.parent()?.ancestors() {
+        if let Some(ceiling) = ceiling
+            && !dir.starts_with(ceiling)
+        {
+            break;
+        }
+        if ceiling.is_none() && (dir.parent().is_none() || home.as_deref() == Some(dir)) {
+            break;
+        }
+        if markers
+            .iter()
+            .chain(PYTHON_EXTRA_MARKERS)
+            .any(|marker| winc_backend::fs::exists(dir.join(marker)))
+        {
+            return Some(dir.to_path_buf());
+        }
+    }
+    None
+}
+
+/// 从启动配置中的 `program`（不含未展开变量的相对或绝对路径）或触发调试的当前文件 `target`
+/// 定位工作区 `folder` 内的 Python 子项目根目录。
+fn python_target_root(
+    folder: &Path,
+    program: Option<&str>,
+    target: Option<&Path>,
+) -> Option<PathBuf> {
+    let script = program
+        .filter(|p| !p.is_empty() && !p.contains("${"))
+        .map(|p| match rooted(p) {
+            true => app_path(folder, p),
+            false => winc_backend::join(folder, p),
+        });
+    script
+        .as_deref()
+        .or(target)
+        .and_then(|file| python_project_root(file, Some(folder)))
+}
+
+/// 为 Python 调试启动参数补上项目导入根目录（`PYTHONPATH`），避免直接按路径运行子目录脚本（如
+/// `tests/test_example.py`）时 `sys.path[0]` 仅含脚本所在子目录而报 `ModuleNotFoundError`。
+/// 用户在配置 `env.PYTHONPATH` 中已写的路径保留在最前。
+fn add_python_import_roots(
+    arguments: &mut std::collections::BTreeMap<String, Json>,
+    folder: &Path,
+    target: Option<&Path>,
+) {
+    let windows = on_windows(folder);
+    let (sep, sep_str) = if windows { (';', ";") } else { (':', ":") };
+    let same = |a: &str, b: &str| {
+        if windows {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            a == b
+        }
+    };
+    let mut roots = Vec::new();
+    let program = arguments.get("program").and_then(Json::as_str);
+    if let Some(subroot) = python_target_root(folder, program, target) {
+        roots.push(host_text(&subroot));
+    }
+    if let Some(cwd) = arguments.get("cwd").and_then(Json::as_str)
+        && !cwd.is_empty()
+        && !roots.iter().any(|existing| same(existing, cwd))
+    {
+        roots.push(cwd.to_owned());
+    }
+    let folder_host = host_text(folder);
+    if !folder_host.is_empty() && !roots.iter().any(|existing| same(existing, &folder_host)) {
+        roots.push(folder_host);
+    }
+    if roots.is_empty() {
+        return;
+    }
+    if !matches!(arguments.get("env"), Some(Json::Object(_))) {
+        if arguments.contains_key("env") {
+            return;
+        }
+        arguments.insert("env".into(), Json::Object(Default::default()));
+    }
+    let Some(Json::Object(env)) = arguments.get_mut("env") else {
+        return;
+    };
+    let key = env
+        .keys()
+        .find(|name| same(name, "PYTHONPATH"))
+        .cloned()
+        .unwrap_or_else(|| "PYTHONPATH".into());
+    let mut parts: Vec<String> = env
+        .get(&key)
+        .and_then(Json::as_str)
+        .map(|existing| {
+            existing
+                .split(sep)
+                .filter(|part| !part.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    for root in roots {
+        if !parts.iter().any(|existing| same(existing, &root)) {
+            parts.push(root);
+        }
+    }
+    env.insert(key, Json::String(parts.join(sep_str)));
 }
 
 /// 返回目录 `root` 中虚拟环境的解释器，没有时返回 `None`。读取磁盘，在后台线程上调用。
@@ -332,7 +457,11 @@ impl App {
         } else {
             Vec::new()
         };
-        let commands = custom.map_or_else(|| adapter.commands.clone(), |command| vec![command]);
+        let mut commands = custom.map_or_else(|| adapter.commands.clone(), |command| vec![command]);
+        // Windows 自带的 `python3` 可能只是应用商店的占位程序，先尝试 `python`。
+        if python && on_windows(&root) {
+            commands.reverse();
+        }
         let used = Arc::clone(&adapter.interpreter);
         let host = root.clone();
         let connect = Arc::new(move |port| match winc_backend::locate(&host) {
@@ -340,6 +469,13 @@ impl App {
             None => TcpStream::connect(("127.0.0.1", port)),
         });
         let proxy = self.link.proxy.clone();
+        let program = entry
+            .config
+            .arguments
+            .get("program")
+            .and_then(Json::as_str)
+            .map(str::to_owned);
+        let target = entry.target.clone();
         let dir = root.clone();
         Client::start(
             dir,
@@ -347,7 +483,13 @@ impl App {
             connect,
             move || {
                 let interpreter = (python.then_some(()))
-                    .and_then(|()| chosen.or_else(|| venv_python(&root)))
+                    .and_then(|()| {
+                        chosen.or_else(|| {
+                            python_target_root(&root, program.as_deref(), target.as_deref())
+                                .and_then(|subroot| venv_python(&subroot))
+                                .or_else(|| venv_python(&root))
+                        })
+                    })
                     .map(|path| PathBuf::from(host_text(&path)));
                 let (program, args) = match interpreter {
                     Some(python) => {

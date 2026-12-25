@@ -489,7 +489,8 @@ fn draw_pane_rules(
     }
 }
 
-/// 在 `pane` 的行号栏中靠文字一侧右对齐绘制行号（`line` 从 0 起，显示时加 1）。
+/// 在 `pane` 的行号栏中靠文字一侧右对齐绘制行号（`line` 从 0 起，显示时加 1）；
+/// 关闭行号时不绘制。
 fn draw_line_number(
     app: &App,
     frame: &mut Frame<'_>,
@@ -498,6 +499,9 @@ fn draw_line_number(
     baseline: f32,
     number: &mut String,
 ) {
+    if !app.line_numbers_shown() {
+        return;
+    }
     number.clear();
     let _ = write!(number, "{}", line + 1);
     let x = pane.number_end - number.chars().count() as f32 * app.metrics.cell;
@@ -650,7 +654,12 @@ fn draw_body(
                     p.hover.alpha(p.hover.a * 0.6)
                 };
                 frame.rect_clipped(band, 0.0, fill, body);
-                let icon = (pane.number_end - app.metrics.cell / 2.0, y + lh / 2.0);
+                let icon_x = if app.line_numbers_shown() {
+                    pane.number_end - app.metrics.cell / 2.0
+                } else {
+                    pane.gutter.x + pane.gutter.w / 2.0
+                };
+                let icon = (icon_x, y + lh / 2.0);
                 let color = if hovered { p.text_muted } else { p.text_dim };
                 icons::up_down(frame, icon, color, pane.gutter);
                 let label = t!("editor-diff-unchanged-lines", count = lines.len());
@@ -730,12 +739,13 @@ fn draw_body(
             && let Ok(index) = view.open_folds.binary_search_by_key(&row, |&(_, at)| at)
         {
             let target = DiffTarget::Refold(view.open_folds[index].0);
-            let pad = crate::app::diff::DIFF_GUTTER_PAD;
+            let pad = crate::app::diff::diff_fold_pad(unified);
             let mark = Rect::new(pane.gutter.x, y, pad, lh);
             let hovered = app.pointer.hover == Hover::Diff(target);
             let color = if hovered { p.text_muted } else { p.text_dim };
-            // 标记略小于留白并偏向左侧，与行号之间留出间隙。
-            let center = (mark.x + mark.w / 2.0 - 1.0, y + lh / 2.0);
+            // 单栏时标记略偏向左侧，与行号之间留出间隙；并排时在折叠槽内居中。
+            let shift = if unified { 1.0 } else { 0.0 };
+            let center = (mark.x + mark.w / 2.0 - shift, y + lh / 2.0);
             icons::chevron(frame, center, 5.0, Direction::Down, color, pane.gutter);
             hits.push((mark.intersect(body), target));
         }

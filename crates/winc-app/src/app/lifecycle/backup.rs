@@ -566,6 +566,7 @@ impl App {
         if let Some(lock) = restored.lock {
             self.adopt_lock(lock);
         }
+        self.watch_document_dirs();
         let pages = (restored.pages.into_iter()).map(|(id, page)| (id, Some(page)));
         self.wait_for_pages(pages);
         for (id, file) in restored.backups {
@@ -902,6 +903,18 @@ impl App {
         }
     }
 
+    /// 立即删除已关闭的文档的备份，在放开备份目录的锁之前调用：重新打开该目录时不恢复放弃了的
+    /// 修改。仍打开的文档的备份保留。
+    pub(super) fn drop_closed_backups(&mut self) {
+        self.collect_backups(true);
+        let editor = &self.editor;
+        let gone = (self.backup.written).extract_if(|id, _| editor.document(*id).is_none());
+        for (id, old) in gone {
+            self.backup.names.remove(&id);
+            let _ = backup::remove(&old.file);
+        }
+    }
+
     /// 把已写好的备份交给磁盘保管，同时放开备份目录的锁。
     ///
     /// 本进程不再记着这些备份，之后关闭标签时不会删除，以后打开该目录时由 `restore_prepared` 读回；
@@ -931,6 +944,15 @@ impl App {
     /// 只有存在备份时才记录为未命名标签。文件页面标签记录所示文件的路径，页面另记在
     /// [`Session::page_tabs`] 中。
     pub(in crate::app) fn session_tab(&self, doc: &winc_editor::Document) -> Option<Tab> {
+        self.session_tab_with(doc, |path| winc_backend::fs::is_file(path))
+    }
+
+    /// 同 [`Self::session_tab`]，由 `exists` 判断本机文件是否在磁盘上。
+    pub(in crate::app) fn session_tab_with(
+        &self,
+        doc: &winc_editor::Document,
+        exists: impl FnOnce(&Path) -> bool,
+    ) -> Option<Tab> {
         if doc.terminal {
             return None;
         }
@@ -941,11 +963,7 @@ impl App {
         let page_file = self.plugin_page_file(doc.id).map(Path::to_path_buf);
         match doc.path.as_ref().or(page_file.as_ref()) {
             // 文件在远端主机上时无法在界面线程判断是否存在，保留标签。
-            Some(path)
-                if backed_up
-                    || winc_backend::is_remote(path)
-                    || winc_backend::fs::is_file(path) =>
-            {
+            Some(path) if backed_up || winc_backend::is_remote(path) || exists(path) => {
                 Some(Tab::File(path.clone()))
             }
             Some(_) => None,

@@ -383,7 +383,7 @@ impl App {
         let local = local_name(branch).to_owned();
         let exists =
             !branch.remote || (self.git.branches.iter()).any(|b| !b.remote && b.name == local);
-        let remote = branch.name.clone();
+        let remote = format!("remotes/{}", branch.name);
         let target = self.git_path_arg(&dir);
         self.add_worktree(
             t!("git-op-checkout-new-worktree", name = local.as_str()),
@@ -494,6 +494,13 @@ impl App {
             | Then::History(_)
             | Then::Warn(_)
             | Then::RenamedBranch(..) => return,
+            Then::ResolvedConflicts(root, paths) => {
+                self.sync_resolved_conflict_docs(&paths);
+                if self.git.root.as_deref() != Some(root.as_path()) {
+                    self.git_read_summaries();
+                    return;
+                }
+            }
             Then::Refresh => {}
             Then::Open(path, true) => self.open_in_new_window(&path),
             Then::Open(path, false) => return self.switch_folder(&path),

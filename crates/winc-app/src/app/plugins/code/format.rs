@@ -8,7 +8,7 @@ use std::ops::Range;
 use ropey::Rope;
 use winc_core::Change;
 use winc_editor::DocumentId;
-use winc_editor::format::{FormatError, Formatted};
+use winc_editor::format::FormatError;
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
 use super::documents::Flush;
@@ -197,20 +197,20 @@ impl App {
             Some(body) => parse_reply(body, &text, ending),
             None => Err(t!("plugin-log-code-format-bad-reply", count = MAX_EDITS)),
         };
-        let result = match outcome {
-            Ok(changes) => Ok(Formatted {
-                lines: (changes.iter())
-                    .map(|c| c.removed.lines().count().max(c.inserted.lines().count()))
-                    .sum(),
-                changes,
-                tool: self.plugin_display_name(plugin),
-            }),
+        match outcome {
+            Ok(changes) => {
+                let tool = self.plugin_display_name(plugin);
+                self.format_answered(document, move || {
+                    Ok(crate::app::editor::format::formatted_from_changes(
+                        changes, tool,
+                    ))
+                });
+            }
             Err(reason) => {
                 self.code_format_log(plugin, &reason);
-                Err(FormatError::Failed(reason))
+                self.format_answered(document, || Err(FormatError::Failed(reason)));
             }
-        };
-        self.format_answered(document, result);
+        }
         true
     }
 

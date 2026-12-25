@@ -9,11 +9,13 @@ workspace-quoted-name = 「{ $name }」
 ## 文件树和侧栏
 
 workspace-tree-expand-limit = 目录过多，仅展开前 { $count } 个
+workspace-tree-folder-hidden = 该目录未在文件树中显示
 workspace-tree-invalid-name = 名称无效
 workspace-tree-name-taken = 已存在同名项
 workspace-tree-cannot-rename = 无法重命名此项
 workspace-tree-cannot-move = 无法移动此项
 workspace-tree-move-into-itself = 无法移到其自身内部
+workspace-tree-move-across-disks = 目标位于其他磁盘或文件系统。请先复制过去，再删除原来的项目。
 workspace-tree-name-taken-in = 「{ $folder }」中已有同名项
 workspace-tree-target-outside = 目标不在当前目录中
 workspace-tree-copy-into-itself = 无法复制到其自身内部
@@ -556,7 +558,7 @@ workspace-remote-terminal = 远端主机上的目录只能在内置终端中打�
 workspace-terminal-app-fallback = 终端
 workspace-open-app-failed = 无法打开「{ $app }」：{ $error }
 workspace-deleted-on-disk-key = 「{ $name }」已从磁盘上删除，未自动保存；按 { $key } 重新创建
-workspace-watch-limit = 「{ $name }」中的目录过多，无法实时监视，切换回窗口时更新；可提高发行版的 fs.inotify.max_user_watches
+workspace-watch-limit = 「{ $name }」中的目录过多，无法实时监视，切换回窗口时更新；可提高 fs.inotify.max_user_watches
 workspace-deleted-on-disk = 「{ $name }」已从磁盘上删除，未自动保存；重新创建
 workspace-save-as-dirty-elsewhere = 无法另存为「{ $name }」：该文件在另一个标签页中有未保存的修改
 workspace-save-conflict = 无法保存「{ $name }」：文件已被其他程序修改，请先选择要保留的版本

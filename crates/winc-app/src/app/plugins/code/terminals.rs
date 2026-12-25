@@ -6,8 +6,8 @@
 //! 使用，别的进程给出的标识一律按不存在处理。进程停止时仍在运行的程序被结束，标签留给用户
 //! 查看输出。
 
-use winc_config::plugin::{Permission, changes_program_lookup};
-use winc_pty::protocol::Line;
+use winc_config::plugin::{Permission, changes_tool_setup};
+use winc_pty::protocol::{Line, Marks};
 
 use super::messages::{self, MAX_INTEGER, MAX_TITLE, Reason, Request};
 use super::place::{FileRef, read_file_ref};
@@ -103,7 +103,7 @@ impl Exit {
     }
 }
 
-/// 信号编号 `signal` 的名字；Windows 上没有信号，其他平台不认识的编号也没有名字。
+/// 信号编号 `signal` 的名字。Windows 上没有信号，其他平台不认识的编号也没有名字。
 #[cfg(unix)]
 fn signal_name(signal: u8) -> Option<&'static str> {
     Some(match libc::c_int::from(signal) {
@@ -449,11 +449,8 @@ impl App {
                 return Err(host::denied());
             }
         }
-        // 改变程序查找或加载的环境变量只在可以启动任意程序时才能设置。
-        let lookup = open
-            .env
-            .iter()
-            .any(|(name, _)| changes_program_lookup(name));
+        // 改变程序查找、加载或工具配置的环境变量只在可以启动任意程序时才能设置。
+        let lookup = open.env.iter().any(|(name, _)| changes_tool_setup(name));
         if lookup && !grants.contains(&Permission::Process) {
             return Err(host::denied());
         }
@@ -462,11 +459,12 @@ impl App {
                 let path = self
                     .code_reach(cwd)
                     .map_err(|error| (host::UNREACHABLE, error.text()))?;
-                if !grants.contains(&Permission::AllFiles) {
+                if grants.contains(&Permission::AllFiles) {
+                    path
+                } else {
                     let root = self.code_workspace_dir(&path)?;
-                    scope::canonical_inside(&path, &root)?;
+                    scope::canonical_inside(&path, &root)?
                 }
-                path
             }
             None => self
                 .editor
@@ -880,8 +878,9 @@ impl App {
         let read = &mut terminals.reads[at];
         if !std::mem::replace(&mut read.started, true) {
             read.cut = start > 0;
-            // 从头取回时第一行是命令行；更早的行已被回滚缓冲舍弃时它也不在了。
-            read.banner = start == 0;
+            // 从头取回时第一行是命令行。更早的行已被回滚缓冲舍弃，或程序清空过终端时它不在。
+            read.banner = start == 0
+                && (lines.first()).is_some_and(|line| line.marks.flags & Marks::PROMPT != 0);
         }
         read.push(&lines);
         if !last {

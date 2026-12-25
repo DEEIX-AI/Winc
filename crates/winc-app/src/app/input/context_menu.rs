@@ -108,6 +108,8 @@ pub enum MenuButton {
     Bar(BarButtonId),
     /// 插件列表顶部的「添加插件」。
     AddPlugin,
+    /// 插件列表顶部的分类筛选按钮。
+    PluginCategory,
     /// 插件设置页标题行的「⋯」，参数为安装列表中的序号。
     PluginMenu(usize),
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」。
@@ -183,6 +185,8 @@ pub enum MenuCommand {
     PluginGrant(usize, bool),
     /// 选择一项插件设置值。
     PluginChoice(usize),
+    /// 插件列表筛选的分类，`None` 为全部分类。
+    PluginCategory(Option<winc_config::plugin::Category>),
     /// 带 `discover` 的选项菜单中的一项。
     PluginPick(usize),
     /// 「打开方式」子菜单中的一项：0 为文本编辑器，其余为打开该文件的第几个插件页面（从 1 起）。
@@ -641,6 +645,10 @@ pub enum MenuCommand {
     GitCommitFile,
     /// 提交视图里的文件：回滚这一个文件（先确认）。
     GitRollbackFile,
+    /// 提交视图里的冲突文件：整份采用当前（`Ours`）或传入（`Theirs`）版本并标记为已解决（先确认）。
+    GitResolveConflict(winc_editor::git::ConflictSide),
+    /// 提交视图里的冲突文件：将冲突标记已清除的文件直接标记为已解决（`git add`）。
+    GitMarkResolved,
     /// 提交视图：储藏选中的文件（先输入说明）。
     GitStashFiles,
     /// 提交视图、文件树：把未跟踪的文件或目录按给定的范围加入 `.gitignore` 或

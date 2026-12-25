@@ -260,8 +260,7 @@ pub(super) fn windows_launch(
 
     let words = match command {
         Some(command) => crate::app::terminal::shells::command_words(command),
-        None if login == Shell::Cmd => vec!["cmd.exe".to_owned()],
-        None => vec!["powershell.exe".to_owned(), "-NoLogo".to_owned()],
+        None => vec!["cmd.exe".to_owned()],
     };
     let dir = winc_backend::host_path::windows_text(&at.path).map(|dir| dir.replace('/', "\\"));
     let line = if login == Shell::Cmd {
@@ -280,12 +279,15 @@ pub(super) fn windows_launch(
         }
     } else {
         let quote = |word: &str| format!("'{}'", word.replace('\'', "''"));
-        let run = words
-            .iter()
-            .map(|word| quote(word))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let env = host_env::powershell_env(&at.target, &[]);
+        let run = match command {
+            Some(_) => (words.iter())
+                .map(|word| quote(word))
+                .collect::<Vec<_>>()
+                .join(" "),
+            // 取登录 shell 自身的程序：它可能是 Windows PowerShell，也可能是 PowerShell。
+            None => "(Get-Process -Id $PID).Path -NoLogo".to_owned(),
+        };
+        let env = host_env::powershell_env(&at.target, &[], true);
         match dir {
             Some(dir) => format!("{env}Set-Location -LiteralPath {}; & {run}", quote(&dir)),
             None => format!("{env}& {run}"),
@@ -358,7 +360,7 @@ pub(in crate::app::terminal) fn remote_command_launch(
     if let Some(distro) = at.target.distro() {
         return Launch {
             program: Some(b"wsl.exe".to_vec()),
-            args: ["-d", distro, "--cd", "~", "--exec", "sh", "-c", &command]
+            args: ["~", "-d", distro, "--exec", "sh", "-c", &command]
                 .into_iter()
                 .map(|arg| arg.as_bytes().to_vec())
                 .collect(),
@@ -597,7 +599,7 @@ pub(super) fn apply_agent(env: &mut Vec<(Vec<u8>, Vec<u8>)>) {
 
 /// 返回让 `git` 在本应用中编辑文件的命令；取不到本程序的路径时返回 `None`。
 fn editor_command() -> Option<String> {
-    let program = std::env::current_exe().ok()?;
+    let program = crate::shell_command::current_program().ok()?;
     // `git` 经 shell 运行编辑器：Windows 上改用正斜杠，再按 shell 的写法引用。
     let program = match cfg!(windows) {
         true => PathBuf::from(program.to_str()?.replace('\\', "/")),

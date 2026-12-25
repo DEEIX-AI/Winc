@@ -164,6 +164,8 @@ pub(crate) enum PdfTool {
     ZoomReset,
     /// 放大一档。
     ZoomIn,
+    /// 在深色主题下切换页面是否按深色重着色（关闭时保持白底原色）。
+    Colors,
 }
 
 /// 缩放的过渡：从倍数 `from` 到 [`PdfPreview::zoom`]，期间第 `page` 页内相对位置 `at` 处
@@ -239,9 +241,6 @@ pub(crate) struct PdfPreview {
     generation: u64,
     /// 向渲染线程发请求；丢弃时线程结束，文档随之关闭。
     requests: Option<mpsc::Sender<Request>>,
-    /// 后台渲染线程的句柄：切标签时非阻塞回收已结束的线程，退出时逐个等待其退出并释放系统的
-    /// PDF 文档对象（避免 Windows 在 `ExitProcess` 卸载图形驱动 DLL 期间并发析构 `PdfDocument`）。
-    workers: Vec<std::thread::JoinHandle<()>>,
     /// 当前需要的（页号，位图宽度）及其次序（从 0 起，越小越先渲染）：渲染线程每次取次序最小的
     /// 请求，不在其中的请求跳过（见 [`take_next`]）。每帧绘制时更新。
     wanted: Arc<Mutex<HashMap<(usize, u32), usize>>>,
@@ -255,6 +254,10 @@ pub(crate) struct PdfPreview {
     pub outline: Option<Arc<[OutlineItem]>>,
     /// 渲染好的页：页号到位图，只保留当前需要的页。
     pub rendered: HashMap<usize, Arc<Pixels>>,
+    /// 同一文档重新打开前的页和缩略图：（页号，是否为缩略图）到位图，新的渲染好之前先显示。
+    pub previous: HashMap<(usize, bool), Arc<Pixels>>,
+    /// 同一文档是否正在重新打开：期间继续显示原来的页，不发渲染请求。
+    pub(super) reopening: bool,
     /// 当前渲染所用的深色主题色（背景、前景）；浅色主题时为 `None`。
     dark_theme: Option<DarkTheme>,
     /// 渲染失败的（页号，位图宽度）和原因：在页面上显示原因，不再重复请求；位图宽度改变（窗口
@@ -286,6 +289,12 @@ pub(crate) struct PdfPreview {
     pub current: usize,
     /// 右下角工具栏的显示状态。
     pub(crate) tools: tools::Tools,
+    /// LaTeX 分栏上一次对齐时的（文档、PDF 的序号、左侧的滚动位置）。换文档时保留。
+    pub(super) synced: Option<(DocumentId, u64, u64)>,
+    /// 右上角 LaTeX 编译状态的宽度（逻辑像素），没有显示时为 `None`。换文档时保留。
+    pub(super) status_width: Option<f32>,
+    /// 编译状态换了文字后宽度的过渡：（起始宽度、目标宽度、时钟）。
+    pub(crate) status_motion: Option<(f32, f32, Clock)>,
 }
 
 impl Default for PdfPreview {
@@ -299,7 +308,6 @@ impl Default for PdfPreview {
             places: HashMap::new(),
             generation: 0,
             requests: None,
-            workers: Vec::new(),
             wanted: Arc::default(),
             requested: HashSet::new(),
             sender,
@@ -307,6 +315,8 @@ impl Default for PdfPreview {
             pages: None,
             outline: None,
             rendered: HashMap::new(),
+            previous: HashMap::new(),
+            reopening: false,
             dark_theme: None,
             failed: HashMap::new(),
             scroll: 0.0,
@@ -325,16 +335,21 @@ impl Default for PdfPreview {
             strip_height: 0.0,
             current: 0,
             tools: tools::Tools::default(),
+            synced: None,
+            status_width: None,
+            status_motion: None,
         }
     }
 }
 
 impl Drop for PdfPreview {
     fn drop(&mut self) {
-        self.requests = None;
-        for worker in self.workers.drain(..) {
-            let _ = worker.join();
-        }
+        // 不等渲染线程：它可能正在读远端的大文件，而窗格在界面线程上关闭。请求通道随之关闭，
+        // 清空需要的页后，线程读完或画完手上的一页即结束。
+        self.wanted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 }
 
@@ -358,6 +373,7 @@ impl PdfPreview {
         if self.dark_theme != theme {
             self.dark_theme = theme;
             self.rendered.clear();
+            self.previous.clear();
             self.thumbs.clear();
             self.requested.clear();
         }
@@ -365,12 +381,13 @@ impl PdfPreview {
 
     /// 是否有可释放的已渲染正文页或缩略图位图。
     pub(crate) fn has_reclaimable_bitmaps(&self) -> bool {
-        !self.rendered.is_empty() || !self.thumbs.is_empty()
+        !self.rendered.is_empty() || !self.thumbs.is_empty() || !self.previous.is_empty()
     }
 
     /// 释放已渲染的正文页与缩略图位图，保留已打开的文档、目录与阅读位置；再次绘制时按视口重绘。
     pub(crate) fn release_bitmaps(&mut self) {
         self.rendered.clear();
+        self.previous.clear();
         self.thumbs.clear();
         self.requested.clear();
         self.wanted
@@ -387,7 +404,6 @@ impl PdfPreview {
         self.restore = None;
         self.doc = None;
         self.requests = None;
-        self.workers.retain(|worker| !worker.is_finished());
         self.generation += 1;
         self.requested.clear();
         if let Ok(mut wanted) = self.wanted.lock() {
@@ -396,6 +412,8 @@ impl PdfPreview {
         self.pages = None;
         self.outline = None;
         self.rendered.clear();
+        self.previous.clear();
+        self.reopening = false;
         self.failed.clear();
         self.scroll = 0.0;
         self.height = 0.0;
@@ -407,6 +425,39 @@ impl PdfPreview {
         self.strip_height = 0.0;
         self.current = 0;
         self.tools = tools::Tools::default();
+    }
+
+    /// 同一文档的内容已改变，准备重新打开：结束渲染线程，已显示的页、目录和滚动位置保留到
+    /// 新的内容打开。
+    fn reopen(&mut self) {
+        self.requests = None;
+        self.generation += 1;
+        self.requested.clear();
+        (self.wanted.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        self.failed.clear();
+        if matches!(self.pages, Some(Err(_))) {
+            self.pages = None;
+        }
+        self.reopening = true;
+    }
+
+    /// 收下打开的结果。重新打开时原来的位图留到新的渲染好，下次排版时回到原来的阅读位置。
+    fn opened(&mut self, pages: Result<Arc<[PageSize]>, String>) {
+        if std::mem::take(&mut self.reopening) {
+            let pages = self.rendered.drain().map(|(page, px)| ((page, false), px));
+            self.previous.extend(pages);
+            let thumbs = self.thumbs.drain().map(|(page, px)| ((page, true), px));
+            self.previous.extend(thumbs);
+            self.restore = self.restore.or(self.place);
+            self.height = 0.0;
+        }
+        if pages.is_err() {
+            self.requests = None;
+            self.previous.clear();
+        }
+        self.pages = Some(pages);
     }
 
     /// 文件 `path` 的目录：正在预览的就是它、并且已经读完时才有。
@@ -505,7 +556,8 @@ impl PdfPreview {
     /// 是否还在等渲染线程的结果（测试中等待用）。
     #[cfg(all(test, any(target_os = "macos", windows)))]
     pub(crate) fn is_busy(&self) -> bool {
-        self.requests.is_some() && (self.pages.is_none() || !self.requested.is_empty())
+        self.requests.is_some()
+            && (self.reopening || self.pages.is_none() || !self.requested.is_empty())
     }
 }
 
@@ -531,21 +583,27 @@ impl App {
         if pdf.doc == Some((id, revision)) {
             return;
         }
-        // 同一文档的版本改变（磁盘上的文件被修改）时保留滚动位置；换文档时回到该文件上次的
-        // 阅读位置，本次运行中没有预览过的文件取上次记下的位置。
-        let scroll = (pdf.doc.map(|(d, _)| d) == Some(id)).then_some(pdf.scroll);
-        let saved = match scroll {
-            Some(_) => None,
-            None => (pdf.places.get(&path).copied()).or_else(|| self.saved_pdf_place(&path)),
-        };
-        let pdf = &mut self.preview.pdf;
-        pdf.reset();
-        pdf.scroll = scroll.unwrap_or(0.0);
-        pdf.restore = saved;
-        pdf.path = Some(path.clone());
-        pdf.doc = Some((id, revision));
-        if scroll.is_none() {
-            self.reveal_pdf_tools();
+        // 同一文档的版本改变（磁盘上的文件被修改）时保留显示的内容和滚动位置。换文档时回到该
+        // 文件上次的阅读位置，本次运行中没有预览过的文件取上次记下的位置。
+        let same = pdf.doc.map(|(d, _)| d) == Some(id);
+        if same && pdf.path.as_ref() == Some(&path) {
+            pdf.reopen();
+            pdf.doc = Some((id, revision));
+        } else {
+            let scroll = same.then_some(pdf.scroll);
+            let saved = match scroll {
+                Some(_) => None,
+                None => (pdf.places.get(&path).copied()).or_else(|| self.saved_pdf_place(&path)),
+            };
+            let pdf = &mut self.preview.pdf;
+            pdf.reset();
+            pdf.scroll = scroll.unwrap_or(0.0);
+            pdf.restore = saved;
+            pdf.path = Some(path.clone());
+            pdf.doc = Some((id, revision));
+            if scroll.is_none() {
+                self.reveal_pdf_tools();
+            }
         }
         let pdf = &mut self.preview.pdf;
         let (requests, queue) = mpsc::channel::<Request>();
@@ -620,15 +678,8 @@ impl App {
                     notify();
                 }
             });
-        match spawned {
-            Ok(worker) => {
-                pdf.workers.retain(|w| !w.is_finished());
-                pdf.workers.push(worker);
-            }
-            Err(_) => {
-                pdf.requests = None;
-                pdf.pages = Some(Err(winc_i18n::t!("preview-pdf-render-failed").to_owned()));
-            }
+        if spawned.is_err() {
+            pdf.opened(Err(winc_i18n::t!("preview-pdf-render-failed").to_owned()));
         }
     }
 
@@ -657,10 +708,7 @@ impl App {
             let pdf = &mut self.preview.pdf;
             match done {
                 Done::Opened(generation, opened) if generation == pdf.generation => {
-                    pdf.pages = Some(opened.map(Arc::from));
-                    if pdf.pages.as_ref().is_some_and(Result::is_err) {
-                        pdf.requests = None;
-                    }
+                    pdf.opened(opened.map(Arc::from));
                     changed = true;
                 }
                 Done::Outline(generation, items) if generation == pdf.generation => {
@@ -672,6 +720,7 @@ impl App {
                     if generation == pdf.generation && dark == pdf.dark_theme =>
                 {
                     pdf.requested.remove(&(page, width));
+                    pdf.previous.remove(&(page, thumb));
                     match pixels {
                         Ok(pixels) => {
                             pdf.failed.remove(&(page, width));
@@ -706,6 +755,9 @@ impl App {
         thumbs: &[(usize, u32, u32)],
     ) {
         let pdf = &mut self.preview.pdf;
+        if pdf.reopening {
+            return;
+        }
         let key = |&(page, width, _): &(usize, u32, u32)| (page, width);
         let small: HashSet<(usize, u32)> = thumbs.iter().map(key).collect();
         pdf.thumbs
@@ -713,6 +765,10 @@ impl App {
         // 尺寸不符的旧位图留到新的渲染完成：缩放后先缩放显示旧位图，不出现空白。
         pdf.rendered
             .retain(|page, _| pages.iter().any(|(wanted, ..)| wanted == page));
+        pdf.previous.retain(|&(page, thumb), _| {
+            let shown = if thumb { thumbs } else { pages };
+            shown.iter().any(|&(wanted, ..)| wanted == page)
+        });
         let mut ranks: HashMap<(usize, u32), usize> = HashMap::with_capacity(pages.len());
         for (rank, entry) in pages.iter().chain(thumbs).enumerate() {
             ranks.entry(key(entry)).or_insert(rank);
@@ -930,6 +986,12 @@ impl App {
         self.request_redraw();
     }
 
+    /// 在深色主题下切换 PDF 页面是否按深色重着色（关闭时保持白底原色，避免内嵌照片反色），并记入状态文件。
+    pub(in crate::app) fn toggle_pdf_colors(&mut self) {
+        self.update_state(move |state| state.pdf_original_colors = !state.pdf_original_colors);
+        self.request_redraw();
+    }
+
     /// 处理点击右下角工具栏上的按钮 `tool`。
     pub(in crate::app) fn press_pdf_tool(&mut self, tool: PdfTool) {
         match tool {
@@ -937,6 +999,7 @@ impl App {
             PdfTool::ZoomOut => drop(self.zoom_pdf(Some(false), None)),
             PdfTool::ZoomReset => drop(self.zoom_pdf(None, None)),
             PdfTool::ZoomIn => drop(self.zoom_pdf(Some(true), None)),
+            PdfTool::Colors => self.toggle_pdf_colors(),
         }
     }
 

@@ -6,11 +6,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use cpui_render::Rect;
-use winc_editor::{DocumentId, LineMatch, ProjectSearch, Query, ReplacePreview, untitled_id};
+use winc_editor::{
+    DocumentId, LineMatch, ProjectSearch, Query, ReplacePreview, ReplacedFiles, untitled_id,
+};
 use winc_i18n::t;
 
 use super::*;
@@ -58,8 +60,10 @@ impl ResultRow {
     }
 }
 
-/// 单个未打开文件的后台替换任务：记录文件路径与完成通知通道。
-type RowReplace = (PathBuf, mpsc::Receiver<(PathBuf, Result<usize, String>)>);
+/// 一个结果行中未打开文件的后台替换任务：记录涉及的文件与完成通知通道，通道送回各个真实文件替换的
+/// 处数或失败原因。
+type RowReplace = (Arc<ReplacedFiles>, RowReceiver);
+type RowReceiver = mpsc::Receiver<Vec<Result<usize, String>>>;
 /// 全局搜索面板的状态。
 pub struct GlobalSearch {
     /// 后台项目搜索引擎，同时保存搜索结果。
@@ -118,10 +122,14 @@ pub struct GlobalSearch {
     pub due: Option<Instant>,
     /// 方向键浏览结果的防抖：截止时刻，以及其间是否换过选中项、到时需要打开。
     pub browse: Option<(Instant, bool)>,
-    /// 正在后台写回磁盘的跨文件替换：接收统计结果的通道，以及开始替换时结果列表中的总处数。
-    replacing: Option<(mpsc::Receiver<ReplaceTally>, usize)>,
-    /// 正在后台替换的单个未打开文件：记录路径与接收通道，防止同一文件并发读写或与全部替换冲突。
+    /// 正在后台写回磁盘的跨文件替换：接收统计结果的通道。
+    replacing: Option<mpsc::Receiver<ReplaceTally>>,
+    /// 正在后台替换的未打开文件：记录路径与接收通道，防止同一文件并发读写或与全部替换冲突。
     row_replacing: Vec<RowReplace>,
+    /// 已写完的单行替换，指向同一个真实文件的其他结果尚未重新搜索。
+    row_replaced: Vec<Arc<ReplacedFiles>>,
+    /// 正在后台查找这些结果：`row_replaced` 中参与查找的前几项，以及接收过时结果的路径的通道。
+    outdated: Option<(usize, mpsc::Receiver<Vec<PathBuf>>)>,
     /// 展开后的结果行；结果、显示方式或折叠状态变化时重新生成。
     rows: Vec<ResultRow>,
     /// 生成 `rows` 时结果的版本号和显示方式。
@@ -187,6 +195,8 @@ impl Default for GlobalSearch {
             browse: None,
             replacing: None,
             row_replacing: Vec::new(),
+            row_replaced: Vec::new(),
+            outdated: None,
             rows: Vec::new(),
             rows_key: None,
             preview: None,
@@ -588,10 +598,26 @@ impl App {
         self.request_redraw();
     }
 
-    /// 文件被改名、移动或删除之后调用，有结果时按当前条件重新搜索一遍。
+    /// 文件或目录 `paths` 被改名、移动或删除（`deleted`）之后调用。
     ///
-    /// 结果中仍记录着旧路径：点击会打开不存在的文件，替换也会作用到旧路径上。
-    pub(in crate::app) fn files_changed_under_results(&mut self) {
+    /// 结果中仍记录着旧路径：点击会打开不存在的文件，替换也会作用到旧路径上。不涉及结果中的文件
+    /// 时不处理，删除时只移除其中的结果，其余情况重新搜索一遍。
+    pub(in crate::app) fn result_paths_changed(&mut self, paths: &[PathBuf], deleted: bool) {
+        self.search_dialog.outdated |= self.search_dialog.engine.lists_under(paths);
+        if !self.panels.global.engine.lists_under(paths) {
+            return;
+        }
+        let selected = self.panels.global.selected_row();
+        if deleted && self.panels.global.engine.remove_under(paths) {
+            self.engine_results_changed(selected);
+        } else {
+            self.files_changed_under_results();
+        }
+    }
+
+    /// 不能确定哪些文件有变化时调用，有结果时按当前条件重新搜索一遍。
+    pub(super) fn files_changed_under_results(&mut self) {
+        self.search_dialog.outdated = true;
         if self.panels.global.engine.query().is_some() {
             self.run_global_search();
         }
@@ -604,15 +630,21 @@ impl App {
     pub(in crate::app) fn poll_global(&mut self) {
         let selected = self.panels.global.selected_row();
         if self.panels.global.engine.poll() {
-            self.sync_result_rows();
-            if let Some(index) = selected
-                && self.panels.global.selected_row().is_none()
-            {
-                self.after_results_changed(index);
-            }
-            self.clamp_results_scroll();
-            self.request_redraw();
+            self.engine_results_changed(selected);
         }
+    }
+
+    /// 引擎中的结果变化后重新生成结果行。`selected` 是变化之前选中的行，它已不存在时改选同一位置
+    /// 的行。
+    fn engine_results_changed(&mut self, selected: Option<usize>) {
+        self.sync_result_rows();
+        if let Some(index) = selected
+            && self.panels.global.selected_row().is_none()
+        {
+            self.after_results_changed(index);
+        }
+        self.clamp_results_scroll();
+        self.request_redraw();
     }
 
     /// 返回结果列表的最大滚动位置（逻辑像素）；末尾多留一行（`TREE_ROW`）空白。
@@ -783,7 +815,15 @@ impl App {
     /// 和内容改变后才匹配的文件）不处理，需要时由用户手动重新搜索。重新搜索在后台进行，搜完
     /// 由 [`Self::poll_global`] 更新结果列表；整体搜索进行中时不处理，规则见
     /// [`winc_editor::ProjectSearch::refresh_files`]。
+    ///
+    /// 查找对话框的结果中有这些文件时只记下结果已过时，再次打开时重新搜索。
     pub(super) fn results_touched(&mut self, paths: &[PathBuf]) {
+        let dialog = &mut self.search_dialog;
+        if !dialog.outdated && !dialog.engine.results.is_empty() {
+            let changed: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+            let results = &dialog.engine.results;
+            dialog.outdated = results.iter().any(|f| changed.contains(f.path.as_path()));
+        }
         // 切换分支时一次可能变化上千个文件，结果中也可能有上千个文件：用集合查找，避免逐对比较。
         let in_results: HashSet<&Path> = self
             .panels

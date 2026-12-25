@@ -591,13 +591,13 @@ enum Origin<'a> {
 }
 
 /// 返回展开命令 `command` 中开头的 `~/` 所用的主目录：文件 `file` 在远端主机上时是那台主机上
-/// 用户的主目录（那台主机上的写法），否则是本机的 `HOME`。
+/// 用户的主目录（那台主机上的写法），否则是本机用户的主目录。
 ///
 /// 远端的主目录只在命令中有 `~` 时查询，第一次要等远端应答。不允许等待的线程上、Windows 主机
 /// 上或问不出来时返回 `None`，`~` 原样保留。
 fn command_home(command: &str, file: &Path) -> Option<PathBuf> {
     if !winc_backend::is_remote(file) {
-        return std::env::var_os("HOME").map(PathBuf::from);
+        return (std::env::var_os("HOME").map(PathBuf::from)).or_else(std::env::home_dir);
     }
     if !command.contains('~') || !winc_backend::remote::may_block() {
         return None;
@@ -735,7 +735,7 @@ pub struct Formatter(Arc<Shared>);
 struct Shared {
     /// 用户 shell 的环境：在 `PATH` 里找工具、运行工具都用它。
     shell: Shell,
-    /// 已通过 xcrun 查询过的程序及其结果，每个程序只查询一次。
+    /// 已通过 xcrun 查询过的程序及其最近一次的结果，查到路径后不再查询。
     xcrun: Mutex<Vec<(String, Option<PathBuf>)>>,
     /// 本轮在 WSL 发行版和远端主机上查找程序的结果，见 [`place`]。
     places: Mutex<place::Probes>,
@@ -775,16 +775,19 @@ impl Formatter {
 
     /// 在后台获取环境并更新 `PATH` 的清单，完成后调用 `done`。
     ///
-    /// 环境已取到时重新列出清单，反映期间安装或卸载的工具。同时通过 xcrun 查询需要查询才能
+    /// 环境已取到时重新列出清单，反映期间安装或卸载的工具。Windows 上安装程序会改动系统记录的
+    /// `PATH`，取环境也不运行 shell，因此连同环境一起重新读取。同时通过 xcrun 查询需要查询才能
     /// 确定是否安装的工具，使设置页能显示 C 和 Swift 所用的工具。
     pub fn prepare(&self, done: impl FnOnce() + Send + 'static) {
         let formatter = self.clone();
         crate::background::spawn(move || {
             // 第一次取到环境时已列出清单，不必再列一次。
-            if formatter.is_ready() {
-                formatter.0.shell.list();
-            } else {
+            if !formatter.is_ready() {
                 formatter.0.shell.resolve();
+            } else if cfg!(windows) {
+                formatter.0.shell.refresh();
+            } else {
+                formatter.0.shell.list();
             }
             for name in ["clang-format", "swift-format"] {
                 if tools::needs_xcrun(name) && formatter.in_path(name).is_none() {
@@ -884,11 +887,12 @@ impl Formatter {
     }
 
     fn xcrun(&self, name: &str) -> Option<PathBuf> {
-        if let Some(path) = self.xcrun_asked(name) {
-            return path;
+        if let Some(Some(path)) = self.xcrun_asked(name) {
+            return Some(path);
         }
         let path = tools::find_with_xcrun(name);
         let mut asked = self.0.xcrun.lock().unwrap_or_else(PoisonError::into_inner);
+        asked.retain(|(known, _)| known != name);
         asked.push((name.to_owned(), path.clone()));
         path
     }
@@ -982,7 +986,7 @@ impl Formatter {
         // 远端主机上的工具只接受那台主机上的路径。
         let remote = winc_backend::is_remote(&plan.file);
         let file = if remote {
-            PathBuf::from(winc_backend::native_lossy(&plan.file).into_owned())
+            PathBuf::from(winc_backend::host_text(&plan.file))
         } else {
             plan.file.clone()
         };
