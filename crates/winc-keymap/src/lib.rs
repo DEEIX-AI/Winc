@@ -188,8 +188,14 @@ pub fn base_of(plain: &Key, physical: PhysicalKey, m: ModifiersState) -> String 
             let mut chars = text.chars();
             match (chars.next(), chars.next()) {
                 (Some(c), None) if shortcut => digit_key(c, physical)
-                    .unwrap_or_else(|| latin(c, physical))
-                    .to_string(),
+                    .or_else(|| {
+                        if c.is_control() {
+                            us_char(physical)
+                        } else {
+                            Some(latin(c, physical))
+                        }
+                    })
+                    .map_or_else(String::new, |c| c.to_string()),
                 (Some(c), None) if !c.is_ascii() => {
                     ctrl_alt_letter(physical, m).unwrap_or(c).to_string()
                 }

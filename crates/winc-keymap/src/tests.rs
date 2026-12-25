@@ -2,6 +2,20 @@
 
 use super::*;
 
+#[test]
+fn control_character_shortcut_uses_physical_key() {
+    let key = Key::Character("\0".into());
+    let physical = PhysicalKey::Code(winit::keyboard::KeyCode::Backquote);
+    let modifiers = ModifiersState::CONTROL;
+    let base = base_of(&key, physical, modifiers);
+
+    assert_eq!(base, "`");
+    assert_eq!(
+        Stroke::from_event(&key, &base, physical, KeyLocation::Standard, modifiers),
+        parse_spec("ctrl+`").map(|(stroke, _)| stroke),
+    );
+}
+
 /// `keyboard.shortcuts` 中插件目标的三种写法：插件命令、命名片段和对话框。写法不对的目标单独报告。
 /// 插件目标的条目不进入键位表，改动其他命令时原样写回，只在设置中改动它时才重写。
 #[test]
