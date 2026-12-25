@@ -42,7 +42,6 @@ use crate::icons::Direction;
 use crate::view::workspace::sidebar::git_color;
 use crate::view::*;
 use winc_editor::DocumentId;
-use winc_editor::git::LogQuery;
 use winc_keymap::Action;
 use winc_layout::editor_content_height;
 
@@ -125,7 +124,7 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
         Some(view) => {
             // 放不下时各下拉只写名字（见 `draw_header`）。
             let room = parts.header_limit() - (search.right() + LOG_FILTER_GAP);
-            let chip = file_chip(app, frame, &view.query).map_or(0.0, |(_, w)| w + 4.0);
+            let chip = file_chip(app, frame, view).map_or(0.0, |(_, w)| w + 4.0);
             let full = log_pills(app, frame, view, false);
             let need = full.iter().map(|e| e.width + 4.0).sum::<f32>() + chip;
             if need > room {
@@ -399,7 +398,7 @@ fn draw_header(
     }
 
     // 文件历史：显示所查看的文件。
-    if let Some((text, w)) = file_chip(app, frame, query) {
+    if let Some((text, w)) = file_chip(app, frame, view) {
         let rect = Rect::new(x + 4.0, y, w, pill_h);
         if rect.right() <= limit {
             frame.rounded(rect, RADIUS_ROW, p.hover);
@@ -577,10 +576,9 @@ fn draw_rail(
 }
 
 /// 文件历史标题栏中显示所查看文件的标签：文字和宽度；不是文件历史时为 `None`。
-fn file_chip(app: &App, frame: &mut Frame<'_>, query: &LogQuery) -> Option<(String, f32)> {
-    let path = query.path.as_ref()?;
-    let root = app.git.root.as_deref();
-    let shown = winc_editor::display_path(path, root);
+fn file_chip(app: &App, frame: &mut Frame<'_>, view: &LogView) -> Option<(String, f32)> {
+    let path = view.query.path.as_ref()?;
+    let shown = winc_editor::display_path(path, view.root.as_deref());
     let text = t!("git-log-filter-file", path = shown);
     let w = frame
         .measure(Font::ui(app.fonts.ui_small), &text)

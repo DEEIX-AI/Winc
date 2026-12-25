@@ -136,10 +136,25 @@ impl App {
         self.open_history(&path, Some(range));
     }
 
+    /// 单独打开的本机文件按需向上查找仓库，仅供文件历史使用。
+    pub(in crate::app) fn standalone_history_root(&self, path: &Path) -> Option<PathBuf> {
+        if self.editor.root().is_some() || !self.git_enabled() || winc_backend::is_remote(path) {
+            return None;
+        }
+        winc_editor::git::find_root(path.parent()?)
+    }
+
     /// 打开文件 `path` 的历史标签；`lines` 是只看的行范围（见 [`LogQuery::lines`]）。
     fn open_history(&mut self, path: &Path, lines: Option<(usize, usize)>) {
         // 文件所在的仓库，不一定是当前仓库；切到历史标签时当前仓库跟过去（`git_follow_active`）。
-        let Some((root, path)) = self.repo_of(path) else {
+        // 所选代码的历史还需要工作区中的行号映射。
+        let repo = self.repo_of(path).or_else(|| {
+            if lines.is_some() {
+                return None;
+            }
+            Some((self.standalone_history_root(path)?, path.to_path_buf()))
+        });
+        let Some((root, path)) = repo else {
             self.flash(match self.git.root {
                 Some(_) => t!("git-file-outside-repository"),
                 None => t!("git-not-a-repository"),

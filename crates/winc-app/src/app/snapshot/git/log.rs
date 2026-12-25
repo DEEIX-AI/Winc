@@ -181,6 +181,40 @@ fn shoot_log_graph() {
     }
 }
 
+/// 单独打开文件时可以查看文件历史，同时保持窗口的目录和仓库列表为空。
+#[test]
+fn standalone_file_history_uses_the_enclosing_repository() {
+    let root = search_folder("git-log-standalone");
+    if !make_repo(&root) {
+        return;
+    }
+    git_in(&root, &["commit", "-q", "--allow-empty", "-m", "unrelated"]);
+    let path = root.join("src/main.rs");
+    let mut app = blank_app(false);
+    app.settings_toggle(Setting::GitModule);
+    app.git.panel.docked = true;
+    app.open_path(&path);
+
+    assert!(app.run_action(Action::GitFileHistory));
+    let view = app.log_view().unwrap();
+    assert_eq!(view.root.as_ref(), Some(&root));
+    assert_eq!(view.query.path.as_ref(), Some(&path));
+    assert_eq!(view.commits.len(), 1);
+    assert_eq!(view.commits[0].subject, "first");
+    let oid = view.commits[0].oid.clone();
+
+    app.browse_log_row(0);
+    let (files, repo, selected) = app.log_diff_tree_source().unwrap();
+    assert_eq!(repo, root);
+    assert_eq!(files[selected].path, path);
+
+    app.open_context_menu(MenuTarget::LogCommit(oid), (0.0, 0.0));
+    assert!(app.editor.root().is_none());
+    assert!(app.git.root.is_none());
+    assert!(app.git.repositories.is_empty());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// 两个工作树共享同一提交时，详情缓存和打开的差异必须使用选中行的工作树。
 #[test]
 fn merged_log_opens_files_in_the_selected_worktree() {

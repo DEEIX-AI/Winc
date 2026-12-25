@@ -211,8 +211,10 @@ impl App {
     pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
         self.dismiss_tooltip();
         let above = self.overlays.menu_above.take();
-        // 提交菜单里的操作都在日志所在的仓库里做：先换到这个仓库，菜单按它的分支列出。
-        if matches!(target, MenuTarget::LogCommit(_) | MenuTarget::LogCommits(_)) {
+        // 打开目录时先切到日志所在的仓库，菜单按它的分支列出。单文件窗口只查看历史时不切换仓库。
+        if self.editor.root().is_some()
+            && matches!(target, MenuTarget::LogCommit(_) | MenuTarget::LogCommits(_))
+        {
             self.follow_log_root();
         }
         if let MenuTarget::Terminal(id, _) | MenuTarget::TerminalTab(id, _) = &target
@@ -490,7 +492,8 @@ impl App {
                     .lines()
                     .contains(&doc.text().line_of(doc.selection.head));
                 let markdown = doc.preview_kind() == Some(winc_editor::PreviewKind::Markdown);
-                let in_repo = doc.path.as_deref().is_some_and(|p| self.in_repo(p));
+                let path = doc.path.as_deref();
+                let in_repo = path.is_some_and(|p| self.in_repo(p));
                 let editable = doc.readonly_reason().is_none();
                 let active = self.editor.active().is_some_and(|doc| doc.id == *id);
                 let navigation = [
@@ -506,7 +509,7 @@ impl App {
                     !doc.selection.is_empty(),
                     bookmarked,
                     markdown,
-                    doc.path.is_some(),
+                    path.is_some(),
                     in_repo,
                     navigation,
                 );
@@ -549,14 +552,12 @@ impl App {
                         MenuEntry::Item(MenuCommand::MergeBlame(part), true),
                     ]);
                 }
-                // Git 模块开着、文件在仓库里：最后是所选代码的历史和「逐行追溯」开关。
+                let git_action = |a| MenuEntry::Item(MenuCommand::GitAction(a), true);
+                if in_repo || path.and_then(|p| self.standalone_history_root(p)).is_some() {
+                    menu.extend([MenuEntry::Separator, git_action(Action::GitFileHistory)]);
+                }
                 if in_repo {
-                    let history = Action::GitSelectionHistory;
-                    menu.extend([
-                        MenuEntry::Separator,
-                        MenuEntry::Item(MenuCommand::GitAction(Action::GitFileHistory), true),
-                        MenuEntry::Item(MenuCommand::GitAction(history), true),
-                    ]);
+                    menu.push(git_action(Action::GitSelectionHistory));
                     if merge_blame.is_none() {
                         menu.push(MenuEntry::Item(MenuCommand::ToggleBlame, true));
                     }
@@ -861,6 +862,9 @@ impl App {
                     ]);
                     menu.extend(self.git_change_items(path));
                     menu.extend(ignore_menus(&self.ignore_kinds(path)));
+                } else if path.and_then(|p| self.standalone_history_root(p)).is_some() {
+                    menu.push(MenuEntry::Separator);
+                    menu.push(MenuEntry::Item(MenuCommand::FileHistory, true));
                 }
                 menu
             }

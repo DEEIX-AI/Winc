@@ -423,7 +423,7 @@ impl App {
                 | MenuCommand::LogCompareWorktree
                 | MenuCommand::LogCompareRevision
                 | MenuCommand::LogShowRefs
-        );
+        ) || matches!(command, MenuCommand::LogTag(op, _) if !op.changes_repository());
         if !reads && in_log {
             self.follow_log_root();
         }
