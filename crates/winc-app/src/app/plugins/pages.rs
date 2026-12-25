@@ -19,7 +19,7 @@ mod tree;
 pub(super) use tree::after_removal;
 mod typeset;
 
-pub(crate) use super::interface::Icon as ButtonImage;
+pub(crate) use super::interface::{Icon as ButtonImage, IconPixels};
 use controls::{Controls, InputKind};
 pub(crate) use item_tree::{
     ItemIcon, ItemTree, MAX_TREE_DEPTH, MAX_TREE_ITEMS, TreeItem, TreeState,
