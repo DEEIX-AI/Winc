@@ -170,3 +170,97 @@ fn undoing_a_live_rewrite_restores_the_caret() {
     let _ = std::fs::remove_dir_all(gap_dir);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// 光标不在公式块上时单击公式：原文位置进入公式，松开后光标画在公式原文中。
+#[test]
+fn clicking_a_math_block_keeps_the_caret_on_the_formula() {
+    let text = "前文\n\n$$\na^2 + b^2 = c^2\n$$\n\n后文\n";
+    let (mut app, dir) = live_doc("md-click-math-caret", text);
+    put_caret(&mut app, "后文", false);
+    settle(&mut app);
+    let (x, y) = {
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let area = app.preview.markdown.area;
+        let scroll = app.preview.markdown.scroll();
+        let (i, rect) = laid
+            .blocks
+            .iter()
+            .enumerate()
+            .find_map(|(i, entry)| {
+                entry.block.items.iter().find_map(|item| match item {
+                    winc_typeset::Item::Spot { rect, .. } => Some((i, *rect)),
+                    _ => None,
+                })
+            })
+            .expect("math spot");
+        let top = laid.pad + laid.tops[i] + rect.y;
+        (
+            laid.left + rect.x + rect.w / 2.0,
+            area.y + top - scroll + rect.h / 2.0,
+        )
+    };
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(winit::event::MouseButton::Left);
+    paint(&mut app);
+    let source = app.live_caret_source().unwrap();
+    assert_eq!(source, text.find("$$").unwrap());
+    // 按下期间公式仍按排版显示，没有可定位的文字；此时不应把光标画到块的左边缘。
+    assert!(
+        app.preview
+            .markdown
+            .layout
+            .as_ref()
+            .unwrap()
+            .caret_point(source)
+            .is_none()
+    );
+    assert_ne!(
+        app.ime.cursor.map(|r| r.x.round() as i32),
+        Some(app.preview.markdown.layout.as_ref().unwrap().left.round() as i32),
+        "caret flashed at the left of the rendered formula"
+    );
+    app.on_mouse_up(winit::event::MouseButton::Left);
+    settle(&mut app);
+    assert_eq!(app.live_caret_source(), Some(source));
+    let (_, caret_y, _) = app
+        .preview
+        .markdown
+        .layout
+        .as_ref()
+        .unwrap()
+        .caret_point(source)
+        .expect("caret in the math source");
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let math = laid
+        .ranges
+        .iter()
+        .rposition(|r| r.start <= source && source <= r.end)
+        .unwrap();
+    let top = laid.pad + laid.tops[math];
+    let bottom = top + laid.blocks[math].block.height;
+    assert!(
+        caret_y >= top && caret_y < bottom,
+        "caret_y={caret_y} math={top}..{bottom}"
+    );
+    assert!(app.ime.cursor.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 空文档点击后仍在内容左上角画出光标。
+#[test]
+fn clicking_an_empty_live_preview_still_shows_the_caret() {
+    let (mut app, dir) = live_doc("md-empty-caret", "");
+    let (x, y) = {
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let area = app.preview.markdown.area;
+        let scroll = app.preview.markdown.scroll();
+        (laid.left, area.y + laid.pad - scroll)
+    };
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(winit::event::MouseButton::Left);
+    app.on_mouse_up(winit::event::MouseButton::Left);
+    paint(&mut app);
+    assert!(app.live_caret_shown());
+    assert!(app.ime.cursor.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
