@@ -512,7 +512,7 @@ pub(super) fn command(value: Value<'_>) -> Option<ServerCommand> {
 
 /// 解码包含修改的操作或独立命令。
 pub(crate) fn code_action(value: Value<'_>) -> Option<CodeAction> {
-    let edit = match value.field("edit") {
+    let edit = match value.field("edit").filter(|v| !v.is_null()) {
         Some(edit) => Some(workspace_edit(edit)?),
         None => None,
     };
