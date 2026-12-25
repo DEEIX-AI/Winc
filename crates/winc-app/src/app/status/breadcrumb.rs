@@ -257,12 +257,23 @@ pub(in crate::app) fn macos_folder_items(
 impl App {
     /// 返回状态栏路径所对应的文件。差异标签优先使用右侧文件，其次使用左侧文件，插件页面使用它
     /// 所示的文件。
+    ///
+    /// 插件页面的文件在已打开的目录之外，并且插件设置了标题时返回 `None`，状态栏显示标题。
     fn crumb_path(&self) -> Option<&Path> {
         let doc = self.editor.active()?;
         let diff = doc.diff.as_deref();
         (doc.path.as_deref())
             .or_else(|| diff?.new.path.as_deref().or(diff?.old.path.as_deref()))
-            .or_else(|| self.plugin_page_file(doc.id))
+            .or_else(|| {
+                let file = self.plugin_page_file(doc.id)?;
+                // 插件没有设置标题时，标签标题是文件名。
+                let titled = doc.name() != winc_editor::display_name(file);
+                let inside = self.editor.workspace.as_ref().is_some_and(|ws| {
+                    let mut folders = std::iter::once(&ws.root).chain(ws.extra_folders());
+                    folders.any(|folder| file.starts_with(folder))
+                });
+                (!titled || inside).then_some(file)
+            })
     }
 
     /// 返回当前文件在状态栏上显示的路径段；没有活动文档时返回空列表。
