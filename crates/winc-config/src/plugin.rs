@@ -14,10 +14,12 @@ use variables::plugin_files;
 
 mod arguments;
 pub mod authoring;
+mod categories;
 mod command;
 mod constraints;
 mod dialogs;
 mod discover;
+mod file_icons;
 mod git;
 mod icons;
 mod inputs;
@@ -39,6 +41,7 @@ mod variables;
 mod when;
 
 pub use arguments::{Flag, MAX_FLAG_ITEMS};
+pub use categories::Category;
 pub use command::{Command, CommandOutput, CommandSave, CommandStdin, MAX_CONFIRM_CHARS};
 pub use constraints::{Constraints, TextPattern, Violation, check_global_path};
 pub use dialogs::{
@@ -49,6 +52,7 @@ pub use discover::{
     Browse, Discover, MAX_CHOICE_CHARS, MAX_DISCOVER_PATTERNS, MAX_DISCOVERED, SystemList,
     SystemText, glob_matches, parse_discovered_line,
 };
+pub use file_icons::{FileIcon, MAX_FILE_ICON_NAMES, MAX_FILE_ICONS};
 pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
 pub use icons::BUILTIN_ICONS;
 pub use inputs::{
@@ -61,12 +65,12 @@ pub use locales::{
     locale_tag_from_file_name, parse_locale_table, parse_locale_tag,
 };
 pub use main::{
-    Arch, Binary, BinaryEntry, CompletionSpec, MAX_COMPLETION_TRIGGERS, MAX_DOCUMENT_LANGUAGES,
-    MAX_PAGE_OPENS, MAX_PAGES, MainEntry, MainProcess, Page, Preview,
+    Arch, Binary, BinaryEntry, CompletionSpec, FormattingSpec, MAX_COMPLETION_TRIGGERS,
+    MAX_DOCUMENT_LANGUAGES, MAX_PAGE_OPENS, MAX_PAGES, MainEntry, MainProcess, Page, Preview,
 };
 pub use permissions::{
-    Permission, changes_program_lookup, permits, permits_direct, permits_tool, plain_program,
-    windows_program,
+    Permission, changes_program_lookup, changes_tool_setup, permits, permits_direct, permits_tool,
+    plain_program, windows_program,
 };
 pub use picker_providers::{MAX_PICKER_PROVIDERS, PickerProvider, PickerProviderMode};
 pub use platforms::{Platform, Platforms};
@@ -99,6 +103,8 @@ pub struct Plugin {
     pub winc: String,
     /// 插件说明。
     pub description: String,
+    /// 作者声明的分类，按界面显示的顺序排列且不重复，未声明时为空。
+    pub categories: Vec<Category>,
     /// 声明的权限。
     pub permissions: Vec<Permission>,
     /// 当前 Winc 版本是否满足要求。
@@ -115,6 +121,8 @@ pub struct Plugin {
     pub languages: Vec<FileTypes>,
     /// 新增语言的声明。
     pub definitions: Vec<PluginLanguage>,
+    /// 文件图标。
+    pub file_icons: Vec<FileIcon>,
     /// 相对于插件目录的共用语法片段文件。
     pub grammar_fragments: Vec<PathBuf>,
     /// 插件声明的设置。
@@ -319,6 +327,7 @@ impl Plugin {
                 version,
                 winc,
                 description,
+                categories: Vec::new(),
                 permissions: Vec::new(),
                 compatible: false,
                 platforms: Platforms::ALL,
@@ -327,6 +336,7 @@ impl Plugin {
                 localizations: Vec::new(),
                 languages: Vec::new(),
                 definitions: Vec::new(),
+                file_icons: Vec::new(),
                 grammar_fragments: Vec::new(),
                 settings: Vec::new(),
                 inputs: Vec::new(),
@@ -391,6 +401,7 @@ impl Plugin {
             version,
             winc,
             description,
+            categories: categories::read(root, report),
             permissions,
             compatible,
             platforms,
@@ -399,6 +410,7 @@ impl Plugin {
             localizations: Vec::new(),
             languages: Vec::new(),
             definitions: Vec::new(),
+            file_icons: Vec::new(),
             grammar_fragments: Vec::new(),
             settings: Vec::new(),
             inputs: Vec::new(),
@@ -490,6 +502,15 @@ impl Plugin {
                 languages::Entry::Definition(definition) => self.definitions.push(*definition),
             }
         }
+        let mut taken = file_icons::Taken::default();
+        let mut count = 0;
+        self.file_icons = items(contributes, "fileIcons", report, |item, notes| {
+            count += 1;
+            if count > MAX_FILE_ICONS {
+                return Err(Reason::Limit(MAX_FILE_ICONS).into());
+            }
+            FileIcon::parse(item, &mut taken, notes)
+        });
         let mut setting_keys = std::collections::BTreeSet::new();
         self.settings = items(contributes, "settings", report, |item, notes| {
             let setting = Setting::parse(item, notes)?;

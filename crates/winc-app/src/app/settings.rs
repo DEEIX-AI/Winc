@@ -253,17 +253,21 @@ fn tool_setting(setting: Setting) -> Option<(Task, &'static str)> {
 pub(crate) const ZOOM_STEPS: [u16; 9] = [70, 80, 90, 100, 110, 125, 150, 175, 200];
 
 impl App {
-    /// 插件设置页当前是否有旋转加载器、骨架脉冲、滑块或淡入过渡需要持续刷新帧。
+    /// 插件设置页当前是否有滑块或淡入过渡在进行。
     pub(in crate::app) fn plugin_settings_animating(&self) -> bool {
-        if self.settings.plugin_detail_fade.is_some()
+        self.settings.plugin_detail_fade.is_some()
             || self.settings.plugin_body_fade.is_some()
             || self.settings.plugin_tab_slide.is_some()
             || self.settings.plugin_subtab_slide.is_some()
-            || self
-                .overlays
-                .form_dialog
-                .as_ref()
-                .is_some_and(|d| d.running.is_some())
+    }
+
+    /// 表单或插件设置页当前是否有旋转加载器或骨架脉冲。
+    pub(in crate::app) fn plugin_settings_spinning(&self) -> bool {
+        if self
+            .overlays
+            .form_dialog
+            .as_ref()
+            .is_some_and(|d| d.running.is_some())
         {
             return true;
         }
@@ -273,7 +277,7 @@ impl App {
         if !in_plugins || self.settings.listed.plugin_tab != winc_layout::PluginTab::Marketplace {
             return false;
         }
-        if self.community_loading() {
+        if self.community_loading() || self.downloading_registry_plugin().is_some() {
             return true;
         }
         matches!(
@@ -422,6 +426,10 @@ impl App {
             }
             crate::winc::SettingsTarget::Plugin(index) => {
                 self.open_plugin_settings_local(index);
+            }
+            crate::winc::SettingsTarget::Marketplace(query) => {
+                self.settings_show_page(SettingsPage::Plugins);
+                self.search_community_plugins(&query);
             }
             crate::winc::SettingsTarget::Shortcut(row) => {
                 self.settings_show_page(SettingsPage::Keys);
@@ -780,14 +788,26 @@ impl App {
     }
 
     pub(super) fn plugin_search_changed(&mut self) {
+        self.settings.listed.plugin_filter =
+            self.settings.plugin_query.text().trim().to_lowercase();
+        self.plugin_list_filtered(Setting::PluginSearch);
+    }
+
+    /// 插件列表只显示分类为 `category` 的插件，`None` 时显示全部分类。
+    pub(super) fn set_plugin_category(&mut self, category: Option<winc_config::plugin::Category>) {
+        self.settings.listed.plugin_category = category;
+        self.plugin_list_filtered(Setting::PluginCategory);
+    }
+
+    /// 搜索词或分类变化后重新筛选插件列表，回到顶部并选中 `selected`。
+    fn plugin_list_filtered(&mut self, selected: Setting) {
         let listed = &mut self.settings.listed;
-        listed.plugin_filter = self.settings.plugin_query.text().trim().to_lowercase();
         listed.sort_installed();
         listed.refresh_plugin_filter();
         if listed.plugin_tab == winc_layout::PluginTab::Marketplace {
             self.ensure_market_detail();
         }
-        self.settings.selected = Setting::PluginSearch;
+        self.settings.selected = selected;
         self.settings.scroll = 0.0;
         self.settings.hover = None;
         self.settings.cache = None;
@@ -1259,9 +1279,10 @@ impl App {
 
     /// 把配置中修改过的项写回配置文件，再改用文件中的配置，使程序运行期间手动修改的项生效。
     ///
-    /// 写入失败时提示原因，不影响继续使用，下次写回时再写入这些项。原文件无法解析或含有注释时，
-    /// 先把原文件另存为一个副本再写入（写出的文件不保留注释），并提示副本的位置。版本号
-    /// （`config_rev`）加一，应用层据此把新配置发给其他窗口。
+    /// 写入失败时提示原因，不影响继续使用，下次写回时再写入这些项。服务器命令与磁盘上的修改冲突
+    /// 时放弃对命令的修改，改用文件中的命令，主机的命令冲突时改用文件中的整个主机表，其他项不受
+    /// 影响。原文件无法解析或含有注释时，先把原文件另存为一个副本再写入（写出的文件不保留注释），
+    /// 并提示副本的位置。版本号（`config_rev`）加一，应用层据此把新配置发给其他窗口。
     pub(super) fn save_config(&mut self) {
         self.store.config_rev += 1;
         // `:set` 的改动只在本次运行中生效：写入时换回配置文件中的值。
@@ -1277,13 +1298,17 @@ impl App {
 
     pub(super) fn apply_saved_config(&mut self, config: Config) {
         self.store.saved_config = config.clone();
+        // `:set` 的改动不写进配置文件：比较时换回配置文件中的值，读入之后照样保留。
+        self.vim_swap_options();
         if config != self.config {
             self.store.config_rev += 1;
-            // `:set` 的改动不写进配置文件，读入之后照样保留。
-            self.vim_swap_options();
+            // Vim 模式随之关闭时 `:set` 的改动不再保留。
+            if config.vim_enabled != Some(true) {
+                self.vim_sync_kept(Default::default());
+            }
             self.adopt_config(config);
-            self.vim_swap_options();
         }
+        self.vim_swap_options();
     }
 
     /// 把配置写入配置文件。
@@ -1293,6 +1318,13 @@ impl App {
         };
 
         let result = self.config.save_to(path, &self.store.saved_config);
+        if let Err(e) = &result
+            && let Some(conflict) = winc_config::CommandConflict::of(e)
+        {
+            let mut config = self.config.clone();
+            conflict.discard(&mut config, &mut self.store.saved_config);
+            self.adopt_config(config);
+        }
         if let Some(config) = self.report_config_write(result) {
             self.store.saved_config = config.clone();
             if config != self.config {

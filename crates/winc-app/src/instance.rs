@@ -38,7 +38,7 @@ pub enum Handoff {
     /// 对方已收下。
     Accepted,
     /// 连上了对方而对方没有收下：正在退出、界面线程迟迟不答复、不是本用户的进程或不认识消息。
-    /// 也包括本平台没有可连接的位置的情形。
+    /// 也包括本平台没有可连接的位置，以及 Windows 上无权打开对方的管道的情形。
     Refused,
     /// 没有连上：还没有进程在等待，或者等待连接的管道实例暂时都被占用。
     Unreachable,
@@ -690,20 +690,9 @@ fn pipe_name(role: &str) -> PathBuf {
     // 测试使用另一套名字，避免把目标交给本机正在运行的 winc 并使其切换到前台。
     let prefix = if cfg!(test) { "winc-test" } else { "winc" };
     let tag = (winc_config::files::portable_dir())
-        .map(|dir| format!("-{:016x}", path_tag(&dir)))
+        .map(|dir| format!("-{:016x}", crate::windows::path_tag(&dir)))
         .unwrap_or_default();
     PathBuf::from(format!(r"\\.\pipe\{prefix}-{user}{tag}-{role}"))
-}
-
-/// 返回目录 `dir` 的散列（64 位 FNV-1a），不区分大小写：Windows 上路径不区分大小写。
-///
-/// 用于命名管道名，同一目录在各次运行中得到相同的值。
-#[cfg(windows)]
-fn path_tag(dir: &Path) -> u64 {
-    let text = dir.to_string_lossy().to_lowercase();
-    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
 }
 
 #[cfg(windows)]
@@ -853,13 +842,18 @@ mod imp {
     /// 把 `launch` 转交 `pipe` 上的 winc，返回转交的结果。
     ///
     /// 打不开管道（还没有进程创建它，或者它的实例都已被其他连接占用）时为
-    /// [`Handoff::Unreachable`]。对方不是本用户的进程、写入失败、超过 [`REPLY_TIMEOUT`] 或对方
-    /// 没有回复 `ok` 时为 [`Handoff::Refused`]。
+    /// [`Handoff::Unreachable`]。无权打开管道、对方不是本用户的进程、写入失败、超过
+    /// [`REPLY_TIMEOUT`] 或对方没有回复 `ok` 时为 [`Handoff::Refused`]。
     pub fn forward_to(pipe: &Path, launch: &Launch) -> Handoff {
         let reached = std::cell::Cell::new(false);
         let accepted = deliver(launch, |message| {
-            let stream = File::options().read(true).write(true).open(pipe)?;
-            reached.set(true);
+            let opened = File::options().read(true).write(true).open(pipe);
+            // 以管理员身份运行的 winc 创建的管道不允许普通进程打开，再试也不会成功。
+            reached.set(match &opened {
+                Ok(_) => true,
+                Err(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
+            });
+            let stream = opened?;
             // 目标和激活令牌只交给本用户的进程；系统只允许拥有前台权限的进程切换前台窗口，
             // 由用户启动的新进程有，正在运行的没有：转让给它，否则它的窗口留在后台。
             let server = peer(&stream, true).filter(|pid| same_user(*pid));

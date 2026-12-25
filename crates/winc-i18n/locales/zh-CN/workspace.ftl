@@ -9,6 +9,7 @@ workspace-quoted-name = 「{ $name }」
 ## 文件树和侧栏
 
 workspace-tree-expand-limit = 目录过多，仅展开前 { $count } 个
+workspace-tree-folder-hidden = 该目录未在文件树中显示
 workspace-tree-invalid-name = 名称无效
 workspace-tree-name-taken = 已存在同名项
 workspace-tree-cannot-rename = 无法重命名此项
@@ -27,6 +28,7 @@ workspace-tree-tool-locate = 定位当前文件
 workspace-sidebar-files = 文件
 workspace-sidebar-search = 搜索
 workspace-outline-title = 大纲
+workspace-outline-show = 显示大纲
 workspace-open-editors = 已打开的编辑器
 workspace-aux-move-bottom = 移到终端
 workspace-aux-move-right = 移到右侧辅助栏
@@ -555,7 +557,7 @@ workspace-remote-terminal = 远端主机上的目录只能在内置终端中打�
 workspace-terminal-app-fallback = 终端
 workspace-open-app-failed = 无法打开「{ $app }」：{ $error }
 workspace-deleted-on-disk-key = 「{ $name }」已从磁盘上删除，未自动保存；按 { $key } 重新创建
-workspace-watch-limit = 「{ $name }」中的目录过多，无法实时监视，切换回窗口时更新；可提高发行版的 fs.inotify.max_user_watches
+workspace-watch-limit = 「{ $name }」中的目录过多，无法实时监视，切换回窗口时更新；可提高 fs.inotify.max_user_watches
 workspace-deleted-on-disk = 「{ $name }」已从磁盘上删除，未自动保存；重新创建
 workspace-save-as-dirty-elsewhere = 无法另存为「{ $name }」：该文件在另一个标签页中有未保存的修改
 workspace-save-conflict = 无法保存「{ $name }」：文件已被其他程序修改，请先选择要保留的版本

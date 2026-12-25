@@ -22,7 +22,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
-use windows_sys::Win32::System::Console::{COORD, HPCON};
+use windows_sys::Win32::System::Console::{COORD, HPCON, SetConsoleCtrlHandler};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -279,12 +279,12 @@ impl Pty {
         }
     }
 
-    /// 返回 shell 的退出码；还在运行、或者它的输出尚未读到结尾时返回 `None`。
+    /// 返回 shell 的退出码，没有信号。还在运行、或者它的输出尚未读到结尾时返回 `None`。
     ///
     /// shell 退出时，控制台可能尚未把它最后的输出写进管道。这时挂断伪终端并结束剩下的进程
     /// （范围同 [`Self::kill`]）：控制台写完剩余的输出后退出，管道随之关闭，读线程读到结尾并唤醒
     /// 事件循环，此后才返回退出码。调用方因此能在报告退出之前取到全部输出。
-    pub fn try_wait(&self) -> Option<i32> {
+    pub fn try_wait(&self) -> Option<(i32, Option<u8>)> {
         let handle = self.process.as_raw_handle() as HANDLE;
         // SAFETY: 进程句柄有效；超时为 0，只查询不等待。
         if unsafe { WaitForSingleObject(handle, 0) } != WAIT_OBJECT_0 {
@@ -301,7 +301,7 @@ impl Pty {
         // SAFETY: 进程句柄由本结构体持有、仍然有效，`code` 指向本地变量；进程已经退出，只读取
         // 退出码，不等待。
         unsafe { GetExitCodeProcess(handle, &mut code) };
-        Some(code as i32)
+        Some((code as i32, None))
     }
 
     /// 返回前台作业：Windows 上没有前台进程组，总是 `None`；关掉时结束的范围见 [`Self::hang_up`]。
@@ -408,6 +408,14 @@ pub fn wait(timeout: Option<Duration>) {
 fn stdin() -> &'static Arc<Buffer> {
     static STDIN: OnceLock<Arc<Buffer>> = OnceLock::new();
     STDIN.get_or_init(Arc::default)
+}
+
+/// 恢复本进程对 Ctrl+C 的处理，之后启动的 shell 及其中的程序继承这一设置。
+///
+/// 从命令行启动的主程序位于新的进程组，其中的进程及其子进程默认忽略 Ctrl+C。
+pub fn restore_ctrl_c() {
+    // SAFETY: 处理函数为空时只设置本进程的忽略标志，不传递指针。
+    unsafe { SetConsoleCtrlHandler(None, 0) };
 }
 
 /// 开始在后台读 stdin（主程序的消息）。

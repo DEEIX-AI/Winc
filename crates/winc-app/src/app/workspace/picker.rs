@@ -803,6 +803,7 @@ impl App {
         if !changed {
             return;
         }
+        self.forget_checked_links();
         self.reveal_filtered();
 
         let files = !self.picker_lists_commands()

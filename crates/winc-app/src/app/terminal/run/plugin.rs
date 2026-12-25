@@ -326,6 +326,7 @@ impl App {
             install: None,
             plugin: Some(Box::new(command.clone())),
             debug: false,
+            code: false,
         };
         Ok((entry, background))
     }
@@ -1149,7 +1150,8 @@ pub(super) fn remote_run_launch(
     let line = if settings_shell {
         let kind = ShellKind::PowerShell;
         let mut script = format!(
-            "{QUIET_PROGRESS}Set-Location -ErrorAction Stop -LiteralPath {}\n",
+            "{QUIET_PROGRESS}try {{ Set-Location -ErrorAction Stop -LiteralPath {} }} \
+             catch {{ [Console]::Error.WriteLine(\"$_\"); exit 1 }}\n",
             quoted(&dir, kind)
         );
         if !secrets.is_empty() {

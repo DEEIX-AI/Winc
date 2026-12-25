@@ -665,6 +665,21 @@ fn component_is_git(name: &OsStr) -> bool {
     }
 }
 
+/// 纯词法规范化路径（消除 `.` 与 `..`），不访问文件系统。
+pub fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// 判断 `path` 是否位于 `root` 内且不含 `..`，兼容 Windows 盘符大小写与 verbatim 前缀。
 pub fn path_inside(path: &Path, root: &Path) -> bool {
     !path.components().any(|part| part == Component::ParentDir)
@@ -719,7 +734,7 @@ pub(in crate::fs) fn replace_windows_checked(
     let mut tries = 0u64;
     loop {
         match std::fs::rename(tmp, dest) {
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            Err(e) if crate::local::is_held_open(&e) => {
                 if dest.is_dir() || tries >= 20 {
                     return Err(e);
                 }
@@ -849,7 +864,7 @@ pub fn save_bounded(
     clippy::disallowed_methods,
     reason = "根目录与目标统一使用系统返回的绝对路径"
 )]
-fn canonical(path: &Path) -> io::Result<PathBuf> {
+pub(in crate::fs) fn canonical(path: &Path) -> io::Result<PathBuf> {
     std::fs::canonicalize(path)
 }
 

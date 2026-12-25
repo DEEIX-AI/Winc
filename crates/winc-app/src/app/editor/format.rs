@@ -1,6 +1,8 @@
 //! 格式化和修复文档（`⇧⌥F`、右键菜单、保存时）：在后台运行外部工具，结果返回时作为一次修改应用。
 
 mod large;
+mod lsp;
+mod plugin;
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -24,11 +26,11 @@ use crate::app::scroll::set_scroll_line;
 ///
 /// 工具在后台运行，期间可以继续输入（输入后结果作废），因此上限放宽：新装的工具首次运行较慢
 /// （系统需要先完成检查，node 需要先生成编译缓存），实测可能超过 10 秒。
-const TIMEOUT: Duration = Duration::from_secs(30);
+pub(in crate::app) const TIMEOUT: Duration = Duration::from_secs(30);
 /// 保存前修复、格式化各自的最长等待时间。
 ///
 /// 取自调参：按下 `⌘S` 后等待过久会拖延保存。
-const SAVE_TIMEOUT: Duration = Duration::from_secs(3);
+pub(in crate::app) const SAVE_TIMEOUT: Duration = Duration::from_secs(3);
 /// 任务运行超过该时长才在状态栏显示「正在格式化…」或「正在修复…」。
 ///
 /// 取自调参：避免工具很快完成时，状态栏内容短暂出现又消失。
@@ -42,6 +44,29 @@ enum FormatOutput {
 
 /// 后台线程送回的结果：文档及其格式化结果。
 type Outcome = (DocumentId, Result<FormatOutput, FormatError>);
+
+/// 把基于原快照、从后向前排列的修改换算为 [`Formatted`]：整篇替换按行拆开以保留未改动行的
+/// 折叠、书签和断点，并统计实际修改的行数。
+pub(in crate::app) fn formatted_from_changes(changes: Vec<Change>, tool: String) -> Formatted {
+    let changes = match &changes[..] {
+        [whole] => {
+            let mut split = winc_core::diff::line_changes(&whole.removed, &whole.inserted);
+            for change in &mut split {
+                change.start += whole.start;
+            }
+            split
+        }
+        _ => changes,
+    };
+    let lines = (changes.iter())
+        .map(|c| c.removed.lines().count().max(c.inserted.lines().count()))
+        .sum();
+    Formatted {
+        changes,
+        lines,
+        tool,
+    }
+}
 
 /// 返回设置 `config` 中 `task`（格式化或修复）的各语言命令，键为语言 ID。
 pub(in crate::app) fn task_commands(config: &Config, task: Task) -> &BTreeMap<String, String> {
@@ -104,6 +129,8 @@ pub struct FormatState {
     sender: Sender<Outcome>,
     /// 后台线程送回结果的通道的接收端。
     receiver: Receiver<Outcome>,
+    /// 分配给语言服务器格式化/修复请求的递增序号。
+    next_lsp_token: u64,
 }
 
 /// 送去格式化时的文档快照，用于校验结果返回时文档是否已被修改。
@@ -138,6 +165,10 @@ struct Running {
     shown: bool,
     /// 取消令牌，用于停止工具进程或流式任务。
     cancel: Cancel,
+    /// 由代码插件格式化时，等待应答的请求。
+    call: Option<plugin::PluginCall>,
+    /// 由语言服务器格式化或全文修复时，等待应答的请求。
+    lsp: Option<lsp::LspCall>,
 }
 
 impl FormatState {
@@ -153,6 +184,7 @@ impl FormatState {
             notes: Vec::new(),
             sender,
             receiver,
+            next_lsp_token: 0,
         }
     }
 }
@@ -327,9 +359,6 @@ impl App {
 
     /// 格式化当前文档；`selection` 为 `true` 时只处理选中部分。
     fn format_current(&mut self, selection: bool) {
-        if self.lsp_format(selection) {
-            return;
-        }
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -376,6 +405,10 @@ impl App {
         }
         let (configured, project, plugin) =
             self.format_command_at(task, language.id, project, Some(path));
+        // 代码插件只格式化打开的文档，磁盘上的文件不做这一步。
+        if configured.is_none() && self.plugin_formatter(task, language.id).is_some() {
+            return None;
+        }
         let (configured, project) = (configured.cloned(), project.cloned());
         let bins = plugin.and_then(|_| self.plugin_bins_at(task, language.id, Some(path)));
         let needs = plugin.and_then(|_| self.plugin_tool_needs_at(task, language.id, Some(path)));
@@ -479,7 +512,7 @@ impl App {
         let host = self.workspace_host();
         let host = host.as_ref().map(winc_backend::Target::as_str);
         let explicit = project.or_else(|| host_command(&self.config, task, language, host));
-        let plugin = if explicit.is_none() {
+        let plugin = if explicit.is_none() && self.plugin_formatter(task, language).is_none() {
             self.plugin_tool_at(task, language, path)
                 .map(|(command, _)| command)
         } else {
@@ -582,9 +615,9 @@ impl App {
             return Err(FormatError::Cancelled);
         };
         let language = doc.highlighter.language();
-        let builtin_json = language.id == "json" && is_strict_json_path(doc.path.as_deref());
-        if task == Task::Format && range.is_none() && doc.is_large() {
-            if builtin_json {
+        let is_large = doc.is_large();
+        if task == Task::Format && range.is_none() && is_large {
+            if language.id == "json" && is_strict_json_path(doc.path.as_deref()) {
                 return self.start_large_json(id, save, false);
             }
             // 保存时自动格式化跳过大文件外部工具，避免外部进程在几十 MB 文件上拖慢 `⌘S` 保存。
@@ -594,7 +627,24 @@ impl App {
                 ));
             }
         }
-        let source = if task == Task::Format && range.is_none() && doc.is_large() {
+        let line_ending = doc.line_ending;
+        let doc_path = doc.path.clone();
+        let root = self.editor.root().map(Path::to_path_buf);
+        let place = doc_path.as_deref().or(root.as_deref());
+        let (configured, project, plugin) =
+            self.format_command_at(task, language.id, project.as_ref(), place);
+        if configured.is_none()
+            && let Some(plugin) = self.plugin_formatter(task, language.id)
+        {
+            return self.start_plugin_format(plugin.to_owned(), id, save, range.is_some());
+        }
+        let bins = plugin.and_then(|_| self.plugin_bins_at(task, language.id, place));
+        let needs = plugin.and_then(|_| self.plugin_tool_needs_at(task, language.id, place));
+        let plugin = plugin.map(|command| (language.id, command.clone(), bins));
+        let configured = configured.cloned();
+        let project = project.cloned();
+        let source = if task == Task::Format && range.is_none() && is_large {
+            let doc = self.editor.document(id).ok_or(FormatError::Cancelled)?;
             let large = doc
                 .large_format_source()
                 .map_err(FormatError::Unavailable)?;
@@ -603,23 +653,16 @@ impl App {
                 revision: doc.revision,
             }
         } else {
-            LaunchSource::Rope(doc.format_source().map_err(FormatError::Unavailable)?)
+            let doc = self.editor.document(id).ok_or(FormatError::Cancelled)?;
+            let sent = doc.format_source().map_err(FormatError::Unavailable)?;
+            if configured.is_none()
+                && self.start_lsp_task(task, id, sent.clone(), save, range.is_some())
+            {
+                return Ok(());
+            }
+            LaunchSource::Rope(sent)
         };
-        let line_ending = doc.line_ending;
-        let root = self.editor.root().map(Path::to_path_buf);
-        let (configured, project, plugin) = self.format_command_at(
-            task,
-            language.id,
-            project.as_ref(),
-            doc.path.as_deref().or(root.as_deref()),
-        );
-        let place = doc.path.as_deref().or(root.as_deref());
-        let bins = plugin.and_then(|_| self.plugin_bins_at(task, language.id, place));
-        let needs = plugin.and_then(|_| self.plugin_tool_needs_at(task, language.id, place));
-        let plugin = plugin.map(|command| (language.id, command.clone(), bins));
-        let configured = configured.cloned();
-        let project = project.cloned();
-        let path = match doc.path.clone() {
+        let path = match doc_path {
             Some(path) => path,
             None if language.id == "text" => {
                 return Err(FormatError::Unavailable(
@@ -739,6 +782,8 @@ impl App {
                     started: Instant::now(),
                     shown: false,
                     cancel: cancel.clone(),
+                    call: None,
+                    lsp: None,
                 });
                 let job = Job {
                     plan,
@@ -771,6 +816,8 @@ impl App {
                     started: Instant::now(),
                     shown: false,
                     cancel: cancel.clone(),
+                    call: None,
+                    lsp: None,
                 });
                 let job = LargeJob {
                     plan,
@@ -1161,9 +1208,11 @@ impl App {
         let caret_row = doc.row_at(doc.selection.head) as f64;
         let on_screen = caret_row >= scroll.floor() && caret_row < scroll + visible;
         let top = doc.text().line_start(doc.line_of_row(scroll as usize));
+        let had_changes = !changes.is_empty();
         let Some(top) = doc.apply_formatted(sent, changes, top) else {
             return false;
         };
+        let lsp_attached = doc.lsp_attached();
 
         let scroll = if on_screen {
             doc.row_at(doc.selection.head) as f64 - (caret_row - scroll)
@@ -1175,35 +1224,9 @@ impl App {
             scroll.clamp(0.0, (doc.row_count() as f64 - 2.0).max(0.0)),
         );
 
-        if self.editor.active().map(|d| d.id) == Some(id) {
-            self.relayout();
-            self.clamp_scroll();
-            self.reset_blink();
+        if had_changes && lsp_attached {
+            self.sync_lsp_documents();
         }
-        self.request_redraw();
-        true
-    }
-
-    /// 用流式格式化生成的新 [`LargeText`] 替换大文档 `id` 的内容并回到顶部。
-    fn apply_formatted_large(
-        &mut self,
-        id: DocumentId,
-        expected_revision: u64,
-        formatted: LargeText,
-        line_ending: LineEnding,
-        use_indent: Option<bool>,
-    ) -> bool {
-        let tab_width = self.editor.tab_width;
-        let Some(doc) = self.editor.document_mut(id) else {
-            return false;
-        };
-        if !doc.apply_formatted_large(expected_revision, formatted, line_ending) {
-            return false;
-        }
-        if let Some(to_tabs) = use_indent {
-            doc.use_indent(to_tabs, tab_width);
-        }
-        set_scroll_line(doc, 0.0);
         if self.editor.active().map(|d| d.id) == Some(id) {
             self.relayout();
             self.clamp_scroll();
@@ -1217,7 +1240,10 @@ impl App {
     pub(in crate::app) fn cancel_format(&mut self, id: DocumentId) {
         self.plugin_command_save_done(id, false);
         if let Some(index) = self.format.running.iter().position(|r| r.id == id) {
-            self.format.running.remove(index).cancel.cancel();
+            let running = self.format.running.remove(index);
+            running.cancel.cancel();
+            self.cancel_plugin_call(running.call);
+            self.cancel_lsp_call(running.lsp);
         }
         self.format.planning.retain(|(d, _)| *d != id);
         self.format.notes.retain(|(d, _)| *d != id);
@@ -1227,8 +1253,10 @@ impl App {
 
     /// 退出前停止所有格式化，避免工具进程残留。
     pub(in crate::app) fn cancel_all_formatting(&mut self) {
-        for running in self.format.running.drain(..) {
+        for running in std::mem::take(&mut self.format.running) {
             running.cancel.cancel();
+            self.cancel_plugin_call(running.call);
+            self.cancel_lsp_call(running.lsp);
         }
         self.format.planning.clear();
         self.format.notes.clear();
@@ -1246,11 +1274,14 @@ impl App {
         self.format.running.iter().find(|r| r.shown).map(|r| r.task)
     }
 
-    /// 对运行超过 [`SHOW_PROGRESS`] 仍未结束的任务重绘一次，使状态栏显示「正在格式化…」。
+    /// 对运行超过 [`SHOW_PROGRESS`] 仍未结束的任务重绘一次，使状态栏显示「正在格式化…」，并发出
+    /// 进程已就绪的插件请求、结束超过时限的插件请求。
     ///
-    /// 返回下一次需要唤醒的时刻；没有待显示的任务时返回 `None`。
+    /// 返回下一次需要唤醒的时刻，没有待显示的任务和等待中的请求时返回 `None`。
     pub(in crate::app) fn format_progress_tick(&mut self, now: Instant) -> Option<Instant> {
-        let mut next: Option<Instant> = None;
+        let mut next = (self.plugin_calls_tick(now).into_iter())
+            .chain(self.lsp_calls_tick(now))
+            .min();
         let mut show = false;
         for running in self.format.running.iter_mut().filter(|r| !r.shown) {
             let at = running.started + SHOW_PROGRESS;

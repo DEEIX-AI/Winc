@@ -8,7 +8,7 @@ use std::sync::Arc;
 use cpui_render::Font;
 
 use super::code::{code_line, code_runs};
-use super::rich::lay_rich;
+use super::rich::{TONE_PAD, lay_rich};
 use super::*;
 use crate::app::plugins::pages::{MAX_BOX, NodeKind, Nodes, PageNode, link_key, tabs_key};
 use winc_theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W, DIALOG_FIELD_H};
@@ -194,6 +194,8 @@ pub(super) struct Flow<'a> {
     pub(super) grows: bool,
     /// 正在排的节点所在的纵排容器是否让子节点横向居中。
     pub(super) center: bool,
+    /// 正在排的节点是横排中按自身内容定宽的一个时，该横排的宽度。
+    pub(super) row: Option<f32>,
 }
 
 impl Flow<'_> {
@@ -395,7 +397,9 @@ impl Flow<'_> {
                     .min(x + width - left)
                     .max(1.0);
                 path.push(at as u16);
+                self.row = self.widths[base + at].map(|_| width);
                 let h = self.node(&nodes[at], path, (left, top, w), rows);
+                self.row = None;
                 path.pop();
                 tallest = tallest.max(h);
                 left += w + gap;
@@ -563,6 +567,13 @@ impl Flow<'_> {
                     return 0.0;
                 };
                 let h = lines.height(size);
+                // 居中时段落按最宽一行的宽度排放，带色调的段落再加上两侧的内边距。
+                let width = if self.center {
+                    let pad = if lines.tone.is_some() { TONE_PAD } else { 0.0 };
+                    (lines.widest() + 2.0 * pad).ceil().clamp(1.0, width)
+                } else {
+                    width
+                };
                 (RowKind::Rich(lines), h, width)
             }
             NodeKind::Code { text, language } => {
@@ -649,7 +660,7 @@ impl Flow<'_> {
                 let kind = RowKind::Control {
                     id: id.clone(),
                     caption: caption.clone(),
-                    label: self.label_width(caption, w),
+                    label: self.label_width(caption, width),
                     widget: widget.clone(),
                     columns,
                 };

@@ -306,6 +306,9 @@ git-patch-merge = Git doesn’t create patches for merge commits
 git-log-copied-patch = Copied the patch of commit { $commit }
 git-log-file-restored = Restored “{ $name }” from { $rev }
 git-log-file-restore-failed = Couldn’t restore the file: { $error }
+git-log-file-restore-confirm = Restore “{ $name }” from { $rev }?
+git-log-file-restore-confirm-detail = Any uncommitted changes to this file will be overwritten. This can’t be undone.
+git-log-file-restore-confirm-button = Restore
 git-log-patch-failed = Couldn’t create the patch: { $error }
 git-log-details-branches = Branches
 git-log-details-branches-loading = Looking…
@@ -426,6 +429,9 @@ git-commit-push-others = { $count ->
    *[other] Also pushes { $count } repositories: { $names }
 }
 git-push-others-failed = Pushed the current repository; other repositories failed: { $failed }
+git-commit-not-pushed = Committed but not pushed: another Git operation was running
+git-commit-not-pushed-in = Committed in “{ $name }” but not pushed: the repository was switched during the commit
+git-commit-not-folded = Committed but not combined with the earlier commit: another Git operation was running
 git-commit-partial = committed in { $done }; { $name }: { $error }
 git-commit-others-left = Committed. { $count ->
     [one] 1 checked file in other repositories was
@@ -539,6 +545,12 @@ git-commit-stage-all-detail-untracked = { $count ->
    *[other] Nothing is staged. { $count } files ({ $untracked } untracked) will be staged and committed.
 }
 git-commit-stage-all-button = Stage and Commit
+git-commit-unmarked-confirm = { $count ->
+    [one] Commit 1 conflicted file as it is?
+   *[other] Commit { $count } conflicted files as they are?
+}
+git-commit-unmarked-confirm-detail = Git couldn’t merge { $names } automatically. The version in the working tree will be committed as it is, and changes from the other side that it doesn’t contain will be lost.
+git-commit-unmarked-confirm-button = Commit This Version
 git-commit-push-confirm = Commit and push?
 git-commit-push-confirm-scope = { $count ->
     [one] 1 file will be committed to “{ $branch }” and pushed to upstream.
@@ -565,6 +577,7 @@ git-undo-commit-done = Undid commit { $oid }; its changes are staged
 git-undo-commit-done-in = Undid commit { $oid } in “{ $name }”
 git-undo-commit-failed = Couldn’t undo the commit: { $error }
 git-commit-partial-not-utf8 = “{ $name }” isn’t UTF-8 text, so its changes can’t be partially committed
+git-partial-link = “{ $name }” is a symbolic link, so its changes can only be staged, committed or discarded as a whole
 git-discard-partial-not-utf8 = “{ $name }” isn’t UTF-8 text, so its changes can’t be partially discarded
 git-rollback-nothing-unstaged = No unstaged changes to roll back
 git-stage-partial-not-utf8 = “{ $name }” isn’t UTF-8 text, so its changes can’t be partially staged
