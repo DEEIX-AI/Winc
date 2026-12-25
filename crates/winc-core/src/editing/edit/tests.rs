@@ -554,6 +554,37 @@ fn consecutive_deletes_undo_as_one_unit() {
     assert_eq!(rope.to_string(), "abcdefghij\nxyz");
 }
 
+/// 字符串与注释中的括号是普通文字，单独的引号字符不算字符串。
+#[test]
+fn newline_ignores_brackets_in_strings_and_comments() {
+    let options = EditOptions {
+        line_comment: Some("//"),
+        block_comment: Some(("/*", "*/")),
+        single_quote_string: false,
+        ..OPTIONS
+    };
+    // `|` 是光标的位置。
+    let enter = |line: &str| {
+        let at = line.find('|').unwrap();
+        let text = line.replacen('|', "", 1);
+        run(&text, Selection::point(at), |t, s| {
+            Some(newline(t, s, &options))
+        })
+        .0
+    };
+    assert_eq!(enter("let s = \"{|}\";"), "let s = \"{\n}\";");
+    assert_eq!(enter("foo(\"{|}\")"), "foo(\"{\n}\")");
+    assert_eq!(enter("// {|"), "// {\n");
+    assert_eq!(enter("/* { */|"), "/* { */\n");
+    assert_eq!(enter("foo(a, // {|"), "foo(a, // {\n    ");
+    assert_eq!(enter("if x {|}"), "if x {\n    \n}");
+    assert_eq!(enter("if c == '\"' {|}"), "if c == '\"' {\n    \n}");
+    assert_eq!(
+        enter(r"if (/^\//.test(x)) {|"),
+        "if (/^\\//.test(x)) {\n    "
+    );
+}
+
 #[test]
 fn tab_aligns_to_block_indent_at_line_start() {
     let tab = |text: &str, sel: Selection, opts: &EditOptions<'_>| {
