@@ -42,6 +42,7 @@ pub(super) mod tab_windows;
 pub(super) mod tool_fold;
 pub(super) mod tree;
 pub(super) mod tree_drag;
+pub(super) mod tree_exclude;
 pub(super) mod tree_filter;
 pub(super) mod tree_label;
 pub(super) mod watch;

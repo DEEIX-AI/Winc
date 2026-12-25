@@ -822,6 +822,14 @@ pub enum MenuCommand {
     ToggleOutlineSection,
     /// 打开文件树的过滤框。
     TreeFilter,
+    /// 文件树右键：从项目排除（参数为可排除项数，供多项选择显示数量）。
+    TreeExclude(usize),
+    /// 文件树右键：取消精确路径排除（参数为可精确取消的项数）。
+    TreeUnexclude(usize),
+    /// 文件树右键：打开排除规则所在的配置文件并定位到 `files.exclude`。
+    TreeEditExclude,
+    /// 文件树「⋯」：在树中以淡色显示被 `files.exclude` 排除的项（会话级开关）。
+    TreeShowExcluded,
     SelectAll,
     /// Markdown 预览：把光标放到右键点中的字在原文中的位置，切回文字（只看预览时改为分栏）。
     RevealSource,
@@ -1162,7 +1170,10 @@ impl App {
                 MenuEntry::Item(command, true)
             })
             .collect();
-        let mut views = vec![MenuEntry::Item(MenuCommand::ToggleOpenEditors, true)];
+        let mut views = vec![
+            MenuEntry::Item(MenuCommand::ToggleOpenEditors, true),
+            MenuEntry::Item(MenuCommand::TreeShowExcluded, true),
+        ];
         if self.config.outline_position.unwrap_or_default() == winc_config::OutlinePosition::Sidebar
         {
             views.push(MenuEntry::Item(MenuCommand::ToggleOutlineSection, true));

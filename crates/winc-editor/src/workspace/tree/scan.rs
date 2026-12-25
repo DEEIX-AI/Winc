@@ -216,6 +216,7 @@ impl Workspace {
         }
         let mut changed = false;
         let stale_order = listing.listing.order != self.listing.order;
+        let stale_excluded = listing.listing.show_excluded != self.listing.show_excluded;
         let need_metadata = self.listing.metadata() && !listing.listing.metadata();
         for (dir, read) in listing.dirs {
             if matches!(read, Read::Blocked) {
@@ -223,6 +224,11 @@ impl Workspace {
                 continue;
             }
             let awaited = self.missing.requested.remove(&dir);
+            // 按切换前的「显示已排除项」开关读出的结果不换入缓存，按新开关重新读取。
+            if stale_excluded {
+                self.missing.want(dir);
+                continue;
+            }
             match (self.children.get(&dir), read) {
                 // 此前未能读取的目录：读到的内容（已不存在的按空目录）写入缓存。
                 (None, read @ (Read::Listed(_) | Read::Absent)) if awaited => {

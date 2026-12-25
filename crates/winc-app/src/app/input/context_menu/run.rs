@@ -840,6 +840,7 @@ impl App {
             },
             MenuTarget::TreeTools => match command {
                 MenuCommand::ToggleOpenEditors => self.toggle_open_editors_visible(),
+                MenuCommand::TreeShowExcluded => self.toggle_tree_show_excluded(),
                 MenuCommand::ToggleOutlineSection => {
                     self.settings_toggle(winc_layout::Setting::Outline);
                 }
@@ -869,6 +870,29 @@ impl App {
             return;
         };
         let target = path.clone().unwrap_or_else(|| root.clone());
+
+        match command {
+            MenuCommand::TreeExclude(_) => {
+                let targets = self.tree_exclude_targets(path.as_deref());
+                self.apply_tree_exclude(&targets, false);
+                self.request_redraw();
+                return;
+            }
+            MenuCommand::TreeUnexclude(_) => {
+                let targets = self.tree_exclude_targets(path.as_deref());
+                self.apply_tree_exclude(&targets, true);
+                self.request_redraw();
+                return;
+            }
+            MenuCommand::TreeEditExclude => {
+                if path.is_some() {
+                    self.edit_tree_exclude_rule(&target);
+                }
+                self.request_redraw();
+                return;
+            }
+            _ => {}
+        }
 
         // 选中了多项时（菜单只有这几项）作用于选中的各项。
         if path.is_some()

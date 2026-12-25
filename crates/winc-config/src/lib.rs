@@ -8,6 +8,7 @@ mod config;
 mod lsp_command;
 pub use lsp_command::LspCommand;
 pub mod files;
+mod files_exclude;
 mod font;
 mod json;
 pub mod plugin;
@@ -27,6 +28,9 @@ pub use config::{
     TerminalRightClick, TextWidth, ThemeChoice, TreeSortOrder, VimClipboard, VimMapMode,
     VimMapping, WorktreeOpen, config_path, export_config, import_config, move_server_options,
     plugins_dir, project_config_path, server_settings_span, set_settings_sections, themes_dir,
+};
+pub use files_exclude::{
+    edit_files_exclude, exclude_pattern, files_exclude_span, write_project_files_exclude,
 };
 pub use font::{FontRequest, font_list, parse_font_features, resolve_font, resolve_font_list};
 pub use json::Json;
