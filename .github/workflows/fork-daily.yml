@@ -133,3 +133,41 @@ jobs:
           path: Winc-*.exe
           if-no-files-found: error
           retention-days: 14
+  publish:
+    needs: [sync, linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.sync.outputs.version }}
+      SOURCE_SHA: ${{ needs.sync.outputs.sha }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: Winc-${{ needs.sync.outputs.version }}-EL8-x64-${{ github.run_number }}
+          path: dist
+      - uses: actions/download-artifact@v5
+        with:
+          name: Winc-${{ needs.sync.outputs.version }}-Windows-x64-${{ github.run_number }}
+          path: dist
+      - name: Publish the first successful build of each fork version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          linux="dist/Winc-$VERSION-linux-x64.AppImage"
+          windows="dist/Winc-$VERSION-windows-x64-setup.exe"
+          test -s "$linux" && test -s "$windows" || exit 1
+          if gh release view "$VERSION" --json tagName >/dev/null 2>&1; then
+            echo "Release $VERSION exists. This build remains in Actions artifacts." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$VERSION" >/dev/null 2>&1; then
+            echo "::error::Tag $VERSION already exists without a release. Check its target before publishing."
+            exit 1
+          fi
+          gh release create "$VERSION" "$linux" "$windows" --target "$SOURCE_SHA" \
+            --title "$VERSION" --latest --notes "MaNan93 Winc Vim fork · $VERSION · Windows x64 (unsigned) and Linux x64 (glibc 2.28). Source: $SOURCE_SHA"
+          gh release view "$VERSION" --json tagName,name,assets,isDraft | jq -e --arg v "$VERSION" \
+            '.tagName == $v and .name == $v and (.isDraft | not) and (.assets | length == 2)'
