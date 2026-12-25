@@ -19,6 +19,7 @@ jobs:
       contents: write
     outputs:
       sha: ${{ steps.merge.outputs.sha }}
+      version: ${{ steps.merge.outputs.version }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -36,6 +37,9 @@ jobs:
           upstream=$(git rev-parse FETCH_HEAD)
           git merge-base --is-ancestor origin/dev "$upstream" || { echo "::error::Fork dev diverged. Review manually."; exit 1; }
           git merge --no-edit --no-ff -m "Merge dev into main ($upstream)" "$upstream"
+          version=$(tr -d '\r\n' < VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]]
+          echo "version=${version}m" >> "$GITHUB_OUTPUT"
           git push --atomic origin "$upstream:refs/heads/dev" HEAD:refs/heads/main
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "Built from $(git rev-parse HEAD), upstream dev $upstream" >> "$GITHUB_STEP_SUMMARY"
@@ -49,6 +53,10 @@ jobs:
         with:
           ref: ${{ needs.sync.outputs.sha }}
           persist-credentials: false
+      - name: Mark fork version in About
+        shell: bash
+        run: |
+          sed -i '/^settings-version-line =/s/\$version } ·/\$version }m ·/' crates/winc-i18n/locales/{en-US,zh-CN}/settings.ftl
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -78,10 +86,11 @@ jobs:
               bash release/linux/appimage-el8.sh --prepare
               bash release/linux/appimage-el8.sh
             '
+          cp target/"$TARGET"/release/bundle/appimage/*.AppImage "Winc-${{ needs.sync.outputs.version }}-linux-x64.AppImage"
       - uses: actions/upload-artifact@v4
         with:
-          name: Winc-MaNan93-EL8-x64-${{ github.run_number }}
-          path: target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage
+          name: Winc-${{ needs.sync.outputs.version }}-EL8-x64-${{ github.run_number }}
+          path: Winc-*.AppImage
           if-no-files-found: error
           retention-days: 14
   windows:
@@ -99,6 +108,9 @@ jobs:
         with:
           name: WSL-server
           path: target/remote-server
+      - name: Mark fork version in About
+        shell: bash
+        run: sed -i '/^settings-version-line =/s/\$version } ·/\$version }m ·/' crates/winc-i18n/locales/{en-US,zh-CN}/settings.ftl
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -114,9 +126,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./release/windows/conpty.ps1 -Destination "target/$env:TARGET/release" -Target $env:TARGET
           ./release/windows/package.ps1 -Phase nsis -Target $env:TARGET
+          Move-Item "target/$env:TARGET/release/bundle/nsis/*.exe" "Winc-${{ needs.sync.outputs.version }}-windows-x64-setup.exe"
       - uses: actions/upload-artifact@v4
         with:
-          name: Winc-MaNan93-Windows-x64-${{ github.run_number }}
-          path: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          name: Winc-${{ needs.sync.outputs.version }}-Windows-x64-${{ github.run_number }}
+          path: Winc-*.exe
           if-no-files-found: error
           retention-days: 14
