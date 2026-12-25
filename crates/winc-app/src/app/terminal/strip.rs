@@ -568,7 +568,7 @@ impl App {
             return false;
         }
         let card = self.terminal_whole_card();
-        let bottom = card.y + super::header_height(card);
+        let bottom = card.y + crate::app::terminal::header_height_in(card, self.layout.top_bar.h);
         let other = (self.terminal_group_at(x, y)).is_some_and(|at| at != self.terminal.group_at);
         other || y < card.y - OUTSIDE || y > bottom + OUTSIDE
     }

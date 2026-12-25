@@ -226,7 +226,7 @@ impl App {
             return None;
         }
         let card = self.results_card();
-        let top = card.y + crate::app::terminal::header_height(card);
+        let top = card.y + crate::app::terminal::header_height_in(card, self.layout.top_bar.h);
         let body = Rect::new(card.x, top, card.w, (card.bottom() - top).max(0.0));
         use crate::app::{PICKER_PAD, PICKER_TEXT_X};
         use winc_theme::{BAR_HEIGHT, BUTTON_GAP, BUTTON_SMALL};

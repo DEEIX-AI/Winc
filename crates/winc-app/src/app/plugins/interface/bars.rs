@@ -344,7 +344,7 @@ impl App {
             if area.w < button.width + reserve {
                 break;
             }
-            let y = area.y + (area.h - BUTTON) / 2.0;
+            let y = area.y + (winc_theme::TOP_BAR - BUTTON) / 2.0;
             let rect = Rect::new(area.right() - button.width, y, button.width, BUTTON);
             area.w -= button.width + TAB_GAP;
             ui.tab_rects.push((rect, button.index));

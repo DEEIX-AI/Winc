@@ -67,6 +67,7 @@ impl App {
             false => (0.0, 0.0),
         };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
+        let top_bar_rows = self.top_bar_row_count();
         self.layout = Layout::compute(
             w,
             h,
@@ -76,6 +77,7 @@ impl App {
             self.gutter_width(),
             status_height,
             (self.left_end(), self.sidebar_view_count()),
+            top_bar_rows,
         );
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
@@ -113,10 +115,11 @@ impl App {
         // 快速打开面板至少显示一行，最多显示 `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
         if self.overlays.picker.open {
             let bar = self.layout.plugin_toolbar;
-            let top = if bar.y == TOP_BAR_END {
+            let bar_bottom = self.layout.top_bar.bottom();
+            let top = if bar.y == bar_bottom {
                 bar.bottom()
             } else {
-                TOP_BAR_END
+                bar_bottom
             };
             let room = (h - status_height - top - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
             let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
@@ -184,7 +187,7 @@ impl App {
         let bar = l.tabs;
         l.terminal_return = Rect::new(
             bar.right() - BUTTON,
-            bar.y + (bar.h - BUTTON) / 2.0,
+            bar.y + (winc_theme::TOP_BAR - BUTTON) / 2.0,
             BUTTON,
             BUTTON,
         );
@@ -209,7 +212,7 @@ impl App {
         let (tabs, w) = (l.tabs, full * share);
         l.preview = Rect::new(
             tabs.right() - w,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
+            tabs.y + (winc_theme::TOP_BAR - BUTTON) / 2.0,
             w,
             BUTTON,
         );
@@ -247,7 +250,7 @@ impl App {
         l.tabs.w -= (BUTTON + TAB_GAP) * share;
         Rect::new(
             tabs.right() - w,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
+            tabs.y + (winc_theme::TOP_BAR - BUTTON) / 2.0,
             w,
             BUTTON,
         )

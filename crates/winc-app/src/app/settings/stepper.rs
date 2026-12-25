@@ -118,6 +118,12 @@ impl App {
                 self.config.max_tabs.unwrap_or(0) as f32,
                 Config::MAX_TABS_RANGE,
             ),
+            Setting::TabBarMaxRows => (
+                self.config
+                    .tab_bar_max_rows
+                    .unwrap_or(Config::TAB_BAR_MAX_ROWS) as f32,
+                Config::TAB_BAR_MAX_ROWS_RANGE,
+            ),
             Setting::GitScanDepth => (
                 self.repository_scan_depth() as f32,
                 Config::REPOSITORY_SCAN_DEPTH_RANGE,
@@ -151,6 +157,9 @@ impl App {
 
     /// 把字号、行高、制表符长度这类数值设置调大（`up` 为 `true`）或调小一档，并写回配置。
     pub(in crate::app) fn settings_adjust(&mut self, setting: Setting, up: bool) {
+        if !self.setting_editable(setting) {
+            return;
+        }
         match setting {
             Setting::EditorSize => {
                 let current = self.config.editor_size.unwrap_or(CODE_FONT);
@@ -229,6 +238,16 @@ impl App {
             Setting::MaxTabs => {
                 let current = self.config.max_tabs.unwrap_or(0) as f32;
                 self.config.max_tabs = Some(step(current, up, Config::MAX_TABS_RANGE) as usize);
+            }
+            Setting::TabBarMaxRows => {
+                let current = self
+                    .config
+                    .tab_bar_max_rows
+                    .unwrap_or(Config::TAB_BAR_MAX_ROWS) as f32;
+                self.config.tab_bar_max_rows =
+                    Some(step(current, up, Config::TAB_BAR_MAX_ROWS_RANGE) as usize);
+                self.reset_tab_row_counts();
+                self.relayout();
             }
             // 加深后查找新增的层；减少层数不移除已列出的仓库。
             Setting::GitScanDepth => {

@@ -33,7 +33,7 @@ use crate::app::MARK_W;
 use crate::app::terminal::strip::{TAB_GAP, TAB_STANDARD};
 use crate::app::terminal::{
     BAND_X, BlockHit, Dock, FIND_OPTIONS_MIN, FindPart, HeaderHit, TabEnd, TermTab, ViewRow,
-    format_duration, header_height, tab_inset,
+    format_duration,
 };
 use winc_theme::{BUTTON, BUTTON_GAP, BUTTON_SMALL, RADIUS_TAB, TOGGLE_W, readable};
 
@@ -397,7 +397,7 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
     };
     // 整屏反色时默认底色同样反转；标签栏属于面板，不反转。
     if colors.reverse {
-        let top = card.y + header_height(card);
+        let top = card.y + crate::app::terminal::header_height_in(card, app.layout.top_bar.h);
         let content = Rect::new(card.x, top, card.w, card.bottom() - top);
         frame.rect(content, colors.default_bg());
     }
@@ -750,12 +750,19 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     app.note_stop_button();
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
-    let header = Rect::new(card.x, card.y, card.w, header_height(card));
-    let y = card.y + (header.h - TAB_H) / 2.0;
+    let header = Rect::new(
+        card.x,
+        card.y,
+        card.w,
+        crate::app::terminal::header_height_in(card, app.layout.top_bar.h),
+    );
+    // 终端标签胶囊与右侧按钮固定在首行，多出的行高只铺在标签栏底色上，正文与文件编辑区对齐。
+    let tab_inset = crate::app::terminal::tab_inset_in(card);
+    let y = card.y + tab_inset;
     // 标签栏与窗口顶栏控件在纵向重叠时才让位：右侧让给窗口按钮，左侧让给侧栏开关。
     let overlaps_header = |rect: Rect| rect.y < header.bottom() && rect.bottom() > header.y;
     let toggle = app.layout.sidebar_button;
-    let tab_start = card.x + tab_inset(card);
+    let tab_start = card.x + tab_inset;
     let left = if overlaps_header(toggle) && toggle.right() > card.x {
         tab_start.max(toggle.right() + TAB_GAP)
     } else {
@@ -768,7 +775,12 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         header.right()
     };
     // 按钮的尺寸和间距与编辑区标签栏相同；标签放不下时「+」紧贴右边的按钮。
-    let button_y = card.y + (header.h - BUTTON) / 2.0;
+    let button_row_h = if card.y <= winc_theme::ISLAND_MARGIN + 0.5 {
+        winc_theme::TOP_BAR
+    } else {
+        header.h
+    };
+    let button_y = card.y + (button_row_h - BUTTON) / 2.0;
     // 分栏时面板的按钮（运行配置、最大化、换位置、收起）只放在挨着面板右上角的那一栏，
     // 其他栏的右端只有拆分。
     let dock = app.terminal.group_dock(app.terminal.group_at);

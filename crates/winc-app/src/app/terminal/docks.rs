@@ -200,7 +200,7 @@ impl App {
 
     /// 内容范围为 `card` 的终端网格放得下几列几行，以及像素尺寸（见 [`Self::terminal_size`]）。
     pub(in crate::app) fn grid_size(&self, card: Rect) -> Size {
-        let grid = grid_rect(card, self.fonts.terminal_line_height);
+        let grid = grid_rect(card, self.fonts.terminal_line_height, self.layout.top_bar.h);
         let cols = (grid.w / self.metrics.terminal_cell).floor().max(2.0);
         let rows = (grid.h / self.fonts.terminal_line_height).floor().max(1.0);
         let scale = self
@@ -221,6 +221,7 @@ impl App {
         grid_slack(
             self.terminal_content_card(),
             self.fonts.terminal_line_height,
+            self.layout.top_bar.h,
         )
     }
 

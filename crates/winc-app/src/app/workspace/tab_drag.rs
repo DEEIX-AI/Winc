@@ -263,6 +263,13 @@ impl App {
         Some((drag.id, self.dragged_tab_left(index, drag.grab)))
     }
 
+    /// 多行模式下正在拖动的标签编号，以及指针相对标签左缘的抓取偏移；没有在拖动时返回 `None`。
+    pub(crate) fn wrapped_dragged(&self) -> Option<(DocumentId, f32)> {
+        let drag = self.tabs.drag.filter(|d| d.moving && !d.outside)?;
+        self.tab_index(drag.id)?;
+        Some((drag.id, drag.grab))
+    }
+
     /// 返回标签 `id` 当前相对目标位置的横向偏移（逻辑像素）；没有在滑动时为 0。
     pub(crate) fn tab_slide(&self, id: DocumentId) -> f32 {
         self.tabs
@@ -276,7 +283,9 @@ impl App {
     ///
     /// 没有在拖动，或无需继续滚动时返回 `None`。
     pub(in crate::app) fn tab_drag_tick(&mut self, now: Instant) -> Option<Instant> {
-        self.tabs.drag.filter(|d| d.moving && !d.outside)?;
+        self.tabs
+            .drag
+            .filter(|d| d.moving && !d.outside && self.config.tab_bar_wrap != Some(true))?;
         let view = self.tabs.view;
         let x = self.pointer.mouse.0;
         let push = if x < view.x + EDGE {
@@ -391,6 +400,133 @@ impl App {
         }
     }
 
+    /// 多行模式下按二维位置重排正在拖动的标签组：只在当前可见标签之间换算插入位置，直接落位
+    /// 不播放一维横滑动画；被折叠的标签不作为落点参照，组内顺序与底层文档集合保持不变。
+    fn reorder_wrapped_drag(&mut self) {
+        let Some(drag) = self.tabs.drag.filter(|d| d.moving && !d.outside) else {
+            return;
+        };
+        let shown = self.editor.tab_count();
+        if shown < 2 {
+            return;
+        }
+        let Some(drag_index) = self.tab_index(drag.id) else {
+            return;
+        };
+        let pinned = self.editor.documents[drag_index].is_pinned();
+        let group: Vec<DocumentId> = if drag.grouped {
+            self.tab_targets(drag_index)
+                .filter(|&i| self.editor.documents[i].is_pinned() == pinned)
+                .map(|i| self.editor.documents[i].id)
+                .collect()
+        } else {
+            vec![drag.id]
+        };
+        if group.is_empty() {
+            return;
+        }
+        let visible: Vec<&TabHit> = self
+            .hits
+            .tabs
+            .iter()
+            .filter(|h| {
+                self.editor
+                    .documents
+                    .get(h.index)
+                    .is_some_and(|doc| !group.contains(&doc.id))
+            })
+            .collect();
+        if visible.is_empty() {
+            return;
+        }
+
+        let (mx, my) = self.pointer.mouse;
+        let left_edge = mx - drag.grab;
+        let mut row_ys: Vec<f32> = Vec::new();
+        for h in &visible {
+            if !row_ys.iter().any(|y| (*y - h.tab.y).abs() < 1.0) {
+                row_ys.push(h.tab.y);
+            }
+        }
+        let Some(row_y) = row_ys.into_iter().min_by(|a, b| {
+            let ca = (*a + winc_theme::TAB_HEIGHT / 2.0 - my).abs();
+            let cb = (*b + winc_theme::TAB_HEIGHT / 2.0 - my).abs();
+            ca.total_cmp(&cb)
+        }) else {
+            return;
+        };
+        let mut row_hits: Vec<&TabHit> = visible
+            .iter()
+            .copied()
+            .filter(|h| (h.tab.y - row_y).abs() < 1.0)
+            .collect();
+        row_hits.sort_by(|a, b| a.tab.x.total_cmp(&b.tab.x));
+
+        // 文档顺序中的插入边界（0..=shown）：越过中线就插到该标签之前；行尾插到文档顺序中下一个
+        // 仍可见的标签之前，没有则到末尾。
+        let raw_to = if let Some(next) = row_hits
+            .iter()
+            .find(|h| h.tab.x + h.tab.w / 2.0 > left_edge)
+        {
+            next.index
+        } else if let Some(last) = row_hits.last() {
+            visible
+                .iter()
+                .map(|h| h.index)
+                .filter(|&i| i > last.index)
+                .min()
+                .unwrap_or(shown)
+        } else {
+            shown
+        };
+
+        let mut order: Vec<DocumentId> = self.editor.tabs().iter().map(|d| d.id).collect();
+        let removed_before = group
+            .iter()
+            .filter(|id| {
+                order
+                    .iter()
+                    .position(|x| x == *id)
+                    .is_some_and(|pos| pos < raw_to)
+            })
+            .count();
+        for id in &group {
+            order.retain(|x| x != id);
+        }
+        let dest = raw_to.saturating_sub(removed_before).min(order.len());
+        order.splice(dest..dest, group.iter().copied());
+
+        let widths_by_id: Vec<(DocumentId, f32)> = (0..shown)
+            .map(|i| {
+                (
+                    self.editor.documents[i].id,
+                    self.tabs.widths.get(i).copied().unwrap_or(0.0),
+                )
+            })
+            .collect();
+        for target in 0..shown {
+            let Some(want) = order.get(target).copied() else {
+                break;
+            };
+            let Some(from) = self.tab_index(want) else {
+                continue;
+            };
+            if from != target {
+                self.editor.move_document(from, target);
+            }
+        }
+        self.tabs.widths = (0..self.editor.tab_count())
+            .map(|i| {
+                let id = self.editor.documents[i].id;
+                widths_by_id
+                    .iter()
+                    .find(|(wid, _)| *wid == id)
+                    .map_or(0.0, |(_, w)| *w)
+            })
+            .collect();
+        self.request_redraw();
+    }
+
     /// 按拖动标签的位置调整标签顺序。
     ///
     /// 一起拖动的各个标签（见 [`App::dragged_block`]）算作一块：向右拖动时，这一块的右边越过
@@ -406,6 +542,10 @@ impl App {
             self.tabs.drag = None;
             return;
         };
+        if self.config.tab_bar_wrap == Some(true) {
+            self.reorder_wrapped_drag();
+            return;
+        }
         // `widths` 尚未按当前标签重新生成（刚打开或关闭了其他标签），待下次绘制之后再计算。
         if self.tabs.widths.len() != self.editor.tab_count() {
             return;

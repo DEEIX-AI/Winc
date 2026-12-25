@@ -246,6 +246,10 @@ pub struct Config {
     pub tab_bar_navigation: Option<bool>,
     /// 在编辑器标签页上显示关闭按钮，默认为是。
     pub tab_action_close_visibility: Option<bool>,
+    /// 标签栏多行显示标签，放不下的折叠到右端列表，默认为否。
+    pub tab_bar_wrap: Option<bool>,
+    /// 多行显示时标签栏最多显示的行数，默认 2 行；可用范围见 [`Config::TAB_BAR_MAX_ROWS_RANGE`]。
+    pub tab_bar_max_rows: Option<usize>,
     /// 双击编辑器的标签时关闭该标签，不再用于保留预览标签，默认为否。
     pub close_tab_on_double_click: Option<bool>,
     /// 单击当前标签时开始重命名其文件，默认为是，关闭后仍可在标签菜单中选择「重命名…」。
@@ -1040,6 +1044,12 @@ impl Config {
     ///
     /// 超出范围的值在读入时忽略并报告；上限取自调参，足够多又不会让标签栏无法使用。
     pub const MAX_TABS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=99.0;
+    /// 多行显示时标签栏最多显示行数的默认值（行）。
+    pub const TAB_BAR_MAX_ROWS: usize = 2;
+    /// 多行显示时标签栏最多显示行数的合法范围（行）。
+    ///
+    /// 超出范围的值在读入时忽略并报告；上下限取自调参，保证多行可用又不挤占过多编辑区高度。
+    pub const TAB_BAR_MAX_ROWS_RANGE: std::ops::RangeInclusive<f32> = 2.0..=10.0;
     /// Vim 模式下光标与窗口上下边缘之间保留行数的可用范围（行）。
     ///
     /// 超出范围的值在读入时忽略并报告；上限取自调参，超过窗口高度一半的值效果相同。

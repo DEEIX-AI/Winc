@@ -484,7 +484,8 @@ impl App {
         for dock in Dock::ALL {
             let card = self.terminal_dock_card(dock);
             if self.shown_aux_tab_in(dock).is_some() && card.contains(x, y) {
-                if y < card.y + header_height(card) {
+                if y < card.y + crate::app::terminal::header_height_in(card, self.layout.top_bar.h)
+                {
                     return self.terminal.dock_groups(dock).next();
                 }
                 return None;
@@ -774,7 +775,7 @@ impl App {
         let group = cards.iter().position(|card| card.contains(x, y))?;
         let card = cards[group];
         let focused = Some(group) == from;
-        let top = card.y + header_height(card);
+        let top = card.y + crate::app::terminal::header_height_in(card, self.layout.top_bar.h);
         if y < top {
             return (!focused).then(|| self.terminal_tab_slot(group, card, x));
         }

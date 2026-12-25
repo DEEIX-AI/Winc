@@ -83,9 +83,11 @@ impl App {
             .tab()
             .and_then(|tab| tab.split.as_ref())
             .map_or_else(PaneGeometry::default, |split| {
-                split
-                    .layout
-                    .geometry(self.terminal_whole_card(), self.terminal_group_right())
+                split.layout.geometry(
+                    self.terminal_whole_card(),
+                    self.terminal_group_right(),
+                    self.layout.top_bar.h,
+                )
             })
     }
 

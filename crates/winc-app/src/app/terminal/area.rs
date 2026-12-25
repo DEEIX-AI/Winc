@@ -467,7 +467,7 @@ impl App {
         let (x, y) = self.pointer.mouse;
         let (pane, edge) = self.pane_drop_at((x, y))?;
         if y < pane.editor.y {
-            let (at, marker) = self.tab_slot_at(pane, x);
+            let (at, marker) = self.tab_slot_at(pane, (x, y));
             return Some((
                 TabDrop::Into {
                     pane: pane.id,

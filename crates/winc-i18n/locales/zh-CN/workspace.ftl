@@ -457,6 +457,7 @@ workspace-tip-collapse-unchanged = 折叠未更改的内容
 workspace-tip-close-tab = 关闭
 workspace-tip-unpin-tab = 取消固定
 workspace-tip-all-tabs = 显示所有标签页
+workspace-tip-folded-tabs = 还有 { $count } 个标签页未显示，点击展开列表
 workspace-tip-commit-changes = 提交 · { $count } 个更改
 workspace-tip-log-go-to = 转到 { $commit } { $subject }
 workspace-tip-log-target-not-loaded = 目标提交尚未加载

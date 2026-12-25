@@ -108,6 +108,7 @@ config-label-git-inline-blame-hover-delay = 行尾追溯悬浮卡片显示的延
 config-label-vim-yank-highlight = 复制后高亮的毫秒数
 config-label-repository-scan-depth = 仓库扫描深度
 config-label-max-tabs = 标签数量上限
+config-label-tab-bar-max-rows = 标签栏最大行数
 config-label-ai-timeout = 等待模型响应的秒数
 config-label-lsp-initialize-timeout = 语言服务器初始化超时的秒数
 config-label-lines = 行数

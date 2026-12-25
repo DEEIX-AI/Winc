@@ -264,6 +264,224 @@ fn tab_width_limit(app: &App) -> f32 {
     view.floor().max(TAB_WIDTH_MAX)
 }
 
+/// 多行模式绘制标签栏：按文档顺序整颗换行，最多显示设定的行数，放不下的折叠进首行右端的「⌄」，
+/// 激活标签保证可见。侧栏导航、新建、「⌄」及右端其他按钮都固定在首行；无横向滚动和左右渐隐。
+/// 新打开的标签按最终宽度直接排好位置并淡入，避免生长过程中宽度变化引起行数和标签栏高度反复跳动。
+fn draw_wrapped_tabs(app: &mut App, frame: &mut Frame<'_>, full: Rect) {
+    let button_y = full.y + (winc_theme::TOP_BAR - BUTTON) / 2.0;
+    let nav = shows_tab_nav(app).then(|| {
+        let back = Rect::new(full.x, button_y, BUTTON, BUTTON);
+        let forward = Rect::new(back.right() + TAB_NAV_GAP, button_y, BUTTON, BUTTON);
+        [back, forward]
+    });
+    // 第 1 行让开左端导航和右端按钮列；第 2 行起左右都不让位，用未扣首行按钮的满宽。
+    let area = if nav.is_some() {
+        Rect::new(
+            full.x + TAB_NAV_WIDTH,
+            full.y,
+            (full.w - TAB_NAV_WIDTH).max(0.0),
+            winc_theme::TOP_BAR,
+        )
+    } else {
+        Rect::new(full.x, full.y, full.w, winc_theme::TOP_BAR)
+    };
+    let strip = app.unshrunk_tabs_rect();
+    let rest = Rect::new(
+        strip.x,
+        full.y,
+        (strip.right() - strip.x).max(0.0),
+        winc_theme::TOP_BAR,
+    );
+
+    app.note_opened_tabs();
+    let labels = tab_labels(app, frame);
+    let full_widths: Vec<f32> = labels.iter().map(|l| l.width).collect();
+    let grow: Vec<f32> = app
+        .editor
+        .tabs()
+        .iter()
+        .map(|d| app.tab_grow(d.id))
+        .collect();
+    let max_rows = app
+        .config
+        .tab_bar_max_rows
+        .unwrap_or(winc_config::Config::TAB_BAR_MAX_ROWS);
+    let active = app.editor.active.filter(|&i| i < full_widths.len());
+    let wrapped = winc_layout::wrap_tab_rows(&full_widths, area, rest, max_rows, active);
+    let view = wrapped.view;
+
+    if app.tabs.row_count != wrapped.rows {
+        app.tabs.row_count = wrapped.rows;
+        // 下一帧 `prepare_frame` 会按缓存行数调用 `relayout` 更新标签栏总高。
+        app.request_redraw();
+    }
+    app.tabs.view = view;
+    app.tabs.nav = nav;
+    app.tabs.new_tab = wrapped.new_tab;
+    app.tabs.list = wrapped.list;
+    app.tabs.folded = wrapped.folded.clone();
+    app.tabs.content = view.w;
+    app.tabs.scroll = 0.0;
+    app.tabs.widths.clear();
+    app.tabs.widths.extend_from_slice(&full_widths);
+    app.tabs.slides.clear();
+
+    let hovered = match app.pointer.hover {
+        Hover::Tab(index, _) => Some(index),
+        _ => None,
+    };
+    let lifted = app.wrapped_dragged();
+    let plain = |index: usize| {
+        Some(index) != app.editor.active
+            && Some(index) != hovered
+            && lifted.is_none_or(|(id, _)| id != app.editor.documents[index].id)
+    };
+
+    let p = &*app.palette;
+    let mut rename = app.tabs.rename.take();
+    let mut rename_rect = None;
+    let mut rename_caret = None;
+    let mut hits = std::mem::take(&mut app.hits.tabs);
+    hits.clear();
+    let mut prev_visible: Option<(usize, Rect)> = None;
+
+    for (index, tab) in &wrapped.visible {
+        let index = *index;
+        let tab = *tab;
+        let id = app.editor.documents[index].id;
+        let label = &labels[index];
+        if lifted.is_some_and(|(lid, _)| lid == id) {
+            continue;
+        }
+        if let Some((prev_index, prev_tab)) = prev_visible
+            && (prev_tab.y - tab.y).abs() < 1.0
+            && plain(index)
+            && plain(prev_index)
+        {
+            let x = (prev_tab.right() + tab.x) * 0.5;
+            let line = Rect::new(
+                x - 0.5,
+                tab.y + (TAB_HEIGHT - TAB_DIVIDER) / 2.0,
+                1.0,
+                TAB_DIVIDER,
+            );
+            frame.rect_clipped(line, 0.0, p.tab_divider, view);
+        }
+        prev_visible = Some((index, tab));
+
+        let g = grow.get(index).copied().unwrap_or(1.0);
+        if g < 1.0 {
+            frame.with_opacity(reveal(g), |frame| {
+                hits.push(draw_tab(
+                    app,
+                    frame,
+                    index,
+                    tab,
+                    label,
+                    view,
+                    (&mut rename, &mut rename_rect, &mut rename_caret),
+                ));
+            });
+        } else {
+            hits.push(draw_tab(
+                app,
+                frame,
+                index,
+                tab,
+                label,
+                view,
+                (&mut rename, &mut rename_rect, &mut rename_caret),
+            ));
+        }
+    }
+
+    // 拖动中的标签跟随鼠标画在最上层；纵向位置限制在多行标签栏内。
+    if let Some((id, grab)) = lifted
+        && let Some((index, label)) = labels
+            .iter()
+            .enumerate()
+            .find(|(i, _)| app.editor.documents[*i].id == id)
+    {
+        let width = label.width.min(view.w).max(0.0);
+        let (mx, my) = app.mouse();
+        let left = (mx - grab).clamp(view.x, (view.right() - width).max(view.x));
+        let low_y = view.y + TAB_INSET;
+        let high_y = (view.bottom() - TAB_INSET - TAB_HEIGHT).max(low_y);
+        let y = (my - TAB_HEIGHT / 2.0).clamp(low_y, high_y);
+        let tab = Rect::new(left, y, width, TAB_HEIGHT);
+        hits.push(draw_tab(
+            app,
+            frame,
+            index,
+            tab,
+            label,
+            view,
+            (&mut rename, &mut rename_rect, &mut rename_caret),
+        ));
+    }
+
+    app.tabs.rename = rename;
+    app.tabs.rename_rect = rename_rect;
+    if rename_caret.is_some() {
+        app.ime.cursor = rename_caret;
+    }
+
+    // 首行按钮（尤其左端导航）的裁剪范围必须是包含导航区的整行 `full`，不能从导航右侧起的 `area`。
+    if let Some([back, forward]) = nav {
+        for (is_forward, button) in [(false, back), (true, forward)] {
+            let enabled = app.can_navigate_history(is_forward);
+            let hovered = enabled && app.pointer.hover == Hover::TabNav(is_forward);
+            draw_button(frame, p, button, full, hovered, false);
+            let color = if !enabled {
+                p.text_muted.alpha(0.35)
+            } else if hovered {
+                p.text
+            } else {
+                p.text_muted
+            };
+            icons::nav_arrow(frame, center(button), is_forward, color, full);
+        }
+    }
+
+    let new_tab = wrapped.new_tab;
+    draw_button(
+        frame,
+        p,
+        new_tab,
+        full,
+        app.pointer.hover == Hover::NewTab,
+        app.overlays.menu_button == Some(MenuButton::NewTab),
+    );
+    icons::plus(frame, center(new_tab), 9.0, p.text_muted, full);
+    if let Some(list) = wrapped.list {
+        let open = app.overlays.menu_button == Some(MenuButton::TabList);
+        let hovered = app.pointer.hover == Hover::TabList;
+        draw_button(frame, p, list, full, hovered, open);
+        let color = if hovered || open {
+            p.text
+        } else {
+            p.text_muted
+        };
+        icons::chevron(
+            frame,
+            center(list),
+            8.0,
+            icons::Direction::Down,
+            color,
+            full,
+        );
+    }
+    app.hits.tabs = hits;
+    draw_preview_button(app, frame);
+    crate::view::bar_buttons::draw_placed_buttons(
+        app,
+        frame,
+        winc_config::plugin::ButtonLocation::TabBar,
+        app.layout.top_bar,
+    );
+    draw_terminal_return(app, frame);
+}
+
 /// 绘制标签栏：当前标签是实心胶囊，相邻两个未选中标签之间绘制一条竖线；有未保存修改的标签
 /// 显示圆点，悬停时变成关闭按钮。有 Git 状态的文件名用该状态的颜色。
 ///
@@ -277,6 +495,12 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         let tabs = &mut app.tabs;
         (tabs.nav, tabs.view, tabs.new_tab, tabs.list) =
             (None, Rect::default(), Rect::default(), None);
+        tabs.row_count = 1;
+        tabs.folded.clear();
+        return;
+    }
+    if app.config.tab_bar_wrap == Some(true) {
+        draw_wrapped_tabs(app, frame, full);
         return;
     }
     let top = full.y + (full.h - TAB_HEIGHT) / 2.0;

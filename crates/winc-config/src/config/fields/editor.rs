@@ -335,6 +335,34 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("fullTabNames", full_tab_names),
     bool_field!("tabBarNavigation", tab_bar_navigation),
     bool_field!("tabActionCloseVisibility", tab_action_close_visibility),
+    bool_field!("tabBarWrap", tab_bar_wrap),
+    Field {
+        key: "tabBarMaxRows",
+        hint: Hint::Number,
+        read: |config, value, name, problems| {
+            let label = t!("config-label-tab-bar-max-rows");
+            config.tab_bar_max_rows =
+                read_number(value, name, Config::TAB_BAR_MAX_ROWS_RANGE, label, problems)
+                    .filter(|v| {
+                        let whole = v.fract() == 0.0;
+                        if !whole {
+                            let value = v.to_string();
+                            problems.with_value(t!(
+                                "config-not-integer",
+                                name = name,
+                                value = value
+                            ));
+                        }
+                        whole
+                    })
+                    .map(|v| v as usize)
+        },
+        write: |config| {
+            config
+                .tab_bar_max_rows
+                .map(|rows| Json::Number(rows as f64))
+        },
+    },
     bool_field!("closeTabOnDoubleClick", close_tab_on_double_click),
     bool_field!("renameOnTabClick", rename_on_tab_click),
     bool_field!("newFileOnDoubleClick", new_file_on_double_click),

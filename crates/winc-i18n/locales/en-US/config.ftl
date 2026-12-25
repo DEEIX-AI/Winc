@@ -108,6 +108,7 @@ config-label-git-inline-blame-hover-delay = milliseconds before showing inline b
 config-label-vim-yank-highlight = milliseconds a yank stays highlighted
 config-label-repository-scan-depth = repository scan depth
 config-label-max-tabs = tab limit
+config-label-tab-bar-max-rows = maximum tab bar rows
 config-label-ai-timeout = model response timeout in seconds
 config-label-lsp-initialize-timeout = language server initialization timeout in seconds
 config-label-lines = line count

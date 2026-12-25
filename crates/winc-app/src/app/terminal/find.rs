@@ -17,7 +17,7 @@ use winc_editor::{FIRST_SEARCH_SLICE, SEARCH_SLICE, TextSearch};
 use winc_pty::protocol::Line;
 
 use super::tab::{Point, Selection, Unit, col_at, logical_text};
-use super::{App, Focus, Request, header_height};
+use super::{App, Focus, Request};
 use crate::field::TextField;
 use winc_theme::TAB_HEIGHT;
 
@@ -109,7 +109,7 @@ impl App {
         if card.w <= 0.0 || card.h <= 0.0 {
             return None;
         }
-        let row = card.y + header_height(card);
+        let row = card.y + crate::app::terminal::header_height_in(card, self.layout.top_bar.h);
         let top = row + (self.fonts.terminal_line_height - TAB_HEIGHT) / 2.0;
         let w = FIND_W.min(card.w - FIND_MARGIN * 2.0).max(0.0);
         Some(Rect::new(

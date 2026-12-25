@@ -1225,10 +1225,19 @@ fn draw_stepper(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
     let p = &*app.palette;
     let parts = StepperParts::new(row.control);
     let (value, at_min, at_max) = app.setting_value(row.setting);
+    let editable = app.setting_editable(row.setting);
 
     for (button, part, enabled) in [
-        (parts.minus, SettingsPart::Decrease(row.setting), !at_min),
-        (parts.plus, SettingsPart::Increase(row.setting), !at_max),
+        (
+            parts.minus,
+            SettingsPart::Decrease(row.setting),
+            editable && !at_min,
+        ),
+        (
+            parts.plus,
+            SettingsPart::Increase(row.setting),
+            editable && !at_max,
+        ),
     ] {
         let hovered = enabled && app.settings.hover == Some(part);
         draw_button(frame, p, button, clip, hovered, false);
@@ -1247,13 +1256,14 @@ fn draw_stepper(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
 
     let w = frame.measure(Font::ui(app.fonts.ui), &value);
     let x = (parts.value.x + (parts.value.w - w) / 2.0).round();
+    let text_color = if editable { p.text } else { p.text_dim };
     caps_label(
         frame,
         app,
         app.fonts.ui,
         (x, parts.value),
         &value,
-        p.text,
+        text_color,
         clip,
     );
 }

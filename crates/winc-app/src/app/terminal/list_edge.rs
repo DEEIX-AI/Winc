@@ -35,7 +35,7 @@ impl App {
         if shown <= 0.0 {
             return None;
         }
-        let top = card.y + header_height(card);
+        let top = card.y + crate::app::terminal::header_height_in(card, self.layout.top_bar.h);
         let width = list_width(card.w, self.terminal.list_width);
         (width > 0.0 && card.bottom() > top).then(|| {
             Rect::new(

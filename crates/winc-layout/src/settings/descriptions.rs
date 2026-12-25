@@ -103,6 +103,8 @@ impl Setting {
             Setting::TabActionCloseVisibility => {
                 Some(t!("settings-tab-action-close-visibility-desc"))
             }
+            Setting::TabBarWrap => Some(t!("settings-tab-bar-wrap-desc")),
+            Setting::TabBarMaxRows => Some(t!("settings-tab-bar-max-rows-desc")),
             Setting::CloseTabOnDoubleClick => Some(t!("settings-close-tab-on-double-click-desc")),
             Setting::RenameOnTabClick => Some(t!("settings-rename-on-tab-click-desc")),
             Setting::NewFileOnDoubleClick => Some(t!("settings-new-file-on-double-click-desc")),

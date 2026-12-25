@@ -192,7 +192,8 @@ impl App {
         let group = (self.terminal_group_at(x, y))
             .and_then(|at| self.terminal_group_cards().get(at).copied())
             .unwrap_or(l.terminal);
-        let terminal_header = group.y + crate::app::terminal::header_height(group);
+        let terminal_header =
+            group.y + crate::app::terminal::header_height_in(group, self.layout.top_bar.h);
         // 查找条浮在编辑区之上，滚轮落在有多行文字的输入框上时滚动输入框。
         if l.search.contains(x, y) {
             let replace = match self.field_at(x, y) {

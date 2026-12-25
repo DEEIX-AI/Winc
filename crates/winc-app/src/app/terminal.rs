@@ -524,22 +524,39 @@ pub(crate) fn header_height(card: Rect) -> f32 {
     }
 }
 
-/// 第一个标签离面板左边的距离（逻辑像素），与标签上下的留白相同。
-pub(crate) fn tab_inset(card: Rect) -> f32 {
-    (header_height(card) - winc_theme::TAB_HEIGHT) / 2.0
+/// 面板标签栏高度：紧贴窗口顶栏（右侧停靠列顶边 `card.y == top_bar.y == ISLAND_MARGIN`，`+ 0.5`
+/// 仅容浮点误差）时跟随主顶栏总高 `top_bar_h`，使面板正文与文件编辑区正文顶边对齐；其余位置
+/// 沿用 [`header_height`]（非顶边停靠卡片有自己的起始 y，不参与主顶栏行数对齐）。
+pub(crate) fn header_height_in(card: Rect, top_bar_h: f32) -> f32 {
+    if card.y <= winc_theme::ISLAND_MARGIN + 0.5 {
+        top_bar_h.max(TOP_BAR)
+    } else {
+        header_height(card)
+    }
+}
+
+/// 面板第一个标签上方的留白（逻辑像素）：紧贴窗口顶边的停靠列按首行 `TAB_INSET` 对齐，其余
+/// 沿用单行居中。
+pub(crate) fn tab_inset_in(card: Rect) -> f32 {
+    if card.y <= winc_theme::ISLAND_MARGIN + 0.5 {
+        winc_theme::TAB_INSET
+    } else {
+        (header_height(card) - winc_theme::TAB_HEIGHT) / 2.0
+    }
 }
 
 /// 面板放不下一整行的零头（行，`0.0..1.0`）。
-pub(crate) fn grid_slack(card: Rect, line_height: f32) -> f32 {
-    (grid_rect(card, line_height).y - card.y - header_height(card)) / line_height
+pub(crate) fn grid_slack(card: Rect, line_height: f32, top_bar_h: f32) -> f32 {
+    (grid_rect(card, line_height, top_bar_h).y - card.y - header_height_in(card, top_bar_h))
+        / line_height
 }
 
 /// 面板里放网格的区域：标签栏以下，左边留出画命令块色带的 [`GUTTER`]，右边和底下留 [`PAD`]，
 /// 高度正好是整数行。
-pub(crate) fn grid_rect(card: Rect, line_height: f32) -> Rect {
+pub(crate) fn grid_rect(card: Rect, line_height: f32, top_bar_h: f32) -> Rect {
     // 放不下一整行的零头留在上面，网格贴着面板下边：拖动分隔条时动的是面板上边，内容不跟着移动。
     // 零头处显示网格上面一行的下半截，见 `TermTab::viewport`。
-    let header = header_height(card);
+    let header = header_height_in(card, top_bar_h);
     let h = (card.h - header - PAD).max(0.0);
     let rows = (h / line_height).floor();
     let rest = if rows >= 1.0 {

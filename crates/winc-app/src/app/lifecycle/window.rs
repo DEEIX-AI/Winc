@@ -502,7 +502,7 @@ impl App {
         } else {
             self.layout.column
         };
-        let top = card.y + terminal::header_height(card);
+        let top = card.y + terminal::header_height_in(card, self.layout.top_bar.h);
         let full = Rect::new(card.x, top, card.w, card.bottom() - top);
         if fill >= 1.0 {
             return full;

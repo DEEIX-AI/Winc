@@ -191,6 +191,10 @@ pub enum Setting {
     TabBarNavigation,
     /// 在编辑器标签页上显示关闭按钮（`editor.tabActionCloseVisibility`）。
     TabActionCloseVisibility,
+    /// 标签栏多行显示标签，放不下的折叠到右端列表（`editor.tabBarWrap`）。
+    TabBarWrap,
+    /// 多行显示时标签栏最多显示的行数（`editor.tabBarMaxRows`）。
+    TabBarMaxRows,
     /// 双击编辑器的标签时关闭该标签（`editor.closeTabOnDoubleClick`）。
     CloseTabOnDoubleClick,
     /// 单击当前标签时重命名其文件（`editor.renameOnTabClick`）。

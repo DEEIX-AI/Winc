@@ -199,7 +199,8 @@ impl App {
         }
         self.panes.card = Some(l.editor);
         let mut index = 0;
-        self.place_node(&tree, card, front, &mut index);
+        let root_header_h = self.band_header_h(&tree);
+        self.place_node(&tree, card, front, root_header_h, &mut index);
         self.after_expanded_change(changed, &before);
         let focused = self.editor.panes.focused;
         if let Some(rects) = self.panes.rects.iter().find(|r| r.id == focused).copied() {
@@ -216,11 +217,19 @@ impl App {
         }
     }
 
-    /// 把 `node` 排进 `area`；`front` 是展开的前台窗格，不展开时为 `None`。
-    fn place_node(&mut self, node: &Node, area: Rect, front: Option<PaneId>, index: &mut usize) {
+    /// 把 `node` 排进 `area`；`front` 是展开的前台窗格，不展开时为 `None`；`header_h` 是所在
+    /// 水平标签行带统一占用的标签栏高度。
+    fn place_node(
+        &mut self,
+        node: &Node,
+        area: Rect,
+        front: Option<PaneId>,
+        header_h: f32,
+        index: &mut usize,
+    ) {
         match node {
             Node::Pane(id) => {
-                let rects = self.pane_rects(*id, area);
+                let rects = self.pane_rects(*id, area, header_h);
                 self.panes.rects.push(rects);
             }
             Node::Split {
@@ -248,14 +257,18 @@ impl App {
                     line,
                     span: area,
                 });
-                self.place_node(first, a, front, index);
-                self.place_node(second, b, front, index);
+                let second_header_h = match axis {
+                    Axis::Row => header_h,
+                    Axis::Column => self.band_header_h(second),
+                };
+                self.place_node(first, a, front, header_h, index);
+                self.place_node(second, b, front, second_header_h, index);
             }
         }
     }
 
-    /// 窗格 `id` 占 `area` 时的标签栏和编辑区。
-    fn pane_rects(&self, id: PaneId, area: Rect) -> PaneRects {
+    /// 窗格 `id` 占 `area` 时的标签栏和编辑区；非贴顶窗格使用所在行带统一的 `header_h`。
+    fn pane_rects(&self, id: PaneId, area: Rect, header_h: f32) -> PaneRects {
         let l = &self.layout;
         if area.y <= l.top_bar.y {
             // 贴着卡片上沿：标签栏用顶栏的一段，避开左边的侧栏按钮和右边的窗口按钮。
@@ -274,13 +287,13 @@ impl App {
             area.x + TAB_INSET,
             area.y,
             (area.w - TAB_INSET - 8.0).max(0.0),
-            TOP_BAR,
+            header_h,
         );
         let editor = Rect::new(
             area.x,
-            area.y + TOP_BAR,
+            area.y + header_h,
             area.w,
-            (area.h - TOP_BAR).max(0.0),
+            (area.h - header_h).max(0.0),
         );
         PaneRects {
             id,
@@ -288,6 +301,69 @@ impl App {
             tabs,
             editor,
         }
+    }
+
+    /// 主顶栏占用的行数：多行开启时取贴顶行带各窗格缓存行数的最大值，否则为 1。
+    pub(in crate::app) fn top_bar_row_count(&self) -> usize {
+        self.band_rows(&self.editor.panes.tree)
+    }
+
+    /// 当前绘制窗格未扣除首行右侧按钮的标签栏矩形，供多行模式第 2 行起取满宽使用。
+    pub(crate) fn unshrunk_tabs_rect(&self) -> Rect {
+        self.panes
+            .rects
+            .iter()
+            .find(|r| r.id == self.editor.panes.focused)
+            .map_or(self.layout.tabs, |r| r.tabs)
+    }
+
+    /// 把主顶栏和分屏各窗格缓存的标签栏行数重置为 1 行，下一次绘制后按实测重新收敛。
+    pub(in crate::app) fn reset_tab_row_counts(&mut self) {
+        self.tabs.row_count = 1;
+        for parked in &mut self.panes.parked {
+            parked.bar.row_count = 1;
+        }
+    }
+
+    /// 窗格 `id` 的标签栏行数（多行未开启时恒为 1）。
+    fn pane_tab_row_count(&self, id: PaneId) -> usize {
+        if self.config.tab_bar_wrap != Some(true) {
+            return 1;
+        }
+        let rows = if id == self.editor.panes.focused {
+            self.tabs.row_count
+        } else {
+            self.panes
+                .parked
+                .iter()
+                .find(|p| p.id == id)
+                .map_or(1, |p| p.bar.row_count)
+        };
+        rows.max(1)
+    }
+
+    /// 同一水平行带顶边的最大行数：左右拆分的两边共享同一行带顶边；上下拆分时只有上半部分
+    /// 与当前行带同一顶边，下半部分属于下一个行带。
+    fn band_rows(&self, node: &Node) -> usize {
+        match node {
+            Node::Pane(id) => self.pane_tab_row_count(*id),
+            Node::Split {
+                axis: Axis::Row,
+                first,
+                second,
+                ..
+            } => self.band_rows(first).max(self.band_rows(second)),
+            Node::Split {
+                axis: Axis::Column,
+                first,
+                ..
+            } => self.band_rows(first),
+        }
+    }
+
+    /// 行带 `node` 对应的标签栏高度（至少一行 `TOP_BAR`）。
+    fn band_header_h(&self, node: &Node) -> f32 {
+        self.band_rows(node) as f32 * TOP_BAR
     }
 
     /// 把编辑区的各个矩形设为窗格 `rects` 的。
@@ -635,7 +711,11 @@ impl App {
         if !self.panes.rects.is_empty() {
             return self.panes.rects.clone();
         }
-        vec![self.pane_rects(self.editor.panes.focused, self.panes.area)]
+        vec![self.pane_rects(
+            self.editor.panes.focused,
+            self.panes.area,
+            self.layout.tabs.h.max(TOP_BAR),
+        )]
     }
 
     /// 整张编辑区卡片（含顶栏那一行）：拆分、分栏预览和三栏合并都在它以内。
@@ -710,7 +790,7 @@ impl App {
             if pane.id == focused {
                 return None;
             }
-            let (at, marker) = self.tab_slot_at(pane, x);
+            let (at, marker) = self.tab_slot_at(pane, (x, y));
             let into = TabDrop::Into {
                 pane: pane.id,
                 at: Some(at),
@@ -780,13 +860,61 @@ impl App {
         self.request_redraw();
     }
 
-    /// 在窗格 `pane` 的标签栏上横坐标 `x` 处插入标签：插在第几个标签的位置，以及标出插入处的
+    /// 在窗格 `pane` 的标签栏上位置 `(x, y)` 处插入标签：插在第几个标签的位置，以及标出插入处的
     /// 竖线。
-    pub(in crate::app) fn tab_slot_at(&self, pane: PaneRects, x: f32) -> (usize, Rect) {
+    pub(in crate::app) fn tab_slot_at(&self, pane: PaneRects, (x, y): (f32, f32)) -> (usize, Rect) {
         let hits = match self.panes.parked.iter().find(|p| p.id == pane.id) {
             Some(parked) => &parked.hits[..],
             None => &self.hits.tabs[..],
         };
+        if self.config.tab_bar_wrap == Some(true) {
+            let line_h = winc_theme::TAB_HEIGHT;
+            if hits.is_empty() {
+                return (
+                    0,
+                    Rect::new(
+                        pane.tabs.x,
+                        pane.tabs.y + winc_theme::TAB_INSET,
+                        2.0,
+                        line_h,
+                    ),
+                );
+            }
+            // 按行高把命中项分组，取离鼠标最近的可见行，再按该行可见标签的水平中心确定插入位置。
+            let mut rows: Vec<(f32, Vec<usize>)> = Vec::new();
+            for (i, h) in hits.iter().enumerate() {
+                if let Some((_, items)) =
+                    rows.iter_mut().find(|(y0, _)| (*y0 - h.tab.y).abs() < 1.0)
+                {
+                    items.push(i);
+                } else {
+                    rows.push((h.tab.y, vec![i]));
+                }
+            }
+            let (row_y, items) = rows
+                .iter()
+                .min_by(|a, b| {
+                    let ca = (a.0 + line_h / 2.0 + winc_theme::TAB_INSET - y).abs();
+                    let cb = (b.0 + line_h / 2.0 + winc_theme::TAB_INSET - y).abs();
+                    ca.total_cmp(&cb)
+                })
+                .expect("非空命中列表必有一行");
+            let mut row_hits: Vec<_> = items.iter().map(|&i| &hits[i]).collect();
+            row_hits.sort_by(|a, b| a.tab.x.total_cmp(&b.tab.x));
+            let line_y = row_y + winc_theme::TAB_INSET;
+            let next = row_hits.iter().find(|h| h.tab.x + h.tab.w / 2.0 > x);
+            return match (next, row_hits.last()) {
+                (Some(next), _) => (
+                    next.index,
+                    Rect::new(next.tab.x - TAB_GAP / 2.0 - 1.0, line_y, 2.0, line_h),
+                ),
+                (None, Some(last)) => (
+                    last.index + 1,
+                    Rect::new(last.tab.right() + TAB_GAP / 2.0 - 1.0, line_y, 2.0, line_h),
+                ),
+                (None, None) => (0, Rect::new(pane.tabs.x, line_y, 2.0, line_h)),
+            };
+        }
         let at = hits.iter().filter(|h| h.tab.x + h.tab.w / 2.0 < x).count();
         let line_x = match (hits.get(at), hits.last()) {
             (Some(next), _) => next.tab.x - TAB_GAP / 2.0,

@@ -40,7 +40,7 @@ impl App {
             .filter(|r| r.w > 0.0 && r.h > 0.0)
             .map(|r| cpui_render::Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom));
         crate::windows::WindowHitTest {
-            caption_height: TOP_BAR_END * zoom,
+            caption_height: self.layout.top_bar.bottom() * zoom,
             resize_border,
             control_gap: TAB_GAP * zoom,
             client: self
@@ -146,7 +146,7 @@ impl App {
         if self.panels.sidebar.visible {
             client.push(l.splitter);
         }
-        client.retain(|r| r.w > 0.0 && r.h > 0.0 && r.y < TOP_BAR_END && r.bottom() > 0.0);
+        client.retain(|r| r.w > 0.0 && r.h > 0.0 && r.y < l.top_bar.bottom() && r.bottom() > 0.0);
         client
     }
 
@@ -779,7 +779,7 @@ impl App {
             return Target::TerminalListEdge(group);
         }
         // 插件面板在顶栏所在的一行里也不拖动窗口。
-        if y < TOP_BAR_END && !l.plugin_panel.contains(x, y) {
+        if y < l.top_bar.bottom() && !l.plugin_panel.contains(x, y) {
             // 前台以外窗格的标签栏控件：按下时先切换到该窗格（见 `on_mouse_down`）。
             if self.background_tab_controls().any(|r| r.contains(x, y)) {
                 return Target::Blocked;

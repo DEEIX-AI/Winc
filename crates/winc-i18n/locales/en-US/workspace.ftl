@@ -538,6 +538,10 @@ workspace-tip-collapse-unchanged = Collapse unchanged regions
 workspace-tip-close-tab = Close
 workspace-tip-unpin-tab = Unpin
 workspace-tip-all-tabs = Show all tabs
+workspace-tip-folded-tabs = { $count ->
+    [one] { $count } tab hidden, click to show
+   *[other] { $count } tabs hidden, click to show
+}
 workspace-tip-commit-changes = { $count ->
     [one] Commit · 1 change
    *[other] Commit · { $count } changes

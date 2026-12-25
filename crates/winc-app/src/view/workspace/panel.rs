@@ -1346,7 +1346,14 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, with_key(action.title(), Some(action))))
         }
-        Hover::TabList => Some((app.tabs.list?, t!("workspace-tip-all-tabs").to_owned())),
+        Hover::TabList => Some((
+            app.tabs.list?,
+            if app.tabs.folded.is_empty() {
+                t!("workspace-tip-all-tabs").to_owned()
+            } else {
+                t!("workspace-tip-folded-tabs", count = app.tabs.folded.len())
+            },
+        )),
         Hover::ViewTab(view) => {
             let rect = app.sidebar_tabs().find(|(_, v)| *v == view)?.0;
             let label = match (view, app.commit_count_text()) {

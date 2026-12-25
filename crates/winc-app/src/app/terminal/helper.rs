@@ -51,7 +51,10 @@ impl App {
         let Some(split) = self.terminal.tab().and_then(|tab| tab.split.as_ref()) else {
             return card;
         };
-        let geometry = split.layout.geometry(card, self.terminal_group_right());
+        let geometry =
+            split
+                .layout
+                .geometry(card, self.terminal_group_right(), self.layout.top_bar.h);
         super::area::lifted(geometry.bodies[split.at])
     }
 
@@ -76,13 +79,13 @@ impl App {
     /// 时，原来的第一行成为零头处的半行，位置不变。
     pub(crate) fn terminal_grid(&self) -> Rect {
         let card = self.terminal_content_card();
-        let grid = grid_rect(card, self.fonts.terminal_line_height);
+        let grid = grid_rect(card, self.fonts.terminal_line_height, self.layout.top_bar.h);
         let below = |tab: &TermTab| tab.view_top() > 0 && !tab.modes.has(Modes::ALT_SCREEN);
         if self.terminal.tab().is_some_and(below) {
             return grid;
         }
         Rect {
-            y: card.y + header_height(card),
+            y: card.y + crate::app::terminal::header_height_in(card, self.layout.top_bar.h),
             ..grid
         }
     }
@@ -97,7 +100,7 @@ impl App {
     /// 前台终端的终端区上沿：标签栏的下沿；面板在右侧、拆分成上下排时是它那一块的上沿。
     fn terminal_body_top(&self) -> f32 {
         let card = self.terminal_content_card();
-        card.y + header_height(card)
+        card.y + crate::app::terminal::header_height_in(card, self.layout.top_bar.h)
     }
 
     /// 视口最上面露出的显示行和它上沿的窗口坐标（对齐物理像素，文字不因滚动变模糊）。
@@ -118,7 +121,7 @@ impl App {
         let push = self.terminal.tab().map_or(0.0, TermTab::sticky_push);
         Rect::new(
             card.x,
-            card.y + header_height(card),
+            card.y + crate::app::terminal::header_height_in(card, self.layout.top_bar.h),
             card.w,
             lh * (1.0 - push),
         )
@@ -474,7 +477,7 @@ impl App {
         let metrics = |card| {
             (
                 self.grid_size(card),
-                grid_slack(card, self.fonts.terminal_line_height),
+                grid_slack(card, self.fonts.terminal_line_height, self.layout.top_bar.h),
             )
         };
         let (whole_size, whole_slack) = metrics(whole);

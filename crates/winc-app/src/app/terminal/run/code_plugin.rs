@@ -198,7 +198,11 @@ impl App {
         let group = self.terminal_group_card_in(card);
         (
             self.grid_size(content),
-            grid_slack(group, self.fonts.terminal_line_height),
+            grid_slack(
+                group,
+                self.fonts.terminal_line_height,
+                self.layout.top_bar.h,
+            ),
         )
     }
 

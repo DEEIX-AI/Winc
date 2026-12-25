@@ -61,6 +61,7 @@ impl App {
             Setting::FullTabNames => self.config.full_tab_names != Some(false),
             Setting::TabBarNavigation => self.config.tab_bar_navigation != Some(false),
             Setting::TabActionCloseVisibility => self.tab_close_button_visible(),
+            Setting::TabBarWrap => self.config.tab_bar_wrap == Some(true),
             Setting::CloseTabOnDoubleClick => self.close_tab_on_double_click(),
             Setting::RenameOnTabClick => self.config.rename_on_tab_click != Some(false),
             Setting::NewFileOnDoubleClick => self.config.new_file_on_double_click == Some(true),
@@ -260,6 +261,7 @@ impl App {
             Setting::FullTabNames => self.config.full_tab_names = Some(on),
             Setting::TabBarNavigation => self.config.tab_bar_navigation = Some(on),
             Setting::TabActionCloseVisibility => self.config.tab_action_close_visibility = Some(on),
+            Setting::TabBarWrap => self.config.tab_bar_wrap = Some(on),
             Setting::CloseTabOnDoubleClick => self.config.close_tab_on_double_click = Some(on),
             Setting::RenameOnTabClick => self.config.rename_on_tab_click = Some(on),
             Setting::NewFileOnDoubleClick => self.config.new_file_on_double_click = Some(on),
@@ -414,8 +416,13 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::Minimap | Setting::LineNumbers | Setting::StatusBar | Setting::Outline
+            Setting::Minimap
+                | Setting::LineNumbers
+                | Setting::StatusBar
+                | Setting::Outline
+                | Setting::TabBarWrap
         ) {
+            self.reset_tab_row_counts();
             self.relayout();
         }
         // 关掉大纲时焦点在大纲上的，交给文件树（大纲在辅助栏中时交给编辑区）。
