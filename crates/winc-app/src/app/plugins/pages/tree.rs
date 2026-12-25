@@ -773,6 +773,35 @@ impl PageTree {
         node_at(&self.roots, self.ids.get(id)?)
     }
 
+    /// 按文档顺序对内容中的每张图片调用 `f`，传入所在节点的标识和图片的来源。含未显示的标签页，
+    /// 跳过没有图片的子树。
+    pub(crate) fn each_image(&self, f: &mut dyn FnMut(Option<&Arc<str>>, &MediaSource)) {
+        fn visit(nodes: &Nodes, f: &mut dyn FnMut(Option<&Arc<str>>, &MediaSource)) {
+            for node in nodes.iter() {
+                if !node.has_images() && node.totals.keyed == 0 {
+                    continue;
+                }
+                let id = node.id.as_ref();
+                match &node.kind {
+                    NodeKind::Media(media)
+                    | NodeKind::Box {
+                        backdrop: Some(media),
+                        ..
+                    } => f(id, &media.source),
+                    NodeKind::Anim(anim) => {
+                        (anim.frames.iter()).for_each(|media| f(id, &media.source))
+                    }
+                    NodeKind::Typeset(typeset) => {
+                        (typeset.images.iter()).for_each(|image| f(id, &image.source))
+                    }
+                    _ => {}
+                }
+                visit(node.children(), f);
+            }
+        }
+        visit(&self.roots, f);
+    }
+
     /// 返回节点在树中的位置，用于按文档顺序查找排版坐标。
     pub(crate) fn path(&self, id: &str) -> Option<&[u16]> {
         self.ids.get(id)

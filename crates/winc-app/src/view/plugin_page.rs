@@ -299,10 +299,7 @@ impl PageMeasure for Measurer<'_, '_> {
         let Some(path) = self.app.page_image_id(self.doc, source) else {
             return (None, false);
         };
-        let slot = self
-            .app
-            .page_image_slots()
-            .and_then(|slots| slots.get(&path));
+        let slot = self.app.page_image_size_slot(self.doc, path);
         self.images.insert(path, source.clone());
         match slot {
             Some(ImageSlot::Ready {
@@ -552,6 +549,12 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
             })
             .then(|| (area.h - 2.0 * pad).max(0.0)),
     };
+    // 图片的内容只随节点、图片库和配色变化，此时才核对各处换掉的图片。
+    if cached.as_ref().is_none_or(|old| {
+        (old.key.revision, old.key.images, old.key.theme) != (key.revision, key.images, key.theme)
+    }) {
+        app.track_page_images(doc, &tree);
+    }
     let mut measure = Measurer {
         doc,
         images: HashMap::new(),
