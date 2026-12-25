@@ -8,8 +8,6 @@ use super::*;
 
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use crate::app::animation::ease_out;
-
 /// 其他系统上鼠标滚轮滚动一格的距离（逻辑像素）。
 ///
 /// 依据 Wayland 的 `axis_value120`：一格记为 120，每单位合 1 逻辑像素。
@@ -40,8 +38,21 @@ const SCROLL_INPUT_HOLD: Duration = Duration::from_millis(20);
 
 /// 鼠标滚轮一段过渡的基础时长，取跳转式滚动的时长。
 ///
-/// 同方向连续滚动时，新一段的时长为此值与上一段已运行时间之和，速度不在每格之间从零重新开始。
+/// 同方向连续滚动时，新一段的时长为此值与上一段已运行时间之和，并从当前的速度继续，速度不随
+/// 每格起伏。
 const WHEEL_GLIDE_DURATION: Duration = crate::app::animation::SCROLL_GLIDE;
+
+/// 从静止开始的一段过渡的初速度（每段时长完成的比例）：此时 [`glide_curve`] 就是三次缓出。
+///
+/// 也是初速度的上限，超过时曲线会越过目标再退回。
+const GLIDE_LAUNCH: f32 = 3.0;
+
+/// 返回初速度为 `launch`、末速度为 0 的三次曲线在进度 `t`（0 到 1）处的（完成比例，速度）。
+fn glide_curve(launch: f32, t: f32) -> (f32, f32) {
+    let applied = t * (launch + t * (3.0 - 2.0 * launch + t * (launch - 2.0)));
+    let speed = launch + t * (2.0 * (3.0 - 2.0 * launch) + t * 3.0 * (launch - 2.0));
+    (applied, speed)
+}
 
 /// 触控板手势锁定的滚动方向。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,8 +89,10 @@ impl Axis {
 pub struct WheelGlide {
     /// 本段过渡的起点到目标的总距离（横，纵），单位为逻辑像素。
     distance: (f32, f32),
-    /// 本段已经应用的比例（缓出之后），取值 0 到 1。
+    /// 本段已经应用的比例（按曲线换算之后），取值 0 到 1。
     applied: f32,
+    /// 本段的初速度，见 [`glide_curve`]。
+    launch: f32,
     /// 本段过渡的开始时刻；同方向续接时为上一帧的时刻。
     started: Instant,
     /// 本段过渡的时长；同方向续接时随上一段已运行的时间延长。
@@ -103,7 +116,7 @@ impl WheelGlide {
         (self.distance.0 * left, self.distance.1 * left)
     }
 
-    /// 同方向的新滚动到达时，把尚未完成的距离与新距离合并，并从上一帧的位置继续。
+    /// 同方向的新滚动到达时，把尚未完成的距离与新距离合并，并从上一帧的位置和速度继续。
     ///
     /// 新一段的时长包含上一段已经运行的时间，见 [`WHEEL_GLIDE_DURATION`]。方向相反或上一段
     /// 已经结束（没有余下的距离）时返回 `false`，由调用方开始一段新的过渡。
@@ -113,10 +126,18 @@ impl WheelGlide {
             return false;
         }
         let ran = self.sampled.saturating_duration_since(self.started);
-        self.distance = (left.0 + delta.0, left.1 + delta.1);
+        let duration = WHEEL_GLIDE_DURATION + ran;
+        let distance = (left.0 + delta.0, left.1 + delta.1);
+        // 把当前速度换算为占新一段距离和时长的比例。
+        let progress = (ran.as_secs_f32() / self.duration.as_secs_f32()).min(1.0);
+        let (_, speed) = glide_curve(self.launch, progress);
+        let stretch = duration.as_secs_f32() / self.duration.as_secs_f32();
+        let shrink = self.distance.0.hypot(self.distance.1) / distance.0.hypot(distance.1);
+        self.launch = (speed * stretch * shrink).clamp(0.0, GLIDE_LAUNCH);
+        self.distance = distance;
         self.applied = 0.0;
         self.started = self.sampled;
-        self.duration = WHEEL_GLIDE_DURATION + ran;
+        self.duration = duration;
         true
     }
 
@@ -124,7 +145,7 @@ impl WheelGlide {
     fn take_step(&mut self, now: Instant) -> ((f32, f32), bool) {
         let elapsed = now.saturating_duration_since(self.started).as_secs_f32();
         let progress = (elapsed / self.duration.as_secs_f32()).min(1.0);
-        let applied = ease_out(progress);
+        let (applied, _) = glide_curve(self.launch, progress);
         let fraction = applied - self.applied;
         self.applied = applied;
         self.sampled = now;
@@ -426,6 +447,7 @@ impl App {
             self.scroll.wheel.glide = Some(WheelGlide {
                 distance: delta,
                 applied: 0.0,
+                launch: GLIDE_LAUNCH,
                 started: now,
                 duration: WHEEL_GLIDE_DURATION,
                 sampled: now,
@@ -497,6 +519,51 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 匀速连续转动时，滚动速度在每格到达时不突变，总距离不变。
+    #[test]
+    fn steady_notches_scroll_at_a_steady_speed() {
+        const NOTCH: f32 = 100.0;
+        const FRAME: Duration = Duration::from_millis(5);
+        const FRAMES_PER_NOTCH: usize = 16;
+        const NOTCHES: usize = 10;
+
+        let start = Instant::now();
+        let mut glide = WheelGlide {
+            distance: (0.0, NOTCH),
+            applied: 0.0,
+            launch: GLIDE_LAUNCH,
+            started: start,
+            duration: WHEEL_GLIDE_DURATION,
+            sampled: start,
+            target: ScrollTarget::Nothing,
+            origin: (0.0, 0.0),
+            shift: false,
+            pane: Editor::default().panes.focused,
+        };
+        let mut steps = Vec::new();
+        let mut now = start;
+        loop {
+            let frame = steps.len();
+            if frame > 0 && frame % FRAMES_PER_NOTCH == 0 && frame / FRAMES_PER_NOTCH < NOTCHES {
+                assert!(glide.extend((0.0, NOTCH)));
+            }
+            now += FRAME;
+            let ((_, dy), done) = glide.take_step(now);
+            steps.push(dy);
+            if done {
+                break;
+            }
+        }
+        let total: f32 = steps.iter().sum();
+        assert!((total - NOTCH * NOTCHES as f32).abs() < 0.1, "{total}");
+        assert!(steps.iter().all(|&dy| dy >= 0.0), "{steps:?}");
+        let steady = &steps[FRAMES_PER_NOTCH * 4..FRAMES_PER_NOTCH * NOTCHES];
+        let average = NOTCH / FRAMES_PER_NOTCH as f32;
+        for pair in steady.windows(2) {
+            assert!((pair[1] - pair[0]).abs() < average * 0.1, "{steady:?}");
+        }
+    }
 
     #[test]
     fn fractional_line_deltas_are_tracked_as_continuous_touchpad_gestures() {
