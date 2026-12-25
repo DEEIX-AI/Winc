@@ -316,6 +316,7 @@ const TREE: &[Field] = &[
             config.tree_sort_order = match value.as_str() {
                 Some("name") => Some(TreeSortOrder::Name),
                 Some("modified") => Some(TreeSortOrder::Modified),
+                Some("type") => Some(TreeSortOrder::Type),
                 _ => {
                     problems.push(t!("config-tree-sort-order-invalid", name = name));
                     None
@@ -326,6 +327,7 @@ const TREE: &[Field] = &[
             let value = match config.tree_sort_order? {
                 TreeSortOrder::Name => "name",
                 TreeSortOrder::Modified => "modified",
+                TreeSortOrder::Type => "type",
             };
             Some(Json::String(value.to_owned()))
         },

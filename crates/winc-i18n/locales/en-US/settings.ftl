@@ -211,6 +211,7 @@ settings-path-separator-backslash = Backslash \
 settings-tree-sort-order = Sort Order
 settings-tree-sort-order-name = Name
 settings-tree-sort-order-modified = Modified Time
+settings-tree-sort-order-type = Type
 settings-tree-details = Show File Details
 settings-tree-sticky-scroll = Sticky Folders
 settings-tree-indent-guides = Show Indent Guides
