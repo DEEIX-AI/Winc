@@ -86,11 +86,11 @@ jobs:
               bash release/linux/appimage-el8.sh --prepare
               bash release/linux/appimage-el8.sh
             '
-          cp target/"$TARGET"/release/bundle/appimage/*.AppImage "Winc-${{ needs.sync.outputs.version }}-linux-x64.AppImage"
+          cp target/"$TARGET"/release/bundle/appimage/*.AppImage "Winc-Vim-${{ needs.sync.outputs.version }}-linux-x64.AppImage"
       - uses: actions/upload-artifact@v4
         with:
-          name: Winc-${{ needs.sync.outputs.version }}-EL8-x64-${{ github.run_number }}
-          path: Winc-*.AppImage
+          name: Winc-Vim-${{ needs.sync.outputs.version }}-EL8-x64-${{ github.run_number }}
+          path: Winc-Vim-*.AppImage
           if-no-files-found: error
           retention-days: 14
   windows:
@@ -126,10 +126,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./release/windows/conpty.ps1 -Destination "target/$env:TARGET/release" -Target $env:TARGET
           ./release/windows/package.ps1 -Phase nsis -Target $env:TARGET
-          Move-Item "target/$env:TARGET/release/bundle/nsis/*.exe" "Winc-${{ needs.sync.outputs.version }}-windows-x64-setup.exe"
+          Move-Item "target/$env:TARGET/release/bundle/nsis/*.exe" "Winc-Vim-${{ needs.sync.outputs.version }}-windows-x64-setup.exe"
       - uses: actions/upload-artifact@v4
         with:
-          name: Winc-${{ needs.sync.outputs.version }}-Windows-x64-${{ github.run_number }}
-          path: Winc-*.exe
+          name: Winc-Vim-${{ needs.sync.outputs.version }}-Windows-x64-${{ github.run_number }}
+          path: Winc-Vim-*.exe
           if-no-files-found: error
           retention-days: 14
