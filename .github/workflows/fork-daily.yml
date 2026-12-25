@@ -1,0 +1,122 @@
+name: Winc fork daily
+on:
+  schedule:
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/fork-daily.yml']
+permissions:
+  contents: read
+concurrency:
+  group: winc-fork-daily
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.repository == 'MaNan93/Winc' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.merge.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.WINC_SYNC_TOKEN || github.token }}
+      - id: merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch origin refs/heads/dev:refs/remotes/origin/dev
+          git -c http.https://github.com/.extraheader= fetch --no-tags https://github.com/DEEIX-AI/Winc.git refs/heads/dev
+          upstream=$(git rev-parse FETCH_HEAD)
+          git merge-base --is-ancestor origin/dev "$upstream" || { echo "::error::Fork dev diverged. Review manually."; exit 1; }
+          git merge --no-edit --no-ff -m "Merge dev into main ($upstream)" "$upstream"
+          git push --atomic origin "$upstream:refs/heads/dev" HEAD:refs/heads/main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "Built from $(git rev-parse HEAD), upstream dev $upstream" >> "$GITHUB_STEP_SUMMARY"
+  linux:
+    needs: sync
+    runs-on: ubuntu-24.04
+    env:
+      TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.sync.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build on glibc 2.28
+        run: |
+          rustup show active-toolchain
+          bash release/linux/baseline.sh cargo build --release --locked --target "$TARGET" -p winc -p winc-pty -p winc-server
+          install -Dm755 "target/$TARGET/release/winc-server" target/remote-server/winc-server-Linux-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WSL-server
+          path: target/remote-server/winc-server-Linux-x86_64
+          if-no-files-found: error
+          retention-days: 3
+      - name: Fetch verified AppImage tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node release/linux/download-tools.mjs
+      - name: Package and smoke test on EL8
+        run: |
+          source release/linux/baseline.env
+          docker run --rm -v "$PWD:$PWD" -w "$PWD" -v "$HOME/.cargo:/root/.cargo" -v "$HOME/.rustup:/root/.rustup" \
+            -v "$(command -v node):/usr/local/bin/node:ro" "$BASELINE_IMAGE_x86_64" bash -euc '
+              export PATH=/root/.cargo/bin:/usr/local/bin:$PATH
+              dnf install -y desktop-file-utils squashfs-tools fontconfig libxkbcommon libxkbcommon-x11 libX11 libXcursor libXi libXrandr libwayland-client libwayland-cursor file
+              bash release/linux/appimage-el8.sh --prepare
+              bash release/linux/appimage-el8.sh
+            '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Winc-MaNan93-EL8-x64-${{ github.run_number }}
+          path: target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+          retention-days: 14
+  windows:
+    needs: [sync, linux]
+    if: always() && !cancelled() && needs.sync.result == 'success'
+    runs-on: windows-2025
+    env:
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.sync.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: WSL-server
+          path: target/remote-server
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build unsigned x64 installer
+        shell: pwsh
+        run: |
+          choco install nsis --version=3.11 --allow-downgrade --yes --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked --target $env:TARGET -p winc -p winc-pty
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo xtask icons "target/$env:TARGET/release/bundle/icons"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./release/windows/conpty.ps1 -Destination "target/$env:TARGET/release" -Target $env:TARGET
+          ./release/windows/package.ps1 -Phase nsis -Target $env:TARGET
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Winc-MaNan93-Windows-x64-${{ github.run_number }}
+          path: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14
