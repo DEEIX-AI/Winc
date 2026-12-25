@@ -270,6 +270,8 @@ impl App {
                 path.parent()
                     .is_some_and(|dir| synced_doc_dirs.iter().any(|d| d == dir))
             });
+            // 接收之前已经积累的变化不会再次唤醒界面线程，在此安排取走。
+            self.files_changed();
         }
     }
 
