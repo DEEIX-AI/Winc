@@ -2,7 +2,7 @@
 //! （`路径:行:列`，也认不带行号的路径）。停住时提示指向哪里；按住 ⌘ 时画下划线，⌘ 单击打开：
 //! 网址交给系统，文件在编辑区打开到那一行那一列，⌘⇧ 单击在文件树里定位。
 //!
-//! 只看鼠标所在的一行（网址连同折行的相邻行），不扫整屏和回滚缓冲。相对路径按那一行所在的
+//! 只看鼠标所在的一行（网址与路径连同折行的相邻行），不扫整屏和回滚缓冲。相对路径按那一行所在的
 //! 命令运行时的目录解析（命令块记着 OSC 7 报的目录），没有块时用 shell 最近报的目录，再没有
 //! 用打开的目录。
 
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use super::App;
 use super::helper::{bytes_path, reported_path};
-use super::locate::{locations, position, url_across};
+use super::locate::{location_across, position, url_across};
 use super::tab::{TermTab, cells_text, col_at, logical_text};
 use crate::app::NoticeKind;
 use crate::app::plugins::problems::char_column;
@@ -244,7 +244,7 @@ fn link_at(
     if let Some(link) = osc8_at(tab, text, col, root) {
         return link;
     }
-    // 网址按折行连在一起的逻辑行识别：超过面板宽度的网址取完整的地址。
+    // 网址与路径按折行连在一起的逻辑行识别：超过面板宽度的网址或路径取完整的内容。
     let (rows, at) = logical_rows(tab, line);
     if let Some((start, end, url)) = url_across(&rows, at, col) {
         let target = match file_url(&url) {
@@ -253,9 +253,7 @@ fn link_at(
         };
         return Some((start, end, target));
     }
-    let found = locations(text, true)
-        .into_iter()
-        .find(|l| (l.start..l.end).contains(&col))?;
+    let found = location_across(&rows, at, col, true)?;
     let plain = !found.path.contains(['/', '\\', '.']);
     if plain && !held {
         return None;

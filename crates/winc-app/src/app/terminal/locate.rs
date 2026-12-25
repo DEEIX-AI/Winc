@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use super::helper::{bytes_path, reported_path};
+use super::tab::logical_text;
 use winc_pty::protocol::Line;
 use winc_pty::width::cells as char_cells;
 
@@ -54,10 +55,11 @@ fn path_char(c: char) -> bool {
 
 /// 一行里的字和各自的起始格。
 fn cells(line: &Line) -> (Vec<char>, Vec<usize>, usize) {
-    let mut text = Vec::with_capacity(line.text.len());
-    let mut cols = Vec::with_capacity(line.text.len());
+    let content = logical_text(line);
+    let mut text = Vec::with_capacity(content.len());
+    let mut cols = Vec::with_capacity(content.len());
     let mut col = 0;
-    for (c, w) in char_cells(&line.text) {
+    for (c, w) in char_cells(content) {
         if w == 0 {
             continue;
         }
@@ -68,14 +70,20 @@ fn cells(line: &Line) -> (Vec<char>, Vec<usize>, usize) {
     (text, cols, col)
 }
 
-/// 一行里所有的位置，按出现的顺序。
+/// 字符序列中认出的一处位置（以字符下标计，不含显示格换算）。
+struct CharLocation {
+    start: usize,
+    end: usize,
+    path: String,
+    line: Option<usize>,
+    col: Option<usize>,
+}
+
+/// 一串字里所有的位置，按出现的顺序。
 ///
 /// `bare` 为真时也认不带行号的路径。
-pub(crate) fn locations(line: &Line, bare: bool) -> Vec<Location> {
-    let (text, cols, cell_end) = cells(line);
-    let col_of = |i: usize| cols.get(i).copied().unwrap_or(cell_end);
-
-    let mut out: Vec<Location> = Vec::new();
+fn scan_locations(text: &[char], bare: bool) -> Vec<CharLocation> {
+    let mut out: Vec<CharLocation> = Vec::new();
     let mut i = 0;
     while i < text.len() {
         if !path_char(text[i]) || (i > 0 && path_char(text[i - 1])) {
@@ -92,16 +100,16 @@ pub(crate) fn locations(line: &Line, bare: bool) -> Vec<Location> {
             end += 1;
         }
         // 句末的点不算路径（`see a.rs.`）。
-        let path_end = trim_dots(&text, start, end);
+        let path_end = trim_dots(text, start, end);
         let path: String = text[start..path_end].iter().collect();
         if path_end == end
             && (path.contains('/') || path.contains('\\') || path.contains('.'))
             && !path.ends_with(['/', '\\'])
-            && let Some((line_no, col_no, stop)) = position(&text, end)
+            && let Some((line_no, col_no, stop)) = position(text, end)
         {
-            out.push(Location {
-                start: col_of(start),
-                end: col_of(stop),
+            out.push(CharLocation {
+                start,
+                end: stop,
                 path,
                 line: Some(line_no),
                 col: col_no,
@@ -111,9 +119,9 @@ pub(crate) fn locations(line: &Line, bare: bool) -> Vec<Location> {
         }
         // 不带分隔符和点的词（`src`、`Makefile`）也可能是文件或目录，由调用方按是否存在判断。
         if bare && !path.is_empty() && path != "." && path != ".." {
-            out.push(Location {
-                start: col_of(start),
-                end: col_of(path_end),
+            out.push(CharLocation {
+                start,
+                end: path_end,
                 path,
                 line: None,
                 col: None,
@@ -122,7 +130,7 @@ pub(crate) fn locations(line: &Line, bare: bool) -> Vec<Location> {
         i = end;
     }
     // 扫出来的原本就按位置排好；Python 的按位置插进去，同一处（不带行号的路径）换成它。
-    for found in python(&text, &col_of) {
+    for found in python(text) {
         let at = out.partition_point(|l| l.start < found.start);
         match out.get_mut(at) {
             Some(same) if same.start == found.start => *same = found,
@@ -132,12 +140,27 @@ pub(crate) fn locations(line: &Line, bare: bool) -> Vec<Location> {
     out
 }
 
-/// 折行连在一起的几个显示行中，第 `row` 行第 `col` 格上的网址。
+/// 一行里所有的位置，按出现的顺序。
 ///
-/// 返回网址在第 `row` 行里占的格子范围和完整的网址。
-pub(crate) fn url_across(rows: &[&Line], row: usize, col: usize) -> Option<(usize, usize, String)> {
+/// `bare` 为真时也认不带行号的路径。
+pub(crate) fn locations(line: &Line, bare: bool) -> Vec<Location> {
+    let (text, cols, cell_end) = cells(line);
+    let col_of = |i: usize| cols.get(i).copied().unwrap_or(cell_end);
+    scan_locations(&text, bare)
+        .into_iter()
+        .map(|found| Location {
+            start: col_of(found.start),
+            end: col_of(found.end),
+            path: found.path,
+            line: found.line,
+            col: found.col,
+        })
+        .collect()
+}
+
+/// 把折行连在一起的几个显示行拼成字符序列，同时记下每个字所在的显示行和格子范围。
+fn logical_cells(rows: &[&Line]) -> (Vec<char>, Vec<(usize, usize, usize)>) {
     let mut text = Vec::new();
-    // 每个字所在的显示行、起始格和结束格。
     let mut places = Vec::new();
     for (index, line) in rows.iter().enumerate() {
         let (chars, cols, cell_end) = cells(line);
@@ -146,6 +169,44 @@ pub(crate) fn url_across(rows: &[&Line], row: usize, col: usize) -> Option<(usiz
             places.push((index, cols[i], cols.get(i + 1).copied().unwrap_or(cell_end)));
         }
     }
+    (text, places)
+}
+
+/// 折行连在一起的几个显示行中，第 `row` 行第 `col` 格上的路径或「文件:行」。
+///
+/// 返回它在第 `row` 行里占的格子范围和完整的路径及位置。
+pub(crate) fn location_across(
+    rows: &[&Line],
+    row: usize,
+    col: usize,
+    bare: bool,
+) -> Option<Location> {
+    let (text, places) = logical_cells(rows);
+    let inside =
+        |&(at, start, end): &(usize, usize, usize)| at == row && (start..end).contains(&col);
+    scan_locations(&text, bare).into_iter().find_map(|found| {
+        places[found.start..found.end].iter().any(inside).then(|| {
+            let mut cells = places[found.start..found.end]
+                .iter()
+                .filter(|place| place.0 == row);
+            let first = cells.next().expect("路径覆盖这一行");
+            let last = cells.next_back().unwrap_or(first);
+            Location {
+                start: first.1,
+                end: last.2,
+                path: found.path,
+                line: found.line,
+                col: found.col,
+            }
+        })
+    })
+}
+
+/// 折行连在一起的几个显示行中，第 `row` 行第 `col` 格上的网址。
+///
+/// 返回网址在第 `row` 行里占的格子范围和完整的网址。
+pub(crate) fn url_across(rows: &[&Line], row: usize, col: usize) -> Option<(usize, usize, String)> {
+    let (text, places) = logical_cells(rows);
     let inside =
         |&(at, start, end): &(usize, usize, usize)| at == row && (start..end).contains(&col);
     scan_urls(&text).into_iter().find_map(|(start, end, url)| {
@@ -254,7 +315,7 @@ pub(super) fn position(text: &[char], at: usize) -> Option<(usize, Option<usize>
 }
 
 /// Python 的 `File "路径", line 3`。
-fn python(text: &[char], col_of: &impl Fn(usize) -> usize) -> Vec<Location> {
+fn python(text: &[char]) -> Vec<CharLocation> {
     const HEAD: &str = "File \"";
     const LINE: &str = "\", line ";
     let s: String = text.iter().collect();
@@ -278,11 +339,10 @@ fn python(text: &[char], col_of: &impl Fn(usize) -> usize) -> Vec<Location> {
             && !path.is_empty()
             && !path.starts_with('<')
         {
-            // 字节偏移换成第几个字，再换成格。
-            let index = |byte: usize| s[..byte].chars().count();
-            out.push(Location {
-                start: col_of(index(path_start)),
-                end: col_of(index(path_start) + path.chars().count()),
+            let start = s[..path_start].chars().count();
+            out.push(CharLocation {
+                start,
+                end: start + path.chars().count(),
                 path: path.to_string(),
                 line: Some(line),
                 col: None,

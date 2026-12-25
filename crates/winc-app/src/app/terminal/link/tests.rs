@@ -64,3 +64,41 @@ fn osc8_links_span_their_text_and_take_the_nearby_position() {
     assert_eq!(at(&tab, 0), Some((0, 4, url)));
     assert_eq!(at(&tab, 5), None);
 }
+
+/// 超过终端宽度的文件路径折行到下一行后，在上一行或下一行上悬停/点击都解析出完整的路径（含远端 SSH 路径）。
+#[test]
+fn wrapped_file_path_resolves_complete_path_on_both_rows() {
+    let mut term = winc_pty::Terminal::new(24, 3, 0);
+    let output = "$ /home/user/projects/demo/src/main.rs:12:3";
+    term.feed(output.as_bytes());
+    let frame = term.take_frame().unwrap();
+    let mut tab = TermTab::new(
+        1,
+        winc_pty::protocol::Size {
+            cols: frame.cols,
+            rows: frame.rows,
+            ..Default::default()
+        },
+    );
+    tab.apply(frame);
+    assert!(tab.line(0).unwrap().wrapped);
+
+    let target = winc_backend::Target::new("devbox").unwrap();
+    let root = winc_backend::virtual_path(&target, b"/home/user/projects/demo");
+    let expected = Target::File {
+        path: winc_backend::virtual_path(&target, b"/home/user/projects/demo/src/main.rs"),
+        line: Some(12),
+        col: Some(3),
+    };
+
+    // 第 0 行："$ " 之后从第 2 格到行尾第 24 格。
+    assert_eq!(
+        link_at(&tab, 0, 5, Some(&root), true, &|_, _| true),
+        Some((2, 24, expected.clone()))
+    );
+    // 第 1 行：从第 0 格到 "mo/src/main.rs:12:3" 末尾（19 格）。
+    assert_eq!(
+        link_at(&tab, 1, 4, Some(&root), true, &|_, _| true),
+        Some((0, 19, expected))
+    );
+}
