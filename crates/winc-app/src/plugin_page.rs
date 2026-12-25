@@ -571,11 +571,22 @@ pub(crate) struct FieldTail {
     pub starts: crate::field::Rows,
 }
 
-type CellTokens = (
-    u64,
-    Arc<str>,
-    Arc<std::sync::OnceLock<Vec<winc_syntax::TokenKind>>>,
-);
+/// 代码框的着色，由后台任务计算，算完之前沿用按编辑位置移动的上一次结果。
+#[derive(Debug)]
+pub(crate) struct CellTokens {
+    /// 所着色的文字版本。
+    pub revision: u64,
+    /// 所着色的语言。
+    pub language: Arc<str>,
+    /// 所着色的文字，过长而不着色时为空。
+    pub text: Arc<String>,
+    /// 后台任务是否已提交，任务满额时在以后的帧中重试。
+    pub started: bool,
+    /// 后台任务写入的逐字节词法类别。
+    pub result: Arc<std::sync::OnceLock<Vec<winc_syntax::TokenKind>>>,
+    /// 结果写入之前使用的逐字节词法类别。
+    pub interim: Vec<winc_syntax::TokenKind>,
+}
 
 /// 由窗格布局持有的输入框绘制缓存。
 #[derive(Debug, Default)]
@@ -588,7 +599,7 @@ pub(crate) struct FieldPaint {
     pub measured: Option<(u64, f32, Font, f32, f32, f32)>,
     /// 本帧需要详细坐标。
     pub used: bool,
-    /// 文字版本、语言与逐字节词法类别。
+    /// 代码框的着色。
     pub tokens: Option<CellTokens>,
     /// 上次在各层容器内定位的文字版本、光标位置和折行方向。
     pub follow: Option<(u64, usize, bool)>,

@@ -26,10 +26,11 @@ impl FieldPaint {
             + bytes(&view.rows)
             + bytes(&view.ends)
             + view.measured.as_ref().map_or(0, |(s, _)| s.capacity())
-            + self
-                .tokens
-                .as_ref()
-                .map_or(0, |(_, _, kinds)| kinds.get().map_or(0, bytes))
+            + self.tokens.as_ref().map_or(0, |tokens| {
+                tokens.text.capacity()
+                    + bytes(&tokens.interim)
+                    + tokens.result.get().map_or(0, bytes)
+            })
             + self.lines.as_ref().map_or(0, |l| {
                 size_of::<FieldLines>()
                     + l.wrap.display.capacity()

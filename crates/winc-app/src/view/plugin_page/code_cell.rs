@@ -1,7 +1,7 @@
 //! 代码框的折行和语法着色。折行随文字和尺寸更新，着色只在绘制时计算。
 
 use super::*;
-use crate::plugin_page::{FieldLines, FieldPaint};
+use crate::plugin_page::{CellTokens, FieldLines, FieldPaint};
 use winc_syntax::TokenKind;
 
 use crate::app::plugins::pages::{MAX_HIGHLIGHT, MAX_LINES};
@@ -47,7 +47,7 @@ impl FieldPaint {
             } else {
                 chars.min(measured + 8192)
             };
-            8192 + span * 64 + bytes * 12
+            8192 + span * 64 + bytes * 14
         } else {
             1024 + chars * 32 + bytes
         };
@@ -199,33 +199,43 @@ impl FieldPaint {
         if self
             .tokens
             .as_ref()
-            .is_none_or(|(rev, lang, _)| *rev != input.revision || lang != language)
+            .is_none_or(|tokens| tokens.revision != input.revision || tokens.language != *language)
         {
-            self.tokens = None;
-            let result = Arc::new(std::sync::OnceLock::new());
-            let target = Arc::downgrade(&result);
-            let lang = language.clone();
-            if input.chars > MAX_HIGHLIGHT {
-                let _ = result.set(Vec::new());
-                self.tokens = Some((input.revision, language.clone(), result));
-            } else if let Some(tasks) = app.page_painting()
+            let old = (self.tokens.take()).filter(|tokens| tokens.language == *language);
+            let short = input.chars <= MAX_HIGHLIGHT;
+            let text = if short {
+                field.snapshot()
+            } else {
+                Arc::default()
+            };
+            let tokens = CellTokens {
+                revision: input.revision,
+                language: language.clone(),
+                started: !short,
+                result: Arc::default(),
+                interim: old.map_or_else(Vec::new, |old| shifted(old.kinds(), &old.text, &text)),
+                text,
+            };
+            self.tokens = Some(tokens);
+        }
+        if let Some(tokens) = &mut self.tokens {
+            if !tokens.started
+                && let Some(tasks) = app.page_painting()
                 && tasks.available()
             {
-                let text = field.snapshot();
-                if tasks.start(move || {
+                let target = Arc::downgrade(&tokens.result);
+                let (lang, text) = (language.clone(), Arc::clone(&tokens.text));
+                tokens.started = tasks.start(move || {
                     if let Some(target) = target.upgrade() {
                         let _ = target.set(highlight(&lang, &text));
                     }
-                }) {
-                    self.tokens = Some((input.revision, language.clone(), result));
-                }
+                });
+            }
+            if !tokens.interim.is_empty() && tokens.result.get().is_some() {
+                tokens.interim = Vec::new();
             }
         }
-        let kinds = self
-            .tokens
-            .as_ref()
-            .and_then(|(_, _, result)| result.get())
-            .map_or(&[][..], Vec::as_slice);
+        let kinds = self.tokens.as_ref().map_or(&[][..], CellTokens::kinds);
         let text = if focused {
             app.ime.field_preedit.as_str()
         } else {
@@ -312,6 +322,33 @@ impl FieldPaint {
         let ime_y = (box_rect.y + 2.0).clamp(area.y, (area.bottom() - ime_h).max(area.y));
         Some(Rect::new(ime_x, ime_y, ime_w, ime_h))
     }
+}
+
+impl CellTokens {
+    /// 当前可用的逐字节词法类别。
+    fn kinds(&self) -> &[TokenKind] {
+        self.result.get().unwrap_or(&self.interim)
+    }
+}
+
+/// 把 `old` 的逐字节词法类别 `kinds` 移到 `new` 上：两端未变的文字保留类别，中间的文字沿用前一个
+/// 字节的类别。`kinds` 与 `old` 的长度不同时没有可用的类别。
+fn shifted(kinds: &[TokenKind], old: &str, new: &str) -> Vec<TokenKind> {
+    if kinds.len() != old.len() || new.is_empty() {
+        return Vec::new();
+    }
+    let (a, b) = (old.as_bytes(), new.as_bytes());
+    let head = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    let room = a.len().min(b.len()) - head;
+    let tail = (a.iter().rev().zip(b.iter().rev()).take(room))
+        .take_while(|(a, b)| a == b)
+        .count();
+    let fill = head.checked_sub(1).map_or(TokenKind::Text, |at| kinds[at]);
+    let mut moved = Vec::with_capacity(new.len());
+    moved.extend_from_slice(&kinds[..head]);
+    moved.resize(new.len() - tail, fill);
+    moved.extend_from_slice(&kinds[old.len() - tail..]);
+    moved
 }
 
 fn height(wrap: &AreaWrap<crate::field::Rows>, code: bool) -> f32 {
