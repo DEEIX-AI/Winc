@@ -18,7 +18,7 @@ use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
 use crate::view::find_bar::draw_match;
 use crate::view::preview::typeset_items::draw_check;
-use winc_theme::{PROSE_FONT, Palette};
+use winc_theme::{PROSE_FONT, Palette, SCROLLBAR_HIT};
 
 mod code_buttons;
 mod layout;
@@ -728,12 +728,22 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1);
                         let copied = (copied_code.as_ref())
                             .is_some_and(|copied| std::sync::Arc::ptr_eq(copied, text));
+                        // 图可能超出预览区域：按钮排在露出部分的右上角，避开竖向滚动条。
+                        let corner = if *diagram {
+                            let right = (r.right())
+                                .min(area.right())
+                                .min(whole.right() - SCROLLBAR_HIT);
+                            let y = r.y.max(area.y).min((r.bottom() - 40.0).max(r.y));
+                            Rect::new(r.x, y, right - r.x, r.bottom() - y)
+                        } else {
+                            r
+                        };
                         // 刚复制过的代码块，鼠标移开后「已复制」仍留在原处，直到到时收起。
                         if copied && !hovered {
-                            copied_pill(frame, p, copy_button(r), pill_optical, area);
+                            copied_pill(frame, p, copy_button(corner), pill_optical, area);
                         }
                         if hovered {
-                            let button = copy_button(r);
+                            let button = copy_button(corner);
                             // 复制按钮换成「已复制」，右边缘不变，其余按钮从它起向左依次排开。
                             let slot = if copied {
                                 copied_pill(frame, p, button, pill_optical, area)

@@ -312,7 +312,10 @@ impl App {
             && keys.control_key() != keys.super_key()
             && !keys.shift_key()
             && !keys.alt_key();
-        let zoomed = match self.target_at(self.pointer.mouse.0, self.pointer.mouse.1) {
+        let (x, y) = self.pointer.mouse;
+        // 全屏查看的图自行缩放，浮层下面的内容不缩放：都交给滚动处理。
+        let zoomed = match self.target_at(x, y) {
+            _ if self.on_diagram_view(x, y) || self.overlay_covers(x, y) => None,
             Target::Editor if self.on_pdf_body() => Some(Zoomed::Pdf),
             Target::Picture => Some(Zoomed::Picture),
             Target::MarkdownText(_) => Some(Zoomed::Markdown),
@@ -383,12 +386,15 @@ impl App {
     }
 
     /// 处理双指捏合 `delta`（放大为正，相对变化）：交给鼠标所在的图、PDF、图片，或调整编辑区、
-    /// 终端、Markdown 预览的字号。
+    /// 终端、Markdown 预览的字号。被浮层遮住时不处理。
     pub(in crate::app) fn pinch(&mut self, delta: f32) {
         if self.diagram_view_pinch(delta) {
             return;
         }
         let (x, y) = self.pointer.mouse;
+        if self.overlay_covers(x, y) {
+            return;
+        }
         if let Some(pane) = self.background_pane_at(x, y) {
             self.with_pane(pane, |app| app.pinch_in_pane(delta));
             self.refresh_pointer_hover();
