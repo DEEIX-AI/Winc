@@ -679,13 +679,21 @@ fn summary(app: &App) -> (String, Color) {
         };
         return (text, p.text_dim);
     }
+    (search_summary(engine, searching), p.text_muted)
+}
+
+/// 返回文件数和匹配数，未搜完时标明进度或下限。
+pub(in crate::view) fn search_summary(
+    engine: &winc_editor::ProjectSearch,
+    searching: bool,
+) -> String {
     let more = if engine.is_truncated() || engine.gave_up() || engine.remote_failed() {
         "+"
     } else {
         ""
     };
     let (files, total) = (engine.results.len(), engine.total());
-    let text = if searching {
+    if searching {
         t!(
             "workspace-search-summary-searching",
             files = files,
@@ -699,8 +707,7 @@ fn summary(app: &App) -> (String, Color) {
             total = total,
             more = more
         )
-    };
-    (text, p.text_muted)
+    }
 }
 
 /// 在预览区 `area` 中绘制选中处周围的几行：左侧是行号，选中的一行铺底色、匹配铺琥珀色底；

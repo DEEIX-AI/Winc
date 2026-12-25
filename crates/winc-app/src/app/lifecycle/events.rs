@@ -725,6 +725,7 @@ impl App {
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
             UserEvent::Searched => {
                 self.poll_global();
+                self.poll_picker_search(Instant::now());
                 if self.search_dialog.preview.is_loading()
                     || self.overlays.picker.preview.0.is_loading()
                 {
@@ -1195,6 +1196,7 @@ impl App {
 
         // 方向键浏览结果的防抖到期时打开最后选中的匹配。
         earliest(&mut wake, self.poll_browse(now));
+        earliest(&mut wake, self.poll_picker_search(now));
         earliest(&mut wake, self.poll_search_dialog(now));
 
         // 开启闪烁时才定时唤醒，并要求窗口有焦点且可见、焦点位于可输入位置、当前文档可以编辑文字

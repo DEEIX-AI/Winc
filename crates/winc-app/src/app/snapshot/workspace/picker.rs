@@ -3,6 +3,120 @@
 
 use super::*;
 
+fn finish_picker_search(app: &mut App) {
+    let due = Instant::now() + Duration::from_secs(1);
+    let deadline = due + Duration::from_secs(5);
+    while app.poll_picker_search(due).is_some() {
+        assert!(Instant::now() < deadline, "快速打开搜索未结束");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// 正文按处列出，文件表换新后回车仍跳到选中的那一处，列按字符计算。
+#[test]
+fn quick_search_opens_the_selected_occurrence() {
+    let dir = sample_folder("quick-search");
+    let extra = sample_folder("quick-search-extra");
+    let path = dir.join("src/notes.md");
+    std::fs::write(&path, "# 记录\n前言 目标:7 与 目标:7\n").unwrap();
+    std::fs::write(dir.join(".gitignore"), "skip.txt\n").unwrap();
+    std::fs::write(dir.join("skip.txt"), "目标:7").unwrap();
+    std::fs::write(extra.join("other.txt"), "另一个目录的目标:7").unwrap();
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.add_folder(&extra);
+    app.run(Command::Insert("尚未保存的目标:7\n".into()));
+    app.panels.global.open_only = true;
+    app.panels.global.query.set_text("hello");
+    app.run_global_search();
+    app.panels.global.engine.wait();
+
+    assert!(app.run_action(winc_keymap::Action::QuickOpen));
+    app.edit_field(|f| f.insert("%"));
+    assert!(app.poll_picker_search(Instant::now()).is_none());
+    assert!(app.overlays.picker.hits.is_empty());
+    let before = Instant::now();
+    app.edit_field(|f| f.insert("目标:7"));
+    assert!(app.poll_picker_search(before).unwrap() > before);
+    finish_picker_search(&mut app);
+    let picker = &app.overlays.picker;
+    assert_eq!(picker.hits.len(), 4);
+    let rows: Vec<_> = (0..picker.hits.len())
+        .map(|i| picker.content_row(i).unwrap())
+        .collect();
+    assert!(rows.iter().any(|(f, _)| f.path == dir.join("a.txt")));
+    assert!(rows.iter().any(|(f, _)| f.path == extra.join("other.txt")));
+    let selected = rows.iter().rposition(|(f, _)| f.path == path).unwrap();
+    let found = rows[selected].1;
+    assert_eq!(&found.preview[found.highlight.clone()], "目标:7");
+    for _ in 0..selected {
+        app.picker_move(true);
+    }
+
+    app.overlays.picker.index.refresh();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app.overlays.picker.index.is_ready() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+        app.picker_indexed();
+    }
+    shoot_if_asked(&mut app, "quick-search");
+    app.picker_accept();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_ref(), Some(&path));
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.from()), (1, 10));
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.to()), (1, 14));
+    assert_eq!(app.focus, Focus::Editor);
+    assert_eq!(app.panels.global.engine.total(), 1);
+    assert_eq!(app.panels.global.query.text(), "hello");
+    std::fs::remove_dir_all(dir).unwrap();
+    std::fs::remove_dir_all(extra).unwrap();
+}
+
+/// 没有工作区时搜索未命名文档。改词、换前缀和关闭面板都不能再打开旧结果。
+#[test]
+fn quick_search_drops_stale_matches_and_leaves_commands_alone() {
+    let mut app = blank_app(true);
+    app.new_file_with_text("第一个\n100% Ready".into(), None);
+    let target = app.editor.active().unwrap().id;
+    app.new_file();
+    let current = app.editor.active().unwrap().id;
+    app.open_picker();
+    app.edit_field(|f| f.insert("%ready"));
+    finish_picker_search(&mut app);
+    assert_eq!(app.overlays.picker.hits.len(), 1);
+    app.edit_field(|f| f.insert("!"));
+    app.picker_accept();
+    assert!(app.overlays.picker.open);
+    assert_eq!(app.editor.active().unwrap().id, current);
+
+    app.poll_picker_search(Instant::now() + Duration::from_secs(1));
+    app.open_palette();
+    app.edit_field(|f| f.insert("%ready"));
+    app.handle_event(UserEvent::Searched);
+    assert_eq!(app.overlays.picker.input.text(), ">%ready");
+    assert!(app.picker_lists_commands());
+    assert!(app.overlays.picker.content_search().is_none());
+
+    app.open_picker();
+    app.edit_field(|f| f.insert("%ready"));
+    app.close_picker();
+    assert!(
+        app.poll_picker_search(Instant::now() + Duration::from_secs(1))
+            .is_none()
+    );
+    app.open_picker();
+    app.edit_field(|f| f.insert("%% ready"));
+    finish_picker_search(&mut app);
+    app.picker_accept();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.id, target);
+    assert_eq!(
+        doc.text_range(doc.selection.from(), doc.selection.to())
+            .unwrap(),
+        "% Ready"
+    );
+}
+
 /// 选中的是只在最近打开中的文件（被忽略）时后台换了文件表：换表以后仍选中它，回车打开的
 /// 还是它。
 #[test]

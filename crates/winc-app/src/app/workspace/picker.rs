@@ -1,8 +1,10 @@
 //! 快速打开面板（`⌘P`）：面板的开关、查询、选择，以及最近打开的文件。
 //!
-//! 输入框内容以 `>` 开头时进入命令面板（见 `palette.rs`），以 `@` 开头时列出当前文件的符号。
+//! 输入框以 `>` 开头时进入命令面板，以 `@` 开头时列出当前文件的符号，以 `%` 开头时搜索文件内容。
 //! 文件名后面可以写位置（`main.rs:42:7`、`main.rs#L10-L20` 等，见 [`goto`]），打开后选中该处；
 //! 只写 `:位置` 时在当前文件中跳转，输入时预览目标行。
+
+mod content;
 
 use winc_editor::goto::{self, TargetPos};
 
@@ -296,6 +298,7 @@ impl App {
         self.drop_workspace_symbols();
         self.end_goto_preview(false);
         self.overlays.picker.goto = None;
+        self.overlays.picker.drop_content_search();
         self.overlays.picker.index.forget_query();
         self.overlays.picker.open = false;
         self.overlays.picker.log_choices = None;
@@ -544,7 +547,7 @@ impl App {
         rect
     }
 
-    /// 面板是否按输入框的前缀切换内容（文件、`>` 命令、`@` 符号、`#` 工作区符号、`:` 位置）：
+    /// 面板是否按输入框的前缀切换内容（文件、`>` 命令、`@` 符号、`#` 工作区符号、`%` 正文、`:` 位置）：
     /// 位置浮窗和分支、位置、目录、语言、提示、Vim、远端等列表不按前缀切换。
     pub(crate) fn picker_in_text_mode(&self) -> bool {
         let picker = &self.overlays.picker;
@@ -555,6 +558,7 @@ impl App {
 
     /// 按输入框中的文字重新生成结果列表，每次键入都调用。
     pub(in crate::app) fn picker_refresh(&mut self) {
+        self.overlays.picker.drop_content_search();
         if !self.picker_lists_workspace_symbols() {
             self.drop_workspace_symbols();
         }
@@ -624,6 +628,10 @@ impl App {
             return;
         }
         self.end_goto_preview(false);
+
+        if self.picker_in_text_mode() && self.overlays.picker.input.text().starts_with('%') {
+            return self.overlays.picker.schedule_content_search();
+        }
 
         // 写的是工作区以外的文件（本机绝对路径 / `~/`，或远端项目下的 POSIX 绝对路径）：只列出这一个文件。
         let (path, goto) = goto::split_typed(self.overlays.picker.input.text());
@@ -783,13 +791,21 @@ impl App {
     /// 面板打开时按新表重新列出结果，并保持原来选中的文件（用户可能已用 `↓` 选好，正要按 `↩`）；
     /// 新表中没有该文件时才回到第一条。
     pub(in crate::app) fn picker_indexed(&mut self) {
+        let picker = &self.overlays.picker;
+        let files = picker.open
+            && picker.content.is_none()
+            && !self.picker_lists_commands()
+            && !self.picker_lists_symbols()
+            && !self.picker_lists_workspace_symbols()
+            && picker.log_choices.is_none()
+            && picker.tab_windows.is_none()
+            && matches!(picker.mode, PickerMode::Text | PickerMode::RecentFiles);
         // 结果下标只对旧表有效，换表之前先按旧表取出选中项的路径。
-        let selected = self
-            .overlays
-            .picker
+        let selected = picker
             .hits
-            .get(self.overlays.picker.selected)
-            .and_then(|&i| self.overlays.picker.index.absolute(i));
+            .get(picker.selected)
+            .filter(|_| files)
+            .and_then(|&i| picker.index.absolute(i));
 
         let changed = self.overlays.picker.index.poll();
         let missing = self.overlays.picker.index.take_missing();
@@ -800,16 +816,7 @@ impl App {
         self.forget_checked_links();
         self.reveal_filtered();
 
-        let files = !self.picker_lists_commands()
-            && !self.picker_lists_symbols()
-            && !self.picker_lists_workspace_symbols()
-            && self.overlays.picker.log_choices.is_none()
-            && self.overlays.picker.tab_windows.is_none()
-            && matches!(
-                self.overlays.picker.mode,
-                PickerMode::Text | PickerMode::RecentFiles
-            );
-        if self.overlays.picker.open && files && self.overlays.picker.places().is_none() {
+        if files {
             let scroll = self.overlays.picker.scroll;
             self.picker_refresh();
 
@@ -873,6 +880,7 @@ impl App {
         };
 
         self.picker_reveal();
+        self.overlays.picker.remember_content_selection();
         if self.picker_lists_symbols() {
             self.symbols_preview();
         }
@@ -934,6 +942,9 @@ impl App {
                 return self.workspace_symbols_accept();
             }
             PickerMode::Text if self.picker_lists_symbols() => return self.symbols_accept(),
+            PickerMode::Text if self.overlays.picker.content.is_some() => {
+                return self.accept_content_match();
+            }
             PickerMode::Text | PickerMode::RecentFiles => {}
         }
         let goto = self.overlays.picker.goto.take();
@@ -1247,8 +1258,10 @@ pub struct Picker {
     pub(crate) doc: Option<DocumentId>,
     /// 快速打开面板中的查询输入。
     pub(crate) input: TextField,
-    /// 当前查询命中的文件索引下标。
+    /// 当前列表各行对应的下标。搜索正文时每处匹配占一行，下标指向搜索结果中的文件。
     pub(crate) hits: Vec<usize>,
+    /// 仅在快速打开中输入 `%` 时持有，换查询或关闭面板时释放并取消后台搜索。
+    content: Option<Box<content::ContentSearch>>,
     /// 当前选中的结果在 `Picker::hits` 中的序号（从 0 起）。
     pub(crate) selected: usize,
     /// 分支选择器打开时自动选中的行（`Picker::selected` 的值）；移动选中项或输入查询后为 `None`。
@@ -1312,6 +1325,7 @@ impl Default for Picker {
             doc: None,
             input: TextField::default(),
             hits: Vec::new(),
+            content: None,
             selected: 0,
             default: None,
             recent: 0,

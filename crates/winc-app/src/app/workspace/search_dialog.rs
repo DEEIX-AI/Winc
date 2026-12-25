@@ -818,14 +818,19 @@ impl App {
         if self.search_dialog.open {
             self.close_search_dialog();
         }
-        if let Some(id) = winc_editor::untitled_id(&path) {
+        self.open_search_match(&path, line, col, len);
+    }
+
+    /// 搜索结果可能指向未命名的文档，按文档标识切换到已有标签。
+    pub(super) fn open_search_match(&mut self, path: &Path, line: usize, col: usize, len: usize) {
+        if let Some(id) = winc_editor::untitled_id(path) {
             if let Some(index) = self.editor.index_of(id) {
                 self.activate_tab(index);
                 self.jump_to(line, col, len);
             }
             return;
         }
-        self.open_path_then(&path, move |app| app.jump_to(line, col, len));
+        self.open_path_then(path, move |app| app.jump_to(line, col, len));
     }
 
     /// 焦点在辅助栏的「搜索」标签里：结果列表，或对话框关着时的查询。

@@ -827,17 +827,31 @@ fn draw_match_row(
         caps_label(frame, app, size, (x, end.slot), &number, p.text_muted, clip);
     }
     let right = numbers_right - end.numbers - end.pad;
-    let (preview, highlight) = (found.preview.as_str(), found.highlight.clone());
     let replaced = if replacing {
         app.panels
             .global
             .cached_preview()
-            .map(|r| r.apply(preview, highlight.clone()))
+            .map(|r| r.apply(&found.preview, found.highlight.clone()))
     } else {
         None
     };
+    let span = row.x + PANEL_TEXT..right;
+    draw_match_preview(app, frame, row, clip, span, found, replaced.as_deref());
+}
 
-    let x0 = row.x + PANEL_TEXT;
+/// 在一行的指定横向范围内绘制预览，优先保证命中的文字可见。
+pub(in crate::view) fn draw_match_preview(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    clip: Rect,
+    span: std::ops::Range<f32>,
+    found: &winc_editor::LineMatch,
+    replaced: Option<&str>,
+) {
+    let p = &*app.palette;
+    let (x0, right) = (span.start, span.end);
+    let (preview, highlight) = (found.preview.as_str(), &found.highlight);
     let (before, matched, after) = (
         &preview[..highlight.start],
         &preview[highlight.clone()],
@@ -849,9 +863,7 @@ fn draw_match_row(
     let before_w = frame.measure(Font::ui(app.fonts.ui), before);
     let matched_w = frame.measure(Font::ui(app.fonts.ui), matched);
     // 展开替换时，替换后的文本也要露出来，因此计入宽度。
-    let replaced_w = replaced
-        .as_deref()
-        .map_or(0.0, |r| frame.measure(Font::ui(app.fonts.ui), r) + 3.0);
+    let replaced_w = replaced.map_or(0.0, |r| frame.measure(Font::ui(app.fonts.ui), r) + 3.0);
     let overflow = before_w + matched_w + replaced_w + 8.0 - room;
     let mut x = x0;
     let mut before = before;
@@ -888,7 +900,7 @@ fn draw_match_row(
     frame.rect_clipped(mark, 3.0, mark_color, clip);
     let end = ui_text(frame, app, x, row, matched, p.text, clip);
 
-    if let Some(new) = &replaced {
+    if let Some(new) = replaced {
         // 被替换的文本划一道删除线，其后是替换后的文本，底色为绿色调。
         let strike = Rect::new(x, row.y + row.h / 2.0, end - x, 1.0);
         frame.rect_clipped(strike, 0.0, p.text_muted, clip);
