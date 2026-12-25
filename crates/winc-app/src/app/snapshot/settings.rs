@@ -221,5 +221,19 @@ fn palette_shortcuts_outline_toggle_and_open_global_config() {
         Some(config_path.as_path())
     );
 
+    // 4. 项目配置文件：不存在时创建 .winc/config.json 并打开，已存在时不覆写内容。
+    let project_config = winc_config::project_config_path(&dir);
+    assert!(!project_config.exists());
+    assert!(app.run_action(Action::OpenProjectConfigFile));
+    assert!(project_config.exists());
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(project_config.as_path())
+    );
+    let custom = "{\n  \"files\": {\"exclude\": [\"dist/**\"]}\n}\n";
+    std::fs::write(&project_config, custom).unwrap();
+    assert!(app.run_action(Action::OpenProjectConfigFile));
+    assert_eq!(std::fs::read_to_string(&project_config).unwrap(), custom);
+
     std::fs::remove_dir_all(&dir).unwrap();
 }

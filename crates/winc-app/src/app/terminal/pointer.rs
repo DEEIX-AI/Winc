@@ -165,13 +165,16 @@ impl App {
         }
     }
 
+    /// 活动终端中的程序是否开启了鼠标上报。
+    fn terminal_wants_mouse(&self) -> bool {
+        self.terminal
+            .tab()
+            .is_some_and(|t| t.ended.is_none() && input::wants_mouse(t.modes))
+    }
+
     /// 程序当前是否需要鼠标：开了鼠标上报、没按住 ⇧。
     fn terminal_reports_mouse(&self) -> bool {
-        !self.pointer.modifiers.shift_key()
-            && self
-                .terminal
-                .tab()
-                .is_some_and(|t| t.ended.is_none() && input::wants_mouse(t.modes))
+        !self.pointer.modifiers.shift_key() && self.terminal_wants_mouse()
     }
 
     /// 坐标 `(x, y)` 所在终端当前是否需要鼠标：开了鼠标上报、没按住 ⇧。
@@ -235,7 +238,9 @@ impl App {
             return;
         }
         // ⇧ 单击：保留选区起点，把终点移到点击处，之后可以继续拖动。
+        // 程序开启了鼠标上报时，按住 ⇧ 是绕过上报来新建选区，不沿用上一次的起点。
         if self.pointer.modifiers.shift_key()
+            && !self.terminal_wants_mouse()
             && let Some(head) = self.terminal_point(x, y, true)
             && let Some(selection) = self.terminal.tab_mut().and_then(|t| t.selection.as_mut())
         {

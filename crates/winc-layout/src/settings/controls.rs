@@ -363,6 +363,7 @@ impl Setting {
             | Setting::PluginLog(_)
             | Setting::CommunityPlugin(_) => SettingControl::Button,
             Setting::OpenConfig
+            | Setting::OpenProjectConfig
             | Setting::DefaultApps
             | Setting::ExportSettings
             | Setting::ImportSettings

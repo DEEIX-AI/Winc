@@ -182,6 +182,10 @@ pub enum UserEvent {
     ),
     /// 后台启动浏览器的结果以及打开网页时是否有未保存的修改。
     BrowserOpened(std::io::Result<()>, bool),
+    /// 后台检查远端终端链接是否为目录的结果。
+    TerminalLinkResolved(PathBuf, bool),
+    /// 后台准备远端项目配置文件（`.winc/config.json`）的结果：成功时指示是否为新建，失败时为原因。
+    ProjectConfigReady(PathBuf, Result<bool, String>),
     /// 全局搜索产生了新结果，或已搜索完成。
     Searched,
     /// 快速打开的文件索引已建好。

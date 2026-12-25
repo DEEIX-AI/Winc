@@ -344,10 +344,7 @@ pub(super) fn draw_line(
                     });
                     if let Some(unit) = whole {
                         joined = offset - c.len_utf8() + unit.len();
-                    } else if c != ' '
-                        && !draw_block_element(frame, c, at, fg, clip)
-                        && !super::powerline::draw_powerline(frame, c, at, fg, clip)
-                    {
+                    } else if c != ' ' && !draw_cell_graphic(frame, c, at, fg, clip) {
                         let at = (x_of(col), baseline);
                         let spare = spare_cell(
                             c,
@@ -504,6 +501,13 @@ pub(super) fn block_parts(c: char, mut part: impl FnMut([f32; 4], f32)) -> bool 
         part(quadrant, 1.0);
     }
     true
+}
+
+/// 按矢量方式绘制制表符、方块元素或 Powerline 分隔符；普通文字字符返回假。
+fn draw_cell_graphic(frame: &mut Frame<'_>, c: char, at: Rect, color: Color, clip: Rect) -> bool {
+    super::box_drawing::draw_box_drawing(frame, c, at, color, clip)
+        || draw_block_element(frame, c, at, color, clip)
+        || super::powerline::draw_powerline(frame, c, at, color, clip)
 }
 
 /// 在格子 `at` 内绘制方块元素 `c`，相邻格子之间没有缝隙；其他字符不绘制并返回假。
@@ -691,7 +695,7 @@ fn draw_cluster(
     clip: Rect,
 ) {
     let attrs = cluster.style.attrs;
-    if attrs.has(Attrs::HIDDEN) || draw_block_element(frame, cluster.base, at, color, clip) {
+    if attrs.has(Attrs::HIDDEN) || draw_cell_graphic(frame, cluster.base, at, color, clip) {
         return;
     }
     let (cell, size) = (app.metrics.terminal_cell, app.fonts.terminal);

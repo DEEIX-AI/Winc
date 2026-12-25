@@ -629,6 +629,7 @@ fn draw_row(
             if matches!(
                 row.setting,
                 Setting::OpenConfig
+                    | Setting::OpenProjectConfig
                     | Setting::DefaultApps
                     | Setting::ExportSettings
                     | Setting::ImportSettings
@@ -637,7 +638,9 @@ fn draw_row(
             ) =>
         {
             let label = match row.setting {
-                Setting::OpenConfig => t!("settings-open-config-button"),
+                Setting::OpenConfig | Setting::OpenProjectConfig => {
+                    t!("settings-open-config-button")
+                }
                 Setting::DefaultApps => t!("settings-default-apps-button"),
                 Setting::ExportSettings => t!("settings-export-button"),
                 Setting::ImportSettings => t!("settings-import-button"),

@@ -28,6 +28,7 @@ pub const ACTIONS: &[Action] = {
         Settings,
         ExportSettings,
         OpenConfigFile,
+        OpenProjectConfigFile,
         ImportSettings,
         ReleaseNotes,
         RecentNotices,

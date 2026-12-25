@@ -167,6 +167,7 @@ impl Setting {
             Setting::DefaultApps => Some(t!("settings-default-apps-desc")),
             Setting::RestoreSettingsPosition => Some(t!("settings-restore-position-desc")),
             Setting::OpenConfig => Some(t!("settings-open-config-desc")),
+            Setting::OpenProjectConfig => Some(t!("settings-open-project-config-desc")),
             Setting::ExportSettings => Some(t!("settings-export-desc")),
             Setting::ImportSettings => Some(t!("settings-import-desc")),
             Setting::GitConfirmPush => Some(t!("settings-git-confirm-push-desc")),

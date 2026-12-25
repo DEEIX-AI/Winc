@@ -74,7 +74,12 @@ fn cells(line: &Line) -> (Vec<char>, Vec<usize>, usize) {
 pub(crate) fn locations(line: &Line, bare: bool) -> Vec<Location> {
     let (text, cols, cell_end) = cells(line);
     let col_of = |i: usize| cols.get(i).copied().unwrap_or(cell_end);
+    scan_locations(&text, &col_of, bare)
+}
 
+/// 在字符序列 `text` 中扫描所有文件路径位置；`col_of` 把字符下标映射为位置编号（单行时是列号，
+/// 跨折行时是字符下标）。
+fn scan_locations(text: &[char], col_of: &impl Fn(usize) -> usize, bare: bool) -> Vec<Location> {
     let mut out: Vec<Location> = Vec::new();
     let mut i = 0;
     while i < text.len() {
@@ -92,12 +97,12 @@ pub(crate) fn locations(line: &Line, bare: bool) -> Vec<Location> {
             end += 1;
         }
         // 句末的点不算路径（`see a.rs.`）。
-        let path_end = trim_dots(&text, start, end);
+        let path_end = trim_dots(text, start, end);
         let path: String = text[start..path_end].iter().collect();
         if path_end == end
             && (path.contains('/') || path.contains('\\') || path.contains('.'))
             && !path.ends_with(['/', '\\'])
-            && let Some((line_no, col_no, stop)) = position(&text, end)
+            && let Some((line_no, col_no, stop)) = position(text, end)
         {
             out.push(Location {
                 start: col_of(start),
@@ -122,7 +127,7 @@ pub(crate) fn locations(line: &Line, bare: bool) -> Vec<Location> {
         i = end;
     }
     // 扫出来的原本就按位置排好；Python 的按位置插进去，同一处（不带行号的路径）换成它。
-    for found in python(&text, &col_of) {
+    for found in python(text, col_of) {
         let at = out.partition_point(|l| l.start < found.start);
         match out.get_mut(at) {
             Some(same) if same.start == found.start => *same = found,
@@ -132,12 +137,9 @@ pub(crate) fn locations(line: &Line, bare: bool) -> Vec<Location> {
     out
 }
 
-/// 折行连在一起的几个显示行中，第 `row` 行第 `col` 格上的网址。
-///
-/// 返回网址在第 `row` 行里占的格子范围和完整的网址。
-pub(crate) fn url_across(rows: &[&Line], row: usize, col: usize) -> Option<(usize, usize, String)> {
+/// 把折行连在一起的几个显示行拼成一个字符序列，并记下每个字所在的显示行、起始格和结束格。
+fn flatten_rows(rows: &[&Line]) -> (Vec<char>, Vec<(usize, usize, usize)>) {
     let mut text = Vec::new();
-    // 每个字所在的显示行、起始格和结束格。
     let mut places = Vec::new();
     for (index, line) in rows.iter().enumerate() {
         let (chars, cols, cell_end) = cells(line);
@@ -146,16 +148,57 @@ pub(crate) fn url_across(rows: &[&Line], row: usize, col: usize) -> Option<(usiz
             places.push((index, cols[i], cols.get(i + 1).copied().unwrap_or(cell_end)));
         }
     }
-    let inside =
-        |&(at, start, end): &(usize, usize, usize)| at == row && (start..end).contains(&col);
+    (text, places)
+}
+
+/// 若字符区间 `start..end` 覆盖了第 `row` 行第 `col` 格，返回它在该行上占的格子范围。
+fn row_span(
+    places: &[(usize, usize, usize)],
+    start: usize,
+    end: usize,
+    row: usize,
+    col: usize,
+) -> Option<(usize, usize)> {
+    let slice = places.get(start..end)?;
+    let inside = |&(at, s, e): &(usize, usize, usize)| at == row && (s..e).contains(&col);
+    if !slice.iter().any(inside) {
+        return None;
+    }
+    let mut cells = slice.iter().filter(|place| place.0 == row);
+    let first = cells.next()?;
+    let last = cells.next_back().unwrap_or(first);
+    Some((first.1, last.2))
+}
+
+/// 折行连在一起的几个显示行中，第 `row` 行第 `col` 格上的网址。
+///
+/// 返回网址在第 `row` 行里占的格子范围和完整的网址。
+pub(crate) fn url_across(rows: &[&Line], row: usize, col: usize) -> Option<(usize, usize, String)> {
+    let (text, places) = flatten_rows(rows);
     scan_urls(&text).into_iter().find_map(|(start, end, url)| {
-        places[start..end].iter().any(inside).then(|| {
-            let mut cells = places[start..end].iter().filter(|place| place.0 == row);
-            let first = cells.next().expect("网址覆盖这一行");
-            let last = cells.next_back().unwrap_or(first);
-            (first.1, last.2, url)
-        })
+        let (s, e) = row_span(&places, start, end, row, col)?;
+        Some((s, e, url))
     })
+}
+
+/// 折行连在一起的几个显示行中，第 `row` 行第 `col` 格上的文件路径（含可选行列号）。
+///
+/// 返回的 `start..end` 为该路径在第 `row` 行里占的格子范围，`path` 为跨行拼出的完整路径。
+pub(crate) fn location_across(
+    rows: &[&Line],
+    row: usize,
+    col: usize,
+    bare: bool,
+) -> Option<Location> {
+    let (text, places) = flatten_rows(rows);
+    scan_locations(&text, &|i| i, bare)
+        .into_iter()
+        .find_map(|mut found| {
+            let (s, e) = row_span(&places, found.start, found.end, row, col)?;
+            found.start = s;
+            found.end = e;
+            Some(found)
+        })
 }
 
 /// 一串字里的网址：（起始下标，结束下标，网址）。

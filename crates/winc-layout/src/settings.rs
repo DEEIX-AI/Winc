@@ -580,8 +580,10 @@ pub enum Setting {
     FileAssociations,
     /// 登记 Winc 并打开 Windows 的「默认应用」设置页（Windows）。
     DefaultApps,
-    /// 把配置文件导出为一个文件。
+    /// 打开全局配置文件（`config.json`）。
     OpenConfig,
+    /// 打开或新建当前项目的配置文件（`.winc/config.json`）。
+    OpenProjectConfig,
     /// 导出设置。
     ExportSettings,
     /// 用导出的文件替换当前的配置。

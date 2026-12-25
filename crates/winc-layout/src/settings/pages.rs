@@ -201,6 +201,7 @@ impl SettingsPage {
                     vec![
                         S::RestoreSettingsPosition,
                         S::OpenConfig,
+                        S::OpenProjectConfig,
                         S::ExportSettings,
                         S::ImportSettings,
                     ],
@@ -853,7 +854,9 @@ impl Setting {
             | S::AiHeader(_)
             | S::AddAiHeader => SettingsPage::Git,
             S::ExplorerMenu | S::FileAssociations | S::DefaultApps => SettingsPage::General,
-            S::OpenConfig | S::ExportSettings | S::ImportSettings => SettingsPage::General,
+            S::OpenConfig | S::OpenProjectConfig | S::ExportSettings | S::ImportSettings => {
+                SettingsPage::General
+            }
             S::InstallPlugin
             | S::PluginSearch
             | S::PluginCategory
