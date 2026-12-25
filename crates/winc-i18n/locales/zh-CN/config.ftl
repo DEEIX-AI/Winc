@@ -101,6 +101,7 @@ config-label-line-height = 行高
 config-label-font-weight = 字重
 config-label-background-opacity = 背景透明度
 config-label-zoom = 界面缩放
+config-label-wheel-speed = 滚轮速度
 config-label-tab-width = 制表符长度
 config-label-vim-scroll-off = 光标与窗口边缘之间保留的行数
 config-label-vim-timeout-len = 映射等待后续按键的毫秒数

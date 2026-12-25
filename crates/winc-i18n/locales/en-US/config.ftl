@@ -101,6 +101,7 @@ config-label-line-height = line height
 config-label-font-weight = font weight
 config-label-background-opacity = background opacity
 config-label-zoom = zoom
+config-label-wheel-speed = scroll speed
 config-label-tab-width = tab width
 config-label-vim-scroll-off = lines kept around the cursor
 config-label-vim-timeout-len = milliseconds a mapping waits for more keys

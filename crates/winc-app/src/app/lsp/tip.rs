@@ -670,7 +670,7 @@ impl App {
     pub(in crate::app) fn lsp_tip_wheel(&mut self, index: usize, delta: MouseScrollDelta) {
         let hit = &self.hits.lsp_tips[index];
         let dy = match delta {
-            MouseScrollDelta::LineDelta(_, lines) => lines * WHEEL_STEP,
+            MouseScrollDelta::LineDelta(_, lines) => lines * WHEEL_STEP * self.wheel_speed(),
             MouseScrollDelta::PixelDelta(p) => {
                 let scale = (self.frame.renderer.as_ref()).map_or(1.0, |renderer| renderer.scale());
                 p.y as f32 / scale

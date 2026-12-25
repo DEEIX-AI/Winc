@@ -235,7 +235,9 @@ impl App {
         self.dismiss_hover_card();
         if self.git.log.refs_popover.is_some() && !covered {
             let dy = match delta {
-                MouseScrollDelta::LineDelta(_, lines) => lines * 3.0 * crate::app::PICKER_ROW,
+                MouseScrollDelta::LineDelta(_, lines) => {
+                    lines * 3.0 * crate::app::PICKER_ROW * self.wheel_speed()
+                }
                 MouseScrollDelta::PixelDelta(p) => {
                     let scale =
                         (self.frame.renderer.as_ref()).map_or(1.0, |renderer| renderer.scale());
@@ -253,7 +255,7 @@ impl App {
         if search && !covered {
             let (dx, dy) = match delta {
                 MouseScrollDelta::LineDelta(cols, lines) => {
-                    let line = 3.0 * crate::app::PICKER_ROW;
+                    let line = 3.0 * crate::app::PICKER_ROW * self.wheel_speed();
                     (cols * line, -lines * line)
                 }
                 MouseScrollDelta::PixelDelta(p) => {

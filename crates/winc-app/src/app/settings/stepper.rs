@@ -14,6 +14,9 @@ const FONT_WEIGHT_STEP: u16 = 100;
 /// 设置页中行高与字号之比每 1 倍分成的档数：每档 0.1 倍，12 号字下约 1 像素。
 const LINE_HEIGHT_DIVISIONS: f32 = 10.0;
 
+/// 设置页中滚轮速度每 1 倍分成的档数：每档 0.25 倍。
+const WHEEL_SPEED_DIVISIONS: f32 = 4.0;
+
 /// 设置页中等待模型响应的时间每次调整的量（秒）：取自调参，逐秒调整过细。
 const AI_TIMEOUT_STEP: u64 = 10;
 
@@ -38,25 +41,34 @@ fn step_weight(current: u16, up: bool, range: RangeInclusive<f32>) -> u16 {
     next.clamp(*range.start() as u16, *range.end() as u16)
 }
 
-/// 把行高与字号之比 `current` 调大（`up` 为 `true`）或调小一档，限制在
-/// [`Config::LINE_HEIGHT_RANGE`] 内。
+/// 把倍数 `current` 调大（`up` 为 `true`）或调小一档，每 1 倍分为 `divisions` 档，限制在
+/// `range` 内。
 ///
 /// 不在档位上的值（默认的 20/13、配置中写的 1.55）移到该方向上最近的一档。
-fn step_line_height(current: f32, up: bool) -> f32 {
+fn step_ratio(current: f32, up: bool, divisions: f32, range: RangeInclusive<f32>) -> f32 {
     // 按档位序号计算，结果与直接写出的小数相同（1.6 而非 1.6000001）；序号的浮点误差在
     // 0.001 档以内时视为已在档位上。
-    let index = current * LINE_HEIGHT_DIVISIONS;
+    let index = current * divisions;
     let next = if up {
         (index + 1e-3).floor() + 1.0
     } else {
         (index - 1e-3).ceil() - 1.0
     };
-    let range = Config::LINE_HEIGHT_RANGE;
-    (next / LINE_HEIGHT_DIVISIONS).clamp(*range.start(), *range.end())
+    (next / divisions).clamp(*range.start(), *range.end())
 }
 
-/// 返回行高与字号之比的显示文字：保留两位小数，第二位为 0 时省去（`1.54`、`1.6`、`2.0`）。
-fn line_height_text(ratio: f32) -> String {
+/// 把行高与字号之比 `current` 调大（`up` 为 `true`）或调小一档。
+fn step_line_height(current: f32, up: bool) -> f32 {
+    step_ratio(
+        current,
+        up,
+        LINE_HEIGHT_DIVISIONS,
+        Config::LINE_HEIGHT_RANGE,
+    )
+}
+
+/// 返回行高、滚轮速度这类倍数的显示文字：保留两位小数，第二位为 0 时省去（`1.54`、`1.6`、`2.0`）。
+fn ratio_text(ratio: f32) -> String {
     let mut text = format!("{ratio:.2}");
     if text.ends_with('0') {
         text.pop();
@@ -76,6 +88,7 @@ impl App {
                 self.config.editor_line_height.unwrap_or(LINE_HEIGHT_RATIO),
                 Config::LINE_HEIGHT_RANGE,
             ),
+            Setting::WheelSpeed => (self.wheel_speed(), Config::WHEEL_SPEED_RANGE),
             Setting::UiSize => (
                 self.config.ui_size.unwrap_or(UI_FONT),
                 Config::UI_SIZE_RANGE,
@@ -142,7 +155,9 @@ impl App {
         };
 
         let text = match setting {
-            Setting::EditorLineHeight | Setting::TerminalLineHeight => line_height_text(value),
+            Setting::EditorLineHeight | Setting::TerminalLineHeight | Setting::WheelSpeed => {
+                ratio_text(value)
+            }
             Setting::MaxTabs if value == 0.0 => t!("settings-max-tabs-unlimited").to_owned(),
             _ => format!("{value:.0}"),
         };
@@ -162,6 +177,15 @@ impl App {
                 let current = self.config.editor_line_height.unwrap_or(LINE_HEIGHT_RATIO);
                 self.config.editor_line_height = Some(step_line_height(current, up));
                 self.apply_font_sizes();
+            }
+            Setting::WheelSpeed => {
+                let next = step_ratio(
+                    self.wheel_speed(),
+                    up,
+                    WHEEL_SPEED_DIVISIONS,
+                    Config::WHEEL_SPEED_RANGE,
+                );
+                self.config.wheel_speed = (next != 1.0).then_some(next);
             }
             Setting::UiSize => {
                 let current = self.config.ui_size.unwrap_or(UI_FONT);

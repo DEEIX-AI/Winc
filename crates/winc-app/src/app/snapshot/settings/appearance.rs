@@ -22,7 +22,7 @@ fn click_appearance(app: &mut App, part: SettingsPart) {
     app.open_settings();
     app.settings.motion = None;
     app.settings_show_page(SettingsPage::Appearance);
-    if let SettingsPart::Action(setting) = part {
+    if let SettingsPart::Action(setting) | SettingsPart::Increase(setting) = part {
         let layout = app.settings_layout();
         let row = layout.row(setting).unwrap().row;
         app.settings.scroll = (row.y - layout.body.y).clamp(0.0, layout.max_scroll());
@@ -231,4 +231,42 @@ fn vscode_theme_preview_cancel_save_copy_and_replace() {
     let saved = &loaded.list(true)[loaded.index_of(true, "vscode-evening").unwrap()];
     assert_eq!(*saved.palette, *app.palette);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// 在设置页调快滚轮速度后，编辑区每格滚动的距离按倍数增加，设置写入配置文件。
+#[test]
+fn faster_wheel_scrolls_the_editor_further_per_notch() {
+    /// 从文件开头向下转动一格，返回滚动到的行。
+    fn notch(app: &mut App) -> f64 {
+        app.editor.active_mut().unwrap().scroll_line = 0.0;
+        let text = app.layout.text;
+        app.on_mouse_move(text.x + 40.0, text.y + 40.0);
+        app.on_wheel(MouseScrollDelta::LineDelta(0.0, -1.0));
+        app.editor.active().unwrap().scroll_line
+    }
+
+    let (mut app, root) = theme_app("wheel-speed");
+    let file = root.join("long.txt");
+    std::fs::write(&file, "line\n".repeat(500)).unwrap();
+    app.open_path(&file);
+    paint(&mut app);
+    let before = notch(&mut app);
+    assert!(before > 0.0);
+
+    click_appearance(&mut app, SettingsPart::Increase(Setting::WheelSpeed));
+    click_part(&mut app, SettingsPart::Increase(Setting::WheelSpeed));
+    shoot_if_asked(&mut app, "settings-wheel-speed");
+    let saved = std::fs::read_to_string(root.join("config.json")).unwrap();
+    assert!(
+        saved.contains(r#""mouseWheelScrollSensitivity": 1.5"#),
+        "{saved}"
+    );
+    app.settings.open = false;
+    paint(&mut app);
+    let after = notch(&mut app);
+    assert!(
+        (after - before * 1.5).abs() < 0.1,
+        "每格从 {before} 行变为 {after} 行"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

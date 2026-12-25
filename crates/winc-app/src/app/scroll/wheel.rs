@@ -266,7 +266,7 @@ impl App {
         let (dx, dy) = match delta {
             MouseScrollDelta::LineDelta(x, y) => {
                 let (step_x, step_y) = self.wheel_step();
-                let speed = if continuous { 1.0 } else { self.wheel_speed() };
+                let speed = if continuous { 1.0 } else { self.fast_wheel() };
                 (x * step_x * speed, y * step_y * speed)
             }
             MouseScrollDelta::PixelDelta(p) => (p.x as f32 / scale, p.y as f32 / scale),
@@ -320,13 +320,18 @@ impl App {
     ///
     /// 只用于鼠标滚轮，触控板不加倍，原因同 [`Self::wheel_shift`]。终端中不加倍：滚轮可能上报给
     /// 终端中的程序，修饰键的含义由程序决定。
-    fn wheel_speed(&self) -> f32 {
+    fn fast_wheel(&self) -> f32 {
         let (x, y) = self.pointer.mouse;
         if self.pointer.modifiers.alt_key() && !self.terminal_contains(x, y) {
             FAST_WHEEL
         } else {
             1.0
         }
+    }
+
+    /// 滚轮每格滚动距离的倍数（`editor.mouseWheelScrollSensitivity`，没写时为 1）。
+    pub(in crate::app) fn wheel_speed(&self) -> f32 {
+        self.config.wheel_speed.unwrap_or(1.0)
     }
 
     /// 是否对滚动量 `delta` 使用过渡：仅限鼠标滚轮的整格滚动。
@@ -348,6 +353,7 @@ impl App {
     /// - Windows 上为系统设置的行数；设置为一次滚动一屏时为编辑区的一屏。
     /// - 以上两者每行一个编辑区的行高；横向按同样的字符数，每个字符一个字符宽度。
     /// - 其他系统上为 `WHEEL_NOTCH`。
+    /// - 都乘以 [`Self::wheel_speed`]；程序开启鼠标上报和一次滚动一屏时除外。
     pub(in crate::app) fn wheel_step(&self) -> (f32, f32) {
         let (x, y) = self.pointer.mouse;
         if self.terminal_contains(x, y) {
@@ -356,7 +362,7 @@ impl App {
             {
                 1.0
             } else {
-                3.0
+                3.0 * self.wheel_speed()
             };
             return (
                 self.metrics.terminal_cell * lines,
@@ -371,12 +377,14 @@ impl App {
             let (rows, chars) = (Some(WHEEL_LINES), WHEEL_LINES);
             let line = self.fonts.line_height;
             let page = (self.layout.text.h - line).max(line);
-            let y = rows.map_or(page, |rows| rows as f32 * line);
-            (chars as f32 * self.metrics.cell, y)
+            let speed = self.wheel_speed();
+            let y = rows.map_or(page, |rows| rows as f32 * line * speed);
+            (chars as f32 * self.metrics.cell * speed, y)
         }
         #[cfg(not(any(windows, target_os = "macos")))]
         {
-            (WHEEL_NOTCH, WHEEL_NOTCH)
+            let step = WHEEL_NOTCH * self.wheel_speed();
+            (step, step)
         }
     }
 

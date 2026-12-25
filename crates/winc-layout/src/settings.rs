@@ -207,6 +207,8 @@ pub enum Setting {
     Animations,
     /// 鼠标滚轮平滑滚动（`editor.smoothScrolling`）。
     SmoothScrolling,
+    /// 滚轮每格滚动距离的倍数（`editor.mouseWheelScrollSensitivity`）。
+    WheelSpeed,
     /// 窗口的背景图片（`ui.backgroundImage`）。
     BackgroundImage,
     /// 背景图片的显示方式（`ui.backgroundFit`）。
