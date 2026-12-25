@@ -78,7 +78,7 @@ fn save_reuses_lsp_for_fix_all_and_formatting_when_unconfigured() {
     app.config.fix_on_save = Some(true);
     app.config.format_on_save = Some(true);
 
-    // 1. 当前标签保存：依次走 `source.fixAll`（含 `codeAction/resolve`）→ `didChange` → `formatting` → 落盘。
+    // 1. 跳过排在前面、没有类别的修改，解析 source.fixAll.fake 后再格式化并保存。
     app.save_active();
     app.wait_formatting();
     app.wait_formatting();
@@ -125,6 +125,27 @@ fn save_reuses_lsp_for_fix_all_and_formatting_when_unconfigured() {
     app.wait_formatting();
     assert_eq!(count(&trace, "textDocument/formatting"), 2);
 
+    finish_server_fixture(app, dir);
+}
+
+/// 延迟解析的全文修复已不可用时，仍保存用户的修改，但不写入服务器附带的编辑。
+#[test]
+fn save_skips_a_fix_disabled_during_resolve() {
+    let (mut app, dir, trace) = ready("lsp-fixall-disabled");
+    app.config.fix_on_save = Some(true);
+    app.config.format_on_save = Some(false);
+    let end = app.editor.active().unwrap().text().end_pos();
+    app.select(end, end);
+    app.run(Command::Insert("// tail\n".into()));
+    let expected = text(&app);
+    app.save_active();
+    app.wait_formatting();
+    assert_eq!(count(&trace, "codeAction/resolve"), 1);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("short.rs")).unwrap(),
+        expected
+    );
+    assert!(!app.editor.active().unwrap().is_dirty());
     finish_server_fixture(app, dir);
 }
 

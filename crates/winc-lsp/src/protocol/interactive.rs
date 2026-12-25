@@ -321,12 +321,13 @@ impl CodeAction {
     }
 
     /// 是否为可用、带编辑（或可延迟获取编辑）的 `source.fixAll` 操作。
+    /// 服务器可能没有按 `context.only` 筛选，未声明类别的操作不能自动应用。
     pub fn is_fix_all(&self, can_resolve: bool) -> bool {
         self.disabled.is_none()
             && self
                 .kind
                 .as_deref()
-                .is_none_or(|k| code_action_kind_within(k, "source.fixAll"))
+                .is_some_and(|k| code_action_kind_within(k, "source.fixAll"))
             && (self.edit.is_some() || (can_resolve && self.needs_resolve()))
     }
 }

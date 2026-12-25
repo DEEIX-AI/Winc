@@ -158,7 +158,10 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
         *'"method":"textDocument/codeAction"'*)
             case "$body" in
                 *'"only":["source.fixAll"]'*)
-                    reply '[{"title":"Fix all issues","kind":"source.fixAll.fake","data":2}]'
+                    edit='[{"range":{"start":{"line":1,"character":4},"end":{"line":1,"character":11}},"newText":"dbg"}]'
+                    other="{\"title\":\"Debug this value\",\"edit\":{\"changes\":{\"$uri\":$edit}}}"
+                    fix='{"title":"Fix all issues","kind":"source.fixAll.fake","data":2}'
+                    reply "[$other,$fix]"
                     continue
                     ;;
             esac
@@ -170,7 +173,12 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
         *'"method":"codeAction/resolve"'*)
             case "$body" in
                 *'"data":2'*)
-                    reply "{\"title\":\"Fix all issues\",\"kind\":\"source.fixAll.fake\",\"edit\":{\"changes\":{\"$uri\":[{\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}},\"newText\":\"eprint\"}]}}}"
+                    disabled=''
+                    case "$uri" in
+                        *lsp-fixall-disabled*) disabled='"disabled":{"reason":"Fix no longer available"},' ;;
+                    esac
+                    edit='[{"range":{"start":{"line":1,"character":4},"end":{"line":1,"character":11}},"newText":"eprint"}]'
+                    reply "{$disabled\"title\":\"Fix all issues\",\"kind\":\"source.fixAll.fake\",\"edit\":{\"changes\":{\"$uri\":$edit}}}"
                     continue
                     ;;
             esac

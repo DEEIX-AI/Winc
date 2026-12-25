@@ -220,7 +220,7 @@ impl App {
             (
                 LspTaskStep::ResolveFixAll,
                 Ok(Response::Interactive(InteractiveResponse::ResolvedAction(action))),
-            ) => {
+            ) if action.is_fix_all(false) => {
                 self.apply_lsp_fix_edit(at, &key, encoding, &sent, action.edit);
             }
             (_, Err(RequestError::Closed)) if save => {
