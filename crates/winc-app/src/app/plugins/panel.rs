@@ -381,6 +381,7 @@ mod tests {
             40.0,
             STATUS_HEIGHT,
             (0.0, 3),
+            1,
         );
         app.set_focus(Focus::Editor);
         app.show_plugin_panel_page(ID, "chat");

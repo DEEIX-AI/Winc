@@ -111,7 +111,7 @@ impl App {
     /// 返回列表所在的区域，即标签栏以下的整个面板。
     pub(crate) fn problems_list(&self) -> Rect {
         let card = self.terminal_dock_card(self.aux_tab_dock(AuxTab::Problems));
-        let top = card.y + crate::app::terminal::header_height(card);
+        let top = card.y + crate::app::terminal::header_height_in(card, self.layout.top_bar.h);
         Rect::new(card.x, top, card.w, (card.bottom() - top).max(0.0))
     }
 

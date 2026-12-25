@@ -197,8 +197,8 @@ impl PaneLayout {
         }
     }
 
-    pub(super) fn geometry(&self, card: Rect, dock_column: bool) -> PaneGeometry {
-        let header = header_height(card);
+    pub(super) fn geometry(&self, card: Rect, dock_column: bool, top_bar_h: f32) -> PaneGeometry {
+        let header = crate::app::terminal::header_height_in(card, top_bar_h);
         let body = Rect::new(card.x, card.y + header, card.w, (card.h - header).max(0.0));
         let mut out = PaneGeometry::default();
         self.place(body, dock_column, &mut out);
@@ -240,7 +240,9 @@ mod tests {
     fn aligned_splits_share_evenly_and_default_splits_follow_the_dock() {
         let sizes = |layout: &PaneLayout, dock_column| -> Vec<_> {
             let card = Rect::new(0.0, 500.0, 302.0, 201.0 + HEADER);
-            let bodies = layout.geometry(card, dock_column).bodies;
+            let bodies = layout
+                .geometry(card, dock_column, header_height(card))
+                .bodies;
             bodies.iter().map(|body| (body.w, body.h)).collect()
         };
         let mut layout = PaneLayout::Pane(1);

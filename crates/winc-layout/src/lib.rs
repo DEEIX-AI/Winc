@@ -27,6 +27,7 @@ mod dialog;
 mod overlays;
 mod plugin_input;
 mod settings;
+mod tab_wrap;
 mod workspace;
 mod wrap;
 
@@ -34,6 +35,7 @@ pub use dialog::*;
 pub use overlays::*;
 pub use plugin_input::*;
 pub use settings::*;
+pub use tab_wrap::{TabWrapLayout, wrap_tab_rows};
 pub use workspace::panel::*;
 pub use workspace::sidebar::*;
 pub use wrap::{wrap_ranges, wrap_text};
@@ -69,8 +71,11 @@ pub struct Layout {
     pub controls_left: Rect,
     /// 顶栏右端的窗口按钮，由应用绘制标题栏时才有，否则为空矩形；由 `App::relayout` 放置。
     pub controls: Rect,
-    /// 顶栏中放置标签和新建按钮的区域。
+    /// 顶栏中放置标签和新建按钮的区域（多行模式下右端会被首行按钮收窄）。
     pub tabs: Rect,
+    /// 多行模式第 2 行起可用的标签栏矩形：只保留右侧停靠面板列、分栏边界和外边距等纵向让位，
+    /// 不含首行窗口按钮和首行标签栏右端按钮的让位。由 `App::place_editor_parts` 记录并随 `Layout` 保存恢复。
+    pub tabs_unshrunk: Rect,
     /// 前台窗格标签栏最右端的插件工具栏轻胶囊，没有可见按钮时宽度为 0。
     pub plugin_toolbar: Rect,
     /// 标签栏右端切换「源代码 / 分栏 / 预览」的三个按钮（仅 SVG 等可预览的文件有，见
@@ -138,6 +143,8 @@ impl Layout {
     /// - `status_height`：窗口底部留给状态栏的高度。
     /// - `left_end`：顶栏左端的窗口按钮（红绿灯或应用绘制的窗口按钮）的右端，左端没有按钮时
     ///   为 0，以及侧栏视图切换的段数。
+    /// - `top_bar_rows`：主顶栏的行数（至少 1 行，每行高 `TOP_BAR`）；多行标签栏时为各贴顶窗格
+    ///   可见行数的最大值。
     #[allow(clippy::too_many_arguments)]
     pub fn compute(
         width: f32,
@@ -148,6 +155,7 @@ impl Layout {
         gutter_width: f32,
         status_height: f32,
         (left_end, views): (f32, usize),
+        top_bar_rows: usize,
     ) -> Layout {
         let window = Rect::new(0.0, 0.0, width, height);
         let status = Rect::new(0.0, height - status_height, width, status_height);
@@ -186,11 +194,13 @@ impl Layout {
         // 编辑区卡片从侧栏卡片右侧的间距之后开始；侧栏隐藏时与窗口左边缘相隔 `ISLAND_MARGIN`。
         let main_x = (visible_w + ISLAND_GAP / 2.0).max(m);
         let main_w = (width - m - main_x).max(0.0);
-        let top_bar = Rect::new(main_x, m, main_w, TOP_BAR);
+        let top_bar_h = top_bar_rows.max(1) as f32 * TOP_BAR;
+        let top_bar = Rect::new(main_x, m, main_w, top_bar_h);
+        let top_bar_bottom = top_bar.bottom();
 
         // 侧栏开关固定在红绿灯右侧，侧栏展开、收起和动画期间位置不变，连续点击时无需重新定位。
         // 侧栏收起时标签从开关右侧开始，与开关相隔 `TAB_GAP`，和标签之间的间距相同；
-        // 侧栏展开时开关右边是视图切换图标（`view_tabs`）。
+        // 侧栏展开时开关右边是视图切换图标（`view_tabs`）。按钮始终固定在首行。
         let button_y = m + (TOP_BAR - BUTTON) / 2.0;
         let sidebar_button = Rect::new(
             first_button_x(SIDEBAR_WIDTH, left_end),
@@ -204,10 +214,15 @@ impl Layout {
             tabs_x,
             m,
             (top_bar.right() - 8.0 - tabs_x).max(0.0),
-            TOP_BAR,
+            top_bar_h,
         );
 
-        let editor = Rect::new(main_x, TOP_BAR_END, main_w, (body_h - TOP_BAR_END).max(0.0));
+        let editor = Rect::new(
+            main_x,
+            top_bar_bottom,
+            main_w,
+            (body_h - top_bar_bottom).max(0.0),
+        );
         let gutter = Rect::new(editor.x, editor.y, gutter_width, editor.h);
         let text = Rect::new(
             gutter.right(),
@@ -232,6 +247,7 @@ impl Layout {
             controls: Rect::default(),
             controls_left: Rect::default(),
             tabs,
+            tabs_unshrunk: tabs,
             plugin_toolbar: Rect::default(),
             preview: Rect::default(),
             bar_buttons: [Rect::default(); BAR_BUTTONS],

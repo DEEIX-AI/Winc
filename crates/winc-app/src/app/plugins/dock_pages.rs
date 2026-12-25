@@ -7,7 +7,7 @@ use winc_editor::DocumentId;
 
 use super::pages::PluginPage;
 use super::*;
-use crate::app::terminal::{Dock, header_height};
+use crate::app::terminal::Dock;
 
 /// 终端停靠栏中打开的页面和选中的页面。
 #[derive(Debug, Default)]
@@ -49,7 +49,7 @@ impl App {
     /// 停靠页面占据的区域：停靠栏卡片中标签栏以下的部分。
     pub(crate) fn dock_page_area(&self) -> Rect {
         let card = self.terminal_dock_card(Dock::Primary);
-        let top = card.y + header_height(card);
+        let top = card.y + crate::app::terminal::header_height_in(card, self.layout.top_bar.h);
         Rect::new(card.x, top, card.w, (card.bottom() - top).max(0.0))
     }
 

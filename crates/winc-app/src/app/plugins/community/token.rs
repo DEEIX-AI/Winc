@@ -181,6 +181,10 @@ impl App {
     /// 设置项 `row` 是否可以编辑：插件设置按插件的状态，系统凭据存储不可用时「GitHub 令牌」和
     /// 模型服务的密钥不可编辑，其余设置项总是可以。
     pub(crate) fn setting_editable(&self, row: Setting) -> bool {
+        // 最大行数只在多行开关开启时可调。
+        if row == Setting::TabBarMaxRows {
+            return self.config.tab_bar_wrap == Some(true);
+        }
         if matches!(row, Setting::PluginValue(..)) {
             return self.plugin_value_editable(row);
         }

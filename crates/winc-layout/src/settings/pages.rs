@@ -350,6 +350,8 @@ impl SettingsPage {
                         S::FullTabNames,
                         S::TabBarNavigation,
                         S::TabActionCloseVisibility,
+                        S::TabBarWrap,
+                        S::TabBarMaxRows,
                         S::MaxTabs,
                         S::HttpResponseBeside,
                         S::OpenPlacesBeside,
@@ -763,6 +765,8 @@ impl Setting {
             S::FullTabNames
             | S::TabBarNavigation
             | S::TabActionCloseVisibility
+            | S::TabBarWrap
+            | S::TabBarMaxRows
             | S::CloseTabOnDoubleClick
             | S::RenameOnTabClick
             | S::NewFileOnDoubleClick

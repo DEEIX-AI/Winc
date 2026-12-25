@@ -185,7 +185,7 @@ impl App {
         }
         let dock = self.aux_tab_dock(AuxTab::OpenEditors);
         let card = self.terminal_dock_card(dock);
-        let top = card.y + crate::app::terminal::header_height(card);
+        let top = card.y + crate::app::terminal::header_height_in(card, self.layout.top_bar.h);
         self.layout.open_editors = Rect::new(card.x, top, card.w, (card.bottom() - top).max(0.0));
         self.panels.open_editors.scroll = self
             .panels

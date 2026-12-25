@@ -918,6 +918,13 @@ impl App {
                     .collect()
             }
             MenuTarget::TreeTools => self.tree_tools_menu(),
+            MenuTarget::TabList if !self.tabs.folded.is_empty() => self
+                .tabs
+                .folded
+                .iter()
+                .filter(|&&i| i < self.editor.tab_count())
+                .map(|&i| MenuEntry::Item(MenuCommand::ShowTab(i), true))
+                .collect(),
             MenuTarget::TabList => (0..self.editor.tab_count())
                 .map(|i| MenuEntry::Item(MenuCommand::ShowTab(i), true))
                 .collect(),

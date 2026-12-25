@@ -657,6 +657,8 @@ impl App {
             | SettingsPart::Action(setting @ Setting::PluginValue(..))
             | SettingsPart::Switch(setting @ Setting::PluginValue(..))
             | SettingsPart::Browse(setting @ Setting::PluginValue(..))
+            | SettingsPart::Decrease(setting)
+            | SettingsPart::Increase(setting)
                 if !self.setting_editable(setting) =>
             {
                 None
@@ -1211,6 +1213,9 @@ impl App {
     pub(super) fn settings_step(&mut self, forward: bool) {
         let setting = self.settings.selected;
         self.settings.keyboard = true;
+        if !self.setting_editable(setting) {
+            return;
+        }
         if self.settings_searching() && setting.page() == SettingsPage::Plugins {
             return;
         }

@@ -85,6 +85,8 @@ impl App {
         let telemetry_changed =
             (old.telemetry_enabled != Some(false)) != (new.telemetry_enabled != Some(false));
         let title_bar = old.ui_native_title_bar != new.ui_native_title_bar;
+        let tab_bar_wrap =
+            old.tab_bar_wrap != new.tab_bar_wrap || old.tab_bar_max_rows != new.tab_bar_max_rows;
         let stop_terminal =
             old.terminal_enabled != new.terminal_enabled && new.terminal_enabled == Some(false);
         let stop_outputs = (old.terminal_restore_output != new.terminal_restore_output
@@ -168,7 +170,10 @@ impl App {
             self.relayout();
             self.clamp_scroll();
         }
-        if minimap {
+        if minimap || tab_bar_wrap {
+            if tab_bar_wrap {
+                self.reset_tab_row_counts();
+            }
             self.relayout();
         }
         if compact {

@@ -360,7 +360,7 @@ impl App {
             if area.w < button.width + TAB_GAP + reserve {
                 break;
             }
-            let y = area.y + (area.h - BUTTON) / 2.0;
+            let y = area.y + (winc_theme::TOP_BAR - BUTTON) / 2.0;
             let rect = Rect::new(area.right() - button.width, y, button.width, BUTTON);
             area.w -= button.width + TAB_GAP;
             ui.tab_rects.push((rect, button.index));
@@ -381,7 +381,7 @@ impl App {
             return;
         }
         let btn_h = (TAB_HEIGHT - PAD * 2.0).max(0.0);
-        let capsule_y = self.layout.tabs.y + (self.layout.tabs.h - TAB_HEIGHT) / 2.0;
+        let capsule_y = self.layout.tabs.y + (winc_theme::TOP_BAR - TAB_HEIGHT) / 2.0;
         let btn_y = capsule_y + PAD;
         let capsule_right = self.layout.tabs.right();
         let reserve = self.tab_reserve(BUTTON * 4.0);

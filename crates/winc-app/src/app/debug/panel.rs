@@ -162,7 +162,7 @@ impl App {
     /// 返回调试面板各部分的位置。
     pub(crate) fn debug_parts(&self) -> DebugParts {
         let card = self.terminal_dock_card(self.aux_tab_dock(AuxTab::Debug));
-        let top = card.y + crate::app::terminal::header_height(card);
+        let top = card.y + crate::app::terminal::header_height_in(card, self.layout.top_bar.h);
         let body = Rect::new(card.x, top, card.w, (card.bottom() - top).max(0.0));
         let toolbar = Rect::new(body.x, body.y, body.w, BAR_HEIGHT);
         let rest = Rect::new(

@@ -98,6 +98,7 @@ impl App {
         };
         let rows = self.bars.find.row_heights();
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
+        let top_bar_rows = self.top_bar_row_count();
         self.layout = Layout::compute(
             w,
             h,
@@ -107,6 +108,7 @@ impl App {
             self.gutter_width(),
             status_height,
             (self.left_end(), self.sidebar_view_count()),
+            top_bar_rows,
         );
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
@@ -125,7 +127,7 @@ impl App {
         self.sync_plugin_buttons();
         // 快速打开面板至少显示一行，最多显示 `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
         if self.overlays.picker.open {
-            let top = TOP_BAR_END;
+            let top = self.layout.top_bar.bottom();
             let room = (h - status_height - top - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
             let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
             let message = usize::from(self.remote_picker_message().is_some());
@@ -167,6 +169,18 @@ impl App {
 
     /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
     pub(in crate::app) fn place_editor_parts(&mut self) {
+        // 在 `place_split`/`place_minimap` 收窄 `l.editor` 之前记录第 2 行起可用矩形：只保留右侧
+        // 停靠终端列、分栏窗格边界和外边距等纵向贯穿多行的让位，不含首行窗口按钮（`place_window_controls`
+        // 已在此收窄过）和下面的首行标签栏按钮；随 `Layout` 记录使前后台窗格切换自动保存恢复。
+        let tabs = self.layout.tabs;
+        // `top_bar` 与 `editor` 当前同步收窄右沿相等，取 `min` 作防御。
+        let full_right = (self.layout.editor.right() - 8.0).min(self.layout.top_bar.right() - 8.0);
+        self.layout.tabs_unshrunk = Rect::new(
+            tabs.x,
+            tabs.y,
+            (full_right - tabs.x).max(tabs.w).max(0.0),
+            tabs.h,
+        );
         self.select_document_pane();
         self.prepare_preview();
         self.place_terminal_return();
@@ -194,7 +208,7 @@ impl App {
         let bar = l.tabs;
         l.terminal_return = Rect::new(
             bar.right() - BUTTON,
-            bar.y + (bar.h - BUTTON) / 2.0,
+            bar.y + (winc_theme::TOP_BAR - BUTTON) / 2.0,
             BUTTON,
             BUTTON,
         );
@@ -219,7 +233,7 @@ impl App {
         let (tabs, w) = (l.tabs, full * share);
         l.preview = Rect::new(
             tabs.right() - w,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
+            tabs.y + (winc_theme::TOP_BAR - BUTTON) / 2.0,
             w,
             BUTTON,
         );
@@ -249,7 +263,7 @@ impl App {
         l.tabs.w -= (BUTTON + TAB_GAP) * share;
         Rect::new(
             tabs.right() - w,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
+            tabs.y + (winc_theme::TOP_BAR - BUTTON) / 2.0,
             w,
             BUTTON,
         )

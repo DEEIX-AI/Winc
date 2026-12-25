@@ -130,6 +130,7 @@ impl Setting {
             | Setting::MarkdownSize
             | Setting::TabWidth
             | Setting::MaxTabs
+            | Setting::TabBarMaxRows
             | Setting::GitScanDepth
             | Setting::GitInlineBlameHoverDelay
             | Setting::LspInitializeTimeout
@@ -193,6 +194,7 @@ impl Setting {
             | Setting::FullTabNames
             | Setting::TabBarNavigation
             | Setting::TabActionCloseVisibility
+            | Setting::TabBarWrap
             | Setting::CloseTabOnDoubleClick
             | Setting::RenameOnTabClick
             | Setting::NewFileOnDoubleClick
