@@ -321,6 +321,9 @@ impl ApplicationHandler<UserEvent> for App {
         }
 
         self.relayout();
+        if self.is_settings_window() && self.settings.open {
+            self.clamp_settings_position();
+        }
         // 恢复的视口可以不包含光标；命令行指定的位置由首帧的 run_when_loaded 定位。
         self.clamp_scroll();
 

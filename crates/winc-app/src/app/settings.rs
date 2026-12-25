@@ -412,9 +412,25 @@ impl App {
             winc_config::state_writer::flush();
             self.state = winc_config::State::load_from(path);
         }
+        let opening = !self.settings.open;
         self.open_settings_now();
         match target {
-            crate::winc::SettingsTarget::Default => {}
+            crate::winc::SettingsTarget::Default => {
+                if opening
+                    && self.switch_on(Setting::RestoreSettingsPosition)
+                    && let Some(position) = self.state.settings_position.clone()
+                    && let Some(page) = SettingsPage::listed(self.settings_modules())
+                        .find(|page| page.id() == position.page)
+                {
+                    self.settings_show_page(page);
+                    self.settings.scroll = position.scroll;
+                    self.settings.nav_scroll = position.nav_scroll;
+                    // 独立窗口此时可能还未创建，首次布局后再按实际尺寸校正。
+                    if self.frame.renderer.is_some() {
+                        self.clamp_settings_position();
+                    }
+                }
+            }
             crate::winc::SettingsTarget::Page(page) => {
                 self.settings_show_page(page);
             }
@@ -474,6 +490,8 @@ impl App {
         self.settings.logo_played = false;
         self.settings.search.set_text("");
         self.settings.plugin_query.set_text("");
+        self.settings.keys_query.set_text("");
+        self.settings.keys_recorded = false;
         self.settings.before_search = None;
         self.settings.error = self.broken_font(self.settings.selected.page());
         self.settings.keyboard = false;
@@ -508,6 +526,64 @@ impl App {
         self.request_redraw();
     }
 
+    pub(in crate::app) fn clamp_settings_position(&mut self) {
+        let page = self.settings.selected.page();
+        // 市场列表加载完成后由 refresh_community_view 校正滚动量。
+        if page != SettingsPage::Plugins || !self.community_loading() {
+            let (_, max) = self.settings_scroll_area();
+            self.settings.scroll = self.settings.scroll.min(max);
+        }
+        // 恢复后让键盘从可见行开始，避免按回车改动屏幕外的页首控件。
+        if self.settings.scroll > 0.0
+            && !self.settings.keyboard
+            && !matches!(page, SettingsPage::Keys | SettingsPage::Plugins)
+        {
+            let layout = self.settings_layout();
+            if let Some(row) = layout
+                .rows
+                .iter()
+                .find(|row| row.row.y >= layout.body.y && row.row.bottom() <= layout.body.bottom())
+            {
+                self.settings.selected = row.setting;
+            }
+        }
+        self.settings_nav_into_view();
+    }
+
+    pub(in crate::app) fn settings_position(&self) -> Option<winc_config::SettingsPosition> {
+        self.switch_on(Setting::RestoreSettingsPosition).then(|| {
+            let page = self
+                .settings
+                .before_search
+                .map_or(self.settings.selected, |(before, _)| before)
+                .page();
+            // 搜索结果和插件详情有独立的内容，不能把它们的偏移用于分类页。
+            let scroll = match page {
+                // 重新打开时显示未筛选的市场，其他列表的滚动位置不适用。
+                SettingsPage::Plugins
+                    if self.settings.listed.plugins_filtered()
+                        || self.settings.listed.plugin_tab
+                            != winc_layout::PluginTab::Marketplace =>
+                {
+                    0.0
+                }
+                SettingsPage::Plugins
+                    if self.settings.plugin_page.is_some() || self.settings_searching() =>
+                {
+                    self.settings.plugin_list_scroll.unwrap_or_default()
+                }
+                SettingsPage::Keys if !self.settings.keys_query.text().is_empty() => 0.0,
+                _ if self.settings_searching() => 0.0,
+                _ => self.settings.scroll,
+            };
+            winc_config::SettingsPosition {
+                page: page.id().to_owned(),
+                scroll,
+                nav_scroll: self.settings.nav_scroll,
+            }
+        })
+    }
+
     /// 关闭设置浮层。
     ///
     /// 正在编辑的字体名按 `Esc` 处理：没有按回车确认就不生效。
@@ -529,6 +605,8 @@ impl App {
             self.hide_window();
             return;
         }
+        let position = self.settings_position();
+        self.update_state(move |state| state.settings_position = position);
         self.settings.open = false;
         if std::mem::take(&mut self.settings.new_terminal_hint) {
             let message = t!("terminal-git-editor-new-only");

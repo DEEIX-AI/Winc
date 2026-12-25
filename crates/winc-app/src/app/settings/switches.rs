@@ -21,6 +21,9 @@ impl App {
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close == Some(true),
             Setting::CloseWhenEmpty => self.config.close_when_empty == Some(true),
+            Setting::RestoreSettingsPosition => {
+                self.config.restore_settings_position != Some(false)
+            }
             Setting::RestoreFolder => self.config.restore_folder != Some(false),
             Setting::RecordRecentFolders => self.config.record_recent_folders != Some(false),
             Setting::RecordRecentFiles => self.records_recent_files(),
@@ -204,6 +207,7 @@ impl App {
             Setting::ConfirmClose => self.config.confirm_close = Some(on),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),
             Setting::CloseWhenEmpty => self.config.close_when_empty = Some(on),
+            Setting::RestoreSettingsPosition => self.config.restore_settings_position = Some(on),
             Setting::RestoreFolder => self.config.restore_folder = Some(on),
             Setting::RecordRecentFolders => self.config.record_recent_folders = Some(on),
             Setting::RecordRecentFiles => self.config.record_recent_files = Some(on),

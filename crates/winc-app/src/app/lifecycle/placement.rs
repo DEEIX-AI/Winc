@@ -537,15 +537,17 @@ impl App {
 
     /// 窗口要关了：记下它的大小和位置；有多个窗口时最后关闭的算数。
     pub(in crate::app) fn remember_window(&mut self) {
-        let settings = self.is_settings_window();
-        if let Some(frame) = self.window_frame_now() {
+        let frame = self.window_frame_now();
+        if self.is_settings_window() {
+            let position = self.settings_position();
             self.update_state(move |state| {
-                if settings {
-                    state.settings_window = Some(frame);
-                } else {
-                    state.window = Some(frame);
+                state.settings_position = position;
+                if frame.is_some() {
+                    state.settings_window = frame;
                 }
             });
+        } else if frame.is_some() {
+            self.update_state(move |state| state.window = frame);
         }
     }
 

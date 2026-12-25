@@ -9,6 +9,94 @@ mod transfer;
 
 use super::*;
 
+#[test]
+fn settings_position_survives_window_recreation_and_explicit_targets_win() {
+    let window = || {
+        let mut app = blank_app(false);
+        app.window.settings_only = true;
+        app.frame.renderer = Some(offscreen(&app, (860.0, 240.0), SCALE));
+        app.relayout();
+        app
+    };
+    let mut app = window();
+    app.open_settings();
+    assert!(app.switch_on(Setting::RestoreSettingsPosition));
+    app.settings_show_page(SettingsPage::Keys);
+    app.settings_scroll_by(-125.5);
+    let automatic = app.settings.nav_scroll;
+    app.settings_nav_scroll_by(-10.0);
+    let nav = app.settings.nav_scroll;
+    assert!(nav > automatic);
+    app.close_settings();
+
+    let mut next = window();
+    next.state = winc_config::State::parse(&app.state.to_json());
+    next.open_settings();
+    assert_eq!(next.settings.selected.page(), SettingsPage::Keys);
+    assert_eq!(next.settings.scroll, 125.5);
+    assert_eq!(next.settings.nav_scroll, nav);
+    next.settings.keys_query.set_text("Ctrl");
+    next.close_settings();
+    let mut clean = window();
+    clean.state = next.state;
+    clean.open_settings();
+    assert!(clean.settings.keys_query.text().is_empty());
+    assert_eq!(clean.settings.scroll, 0.0);
+    clean.settings_show_page(SettingsPage::Editor);
+    clean.settings_scroll_by(-80.0);
+    clean.open_settings();
+    assert_eq!(clean.settings.scroll, 80.0);
+    clean.close_settings();
+
+    let mut jump = window();
+    jump.state = clean.state;
+    jump.open_settings_target(crate::winc::SettingsTarget::Setting(
+        Setting::RestoreSettingsPosition,
+    ));
+    assert_eq!(jump.settings.selected, Setting::RestoreSettingsPosition);
+    jump.close_settings();
+    assert_eq!(jump.state.settings_position.unwrap().page, "general");
+}
+
+#[test]
+fn settings_position_handles_search_hidden_pages_and_opt_out() {
+    let mut app = blank_app(false);
+    app.config.remote_enabled = Some(true);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Remote);
+    app.settings.search.set_text("Git");
+    app.settings_search_changed();
+    app.close_settings();
+    app.open_settings();
+    assert!(app.settings.search.text().is_empty());
+    assert_eq!(app.settings.selected.page(), SettingsPage::Remote);
+    app.close_settings();
+    app.config.remote_enabled = Some(false);
+    app.open_settings();
+    assert_eq!(app.settings.selected.page(), SettingsPage::General);
+    assert_eq!(app.settings.scroll, 0.0);
+    app.settings_show_page(SettingsPage::Files);
+    app.close_settings();
+    app.state.settings_position.as_mut().unwrap().scroll = 100_000.0;
+    app.open_settings();
+    let layout = app.settings_layout();
+    assert_eq!(app.settings.scroll, layout.max_scroll());
+    assert!(layout.row(app.settings.selected).unwrap().row.y >= layout.body.y);
+    app.settings_toggle(Setting::RestoreSettingsPosition);
+    assert_eq!(
+        Config::parse(&app.config.to_json())
+            .0
+            .restore_settings_position,
+        Some(false)
+    );
+    app.settings_show_page(SettingsPage::Editor);
+    app.close_settings();
+    assert!(app.state.settings_position.is_none());
+    app.open_settings();
+    assert_eq!(app.settings.selected.page(), SettingsPage::General);
+    assert_eq!(app.settings.nav_scroll, 0.0);
+}
+
 #[cfg(windows)]
 #[test]
 fn standalone_settings_allows_native_resize_below_the_title_bar() {

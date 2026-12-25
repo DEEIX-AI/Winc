@@ -131,6 +131,7 @@ impl Setting {
             | Setting::QuitOnLastWindowClose
             | Setting::CloseWhenEmpty
             | Setting::RestoreFolder
+            | Setting::RestoreSettingsPosition
             | Setting::RecordRecentFolders
             | Setting::RecordRecentFiles
             | Setting::DetectLanguageOnPaste

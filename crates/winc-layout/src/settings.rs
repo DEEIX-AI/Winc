@@ -96,6 +96,8 @@ pub enum Setting {
     CloseWhenEmpty,
     /// 启动时打开上次退出时打开的目录和标签。
     RestoreFolder,
+    /// 打开设置时定位到上次的设置项。
+    RestoreSettingsPosition,
     /// 启动且无可恢复的内容时打开的页面（`editor.startupView`）。
     StartupView,
     /// 打开的目录记入最近列表（`editor.recordRecentFolders`）。

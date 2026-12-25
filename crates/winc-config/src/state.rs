@@ -207,6 +207,8 @@ pub struct State {
     pub window: Option<WindowFrame>,
     /// 上次关闭的独立设置窗口的大小和位置；没有记录时为 `None`。
     pub settings_window: Option<WindowFrame>,
+    /// 上次关闭设置时的分类和滚动位置。
+    pub settings_position: Option<SettingsPosition>,
     /// 上次运行的程序的版本号（如 `0.1.626`）；没有记录时为 `None`。启动时与当前版本比较，
     /// 得知这是否为更新之后的第一次启动。
     pub version: Option<String>,
@@ -689,6 +691,23 @@ impl State {
             .get("window")
             .and_then(Json::as_object)
             .and_then(window_frame);
+        state.settings_position = root
+            .get("settingsPosition")
+            .and_then(Json::as_object)
+            .and_then(|obj| {
+                let offset = |key: &str| {
+                    obj.get(key)
+                        .and_then(Json::as_number)
+                        .map(|value| value as f32)
+                        .filter(|value| value.is_finite() && *value >= 0.0)
+                        .unwrap_or_default()
+                };
+                Some(SettingsPosition {
+                    page: obj.get("page")?.as_str()?.to_owned(),
+                    scroll: offset("scroll"),
+                    nav_scroll: offset("navScroll"),
+                })
+            });
         state.settings_window = root
             .get("settingsWindow")
             .and_then(Json::as_object)
@@ -950,6 +969,16 @@ impl State {
         }
         if let Some(frame) = &self.window {
             fields.push(("window", window_json(frame)));
+        }
+        if let Some(position) = &self.settings_position {
+            fields.push((
+                "settingsPosition",
+                Json::object([
+                    ("page", Json::String(position.page.clone())),
+                    ("scroll", Json::Number(position.scroll.into())),
+                    ("navScroll", Json::Number(position.nav_scroll.into())),
+                ]),
+            ));
         }
         if let Some(frame) = &self.settings_window {
             fields.push(("settingsWindow", window_json(frame)));
@@ -1455,6 +1484,17 @@ fn window_frame(json: &std::collections::BTreeMap<String, Json>) -> Option<Windo
             .and_then(Json::as_bool)
             .unwrap_or(false),
     })
+}
+
+/// 设置分类和两个滚动区域的偏移量（逻辑像素）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsPosition {
+    /// 不随界面语言和分类顺序变化的分类标识。
+    pub page: String,
+    /// 设置内容的滚动位置。
+    pub scroll: f32,
+    /// 分类列表的滚动位置。
+    pub nav_scroll: f32,
 }
 
 mod aux_layout;

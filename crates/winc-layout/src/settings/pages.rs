@@ -101,6 +101,27 @@ impl SettingsPage {
         })
     }
 
+    /// 写入窗口状态的分类标识，与标题和排列顺序无关。
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Appearance => "appearance",
+            Self::Editor => "editor",
+            Self::Files => "files",
+            Self::Markdown => "markdown",
+            Self::Format => "format",
+            Self::LanguageServices => "languageServices",
+            Self::Git => "git",
+            Self::Terminal => "terminal",
+            Self::Debug => "debug",
+            Self::Remote => "remote",
+            Self::Plugins => "plugins",
+            Self::Modules => "modules",
+            Self::Keys => "keys",
+            Self::About => "about",
+        }
+    }
+
     /// 返回分类的标题。
     pub fn title(self) -> &'static str {
         match self {
@@ -177,7 +198,12 @@ impl SettingsPage {
                 }
                 sections.push(group(
                     t!("settings-group-settings-file"),
-                    vec![S::OpenConfig, S::ExportSettings, S::ImportSettings],
+                    vec![
+                        S::RestoreSettingsPosition,
+                        S::OpenConfig,
+                        S::ExportSettings,
+                        S::ImportSettings,
+                    ],
                 ));
                 sections
             }
@@ -659,6 +685,7 @@ impl Setting {
         match self {
             S::Language
             | S::RestoreFolder
+            | S::RestoreSettingsPosition
             | S::StartupView
             | S::RestoreWindow
             | S::OpenFolderInNewWindow

@@ -130,6 +130,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("quitOnLastWindowClose", quit_on_last_window_close),
     bool_field!("closeWhenEmpty", close_when_empty),
     bool_field!("restoreFolder", restore_folder),
+    bool_field!("restoreSettingsPosition", restore_settings_position),
     Field {
         key: "startupView",
         hint: Hint::String,
