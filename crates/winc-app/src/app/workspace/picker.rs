@@ -558,7 +558,9 @@ impl App {
 
     /// 按输入框中的文字重新生成结果列表，每次键入都调用。
     pub(in crate::app) fn picker_refresh(&mut self) {
-        self.overlays.picker.drop_content_search();
+        if !self.picker_searches_content() {
+            self.overlays.picker.drop_content_search();
+        }
         if !self.picker_lists_workspace_symbols() {
             self.drop_workspace_symbols();
         }
@@ -629,7 +631,7 @@ impl App {
         }
         self.end_goto_preview(false);
 
-        if self.picker_in_text_mode() && self.overlays.picker.input.text().starts_with('%') {
+        if self.picker_searches_content() {
             return self.overlays.picker.schedule_content_search();
         }
 
@@ -772,7 +774,9 @@ impl App {
         };
 
         if self.overlays.picker.stale && self.overlays.picker.index.root() == Some(root.as_path()) {
-            self.picker_invalidate();
+            // 只重建文件表。换表途中也会走到这里，重新列出面板会打断正在列出的 `%` 搜索。
+            self.overlays.picker.stale = false;
+            self.build_index(&root);
         }
 
         if !self
@@ -1260,7 +1264,7 @@ pub struct Picker {
     pub(crate) input: TextField,
     /// 当前列表各行对应的下标。搜索正文时每处匹配占一行，下标指向搜索结果中的文件。
     pub(crate) hits: Vec<usize>,
-    /// 仅在快速打开中输入 `%` 时持有，换查询或关闭面板时释放并取消后台搜索。
+    /// 仅在快速打开中输入 `%` 时持有，换成别的前缀或关闭面板时释放并取消后台搜索。
     content: Option<Box<content::ContentSearch>>,
     /// 当前选中的结果在 `Picker::hits` 中的序号（从 0 起）。
     pub(crate) selected: usize,
@@ -1323,7 +1327,7 @@ impl Default for Picker {
             index: FileIndex::default(),
             open: false,
             doc: None,
-            input: TextField::default(),
+            input: TextField::default().keeping_tabs(),
             hits: Vec::new(),
             content: None,
             selected: 0,

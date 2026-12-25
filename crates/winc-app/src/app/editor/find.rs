@@ -868,9 +868,11 @@ impl App {
             return;
         };
         let start = doc.text().line_col_to_pos(line, col);
+        // 位置得出之后文件可能变短，例如搜索之后被其他程序修改。
+        let end = (start + len).min(doc.text().end_pos());
         self.jumps.navigation.mark_jump();
         self.scroll_to_line(line, 1.0 / 3.0, false);
-        self.select_target(start, start + len);
+        self.select_target(start, end);
     }
 }
 

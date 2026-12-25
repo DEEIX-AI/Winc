@@ -204,15 +204,16 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
                 "workspace-picker-symbols",
                 count = app_mut.overlays.picker.hits.len()
             )
-        } else if let Some((engine, _)) = app_mut.overlays.picker.content_search() {
+        } else if let Some((engine, pending)) = app_mut.overlays.picker.content_search() {
             let summary = if engine.total() > 0 {
-                workspace::search_dialog::search_summary(engine, engine.is_running())
+                workspace::search_dialog::search_summary(engine, pending || engine.is_running())
             } else if app_mut.editor.root().is_none() {
                 t!("workspace-search-scope-open").to_owned()
             } else {
                 t!("workspace-search-scope-project").to_owned()
             };
-            ellipsize(frame, &summary, app_mut.fonts.ui_small, bar.w * 0.4).into_owned()
+            // 放不下时先截去末尾的「正在搜索…」，总数保持完整。
+            truncate_end(frame, &summary, app_mut.fonts.ui_small, bar.w * 0.4).into_owned()
         } else if picker_goes_to_line(app_mut) {
             let total = app_mut.editor.active().map_or(0, |d| d.text().line_count());
             t!("workspace-goto-total", count = total)
@@ -1258,7 +1259,8 @@ fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     }
 }
 
-/// 一处匹配占一行，右侧的路径和行号最多占半行，左侧留给匹配及其上下文。
+/// 一处匹配占一行，右侧的路径和行号最多占半行，左侧留给匹配及其上下文。`pending` 为真时列出的
+/// 还是改词之前的结果，淡色显示。
 fn draw_content_rows(
     app: &App,
     frame: &mut Frame<'_>,
@@ -1270,10 +1272,10 @@ fn draw_content_rows(
     let p = &*app.palette;
     let list = parts.list;
     if picker.hits.is_empty() {
-        let message = if let Some(error) = engine.error() {
-            error
-        } else if pending || engine.is_running() {
+        let message = if pending || engine.is_running() {
             t!("workspace-search-searching")
+        } else if let Some(error) = engine.error() {
+            error
         } else if engine.query().is_none() {
             t!("workspace-search-empty")
         } else if engine.remote_failed() {
@@ -1295,26 +1297,29 @@ fn draw_content_rows(
     }
 
     let scroll = drawn_scroll(picker.scroll);
-    for i in parts.visible(scroll, picker.hits.len()) {
-        let Some((file, found)) = picker.content_row(i) else {
-            continue;
-        };
-        let row = parts.row(i, scroll);
-        let clip = row.intersect(list);
-        draw_pick_row(app, frame, row, i, clip);
-        let cy = icon_center_y(app, row, app.fonts.ui);
-        let name = file.relative.rsplit('/').next().unwrap_or_default();
-        draw_file_icon(frame, app, (row.x + PICKER_ICON_X, cy), name, clip);
+    let fade = if pending { STALE_ALPHA } else { 1.0 };
+    frame.with_opacity(fade, |frame| {
+        for i in parts.visible(scroll, picker.hits.len()) {
+            let Some((file, found)) = picker.content_row(i) else {
+                continue;
+            };
+            let row = parts.row(i, scroll);
+            let clip = row.intersect(list);
+            draw_pick_row(app, frame, row, i, clip);
+            let cy = icon_center_y(app, row, app.fonts.ui);
+            let name = file.relative.rsplit('/').next().unwrap_or_default();
+            draw_file_icon(frame, app, (row.x + PICKER_ICON_X, cy), name, clip);
 
-        let size = app.fonts.ui_small;
-        let location = format!("{}:{}", file.relative, found.line + 1);
-        let location = ellipsize(frame, &location, size, row.w * 0.5);
-        let right = row.right() - 14.0 - frame.measure(Font::ui(size), &location);
-        ui_text_small(frame, app, right, row, &location, p.text_dim, clip);
+            let size = app.fonts.ui_small;
+            let location = format!("{}:{}", file.relative, found.line + 1);
+            let location = shorten_path(frame, &location, size, row.w * 0.5);
+            let right = row.right() - 14.0 - frame.measure(Font::ui(size), &location);
+            ui_text_small(frame, app, right, row, &location, p.text_dim, clip);
 
-        let span = row.x + PICKER_TEXT_X..right - 16.0;
-        workspace::panel::draw_match_preview(app, frame, row, clip, span, found, None);
-    }
+            let span = row.x + PICKER_TEXT_X..right - 16.0;
+            workspace::panel::draw_match_preview(app, frame, row, clip, span, found, None);
+        }
+    });
 }
 
 /// 绘制工作区符号列表：与大纲相同的种类图标，名称，其后是淡色的所属容器，右侧是淡色的文件
