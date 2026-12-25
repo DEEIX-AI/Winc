@@ -1063,6 +1063,10 @@ fn tree_entry_color(app: &App, entry: &Entry) -> Color {
         // 被 Git 忽略或插件标为不受版本管理的条目（`target/`、`node_modules/` 及其中的项）
         // 用淡色绘制，表示其不受版本控制。
         None if app.file_ignored(&entry.path) => p.text_dim,
+        // 「显示已排除项」开着时被 `files.exclude` 排除的项同样淡色显示。
+        None if app.tree_entry_excluded(&entry.path, entry.kind == winc_editor::EntryKind::Dir) => {
+            p.text_dim
+        }
         None => p.text,
     };
     // 剪切了、还没粘贴的项绘制得更淡；合并显示的目录逐级判断（见 `draw_chain`）。

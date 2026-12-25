@@ -262,3 +262,111 @@ fn a_symlink_cycle_does_not_expand_forever() {
     ws.toggle(0);
     assert_eq!(labels(&ws), [("a".to_owned(), 0), ("again".to_owned(), 1)]);
 }
+
+#[test]
+fn listing_quick_keeps_show_excluded() {
+    let mut listing = Listing {
+        show_excluded: true,
+        ..Listing::default()
+    };
+    // 不需要元数据时原样返回。
+    assert_eq!(listing.quick(), listing);
+    // 需要元数据时退回只按名称排列，但保留「显示已排除项」开关。
+    listing.details = true;
+    let quick = listing.quick();
+    assert!(quick.show_excluded);
+    assert!(!quick.metadata());
+}
+
+#[test]
+fn show_excluded_lists_excluded_entries_except_default_names() {
+    let root = crate::test_util::scratch("ws-excluded");
+    fs::create_dir_all(root.join("dist")).unwrap();
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(root.join("dist/b.js"), "").unwrap();
+    fs::write(root.join(".git/config"), "").unwrap();
+    fs::write(root.join(".DS_Store"), "").unwrap();
+    fs::write(root.join("a.rs"), "").unwrap();
+    fs::write(root.join("keep.rs"), "").unwrap();
+
+    let names = |ws: &Workspace| -> Vec<String> {
+        let mut list: Vec<String> = ws.rows().iter().map(|e| e.name.clone()).collect();
+        list.sort();
+        list
+    };
+    let mut ws = Workspace::open(&root).unwrap();
+
+    // 自定义规则同样排除 `.git`、`.DS_Store` 时：默认只列未排除项；打开开关后只多出普通排除项，
+    // `DEFAULT_EXCLUDE` 里的名字即使被当前规则排除也保持隐藏。
+    winc_search::set_exclude(
+        &root,
+        Some(&[
+            "/dist/".into(),
+            "/a.rs".into(),
+            ".git".into(),
+            ".DS_Store".into(),
+        ]),
+    );
+    assert!(!ws.set_show_excluded(false));
+    ws.refresh();
+    assert!(!ws.show_excluded());
+    assert_eq!(names(&ws), ["keep.rs"]);
+
+    assert!(ws.set_show_excluded(true));
+    ws.refresh();
+    assert_eq!(names(&ws), ["a.rs", "dist", "keep.rs"]);
+
+    // 重复设置相同的值不用重读。
+    assert!(!ws.set_show_excluded(true));
+
+    // 关闭开关并重读：又只剩未被排除的条目。
+    assert!(ws.set_show_excluded(false));
+    ws.refresh();
+    assert_eq!(names(&ws), ["keep.rs"]);
+
+    // 自定义 `files.exclude` 会替换默认名单：规则本身不排除 `.git`、`.DS_Store` 时，
+    // 开关也不改变它们的可见性。
+    winc_search::set_exclude(&root, Some(&["/dist/".into(), "/a.rs".into()]));
+    assert!(ws.set_show_excluded(true));
+    ws.refresh();
+    assert_eq!(names(&ws), [".DS_Store", ".git", "a.rs", "dist", "keep.rs"]);
+
+    // 默认规则只排除 `DEFAULT_EXCLUDE` 名单：两种模式下 `dist` 都不被规则排除，
+    // `.git`、`.DS_Store` 都保持隐藏。
+    winc_search::set_exclude(&root, None);
+    assert!(ws.set_show_excluded(false));
+    ws.refresh();
+    assert_eq!(names(&ws), ["a.rs", "dist", "keep.rs"]);
+    assert!(ws.set_show_excluded(true));
+    ws.refresh();
+    assert_eq!(names(&ws), ["a.rs", "dist", "keep.rs"]);
+
+    winc_search::set_exclude(&root, None);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn stale_scan_with_old_show_excluded_is_not_adopted() {
+    let root = crate::test_util::scratch("ws-stale-excluded");
+    fs::create_dir_all(root.join("dist")).unwrap();
+    fs::write(root.join("dist/b.js"), "").unwrap();
+    fs::write(root.join("keep.rs"), "").unwrap();
+    winc_search::set_exclude(&root, Some(&["/dist/".into()]));
+
+    let names =
+        |ws: &Workspace| -> Vec<String> { ws.rows().iter().map(|e| e.name.clone()).collect() };
+    let mut ws = Workspace::open(&root).unwrap();
+    assert_eq!(names(&ws), ["keep.rs"]);
+
+    // 打开开关前发出的扫描按旧规则读出；换入时开关已打开，旧结果不换入，改为按新开关重读。
+    let stale = ws.scan(None).run();
+    assert!(ws.set_show_excluded(true));
+    ws.apply_scan(stale);
+    assert_eq!(names(&ws), ["keep.rs"]);
+    let rescan = ws.take_missing().expect("按旧开关读出的目录要重新读取");
+    ws.apply_scan(rescan.run());
+    assert_eq!(names(&ws), ["dist", "keep.rs"]);
+
+    winc_search::set_exclude(&root, None);
+    let _ = fs::remove_dir_all(&root);
+}

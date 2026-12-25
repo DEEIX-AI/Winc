@@ -397,10 +397,12 @@ impl App {
                 let targets = self.tree_targets();
                 let remote =
                     !targets.is_empty() && targets.iter().all(|p| winc_backend::is_remote(p));
-                tree_selection_menu(self.tree_selected_files().len(), remote)
+                let menu = tree_selection_menu(self.tree_selected_files().len(), remote);
+                self.tree_exclude_inserted(menu, &targets)
             }
             MenuTarget::Tree(path) => {
                 // 目录自己的一行和空白处一样：不能改名、剪切、删除。
+                let exclude_paths: Vec<_> = path.iter().cloned().collect();
                 let folder = path.as_deref().filter(|p| {
                     (self.editor.workspace.as_ref()).is_some_and(|ws| ws.is_folder_row(p))
                 });
@@ -466,7 +468,7 @@ impl App {
                     menu.push(MenuEntry::Separator);
                     menu.push(MenuEntry::Submenu(t!("menu-git").into(), git_items));
                 }
-                menu
+                self.tree_exclude_inserted(menu, &exclude_paths)
             }
             MenuTarget::Picture => vec![MenuEntry::Item(MenuCommand::CopyImage, true)],
             MenuTarget::Editor(id) => 'editor: {

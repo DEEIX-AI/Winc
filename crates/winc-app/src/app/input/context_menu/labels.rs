@@ -375,6 +375,14 @@ impl App {
                     self.git_label(command)
                 }
             }
+            MenuCommand::TreeExclude(n) if n <= 1 => MenuLabel::plain(t!("menu-tree-exclude")),
+            MenuCommand::TreeExclude(n) => {
+                MenuLabel::plain(&t!("menu-tree-exclude-count", count = n))
+            }
+            MenuCommand::TreeUnexclude(n) if n <= 1 => MenuLabel::plain(t!("menu-tree-unexclude")),
+            MenuCommand::TreeUnexclude(n) => {
+                MenuLabel::plain(&t!("menu-tree-unexclude-count", count = n))
+            }
             _ => MenuLabel::plain(command.label()),
         }
     }

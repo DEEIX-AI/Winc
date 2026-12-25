@@ -10,6 +10,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::PluginContribution(_)
         | MenuCommand::PageOption(_)
         | MenuCommand::PluginButton(_)
+        | MenuCommand::TreeExclude(_)
+        | MenuCommand::TreeUnexclude(_)
         | MenuCommand::OpenWith(_) => "",
         MenuCommand::CustomizeSnippet(false) => t!("menu-customize-snippet"),
         MenuCommand::CustomizeSnippet(true) => t!("menu-customize-snippet-project"),
@@ -282,6 +284,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::ToggleOutlineSection => t!("workspace-outline-title"),
         MenuCommand::TreeLocate => t!("menu-tree-locate"),
         MenuCommand::TreeFilter => t!("menu-tree-filter"),
+        MenuCommand::TreeShowExcluded => t!("menu-tree-show-excluded"),
+        MenuCommand::TreeEditExclude => t!("menu-tree-edit-exclude"),
         MenuCommand::SelectAll => t!("cmd-select-all"),
         MenuCommand::RevealSource => t!("menu-reveal-source"),
         MenuCommand::MarkdownLineNumbers => t!("menu-markdown-line-numbers"),

@@ -190,8 +190,15 @@ impl Workspace {
             return None;
         }
         let stale_order = fetched.listing.order != self.listing.order;
+        let stale_excluded = fetched.listing.show_excluded != self.listing.show_excluded;
         let need_metadata = self.listing.metadata() && !fetched.listing.metadata();
         for (dir, mut children) in fetched.listed {
+            // 按切换前的「显示已排除项」开关读出的内容不放进缓存，按新开关重新读取；已有缓存的
+            // 目录保留，由重读换入。
+            if stale_excluded && !self.children.contains_key(&dir) {
+                self.missing.want(dir.clone());
+                continue;
+            }
             if stale_order {
                 sort_entries(&mut children, self.listing.order);
             }

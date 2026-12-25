@@ -111,13 +111,15 @@ pub struct DirEntry {
     pub size: Option<u64>,
 }
 
-/// 读目录的方式：排序方式，以及是否读出各项的修改时间和大小。
+/// 读目录的方式：排序方式，是否读出各项的修改时间和大小，以及是否列出被排除的条目。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Listing {
     /// 排序方式。
     pub order: TreeSortOrder,
     /// 是否读出各项的修改时间和大小：文件树显示其中一项时为真。
     pub details: bool,
+    /// 是否列出被 `files.exclude` 排除的条目（[`winc_search::DEFAULT_EXCLUDE`] 中的名字仍不列出）。
+    pub show_excluded: bool,
 }
 
 impl Listing {
@@ -129,7 +131,10 @@ impl Listing {
     /// 在界面线程上先列出时用的方式：只按名称排列、不查询元数据，元数据由后台补齐。
     fn quick(self) -> Self {
         match self.metadata() {
-            true => Self::default(),
+            true => Self {
+                show_excluded: self.show_excluded,
+                ..Self::default()
+            },
             false => self,
         }
     }
@@ -388,6 +393,26 @@ impl Workspace {
         let had = self.listing.metadata();
         self.listing.details = details;
         !had && self.listing.metadata() && !self.children.is_empty()
+    }
+
+    /// 文件树当前是否列出被 `files.exclude` 排除的条目。
+    pub fn show_excluded(&self) -> bool {
+        self.listing.show_excluded
+    }
+
+    /// 设置是否列出被 `files.exclude` 排除的条目（[`winc_search::DEFAULT_EXCLUDE`] 中的名字仍不
+    /// 列出）。
+    ///
+    /// 与当前设置相同，或尚没有缓存任何目录时返回 `false`；否则返回 `true`，由调用方在后台重读
+    /// 已缓存的目录（见 [`Self::scan`]、[`Self::refresh`]）：打开时缓存里缺被排除的条目，关闭时
+    /// 缓存里仍留着它们，都只重新读取才能得到正确的内容。切换期间按旧开关读出的后台结果不换入
+    /// 缓存（见 [`Workspace::apply_scan`]、[`Workspace::adopt`]）。
+    pub fn set_show_excluded(&mut self, show: bool) -> bool {
+        if self.listing.show_excluded == show {
+            return false;
+        }
+        self.listing.show_excluded = show;
+        !self.children.is_empty()
     }
 
     /// 显示路径 `path` 的行的下标（合并显示时也算）；不在可见行里（没展开到那里、不在工作区里）
@@ -1397,7 +1422,8 @@ pub fn list_dir(dir: &Path) -> io::Result<Vec<DirEntry>> {
     list_dir_with(dir, Listing::default())
 }
 
-/// 按 `listing` 读取目录的直接子项：跳过排除的条目，目录始终在前。
+/// 按 `listing` 读取目录的直接子项：跳过排除的条目（[`Listing::show_excluded`] 为真时列出被
+/// `files.exclude` 排除的条目），目录始终在前。
 ///
 /// 符号链接指向的是否为目录，以及要用元数据时（[`Listing::metadata`]）各项的修改时间和文件的
 /// 大小一次批量查询，远端的目录只需一次往返。读不到元数据的项仍保留，按修改时间排序时排在有
@@ -1424,7 +1450,12 @@ pub fn list_dir_with(dir: &Path, listing: Listing) -> io::Result<Vec<DirEntry>> 
             };
             // 符号链接指向的是否为目录在下面查询，之后再按规则排除。
             let symlink = entry.kind.is_symlink();
-            if !symlink && rules.excludes_child(dir, &name, kind == EntryKind::Dir) {
+            // 显示被排除的条目时，只额外保留被当前规则排除的非默认名字；默认规则下 `.git`、
+            // `.DS_Store` 等仍隐藏。若用户自定义 `files.exclude` 让 `.git` 可见，开关也不改变它。
+            if !symlink
+                && rules.excludes_child(dir, &name, kind == EntryKind::Dir)
+                && (!listing.show_excluded || winc_search::DEFAULT_EXCLUDE.contains(&name.as_str()))
+            {
                 return None;
             }
             Some(DirEntry {
@@ -1452,7 +1483,10 @@ pub fn list_dir_with(dir: &Path, listing: Listing) -> io::Result<Vec<DirEntry>> 
         let meta = metadata.next().and_then(Result::ok);
         if entry.symlink {
             let is_dir = meta.as_ref().is_some_and(|meta| meta.is_dir());
-            if rules.excludes_child(dir, &entry.name, is_dir) {
+            if rules.excludes_child(dir, &entry.name, is_dir)
+                && (!listing.show_excluded
+                    || winc_search::DEFAULT_EXCLUDE.contains(&entry.name.as_str()))
+            {
                 return false;
             }
             if is_dir {

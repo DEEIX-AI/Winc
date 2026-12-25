@@ -146,6 +146,14 @@ impl App {
         if command == MenuCommand::ToggleOpenEditors {
             return Some(self.panels.open_editors.visible);
         }
+        if command == MenuCommand::TreeShowExcluded {
+            return Some(
+                self.editor
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|ws| ws.show_excluded()),
+            );
+        }
         if command == MenuCommand::ToggleOutlineSection {
             return Some(self.config.outline != Some(false));
         }
