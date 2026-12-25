@@ -7,6 +7,8 @@ use crate::app::plugins::pages::DocumentSpec;
 
 /// 选区和查找标记叠在页面图块上的不透明度。
 const MARK_ALPHA: f32 = 0.4;
+/// 纸张的颜色。
+const PAPER: Color = Color::hex(0xffffff);
 
 pub(super) fn draw(
     app: &mut App,
@@ -36,17 +38,24 @@ pub(super) fn draw(
     let clip = area.intersect(clip);
     let scale = frame.scale();
     let p = app.palette.clone();
+    let mut picture = false;
     let state = app.paint_document(
         paint.doc,
         id,
         spec,
         (area, clip, scale),
         |r, item| match item {
-            Paint::Page => {
+            Paint::Page { picture: is } => {
+                picture = is;
+                let paper = if is { p.editor_bg } else { PAPER };
                 frame.rect_clipped(r.inset(-1., -1.), 0., p.border, clip);
-                frame.rect_clipped(r, 0., Color::hex(0xffffff), clip);
+                frame.rect_clipped(r, 0., paper, clip);
             }
             Paint::Pixels(px) => {
+                // 图片的透明部分以白色为底，尚未绘制的部分沿用编辑器底色。
+                if picture {
+                    frame.rect_clipped(r, 0., PAPER, clip);
+                }
                 if (r.w * scale).round() as u32 == px.width
                     && (r.h * scale).round() as u32 == px.height
                 {

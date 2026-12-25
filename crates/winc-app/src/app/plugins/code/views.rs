@@ -517,8 +517,8 @@ pub(crate) enum Status {
 
 /// 一次裁剪绘制中的纸张、图块或文字标记。
 pub(crate) enum Paint<'a> {
-    /// 纸张。
-    Page,
+    /// 纸张，或者尚未绘制图块的图片。
+    Page { picture: bool },
     /// 不可变像素。
     Pixels(&'a winc_preview::image::Pixels),
     /// 选区、普通匹配或当前匹配。
