@@ -126,10 +126,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./release/windows/conpty.ps1 -Destination "target/$env:TARGET/release" -Target $env:TARGET
           ./release/windows/package.ps1 -Phase nsis -Target $env:TARGET
-          Move-Item "target/$env:TARGET/release/bundle/nsis/*.exe" "Winc-Vim-${{ needs.sync.outputs.version }}-windows-x64-setup.exe"
+          Move-Item "target/$env:TARGET/release/bundle/nsis/*.exe" "Winc-${{ needs.sync.outputs.version }}-windows-x64-setup.exe"
       - uses: actions/upload-artifact@v4
         with:
-          name: Winc-Vim-${{ needs.sync.outputs.version }}-Windows-x64-${{ github.run_number }}
-          path: Winc-Vim-*.exe
+          name: Winc-${{ needs.sync.outputs.version }}-Windows-x64-${{ github.run_number }}
+          path: Winc-*.exe
           if-no-files-found: error
           retention-days: 14
