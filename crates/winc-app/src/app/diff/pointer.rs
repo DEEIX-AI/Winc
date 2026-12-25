@@ -263,7 +263,8 @@ impl App {
                 doc.toggle_cursor(pos);
                 drag = doc.selections().0.len() > before;
             } else {
-                drag = false;
+                let (from, to) = unit.around(doc.text(), pos);
+                doc.add_selection(Selection::new(from, to));
             }
         } else {
             // 普通点击恢复为单光标；点击前的光标可以用 ⌘U 恢复。
@@ -287,7 +288,7 @@ impl App {
             self.navigate_in_diff(false);
             return true;
         }
-        if add && Self::alt_drag_selects_columns() {
+        if add && count == 1 && Self::alt_drag_selects_columns() {
             if let Some(spot) = self.diff_line_spot(side, x, y, false) {
                 self.pointer.drag = crate::app::Drag::DiffColumnClick {
                     origin: (x, y),

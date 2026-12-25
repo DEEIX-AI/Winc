@@ -232,7 +232,9 @@ impl App {
                     self.drag_columns(x, y, anchor);
                 }
             }
-            Drag::AddSelect { origin } => self.drag_add_selection(x, y, origin),
+            Drag::AddSelect { unit, origin } => {
+                self.drag_add_selection(x, y, unit, origin);
+            }
             Drag::MoveText { press, at, .. } => self.drag_text(x, y, press, at),
             Drag::DiffSelect { unit, origin, add } => {
                 self.drag_diff_select(x, y, unit, origin, add);
@@ -896,7 +898,7 @@ impl App {
     }
 
     /// 开始编辑区中的文本拖动 `drag`，记下当前文档及其版本号。
-    pub(super) fn start_text_drag(&mut self, drag: Drag) {
+    pub(in crate::app) fn start_text_drag(&mut self, drag: Drag) {
         self.pointer.drag = drag;
         self.pointer.text_drag_doc = self.editor.active().map(|d| (d.id, d.revision));
     }
