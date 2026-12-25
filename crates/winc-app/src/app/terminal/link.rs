@@ -12,7 +12,7 @@ use super::App;
 use super::helper::{bytes_path, reported_path};
 use super::locate::{locations, position, url_across};
 use super::tab::{TermTab, cells_text, col_at, logical_text};
-use crate::app::NoticeKind;
+use crate::app::{NoticeKind, UserEvent};
 use crate::app::plugins::problems::char_column;
 use crate::system;
 use cpui_render::Rect;
@@ -416,15 +416,20 @@ impl App {
                     );
                 }
             }
-            Target::File { path, .. } | Target::Problem { path, .. }
-                if reveal || self.is_folder(&path) =>
-            {
+            Target::File { path, .. } | Target::Problem { path, .. } if reveal => {
+                self.show_files();
                 self.reveal_path(&path);
+            }
+            Target::File { path, .. } | Target::Problem { path, .. } if self.is_folder(&path) => {
+                self.open_terminal_directory(&path);
             }
             Target::File { path, line, col } => {
                 if let Some(line) = line {
                     self.open_text_path(&path);
                     self.jump_to(line - 1, col.unwrap_or(1) - 1, 0);
+                } else if winc_backend::is_remote(&path) && self.known_folder(&path).is_none() {
+                    // 远端路径不能在界面线程查类型：后台确认是目录还是文件后再决定打开方式。
+                    self.open_remote_terminal_path(path);
                 } else {
                     self.open_path(&path);
                 }
@@ -440,6 +445,45 @@ impl App {
         }
         self.request_redraw();
         true
+    }
+
+    /// 打开终端链接指向的目录：位于当前工作区内时在侧栏文件树中展开并定位，否则按目录打开。
+    fn open_terminal_directory(&mut self, path: &Path) {
+        let in_workspace = self
+            .editor
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.folder_of(path).is_some());
+        if in_workspace {
+            self.show_files();
+            self.reveal_path(path);
+        } else {
+            self.open_folder(path);
+        }
+    }
+
+    /// 后台检查远端终端链接指向的路径是不是目录，结果经 [`UserEvent::TerminalLinkChecked`]
+    /// 送回界面线程。
+    fn open_remote_terminal_path(&mut self, path: PathBuf) {
+        let Some(proxy) = self.link.proxy.clone() else {
+            let is_dir = winc_backend::remote::allow_blocking(|| winc_backend::fs::is_dir(&path));
+            self.terminal_link_checked(path, is_dir);
+            return;
+        };
+        winc_editor::background::spawn_blocking(move || {
+            let is_dir = winc_backend::fs::is_dir(&path);
+            let _ = proxy.send_event(UserEvent::TerminalLinkChecked(path, is_dir));
+        });
+    }
+
+    /// 后台确认远端终端链接路径类型后，目录按目录打开或定位，文件照常在编辑区打开。
+    pub(in crate::app) fn terminal_link_checked(&mut self, path: PathBuf, is_dir: bool) {
+        if is_dir {
+            self.open_terminal_directory(&path);
+        } else {
+            self.open_path(&path);
+        }
+        self.request_redraw();
     }
 }
 

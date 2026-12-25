@@ -719,6 +719,9 @@ impl App {
             UserEvent::Picked(kind, path) => self.on_picked(kind, path),
             UserEvent::PluginFiles(ask, result) => self.plugin_files_picked(&ask, result),
             UserEvent::ProjectIconSaved(result) => self.project_icon_saved(result),
+            UserEvent::TerminalLinkChecked(path, is_dir) => {
+                self.terminal_link_checked(path, is_dir);
+            }
             UserEvent::BrowserOpened(result, dirty) => self.browser_opened(result, dirty),
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),

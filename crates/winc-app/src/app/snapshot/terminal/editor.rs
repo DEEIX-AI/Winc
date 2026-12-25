@@ -31,6 +31,35 @@ fn standalone_ssh_links_resolve_on_the_terminal_host() {
     }
 }
 
+/// 终端链接指向目录时：工作区内的目录在侧栏文件树中展开定位，工作区外的目录直接打开。
+#[test]
+fn terminal_directory_link_reveals_inside_and_opens_outside_workspace() {
+    let dir = sample_folder("terminal-dir-inside");
+    let sub = dir.join("nested");
+    std::fs::create_dir_all(&sub).unwrap();
+    let outside = sample_folder("terminal-dir-outside");
+
+    let mut app = app_with(&dir, false);
+    app.set_sidebar(false);
+    // 模拟后台检查确认工作区内的目录：展开侧栏并定位，不切换当前工作区。
+    app.terminal_link_checked(sub.clone(), true);
+    assert!(app.panels.sidebar.visible);
+    assert_eq!(app.editor.root(), Some(dir.as_path()));
+    let selected = app
+        .editor
+        .workspace
+        .as_ref()
+        .and_then(|ws| ws.selected.map(|i| ws.rows()[i].path.clone()));
+    assert_eq!(selected.as_deref(), Some(sub.as_path()));
+
+    // 模拟后台检查确认工作区外的目录：直接打开该目录。
+    app.terminal_link_checked(outside.clone(), true);
+    assert_eq!(app.editor.root(), Some(outside.as_path()));
+
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&outside).unwrap();
+}
+
 /// 当前终端忙或没有显示时，预览中的命令不发送到其他主机上的空闲终端。
 #[test]
 fn preview_commands_stay_on_the_host_of_the_folder() {
