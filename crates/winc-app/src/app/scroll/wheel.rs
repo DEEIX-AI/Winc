@@ -36,22 +36,37 @@ pub(in crate::app) const WHEEL_GESTURE_GAP: Duration = Duration::from_millis(150
 /// 之间暂停；手势结束后在 120 Hz 屏幕上至多多绘制 3 帧。
 const SCROLL_INPUT_HOLD: Duration = Duration::from_millis(20);
 
-/// 鼠标滚轮一段过渡的基础时长，取跳转式滚动的时长。
+/// 返回鼠标滚轮滚过 `distance`（逻辑像素）所用的时长：120 以内为 200 毫秒，之后逐渐缩短，480
+/// 起为 100 毫秒，积累的距离越长追得越快。
 ///
-/// 同方向连续滚动时，新一段的时长为此值与上一段已运行时间之和，并从当前的速度继续，速度不随
-/// 每格起伏。
-const WHEEL_GLIDE_DURATION: Duration = crate::app::animation::SCROLL_GLIDE;
+/// 时长和曲线（[`glide_curve`]）与 Chromium 的滚轮滚动相同，见其
+/// `cc/animation/scroll_offset_animation_curve.cc`。
+fn glide_duration(distance: f32) -> Duration {
+    let frames = (14.0 - distance / 60.0).clamp(6.0, 12.0);
+    Duration::from_secs_f32(frames / 60.0)
+}
 
-/// 从静止开始的一段过渡的初速度（每段时长完成的比例）：此时 [`glide_curve`] 就是三次缓出。
+/// 返回缓入缓出曲线在进度 `t`（0 到 1）处的（完成比例，速度）；速度以每段时长完成的比例计。
 ///
-/// 也是初速度的上限，超过时曲线会越过目标再退回。
-const GLIDE_LAUNCH: f32 = 3.0;
-
-/// 返回初速度为 `launch`、末速度为 0 的三次曲线在进度 `t`（0 到 1）处的（完成比例，速度）。
+/// 曲线为 `cubic-bezier(0.42, 0.42 * launch, 0.58, 1)`：初速度为 `launch`，末速度为 0。
 fn glide_curve(launch: f32, t: f32) -> (f32, f32) {
-    let applied = t * (launch + t * (3.0 - 2.0 * launch + t * (launch - 2.0)));
-    let speed = launch + t * (2.0 * (3.0 - 2.0 * launch) + t * 3.0 * (launch - 2.0));
-    (applied, speed)
+    const X1: f32 = 0.42;
+    const X2: f32 = 0.58;
+    let value = |a: f32, b: f32, s: f32| {
+        let rest = 1.0 - s;
+        3.0 * rest * rest * s * a + 3.0 * rest * s * s * b + s * s * s
+    };
+    let slope = |a: f32, b: f32, s: f32| {
+        let rest = 1.0 - s;
+        3.0 * (rest * rest * a + 2.0 * rest * s * (b - a) + s * s * (1.0 - b))
+    };
+    // 横坐标与参数相差很小且斜率不接近 0，牛顿法几步即收敛。
+    let mut s = t;
+    for _ in 0..4 {
+        s = (s - (value(X1, X2, s) - t) / slope(X1, X2, s)).clamp(0.0, 1.0);
+    }
+    let y1 = X1 * launch;
+    (value(y1, 1.0, s), slope(y1, 1.0, s) / slope(X1, X2, s))
 }
 
 /// 触控板手势锁定的滚动方向。
@@ -95,7 +110,7 @@ pub struct WheelGlide {
     launch: f32,
     /// 本段过渡的开始时刻；同方向续接时为上一帧的时刻。
     started: Instant,
-    /// 本段过渡的时长；同方向续接时随上一段已运行的时间延长。
+    /// 本段过渡的时长，见 [`glide_duration`]。
     duration: Duration,
     /// 上一帧应用距离的时刻，续接新一段时作为起点。
     sampled: Instant,
@@ -118,22 +133,26 @@ impl WheelGlide {
 
     /// 同方向的新滚动到达时，把尚未完成的距离与新距离合并，并从上一帧的位置和速度继续。
     ///
-    /// 新一段的时长包含上一段已经运行的时间，见 [`WHEEL_GLIDE_DURATION`]。方向相反或上一段
-    /// 已经结束（没有余下的距离）时返回 `false`，由调用方开始一段新的过渡。
+    /// 方向相反或上一段已经结束（没有余下的距离）时返回 `false`，由调用方开始一段新的过渡。
     fn extend(&mut self, delta: (f32, f32)) -> bool {
         let left = self.rest();
         if left.0 * delta.0 + left.1 * delta.1 <= 0.0 {
             return false;
         }
         let ran = self.sampled.saturating_duration_since(self.started);
-        let duration = WHEEL_GLIDE_DURATION + ran;
         let distance = (left.0 + delta.0, left.1 + delta.1);
-        // 把当前速度换算为占新一段距离和时长的比例。
-        let progress = (ran.as_secs_f32() / self.duration.as_secs_f32()).min(1.0);
+        let length = distance.0.hypot(distance.1);
+        let old_duration = self.duration.as_secs_f32();
+        let progress = (ran.as_secs_f32() / old_duration).min(1.0);
         let (_, speed) = glide_curve(self.launch, progress);
-        let stretch = duration.as_secs_f32() / self.duration.as_secs_f32();
-        let shrink = self.distance.0.hypot(self.distance.1) / distance.0.hypot(distance.1);
-        self.launch = (speed * stretch * shrink).clamp(0.0, GLIDE_LAUNCH);
+        // 当前速度走完新距离所需时长的倒数。
+        let pace = speed * self.distance.0.hypot(self.distance.1) / old_duration / length;
+        let mut duration = glide_duration(length);
+        // 当前速度很快而余下的距离较短时缩短时长，避免越过目标再退回；2.5 取自 Chromium。
+        if pace * duration.as_secs_f32() > 2.5 {
+            duration = Duration::from_secs_f32(2.5 / pace);
+        }
+        self.launch = pace * duration.as_secs_f32();
         self.distance = distance;
         self.applied = 0.0;
         self.started = self.sampled;
@@ -447,9 +466,9 @@ impl App {
             self.scroll.wheel.glide = Some(WheelGlide {
                 distance: delta,
                 applied: 0.0,
-                launch: GLIDE_LAUNCH,
+                launch: 0.0,
                 started: now,
-                duration: WHEEL_GLIDE_DURATION,
+                duration: glide_duration(delta.0.hypot(delta.1)),
                 sampled: now,
                 target,
                 origin,
@@ -532,9 +551,9 @@ mod tests {
         let mut glide = WheelGlide {
             distance: (0.0, NOTCH),
             applied: 0.0,
-            launch: GLIDE_LAUNCH,
+            launch: 0.0,
             started: start,
-            duration: WHEEL_GLIDE_DURATION,
+            duration: glide_duration(NOTCH),
             sampled: start,
             target: ScrollTarget::Nothing,
             origin: (0.0, 0.0),
