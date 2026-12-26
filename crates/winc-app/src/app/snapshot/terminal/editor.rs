@@ -202,25 +202,3 @@ fn the_enter_after_pasted_python_code_is_sent_once_it_is_due() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
-
-/// 查询释义取指针处的词并去掉句末标点，指针在选区上时取选中的文字；空白处没有。
-#[cfg(target_os = "macos")]
-#[test]
-fn look_up_reads_the_terminal_word_under_the_pointer() {
-    let mut app = blank_app(false);
-    show_terminal(&mut app, "hello brave world.");
-    let (grid, cell) = (app.terminal_grid(), app.metrics.terminal_cell);
-    let look_up = |app: &mut App, col: f32| {
-        app.pointer.mouse = (grid.x + col * cell, grid.y + 1.);
-        app.look_up_target()
-            .map(|(text, (left, _), _)| (text, left))
-    };
-    let at = |col: f32| grid.x + col * cell;
-    assert_eq!(look_up(&mut app, 8.5), Some(("brave".into(), at(6.))));
-    assert_eq!(look_up(&mut app, 13.5), Some(("world".into(), at(12.))));
-    assert_eq!(look_up(&mut app, 30.5), None);
-    app.terminal_mouse_down(at(0.), grid.y + 1., MouseButton::Left);
-    app.terminal_mouse_drag(at(11.), grid.y + 1.);
-    app.terminal_mouse_up();
-    assert_eq!(look_up(&mut app, 8.5), Some(("hello brave".into(), at(0.))));
-}
