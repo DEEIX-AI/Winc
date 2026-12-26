@@ -78,6 +78,8 @@ impl App {
             && new.git_remember_credentials == Some(false);
         let forget_passwords = old.remote_remember_passwords == Some(true)
             && new.remote_remember_passwords != Some(true);
+        let telemetry_changed =
+            (old.telemetry_enabled != Some(false)) != (new.telemetry_enabled != Some(false));
         let title_bar = old.ui_native_title_bar != new.ui_native_title_bar;
         let stop_terminal =
             old.terminal_enabled != new.terminal_enabled && new.terminal_enabled == Some(false);
@@ -239,6 +241,9 @@ impl App {
         }
         if forget_passwords {
             crate::app::remote::passwords::forget_all();
+        }
+        if telemetry_changed {
+            crate::telemetry::set_enabled(self.config.telemetry_enabled != Some(false));
         }
         if stop_terminal {
             self.stop_terminal();

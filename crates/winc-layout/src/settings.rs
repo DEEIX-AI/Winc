@@ -285,6 +285,8 @@ pub enum Setting {
     ProxyGit,
     /// 提交信息的 AI 请求是否使用代理（`network.proxyAi`）。
     ProxyAi,
+    /// 是否发送轻量匿名统计（`telemetry.enabled`）。
+    Telemetry,
     /// 「关于」页的版本号，只读。
     Version,
     /// 「关于」页的更新状态和「检查更新」按钮。

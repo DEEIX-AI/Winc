@@ -8,7 +8,7 @@ mod argv;
 mod asks;
 pub(super) mod assets;
 mod badges;
-mod base64;
+pub(super) mod base64;
 mod buffers;
 mod colors;
 mod commands;

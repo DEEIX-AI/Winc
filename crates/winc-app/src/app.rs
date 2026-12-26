@@ -301,6 +301,12 @@ pub enum UserEvent {
     PluginGitFinished(u64, Box<plugins::PluginGitOutcome>),
     /// 用户已同意从 Winc 官方获取插件列表。
     CommunityPluginsAllowed,
+    /// 后台已完成插件安全风险清单的拉取与验签。
+    RiskFeedLoaded,
+    /// 后台已完成插件举报提交。
+    PluginReportFinished(Result<(), String>),
+    /// 用户在安全风险警告弹窗中选择继续执行原操作。
+    PluginRiskConfirmed(Box<plugins::RiskProceed>),
     /// 用户确认安装指定的已弃用版本。
     InstallDeprecated(String, String),
     /// 后台已完成社区插件列表的获取和解析。

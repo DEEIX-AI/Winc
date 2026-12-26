@@ -17,9 +17,9 @@ pub(in crate::app::plugins) fn encode(bytes: &[u8]) -> String {
     out
 }
 
-/// 解码标准 base64，允许末尾的 `=` 补齐。出现其他字符、`=` 之后还有内容或长度不对时返回
-/// `None`。
-pub(super) fn decode(text: &str) -> Option<Vec<u8>> {
+/// 解码标准 base64，允许末尾的 `=` 补齐。出现其他字符、`=` 之后还有内容、长度不对或存在非零
+/// 填充位时返回 `None`。
+pub(in crate::app::plugins) fn decode(text: &str) -> Option<Vec<u8>> {
     let body = text.trim_end_matches('=');
     if !text.len().is_multiple_of(4) || text.len() - body.len() > 2 {
         return None;
@@ -43,5 +43,5 @@ pub(super) fn decode(text: &str) -> Option<Vec<u8>> {
             acc &= (1 << bits) - 1;
         }
     }
-    Some(out)
+    (acc == 0).then_some(out)
 }

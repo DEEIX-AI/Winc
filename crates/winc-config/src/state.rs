@@ -1338,6 +1338,11 @@ pub fn terminal_outputs_dir(state: &Path) -> Option<PathBuf> {
     Some(state.parent()?.join("terminals"))
 }
 
+/// 返回保存匿名统计本地状态的文件：状态文件 `state` 旁的 `telemetry.json`。
+pub fn telemetry_path(state: &Path) -> Option<PathBuf> {
+    Some(state.parent()?.join("telemetry.json"))
+}
+
 /// 返回用户目录中存放状态文件的目录，不考虑便携版；无法确定用户目录时返回 `None`。
 pub(crate) fn user_state_dir() -> Option<PathBuf> {
     let home = || std::env::var_os("HOME").map(PathBuf::from);

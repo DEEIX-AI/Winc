@@ -49,6 +49,6 @@ pub use state::{
     PanelSizes, PluginSource, PluginUpdate, RECENT_IN_MENU, RegistrySource, RegistryStatus,
     RepoChangelists, Session, SessionPane, SessionPanes, SessionRepositories, SessionSection,
     SettingsView, State, Tab, TerminalEditor, TerminalGroup, TerminalSession, WindowFrame,
-    state_path, terminal_outputs_dir,
+    state_path, telemetry_path, terminal_outputs_dir,
 };
 pub use version::compare_versions;

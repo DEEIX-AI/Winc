@@ -37,6 +37,7 @@ impl App {
                 self.run_code_process_action(&plugin, action);
             }
             MenuCommand::RemovePlugin => self.ask_remove_plugin(&path),
+            MenuCommand::ReportPlugin => self.open_report_plugin_dialog(&path),
             MenuCommand::PluginGrant(index, grant) => {
                 self.change_plugin_permission(&path, index, grant)
             }
@@ -54,6 +55,7 @@ impl App {
             MenuCommand::ViewCommunityOverview => {
                 self.open_market_doc(index, MarketDetailTab::Contents)
             }
+            MenuCommand::ReportCommunityPlugin => self.open_report_community_plugin_dialog(index),
             _ => {}
         }
     }

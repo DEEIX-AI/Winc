@@ -103,6 +103,9 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::RestartPluginProcess => t!("settings-plugin-restart-process"),
         MenuCommand::ShowPluginProcessLog => t!("settings-plugin-show-log"),
         MenuCommand::RemovePlugin => t!("settings-plugin-remove"),
+        MenuCommand::ReportPlugin | MenuCommand::ReportCommunityPlugin => {
+            t!("settings-plugin-report")
+        }
         MenuCommand::ImportThemeFile => t!("theme-import-file"),
         MenuCommand::ImportTheme(_) => "",
         MenuCommand::EditTheme => t!("menu-edit-theme"),

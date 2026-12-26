@@ -955,6 +955,9 @@ impl App {
             UserEvent::PluginUpdatesChecked(report) => self.plugin_updates_checked(*report),
             UserEvent::PluginUpdateNext => self.next_plugin_update(),
             UserEvent::PluginDoc(event) => self.plugin_doc_event(*event),
+            UserEvent::RiskFeedLoaded => self.risk_feed_loaded(),
+            UserEvent::PluginReportFinished(result) => self.plugin_report_finished(result),
+            UserEvent::PluginRiskConfirmed(proceed) => self.confirm_plugin_risk(*proceed),
             UserEvent::InstallDeprecated(id, commit) => self.install_deprecated(&id, &commit),
             UserEvent::CommunityPluginsAllowed => self.allow_community_plugins(),
             UserEvent::CommunityPluginsLoaded(id, outcome) => {

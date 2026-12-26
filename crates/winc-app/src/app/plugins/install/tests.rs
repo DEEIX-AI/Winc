@@ -62,6 +62,8 @@ fn update_all_advances_past_plugin_blocked_by_dirty_pages() {
         updating: true,
         unchanged: false,
         binary: None,
+        archive_sha256: None,
+        risk_confirmed: false,
     };
     app.set_update_confirming_for_test("acme.a", [mk("acme.b")]);
     assert_eq!(app.plugin_update_current_id(), Some("acme.a"));

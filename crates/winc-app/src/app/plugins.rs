@@ -1,6 +1,6 @@
 //! 管理本机安装的插件及其在各窗口的启用状态。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 use winc_backend::fs;
@@ -52,6 +52,7 @@ pub(in crate::app) mod problems;
 mod provides;
 mod reads;
 mod registry;
+mod risks;
 
 /// 插件命令运行记录与机密缓存（独立于插件模块开关存续）。
 #[derive(Default)]
@@ -118,6 +119,7 @@ pub(crate) use interface::{
 pub(in crate::app) use interface::{PickedItem, PluginTarget};
 pub(crate) use official::{CatalogScope, OfficialInstalls, OfficialOutcome, native_debugger};
 pub(in crate::app) use official::{official_debugger, official_debuggers};
+pub use risks::RiskProceed;
 pub use sources::PluginFound;
 pub use updates::PluginUpdateReport;
 pub use user_snippets::SnippetFiles;
@@ -578,6 +580,10 @@ pub(crate) struct Plugins {
     discover: Option<Box<discover::DiscoverMenu>>,
     /// 最近一次查找得到的 WSL 或远端主机上用户的主目录，用于把路径写短。
     discover_home: Option<(winc_editor::format::ToolPlace, String)>,
+    /// 本会话已弹窗提示过阻止状态的恶意插件标识。
+    risk_warned: BTreeSet<String>,
+    /// 是否有举报请求正在后台提交。
+    report_busy: bool,
 }
 
 impl Plugins {
@@ -783,6 +789,10 @@ impl App {
         self.notify_deferred_permissions();
         self.forget_plugin_log_tabs();
         self.refresh_plugins();
+        if self.plugins_enabled() {
+            self.refresh_risk_feed(false);
+            self.enforce_installed_risks();
+        }
         if self.overlays.picker.open && self.picker_lists_commands() {
             self.picker_refresh();
         }
@@ -1079,6 +1089,14 @@ impl App {
                     details.push(notice.clone());
                     page.problems.push(notice);
                 }
+                if !plugin.development
+                    && let Some(risk) =
+                        risks::match_installed(&manifest.id, self.state.plugin_source(&manifest.id))
+                {
+                    let notice = t!("settings-plugin-risk-detail", reason = risk.reason.as_str());
+                    details.push(notice.clone());
+                    page.problems.push(notice);
+                }
                 if plugin.owns_values() {
                     let saved = self.config.plugins_settings.get(&manifest.id);
                     page.changed = manifest.settings.iter().any(|setting| {
@@ -1200,10 +1218,43 @@ impl App {
     }
 
     pub(super) fn set_plugin(&mut self, index: usize, on: bool) {
-        if on && self.plugins.as_ref().and_then(|p| p.on.get(index)) == Some(&PluginStatus::Revoked)
-        {
-            self.notify(NoticeKind::Warning, t!("settings-plugin-blocked"));
-            return;
+        if on {
+            let revoked =
+                self.plugins.as_ref().and_then(|p| p.on.get(index)) == Some(&PluginStatus::Revoked);
+            let risk = self.plugin_at(index).and_then(|plugin| {
+                if plugin.development {
+                    return None;
+                }
+                let manifest = plugin.manifest.as_ref().ok()?;
+                let hit =
+                    risks::match_installed(&manifest.id, self.state.plugin_source(&manifest.id))?;
+                Some((
+                    manifest.id.clone(),
+                    plugin.name().to_owned(),
+                    plugin.folder.clone(),
+                    hit,
+                ))
+            });
+            if let Some((id, name, folder, hit)) = risk {
+                if hit.action == risks::RiskAction::Block {
+                    self.show_risk_blocked_installed(&name, &hit.reason, folder);
+                    return;
+                }
+                if !revoked {
+                    self.show_risk_warning_dialog(
+                        &name,
+                        &hit.reason,
+                        false,
+                        false,
+                        RiskProceed::EnableInstalled { index, id },
+                    );
+                    return;
+                }
+            }
+            if revoked {
+                self.notify(NoticeKind::Warning, t!("settings-plugin-blocked"));
+                return;
+            }
         }
         let Some(plugin) = self.plugin_at(index) else {
             return;

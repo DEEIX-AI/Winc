@@ -87,6 +87,7 @@ settings-import = Import Settings
 settings-import-desc = Replace settings with an exported file, backing up the current ones
 settings-import-button = Import…
 settings-group-network = Network
+settings-group-privacy = Privacy
 settings-group-brackets = Brackets
 settings-group-text = Text
 settings-group-tabs = Tabs
@@ -344,6 +345,7 @@ settings-terminal-restore-output = Restore Previous Output
 settings-proxy = Proxy
 settings-proxy-git = Use Proxy for Git
 settings-proxy-ai = Use Proxy for AI
+settings-telemetry = Help Improve Winc
 settings-git-inline-blame = Current Line Blame
 settings-git-inline-blame-hover-delay = Blame Hover Delay
 settings-git-commit-history = Commit History
@@ -584,6 +586,7 @@ settings-proxy-placeholder = host:port
 settings-proxy-invalid = Enter a valid proxy address
 settings-proxy-git-desc = When off, Git commands connect without a proxy, while a proxy in Git's own configuration still applies
 settings-proxy-ai-desc = When off, AI requests connect without a proxy
+settings-telemetry-desc = Help improve Winc by sending anonymous version and environment info
 settings-git-inline-blame-desc = Show the author, time and message of the last change on the cursor line
 settings-git-inline-blame-hover-delay-desc = Delay before showing the commit details card on hover, in milliseconds
 settings-git-commit-history-desc = List recent commits and their graph below the changes
@@ -787,6 +790,46 @@ settings-plugin-community-title = Plugin List
 settings-plugin-community-prompt = Get the official Winc plugin list
 settings-plugin-blocked-label = Blocked
 settings-plugin-blocked = Winc disabled this version for security reasons.
+settings-plugin-report = Report Plugin…
+settings-plugin-report-title = Report Plugin
+settings-plugin-report-category = Category
+settings-plugin-report-cat-malware = Malware
+settings-plugin-report-cat-privacy = Privacy Violation
+settings-plugin-report-cat-permissions = Excessive Permissions
+settings-plugin-report-cat-impersonation = Impersonation
+settings-plugin-report-cat-other = Other
+settings-plugin-report-desc = Description
+settings-plugin-report-desc-placeholder = Describe the suspicious behavior or security concern
+settings-plugin-report-too-long = Description must be 1,500 characters or fewer
+settings-plugin-report-submit = Submit Report
+settings-plugin-report-sent = Report submitted. Thank you for helping keep Winc plugins safe.
+settings-plugin-report-busy = A plugin report is already being submitted. Please wait.
+settings-plugin-report-rate-limited = Too many reports submitted. Please try again later.
+settings-plugin-report-failed = Failed to submit report: { $reason }
+settings-plugin-risk-blocked-title = Malicious Plugin Blocked: { $name }
+settings-plugin-risk-blocked-install =
+    Blocked from installation by Winc security advisory:
+
+    { $reason }
+settings-plugin-risk-blocked-installed =
+    Disabled by Winc security advisory. Removing this plugin is strongly recommended:
+
+    { $reason }
+settings-plugin-risk-warning-title = Security Warning: { $name }
+settings-plugin-risk-warning-install =
+    Winc security advisory warns about this plugin. Review carefully before installing:
+
+    { $reason }
+settings-plugin-risk-warning-enable =
+    Winc security advisory warns about this plugin. Review carefully before enabling:
+
+    { $reason }
+settings-plugin-risk-install-anyway = Install Anyway
+settings-plugin-risk-enable-anyway = Enable Anyway
+settings-plugin-risk-remove = Remove Plugin
+settings-plugin-risk-market-blocked = Blocked (Security Risk)
+settings-plugin-risk-market-warn = Security Warning
+settings-plugin-risk-detail = Security notice: { $reason }
 settings-plugin-unlisted = No longer listed. Your installation can still be used.
 settings-plugin-deprecated = This plugin is deprecated.
 settings-plugin-replacement = Deprecated. Consider { $id } instead.

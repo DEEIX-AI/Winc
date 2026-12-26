@@ -123,6 +123,7 @@ impl App {
         self.settings.community_readme_cache.clear();
         self.settings.plugin_md_layout = None;
         self.refresh_community_view();
+        self.refresh_risk_feed(true);
         self.request_redraw();
         if let Some(proxy) = self.link.proxy.clone() {
             winc_editor::background::spawn_blocking(move || {
@@ -269,10 +270,20 @@ impl App {
                         id: item.id.clone(),
                         title: item.name(locale).to_owned(),
                         full_name: item.repository.clone(),
-                        description: registry::notice(&item.status).map_or_else(
-                            || item.description(locale).to_owned(),
-                            |notice| format!("{notice} · {}", item.description(locale)),
-                        ),
+                        description: {
+                            let desc = item.description(locale);
+                            let prefix = match risks::match_entry(item) {
+                                Some(risk) if risk.action == risks::RiskAction::Block => {
+                                    Some(t!("settings-plugin-risk-market-blocked").to_owned())
+                                }
+                                Some(_) => Some(t!("settings-plugin-risk-market-warn").to_owned()),
+                                None => registry::notice(&item.status),
+                            };
+                            prefix.map_or_else(
+                                || desc.to_owned(),
+                                |notice| format!("{notice} · {desc}"),
+                            )
+                        },
                         version: item.version.clone(),
                         official: item.official,
                         categories: item.categories.clone(),
@@ -306,7 +317,7 @@ impl App {
         }
     }
 
-    fn community_plugin_at(&self, index: usize) -> Option<&Entry> {
+    pub(super) fn community_plugin_at(&self, index: usize) -> Option<&Entry> {
         let CommunityStatus::Loaded(items) = &self.plugins.as_ref()?.community.status else {
             return None;
         };
@@ -314,7 +325,7 @@ impl App {
     }
 
     /// 同 ID 的本地或手动 Git 插件只能显式替换，不能借用市场的更新按钮。
-    fn community_action(&self, item: &Entry) -> CommunityAction {
+    pub(super) fn community_action(&self, item: &Entry) -> CommunityAction {
         if self.downloading_registry_plugin() == Some(item.id.as_str()) {
             return CommunityAction::Downloading;
         }
@@ -357,10 +368,26 @@ impl App {
             return;
         };
         if self.community_action(item).can_install() {
+            let name = item.name(crate::current_locale()).to_owned();
+            if let Some(risk) = risks::match_entry(item) {
+                let id = item.id.clone();
+                let commit = item.commit.clone();
+                if risk.action == risks::RiskAction::Block {
+                    self.show_risk_blocked_install(&name, &risk.reason);
+                } else {
+                    self.show_risk_warning_dialog(
+                        &name,
+                        &risk.reason,
+                        true,
+                        false,
+                        RiskProceed::InstallCommunity { id, commit },
+                    );
+                }
+                return;
+            }
             if let Some(message) = registry::notice(&item.status) {
                 let id = item.id.clone();
                 let commit = item.commit.clone();
-                let name = item.name(crate::current_locale()).to_owned();
                 self.show_confirm(
                     &message,
                     &name,
@@ -441,6 +468,8 @@ impl App {
             MenuEntry::Item(MenuCommand::OpenCommunityPluginUrl, true),
             MenuEntry::Item(MenuCommand::ViewCommunityReadme, true),
             MenuEntry::Item(MenuCommand::ViewCommunityOverview, true),
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuCommand::ReportCommunityPlugin, true),
         ]
     }
 
