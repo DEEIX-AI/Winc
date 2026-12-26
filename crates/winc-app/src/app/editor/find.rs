@@ -10,6 +10,17 @@ use super::*;
 
 use crate::app::scroll::set_scroll_line;
 
+/// 单行查找内容的预填字符数上限。
+pub(in crate::app) const MAX_SEED_CHARS: usize = 5_000;
+
+/// 状态文件中每条搜索记录的字节上限，超过时不保存，避免截断后查询含义改变。
+const MAX_HISTORY_BYTES: usize = 4096;
+
+/// 预填内容须能放在一行内，超出上限时不再检查余下的文字。
+pub(in crate::app) fn single_line_seed(text: &str) -> bool {
+    text.chars().nth(MAX_SEED_CHARS).is_none() && !text.contains(['\n', '\r'])
+}
+
 /// 返回用于输入分支名、标签名的输入框。
 ///
 /// 依据 `git check-ref-format` 的规则，名称中不能含空白和 `~ ^ : ? * [ \`，输入框拒绝这些字符。
@@ -87,9 +98,8 @@ impl App {
 
     /// 返回打开查找时预填的内容：选区的文字，没有选区时取光标所在的词；不适合预填时返回 `None`。
     ///
-    /// 选区只在单行、少于 200 个字符时采用；没有选区时，词必须只由字母、数字和下划线组成。
-    /// 范围达到 1024 个字符及以上时直接放弃。两个上限取自调参：更长的文字不适合显示在
-    /// 单行输入框中，通常也不是要查找的内容。
+    /// 只采用不超过 `MAX_SEED_CHARS` 个字符的单行文字。没有选区时，词必须只由字母、数字、
+    /// 下划线和附着字符组成。
     pub(in crate::app) fn search_seed(&self) -> Option<String> {
         self.find_seed().map(|(text, _)| text)
     }
@@ -101,12 +111,11 @@ impl App {
         }
         if self.markdown_focused() {
             let text = self.markdown_selected_text()?;
-            return (text.chars().count() < 200 && !text.contains('\n')).then_some((text, None));
+            return single_line_seed(&text).then_some((text, None));
         }
         if self.document_findable() {
             let text = self.document_selected(self.keyboard_page()?)?;
-            return (text.chars().count() < 200 && !text.contains(['\n', '\r']))
-                .then_some((text, None));
+            return single_line_seed(&text).then_some((text, None));
         }
         // 差异中取只读一侧的选区，光标在右侧文件中时取该文件的选区。
         let active = self.editor.active()?;
@@ -203,7 +212,7 @@ impl App {
 
     /// 将非空搜索词 `query` 持久化到状态文件，并同步给查找条、全局搜索和搜索对话框的历史。
     pub(in crate::app) fn record_search_history(&mut self, query: &str) {
-        if query.is_empty() {
+        if query.is_empty() || query.len() > MAX_HISTORY_BYTES {
             return;
         }
         let owned = query.to_owned();
@@ -901,11 +910,16 @@ impl App {
     }
 }
 
-/// 返回固定高亮的内容：选中的文字，没有选区时取光标所在的词；规则同 [`App::search_seed`]。
+/// 返回固定高亮的内容，优先取选中的文字，没有选区时取光标所在的词。
 ///
 /// 选中的文字按字面匹配，可以是词的一部分；光标所在的词只匹配完整的词。
 fn highlight_seed(text: &impl Lines, selection: Selection) -> Option<WordHighlight> {
     let range = seed_range(text, selection);
+    // 固定高亮每帧逐处比较可见文字，保留独立的长度限制。
+    let limit = if selection.is_empty() { 1023 } else { 199 };
+    if range.1 - range.0 > limit {
+        return None;
+    }
     let seed = usable_seed(range, selection, |from, to| Some(text.substring(from, to)))?;
     let chars: Vec<char> = seed.chars().collect();
     let whole_word = selection.is_empty();
@@ -929,7 +943,7 @@ fn usable_seed(
     selection: Selection,
     read: impl FnOnce(usize, usize) -> Option<String>,
 ) -> Option<String> {
-    if from >= to || to - from >= 1024 {
+    if from >= to || to - from > MAX_SEED_CHARS {
         return None;
     }
     let text = read(from, to)?;
@@ -937,7 +951,7 @@ fn usable_seed(
         let attached = winc_core::movement::is_attached;
         (text.chars()).all(|c| c.is_alphanumeric() || c == '_' || attached(c))
     } else {
-        text.chars().count() < 200 && !text.contains(['\n', '\r'])
+        !text.contains(['\n', '\r'])
     };
     usable.then_some(text)
 }
