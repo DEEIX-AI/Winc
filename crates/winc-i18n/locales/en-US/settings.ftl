@@ -144,6 +144,7 @@ settings-editor-ligatures = Ligatures
 settings-italic-comments = Italic Comments
 settings-wheel-zoom = Wheel Zoom
 settings-http-response-beside = Show HTTP Responses Side by Side
+settings-open-places-beside = Open Clicked Results to the Side
 settings-tab-width = Tab Width
 settings-insert-spaces = Insert Spaces
 settings-insert-spaces-desc = Insert spaces instead of a tab character when pressing Tab. Existing indentation and .editorconfig still take precedence.
@@ -467,6 +468,7 @@ settings-editor-ligatures-desc = Show ->, === and similar as ligatures in the ed
 settings-italic-comments-desc = Show code comments in italics
 settings-max-tabs-desc = Close the least recently used tabs past the limit, except unsaved and pinned ones, 0 for no limit
 settings-http-response-beside-desc = Show an .http response in a pane beside the request file instead of a new tab
+settings-open-places-beside-desc = Open a clicked definition, implementation or usage from a popup list in the adjacent pane, or in the current pane when off
 settings-wheel-zoom-desc = Zoom the editor, terminal, Markdown preview, PDFs, and images with Ctrl (⌘ on macOS) and the scroll wheel
 settings-inline-diagnostics-desc = Show error and warning messages at the end of their lines and tint those lines
 settings-hover-above-desc = Show symbol info, problems and image previews above the line if they fit
