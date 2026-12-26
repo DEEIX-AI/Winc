@@ -95,6 +95,14 @@ impl Setting {
 }
 
 impl Setting {
+    /// 是否为字重设置：除加减按钮外，还可以点击数值直接输入。
+    pub fn is_font_weight(self) -> bool {
+        matches!(
+            self,
+            Setting::FontWeight | Setting::EditorFontWeight | Setting::TerminalFontWeight
+        )
+    }
+
     /// 返回设置项右侧的控件种类。
     pub fn control(self) -> SettingControl {
         match self {
