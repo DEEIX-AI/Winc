@@ -1,8 +1,34 @@
-//! 右键菜单与关闭标签的测试：文件树和标签栏菜单的目标与菜单项、重命名同步已打开文档、
+//! 右键菜单与关闭标签的测试：文件树、标签栏和编辑区菜单的目标与菜单项、重命名同步已打开文档、
 //! 删除后标签的取舍、有未保存修改时的保存提示，以及「全部保存」。
 
 use super::*;
 use winc_keymap::Action;
+
+#[test]
+fn editor_menu_distinguishes_the_current_file_from_a_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("current.txt");
+    std::fs::write(&file, "See \"target.txt\"").unwrap();
+    std::fs::write(dir.path().join("target.txt"), "").unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&file);
+    let menu = |app: &mut App| {
+        let id = app.editor.active().unwrap().id;
+        app.open_context_menu(MenuTarget::Editor(id), (0.0, 0.0));
+        menu_commands(app)
+    };
+
+    let current = (MenuCommand::RevealActiveFile, true);
+    let link = (MenuCommand::Reveal, true);
+    let plain = menu(&mut app);
+    assert!(plain.contains(&current) && !plain.contains(&link));
+    app.select(6, 6);
+    let on_link = menu(&mut app);
+    assert!(on_link.contains(&current) && on_link.contains(&link));
+
+    app.new_file();
+    assert!(!menu(&mut app).contains(&current));
+}
 
 #[test]
 fn closing_unsaved_tabs_asks_save_discard_or_cancel() {

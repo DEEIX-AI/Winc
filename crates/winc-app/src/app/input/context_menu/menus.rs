@@ -873,6 +873,7 @@ pub fn editor_menu(
     use MenuEntry::{Item, Separator};
 
     let capacity = 16
+        + usize::from(saved)
         + 2 * usize::from(selected)
         + usize::from(markdown)
         + navigation.size_hint().1.unwrap_or(0);

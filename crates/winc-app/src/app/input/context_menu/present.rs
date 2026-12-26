@@ -514,19 +514,7 @@ impl App {
                     let toggle = MenuEntry::Item(MenuCommand::ToggleBreakpoint, true);
                     menu.insert(at + 1, toggle);
                 }
-                // 光标在链接上时第一项是「打开链接」；指向本地文件时附带路径复制、默认应用打开和定位项。
-                if let Some(link) = self.link_at_caret() {
-                    let mut top = vec![MenuEntry::Item(MenuCommand::OpenLink, true)];
-                    if let Some(path) = link
-                        .url
-                        .as_deref()
-                        .and_then(|url| self.resolve_link_path(url))
-                    {
-                        top.extend(self.local_file_link_menu(&path));
-                    }
-                    top.push(MenuEntry::Separator);
-                    menu.splice(0..0, top);
-                }
+                self.add_editor_file_items(&mut menu, doc.path.as_deref());
                 let lsp = self.lsp_menu(*id, false);
                 if !lsp.is_empty() {
                     menu.push(MenuEntry::Separator);

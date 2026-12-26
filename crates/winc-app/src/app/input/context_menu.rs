@@ -227,6 +227,8 @@ pub enum MenuCommand {
     OpenWithDefaultApp,
     /// 在系统文件管理器中显示。
     Reveal,
+    /// 在系统文件管理器中显示当前文档，目标与光标处的链接无关。
+    RevealActiveFile,
     OpenInTerminal,
     /// 在终端中运行文件树里的脚本文件。
     RunScript,
@@ -957,6 +959,7 @@ impl MenuCommand {
             MenuCommand::LogGoToChild => Action::GitGoToChildCommit,
             MenuCommand::LogGoToParent => Action::GitGoToParentCommit,
             MenuCommand::Reveal => Action::RevealInFinder,
+            MenuCommand::RevealActiveFile => Action::RevealActiveFile,
             MenuCommand::OpenInTerminal => Action::OpenInTerminal,
             MenuCommand::FindInFolder => Action::FindInFolder,
             MenuCommand::CopyPath => Action::CopyPath,
@@ -1238,6 +1241,27 @@ impl App {
             ]);
         }
         menu
+    }
+
+    /// 编辑区菜单末尾的定位项指向当前文档，顶部的链接操作只作用于光标处的链接。
+    fn add_editor_file_items(&self, menu: &mut Vec<MenuEntry>, path: Option<&Path>) {
+        if let Some(path) = path
+            && (!winc_backend::is_remote(path) || self.local_folder(path).is_some())
+        {
+            menu.push(MenuEntry::Item(MenuCommand::RevealActiveFile, true));
+        }
+        if let Some(link) = self.link_at_caret() {
+            let mut top = vec![MenuEntry::Item(MenuCommand::OpenLink, true)];
+            if let Some(path) = link
+                .url
+                .as_deref()
+                .and_then(|url| self.resolve_link_path(url))
+            {
+                top.extend(self.local_file_link_menu(&path));
+            }
+            top.push(MenuEntry::Separator);
+            menu.splice(0..0, top);
+        }
     }
 
     /// 返回预览/所见即所得 Markdown 菜单顶部的链接复制项与本地文件快捷项。

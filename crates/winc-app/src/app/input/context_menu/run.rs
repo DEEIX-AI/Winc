@@ -1054,6 +1054,9 @@ impl App {
             MenuCommand::GoToDefinitionBeside => self.go_to_definition_beside(),
             MenuCommand::LspNavigate(kind) => self.go_to_lsp_symbol(kind),
             MenuCommand::OpenLink => self.open_caret_link(),
+            MenuCommand::RevealActiveFile => {
+                self.run_action(Action::RevealActiveFile);
+            }
             MenuCommand::CopyPath
             | MenuCommand::CopyRelativePath
             | MenuCommand::OpenWithDefaultApp
