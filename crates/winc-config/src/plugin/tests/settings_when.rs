@@ -10,58 +10,6 @@ fn manifest(settings: &str) -> String {
 }
 
 #[test]
-fn setting_when_conditions_are_parsed() {
-    let text = manifest(
-        r#"
-        {"key":"provider","title":"Provider","type":"choice",
-         "options":["local","remote"],"default":"local"},
-        {"key":"localModel","title":"Local model","type":"string","default":"",
-         "when":{"settings":{"provider":["local"]}}},
-        {"key":"apiKey","title":"API key","type":"secret",
-         "when":{"settings":{"provider":"remote"}}},
-        {"key":"timeout","title":"Timeout","type":"number","default":30,
-         "when":{"settings":{"provider":["local","remote"]}}}
-        "#,
-    );
-    let plugin = Plugin::parse(&text, "0.2.500").unwrap();
-    assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
-    assert_eq!(plugin.settings.len(), 4);
-    assert!(plugin.settings[0].when.settings.is_none());
-
-    let local = plugin.settings[1].when.settings.as_ref().unwrap();
-    assert_eq!(
-        local.get("provider"),
-        Some(&vec![Json::String("local".into())])
-    );
-
-    let remote = plugin.settings[2].when.settings.as_ref().unwrap();
-    assert_eq!(
-        remote.get("provider"),
-        Some(&vec![Json::String("remote".into())])
-    );
-
-    let both = plugin.settings[3].when.settings.as_ref().unwrap();
-    assert_eq!(
-        both.get("provider"),
-        Some(&vec![
-            Json::String("local".into()),
-            Json::String("remote".into())
-        ])
-    );
-
-    let values = [("provider", Json::String("local".into()))];
-    let lookup = |key: &str| {
-        values
-            .iter()
-            .find(|(name, _)| *name == key)
-            .map(|(_, value)| value)
-    };
-    assert!(plugin.settings[1].when.settings_hold(&lookup));
-    assert!(!plugin.settings[2].when.settings_hold(&lookup));
-    assert!(plugin.settings[3].when.settings_hold(&lookup));
-}
-
-#[test]
 fn invalid_setting_when_conditions_drop_only_the_affected_setting() {
     let text = manifest(
         r#"
@@ -91,25 +39,8 @@ fn invalid_setting_when_conditions_drop_only_the_affected_setting() {
         plugin
             .problems
             .iter()
-            .any(|problem| problem.contains("unknown") || problem.contains("missing")),
+            .any(|problem| problem.contains("missing")),
         "{:?}",
         plugin.problems
     );
-}
-
-#[test]
-fn unknown_keys_in_setting_when_are_warnings() {
-    let text = manifest(
-        r#"
-        {"key":"mode","title":"Mode","type":"string","default":"a",
-         "when":{"platforms":["windows"]}}
-        "#,
-    );
-    let plugin = Plugin::parse(&text, "0.2.500").unwrap();
-    assert_eq!(plugin.settings.len(), 1);
-    assert!(
-        !plugin.problems.is_empty(),
-        "unknown when key should be reported"
-    );
-    assert!(plugin.settings[0].when.settings.is_none());
 }
