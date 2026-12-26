@@ -283,6 +283,7 @@ impl Document {
 
     /// 接过 `old`（同一个标签换成了新读取的文档）保存的各窗格视图状态。
     pub(crate) fn adopt_parked(&mut self, old: &mut Document) {
+        self.set_word_wrap_override(old.word_wrap_override());
         self.parked = std::mem::take(&mut old.parked);
     }
 }

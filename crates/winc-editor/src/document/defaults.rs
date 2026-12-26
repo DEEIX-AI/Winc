@@ -19,6 +19,7 @@ pub type LanguageDefaults = Arc<BTreeMap<String, EditorDefaults>>;
 pub(crate) struct Defaults {
     table: Option<LanguageDefaults>,
     current: EditorDefaults,
+    word_wrap_override: Option<bool>,
     pub(crate) user_insert_spaces: Option<bool>,
     pub(crate) user_indent_width: Option<usize>,
 }
@@ -27,6 +28,16 @@ impl Document {
     /// 返回当前语言的编辑器默认值。没有默认值时各项为 `None`。
     pub fn editor_defaults(&self) -> &EditorDefaults {
         &self.defaults.current
+    }
+
+    /// 当前文档的自动换行设置，所有窗格共用。未指定时沿用窗口和语言的默认值。
+    pub fn word_wrap_override(&self) -> Option<bool> {
+        self.defaults.word_wrap_override
+    }
+
+    /// 设置当前文档的自动换行选项，仅在本次打开期间生效。
+    pub fn set_word_wrap_override(&mut self, value: Option<bool>) {
+        self.defaults.word_wrap_override = value;
     }
 
     /// 返回文档持有的默认值表。

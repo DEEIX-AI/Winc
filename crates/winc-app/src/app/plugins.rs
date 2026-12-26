@@ -570,8 +570,6 @@ pub(crate) struct Plugins {
     images: page_images::PageImages,
     timers: page_input::timers::Timers,
     user_snippets: user_snippets::UserSnippets,
-    /// 本窗口中用户为各语言切换的自动换行，键为语言标识。
-    wraps: BTreeMap<&'static str, bool>,
     /// 本窗口当前的项目开启提示；同一路径的新一轮请求持有不同的实例。
     project_prompts: BTreeMap<PathBuf, Arc<ProjectPluginPrompt>>,
     permission_prompts: BTreeMap<PathBuf, std::sync::Weak<PermissionPrompt>>,
