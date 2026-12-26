@@ -242,12 +242,3 @@ fn lazy_expand_cache_and_reveal() {
 
     fs::remove_dir_all(&root).unwrap();
 }
-
-/// 返回各行显示的名字和缩进层级。
-#[cfg(unix)]
-fn labels(ws: &Workspace) -> Vec<(String, usize)> {
-    ws.rows()
-        .iter()
-        .map(|e| (e.label().into_owned(), e.depth))
-        .collect()
-}
