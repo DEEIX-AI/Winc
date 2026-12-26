@@ -23,6 +23,7 @@ mod events;
 mod files;
 mod folders;
 pub(in crate::app) mod format;
+mod ghost;
 mod host;
 mod language;
 mod lifetime;

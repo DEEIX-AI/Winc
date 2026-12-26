@@ -234,11 +234,47 @@ impl Screen<'_> {
             .then(|| self.caret_col.checked_sub(first_col))
             .flatten()
             .filter(|&col| col <= chars.len());
+        // 幽灵文本的首行占用虚拟宽度，光标后的同行文字右移；只绘制当前文档的这一行。
+        let ghost = (!self.app.panes.drawing_background
+            && self
+                .app
+                .editor
+                .active()
+                .is_some_and(|doc| doc.id == self.doc.id)
+            && window.is_none()
+            && span.is_none()
+            && !truncated
+            && preedit.is_empty()
+            && aligned.is_none())
+        .then(|| {
+            self.doc.ghost().and_then(|ghost| {
+                (self.doc.text().line_of(ghost.at) == line)
+                    .then(|| ghost.at.checked_sub(start))
+                    .flatten()
+                    .filter(|&col| col <= chars.len())
+                    .map(|col| (col, ghost))
+            })
+        })
+        .flatten();
+        let ghost_cells = ghost.map(|(col, ghost)| {
+            (
+                col,
+                text::text_cells(ghost.first_line().chars(), 0, self.tab_width),
+            )
+        });
         let mut reserved = Vec::new();
+        if ghost_cells.is_some() || reserve.is_some() {
+            reserved.extend_from_slice(gaps.0);
+            if let Some((col, cells)) = ghost_cells {
+                match reserved.binary_search_by_key(&col, |&(at, _)| at) {
+                    Ok(i) => reserved[i].1 += cells,
+                    Err(i) => reserved.insert(i, (col, cells)),
+                }
+            }
+        }
         let preedit = reserve.map(|col| {
             let layout = PreeditLayout::new(self.app, preedit, self.tab_width);
             let cells = layout.cells();
-            reserved.extend_from_slice(gaps.0);
             let inlay = match reserved.binary_search_by_key(&col, |&(at, _)| at) {
                 Ok(i) => {
                     let width = reserved[i].1;
@@ -323,7 +359,10 @@ impl Screen<'_> {
         let units = self.draw_content_units(frame, &row, style);
         if !gaps.is_empty() {
             self.draw_inlays(frame, &row, inlay_hits);
-            self.draw_swatches(frame, &row, gaps);
+            self.draw_swatches(frame, &row, row.gaps);
+        }
+        if let Some((col, ghost)) = ghost {
+            self.draw_ghost(frame, &row, (col, ghost));
         }
         self.draw_line_ending(frame, &row);
         let worst = (self.doc.has_diagnostics())
@@ -812,6 +851,40 @@ impl Screen<'_> {
             end = layout.end();
         }
         end + row.gaps.at(row.chars.len()) * text::SUB
+    }
+
+    /// 在行内绘制幽灵文本：首行从锚点列开始，续行作为虚拟行绘制在锚点行下方。
+    fn draw_ghost(
+        &self,
+        frame: &mut Frame<'_>,
+        row: &Row<'_>,
+        (col, ghost): (usize, &winc_editor::GhostText),
+    ) {
+        let (app, p, clip) = (self.app, &*self.app.palette, self.text_rect);
+        let font = Font::mono(app.fonts.code);
+        let color = p.text_muted;
+        let real_rows = self
+            .doc
+            .rows_of(row.line)
+            .saturating_sub(ghost.extra_rows());
+        let (part, x) = self.place(row, row.line_start + col);
+        let mut lines = ghost.lines();
+        if let Some(first) = lines.next() {
+            let baseline = row.baseline + part as f32 * self.lh;
+            frame.text(font, (x, baseline), first, color, clip);
+        }
+        let y0 = row.y + real_rows as f32 * self.lh;
+        for (i, line) in lines.enumerate() {
+            let y = y0 + i as f32 * self.lh;
+            if y > clip.bottom() {
+                break;
+            }
+            if y + self.lh < clip.y {
+                continue;
+            }
+            let baseline = row.baseline + (real_rows + i) as f32 * self.lh;
+            frame.text(font, (row.x0, baseline), line, color, clip);
+        }
     }
 
     /// 在内联提示的虚拟宽度内绘制本行的提示：浅底圆角小块，文字小一号、淡色，悬停时加深；记录

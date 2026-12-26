@@ -37,7 +37,7 @@ pub use document::lsp::Inlay;
 pub use document::progress::ReadProgress;
 pub use document::swatches::{ColorFormat, SWATCH_CELLS, format_color};
 pub use document::{
-    ByteEdit, COPY_LIMIT, DiskChange, Document, DocumentId, EDIT_LIMIT, LARGE_FILE,
+    ByteEdit, COPY_LIMIT, DiskChange, Document, DocumentId, EDIT_LIMIT, GhostText, LARGE_FILE,
     LanguageDefaults, OpenError, PictureState, PreviewKind, PreviewMode, Reading, SaveFormat,
     TableRows, TableState, TableView, Unsupported, line_highlight_tokens, looks_binary,
     opens_as_large, size_text,

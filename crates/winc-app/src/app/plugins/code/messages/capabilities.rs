@@ -185,6 +185,8 @@ fn limits() -> Json {
         ("lspRequests", number(language::MAX_CALLS)),
         ("lspResultBytes", number(language::MAX_RESULT)),
         ("sendKeysBytes", number(code::commands::MAX_KEYS)),
+        ("ghostBytes", number(code::ghost::MAX_GHOST_BYTES)),
+        ("ghostLines", number(code::ghost::MAX_GHOST_LINES)),
         ("completionItems", number(completion::MAX_ITEMS)),
         ("completionTransformItems", number(completion::MAX_SENT)),
         ("completionReplyBytes", number(completion::MAX_REPLY)),
@@ -233,7 +235,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(46.0)),
+        ("revision", Json::Number(47.0)),
         ("documentView", code::views::capability()),
         ("canvas", code::views::canvas_capability()),
         ("fileMarkRemoval", Json::Bool(true)),
@@ -291,6 +293,8 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/decorationClicked",
                 "winc/diffClosed",
                 "winc/terminalExited",
+                "winc/ghostTextAccepted",
+                "winc/ghostTextDismissed",
                 "$/cancelRequest",
                 "winc/saveFinished",
                 "winc/releaseView",
@@ -544,6 +548,18 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "title id left.text.path left.text.remote right.text.path right.text.remote",
                 ),
                 ("winc/setColors", "lines"),
+                (
+                    "winc/setGhostText",
+                    "document revision position.line position.column text",
+                ),
+                (
+                    "winc/ghostTextAccepted",
+                    "document position.line position.column",
+                ),
+                (
+                    "winc/ghostTextDismissed",
+                    "document position.line position.column reason",
+                ),
                 ("winc/openFile", "view line column"),
                 ("winc/openFolder", "path remote newWindow"),
                 ("winc/worktreeCreated", "worktree repository branch"),

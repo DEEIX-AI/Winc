@@ -73,6 +73,7 @@ impl App {
         let composed = ime::composed_with_space(event, self.pointer.modifiers);
         let event = composed.as_ref().unwrap_or(event);
         self.key_pressed(event);
+        self.sweep_ghost_text();
         self.settle_tree();
         if self.plugins.is_some()
             && event.state == ElementState::Pressed
@@ -224,6 +225,10 @@ impl App {
             || matches!(event.logical_key, Key::Named(NamedKey::Escape))
                 && self.dismiss_editor_completion_on_escape()
         {
+            return;
+        }
+        // 幽灵文本可见时由编辑器接管 Tab 接受、Esc 取消。
+        if self.ghost_key(&event.logical_key) {
             return;
         }
         self.code_editor_key(&event.logical_key, event.physical_key, altgr);
