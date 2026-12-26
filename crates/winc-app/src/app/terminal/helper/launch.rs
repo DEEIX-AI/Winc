@@ -622,7 +622,7 @@ pub(super) fn apply_agent(env: &mut Vec<(Vec<u8>, Vec<u8>)>) {
 pub(super) fn apply_docker(
     env: &mut Vec<(Vec<u8>, Vec<u8>)>,
     host: Option<&winc_backend::Target>,
-    vars: Option<&Vec<(std::ffi::OsString, std::ffi::OsString)>>,
+    vars: Option<&[(std::ffi::OsString, std::ffi::OsString)]>,
 ) {
     let container = host.and_then(winc_backend::Target::container);
     if cfg!(windows) || !matches!(container, Some((_, None))) {
@@ -692,5 +692,46 @@ mod tests {
             merged,
             r"C:\Custom\bin;C:\Windows\System32\;C:\Program Files\Git\cmd;C:\Users\me\.cargo\bin"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn apply_docker_only_updates_local_container_env() {
+        use std::ffi::OsString;
+
+        let vars = vec![
+            (
+                OsString::from("PATH"),
+                OsString::from("/Users/me/.kiri/bin:/usr/bin"),
+            ),
+            (OsString::from("DOCKER_CONTEXT"), OsString::from("kiri")),
+            (OsString::from("OTHER"), OsString::from("ignored")),
+        ];
+        let local = winc_backend::Target::docker("my-dev", None).unwrap();
+        let ssh = winc_backend::Target::new("devbox").unwrap();
+        let remote = winc_backend::Target::docker("my-dev", Some(&ssh)).unwrap();
+
+        let base = || {
+            vec![
+                (b"PATH".to_vec(), b"/usr/bin".to_vec()),
+                (b"DOCKER_CONTEXT".to_vec(), b"default".to_vec()),
+            ]
+        };
+
+        let mut env = base();
+        super::apply_docker(&mut env, Some(&local), Some(&vars));
+        assert_eq!(
+            env,
+            vec![
+                (b"PATH".to_vec(), b"/Users/me/.kiri/bin:/usr/bin".to_vec()),
+                (b"DOCKER_CONTEXT".to_vec(), b"kiri".to_vec()),
+            ]
+        );
+
+        for other in [None, Some(&ssh), Some(&remote)] {
+            let mut env = base();
+            super::apply_docker(&mut env, other, Some(&vars));
+            assert_eq!(env, base());
+        }
     }
 }

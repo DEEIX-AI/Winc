@@ -635,7 +635,8 @@ impl App {
         let outputs_dir = self.terminal_outputs_dir();
         let open_host = self.open_folder_host();
         let right = self.terminal_right();
-        let docker_env = self.format.formatter.shell().vars_now();
+        let docker_vars = self.format.formatter.shell().vars_now();
+        let docker_env = docker_vars.as_deref().map(Vec::as_slice);
         let t = &mut self.terminal;
         // 先拿出来：建标签时要改各栏，最后放回去。
         let Some(owned) = t.client.take() else {
@@ -717,7 +718,7 @@ impl App {
                 });
                 let mut env = environment(base.clone(), prompt, &python, git_editor);
                 apply_agent(&mut env);
-                apply_docker(&mut env, host.as_ref(), docker_env.as_deref());
+                apply_docker(&mut env, host.as_ref(), docker_env);
                 let spawn = ToHelper::Spawn {
                     tab: id,
                     program: launch.program,
@@ -824,7 +825,7 @@ impl App {
                 }
                 let dir = start.entry.working_directory();
                 let host = winc_backend::locate(&dir).map(|at| at.target);
-                apply_docker(&mut start.env, host.as_ref(), docker_env.as_deref());
+                apply_docker(&mut start.env, host.as_ref(), docker_env);
                 let id = start.reserved.unwrap_or_else(|| t.reserve_id());
                 let instance = start.instance.unwrap_or_else(|| t.reserve_instance());
                 let spawn = ToHelper::Spawn {

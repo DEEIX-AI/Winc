@@ -910,10 +910,10 @@ impl App {
                     Some(t!("workspace-picker-remote-failed", error = error.as_str()))
                 }
                 // 容器排在 SSH 主机之前，第一行不是容器时说明没有容器。
-                Some(ContainerListing::Ready(_)) => {
+                Some(ContainerListing::Ready(containers)) => {
                     let first = list.rows.first().map(|row| &row.action);
                     (!matches!(first, Some(RowAction::Host(_)))).then(|| {
-                        if typed.trim().is_empty() {
+                        if containers.is_empty() || typed.trim().is_empty() {
                             t!("workspace-picker-remote-no-containers")
                         } else {
                             t!("workspace-picker-remote-no-matching-containers")
@@ -1236,15 +1236,13 @@ impl App {
         let results = Arc::clone(&self.remote.listed.containers);
         let shell = self.format.formatter.shell().clone();
         self.spawn_blocking_then(UserEvent::RemoteListed, move || {
+            shell.resolve();
             let options = match &key {
                 Some(ssh_host) => remote::Ssh {
                     batch: true,
                     ..remote::Ssh::filling(ssh_host)
                 },
-                None => {
-                    shell.resolve();
-                    remote::Ssh::default()
-                }
+                None => remote::Ssh::default(),
             };
             let listed = remote::list_containers(key.as_ref(), options);
             let mut results = results.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1488,5 +1486,88 @@ mod tests {
             app.overlays.picker.remote().unwrap().stage,
             Stage::Hosts
         ));
+    }
+
+    /// 存在 SSH 主机入口时，缺少 docker、空容器列表（含筛选主机）仍显示消息，并由 `picker_parts`
+    /// 预留独立底行。
+    #[test]
+    fn container_picker_reserves_message_row_alongside_ssh_hosts() {
+        let mut app = App::for_test(
+            Default::default(),
+            winc_config::Config {
+                remote_enabled: Some(true),
+                ..Default::default()
+            },
+        );
+        app.show_remote_picker(Stage::Containers { host: None }, Purpose::Open);
+
+        // 模拟存在 SSH 主机行且本机 docker 命令不存在（NotFound）。
+        let ssh_host = Target::new("devbox").unwrap();
+        let ssh_row = || Row {
+            title: t!("workspace-picker-remote-containers-on", host = "devbox"),
+            detail: String::new(),
+            icon: RowIcon::Host,
+            removable: false,
+            hint: None,
+            action: RowAction::Containers(Some(ssh_host.clone())),
+        };
+        {
+            let mut results = app
+                .remote
+                .listed
+                .containers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            results.push((
+                None,
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "no docker",
+                )),
+            ));
+        }
+        app.poll_remote_listings();
+        app.overlays.picker.remote_mut().unwrap().rows = vec![ssh_row()];
+        app.overlays.picker.hits = vec![0];
+        assert_eq!(
+            app.remote_picker_message(),
+            Some(t!(
+                "workspace-picker-remote-failed",
+                error = t!("workspace-picker-remote-no-docker")
+            ))
+        );
+
+        let card = cpui_render::Rect::new(0.0, 0.0, 560.0, 120.0);
+        let base = winc_layout::PickerParts::new(card);
+        let with_msg = crate::app::workspace::picker::picker_parts(&app, card);
+        assert_eq!(with_msg.list.h, base.list.h - crate::app::PICKER_ROW);
+
+        // 本机无运行中容器时，即使输入筛选 SSH 主机，仍应提示「无运行中的容器」。
+        app.overlays
+            .picker
+            .remote_mut()
+            .unwrap()
+            .containers
+            .insert(None, ContainerListing::Ready(Vec::new()));
+        app.overlays.picker.input.set_text("devbox");
+        assert_eq!(
+            app.remote_picker_message(),
+            Some(t!("workspace-picker-remote-no-containers").to_owned())
+        );
+
+        // 存在容器但均不匹配当前筛选时，提示「无匹配的容器」。
+        app.overlays.picker.remote_mut().unwrap().containers.insert(
+            None,
+            ContainerListing::Ready(vec![remote::Container {
+                id: "aaa111".to_owned(),
+                name: "web".to_owned(),
+                image: "nginx".to_owned(),
+                status: "Up".to_owned(),
+            }]),
+        );
+        assert_eq!(
+            app.remote_picker_message(),
+            Some(t!("workspace-picker-remote-no-matching-containers").to_owned())
+        );
     }
 }
