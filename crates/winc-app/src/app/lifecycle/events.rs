@@ -1023,6 +1023,15 @@ impl App {
             }
             #[cfg(target_os = "macos")]
             UserEvent::NativeText(text) => self.insert_native_text(text),
+            #[cfg(target_os = "macos")]
+            UserEvent::LookUp => {
+                if let (Some((text, (x, y), size)), Some(window)) =
+                    (self.look_up_target(), &self.window.handle)
+                {
+                    let zoom = self.zoom();
+                    crate::macos::show_definition(window, &text, (x * zoom, y * zoom), size * zoom);
+                }
+            }
             UserEvent::InstallShellCommand => self.install_shell_command(),
             UserEvent::OpenReleaseNotes => {
                 self.open_release_notes(crate::release_notes::Scope::All);

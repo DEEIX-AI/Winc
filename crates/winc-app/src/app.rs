@@ -201,6 +201,9 @@ pub enum UserEvent {
     /// macOS 内容视图在按键以外收到的文本提交。
     #[cfg(target_os = "macos")]
     NativeText(String),
+    /// macOS 上在指针处查询释义（三指轻点）。
+    #[cfg(target_os = "macos")]
+    LookUp,
     /// 菜单栏的「更新日志」被触发。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     OpenReleaseNotes,
