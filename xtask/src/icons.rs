@@ -2,12 +2,13 @@
 
 use std::path::Path;
 
+use crate::file_icons::{encode_ico, encode_png};
 use crate::root;
 
-/// 在 `out` 中生成 `winc.png`（256 像素）和含四种尺寸的 `winc.ico`。
+/// 在 `out` 中生成 Linux 的 `winc.png`（256 像素）和 Windows 的 `winc.ico`（四种尺寸）。
 ///
-/// 嵌入 Windows 可执行文件的 `crates/winc-app/assets/winc.ico` 是其中一次的结果，提交在仓库里
-/// （构建 Windows 版本时不必渲染 SVG）；改了 SVG 以后要把新生成的文件复制过去，否则测试失败。
+/// 两个平台的可执行文件分别嵌入对应的图标。修改图标后运行
+/// `cargo xtask icons crates/winc-app/assets`，将生成的文件一并提交。
 ///
 /// # Errors
 ///
@@ -16,42 +17,45 @@ pub fn write(out: &Path) -> Result<(), String> {
     let io = |e: std::io::Error| e.to_string();
     let text =
         std::fs::read_to_string(root().join("crates/winc-app/assets/icon.svg")).map_err(io)?;
-    let picture = winc_preview::svg::load(&text, None, None)?;
     std::fs::create_dir_all(out).map_err(io)?;
+
+    let linux = winc_preview::svg::load(&text, None, None)?;
+    let png = encode_png(256, 256, &linux.render(256, 256).rgba)?;
+    std::fs::write(out.join("winc.png"), png).map_err(io)?;
+
+    let windows = winc_preview::svg::load(&windows_svg(&text), None, None)?;
     let mut images = Vec::new();
     for size in [16u32, 32, 48, 256] {
-        let pixels = picture.render(size, size);
-        let mut bytes = Vec::new();
-        {
-            let mut encoder = png::Encoder::new(&mut bytes, size, size);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            encoder
-                .write_header()
-                .and_then(|mut writer| writer.write_image_data(&pixels.rgba))
-                .map_err(|e| e.to_string())?;
-        }
-        if size == 256 {
-            std::fs::write(out.join("winc.png"), &bytes).map_err(io)?;
-        }
-        images.push((size, bytes));
+        let pixels = windows.render(size, size);
+        images.push((size, encode_png(size, size, &pixels.rgba)?));
     }
-    // ICO 目录：6 字节文件头（保留 0、类型 1、图像数 4），之后每项 16 字节；
-    // 第一项图像数据的偏移等于头长加上目录项总长。
-    let mut ico = vec![0, 0, 1, 0, 4, 0];
-    let mut offset = 6 + 16 * 4;
-    for (size, bytes) in &images {
-        // ICO 的宽高字段各 1 字节，用 0 表示 256 像素。
-        let dimension = if *size == 256 { 0 } else { *size as u8 };
-        ico.extend([dimension, dimension, 0, 0]);
-        ico.extend(1u16.to_le_bytes());
-        ico.extend(32u16.to_le_bytes());
-        ico.extend((bytes.len() as u32).to_le_bytes());
-        ico.extend((offset as u32).to_le_bytes());
-        offset += bytes.len();
-    }
-    for (_, bytes) in images {
-        ico.extend(bytes);
-    }
-    std::fs::write(out.join("winc.ico"), ico).map_err(io)
+    std::fs::write(out.join("winc.ico"), encode_ico(&images)).map_err(io)
+}
+
+/// Windows 任务栏只显示丝带。将原图放入 `defs`，复用轮廓和折面，省去底板。
+/// 以丝带中心 (502, 564) 为中心取 704 像素的正方形，左右各留约 27 像素。
+/// 正面沿用原图右侧折面的蓝色，深浅两个折面让丝带在浅色和深色背景上都清晰可见。
+fn windows_svg(icon: &str) -> String {
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="150 212 704 704">
+  <defs>
+    {icon}
+    <linearGradient id="front" href="#rightFold" gradientUnits="objectBoundingBox"
+                    x1="0" y1="0" x2="0" y2="1"/>
+    <linearGradient id="middle" x1="0" y1="0.25" x2="1" y2="0.75">
+      <stop offset="0" stop-color="#2140a6"/>
+      <stop offset="1" stop-color="#3467df"/>
+    </linearGradient>
+    <linearGradient id="right" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#91d9ff"/>
+      <stop offset="1" stop-color="#2691f4"/>
+    </linearGradient>
+  </defs>
+  <use href="#wShape" fill="url(#front)"/>
+  <g clip-path="url(#wClip)">
+    <use href="#middleFace" fill="url(#middle)"/>
+    <use href="#rightFace" fill="url(#right)"/>
+  </g>
+</svg>"##
+    )
 }
