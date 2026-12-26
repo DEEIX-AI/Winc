@@ -665,6 +665,8 @@ impl App {
     /// 窗口获得或失去焦点时的处理：光标闪烁、检查磁盘上的改动、自动保存等。
     pub(in crate::app) fn focus_changed(&mut self, focused: bool) {
         self.window.focused = focused;
+        // 其他窗口可能改过候选窗的位置，下一帧重新设置。
+        self.ime.last_area = None;
         if !focused && self.plugins.is_some() {
             self.page_interaction(None);
             self.report_page_focus();

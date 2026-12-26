@@ -493,6 +493,10 @@ impl App {
         if !allowed {
             return;
         }
+        // Windows 上各窗口共用界面线程的输入法上下文：后台窗口设置位置会移动前台窗口的候选窗。
+        if cfg!(windows) && !self.window.focused {
+            return;
+        }
         if let (Some(area), Some(window)) = (self.ime.cursor, &self.window.handle)
             && self.ime.last_area != Some(area)
         {
