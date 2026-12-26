@@ -292,6 +292,7 @@ impl Document {
         } else {
             self.execute_one(command, page_lines, tab_width, auto_pairs);
         }
+        self.discard_stale_ghost();
     }
 
     /// 只按主选区执行 `command`；参数含义同 [`Self::execute`]，调用方已检查过能否执行。

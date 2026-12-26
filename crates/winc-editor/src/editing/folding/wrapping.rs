@@ -880,9 +880,19 @@ impl Document {
         )
         .end();
         let last = self.row_count().saturating_sub(1);
-        let row = (self.folds.row_of(line) + part)
+        let mut row = (self.folds.row_of(line) + part)
             .saturating_add_signed(delta)
             .min(last);
+        if let Some(range) = self.folds.ghost_rows()
+            && range.contains(&row)
+        {
+            let next = if delta > 0 {
+                range.end
+            } else {
+                range.start.saturating_sub(1)
+            };
+            row = next.min(last);
+        }
         Some(self.row_hit(row, units, rule, false))
     }
 
@@ -929,6 +939,14 @@ impl Document {
     }
 
     fn row_hit(&self, row: usize, x: usize, rule: CellRule, under: bool) -> usize {
+        if self
+            .folds
+            .ghost_rows()
+            .is_some_and(|range| range.contains(&row))
+            && let Some(ghost) = self.ghost()
+        {
+            return ghost.at;
+        }
         let (line, part) = self.line_and_part(row);
         let window = self.window_at(line, part);
         let (range, indent) = window.row(part);
@@ -978,9 +996,22 @@ impl Document {
         let goal = self
             .goal_cell
             .unwrap_or_else(|| self.x_in_row_units(line, col, tab_width));
-        let row = self.folds.row_of(line) as isize + part as isize + delta;
+        let mut row = self.folds.row_of(line) as isize + part as isize + delta;
         if row < 0 {
             return Some((0, goal));
+        }
+        if let Some(range) = self.folds.ghost_rows()
+            && row >= range.start as isize
+            && row < range.end as isize
+        {
+            row = if delta > 0 {
+                range.end as isize
+            } else {
+                range.start as isize - 1
+            };
+            if row < 0 {
+                return Some((0, goal));
+            }
         }
         if row as usize >= self.row_count() {
             return Some((self.text.end_pos(), goal));

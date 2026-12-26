@@ -871,6 +871,13 @@ impl App {
                     self.code_set_diagnostics(plugin, update);
                 }
             }
+            Inbound::SetGhostText(update) => {
+                if (self.plugins.as_ref())
+                    .is_some_and(|p| receipt.current(&p.code, self.editor.root()))
+                {
+                    self.code_set_ghost_text(plugin, update);
+                }
+            }
             Inbound::SetColors {
                 document,
                 revision,
