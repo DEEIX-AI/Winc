@@ -81,6 +81,8 @@ pub struct Args {
     /// 由命令行启动脚本（`bin/winc`、`bin/winc.cmd`）启动：窗口进程需要转到后台，命令才能立即返回
     /// （见 [`crate::shell_command::detach`]）。
     pub launcher: bool,
+    /// 已由 [`crate::shell_command::detach`] 转到后台，不再转移。
+    pub detached: bool,
 }
 
 impl Args {
@@ -156,6 +158,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 // 启动脚本传入的标记，不列入用法说明。
                 Some(LAUNCHER_FLAG) => {
                     parsed.launcher = true;
+                    continue;
+                }
+                // 转到后台时传入的标记，不列入用法说明。
+                Some(DETACHED_FLAG) => {
+                    parsed.detached = true;
                     continue;
                 }
                 // WSL 中的启动脚本传入发行版名称，不列入用法说明。
@@ -241,6 +248,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
 
 /// 命令行启动脚本传给程序的标记，见 [`Args::launcher`]。
 pub const LAUNCHER_FLAG: &str = "--launcher";
+
+/// 转到后台的窗口进程收到的标记，见 [`Args::detached`]。
+pub const DETACHED_FLAG: &str = "--detached";
 
 /// 返回去掉启动脚本标记后的参数（`--` 之后的同名参数是文件名，保留）。
 ///
