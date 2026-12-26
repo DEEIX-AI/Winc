@@ -280,6 +280,32 @@ extern "C-unwind" fn look_up(this: *mut AnyObject, _: Sel, _: *mut AnyObject) {
     }
 }
 
+/// 返回 `text` 中第 `at` 个字符所在的词的字符范围，由系统按语言分词。只有 ASCII 字符时返回
+/// `None`。
+pub fn system_word_at(text: &str, at: usize) -> Option<std::ops::Range<usize>> {
+    if text.is_ascii() {
+        return None;
+    }
+    let string = ns_string(text)?;
+    let index: usize = text.chars().take(at).map(char::len_utf16).sum();
+    // SAFETY: 主线程调用公开的 AppKit 方法，参数和返回类型与声明一致，`index` 小于文字的长度。
+    let range: NSRange = unsafe {
+        let words: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSAttributedString), alloc];
+        let words: Retained<AnyObject> = msg_send![words, initWithString: &*string];
+        msg_send![&*words, doubleClickAtIndex: index]
+    };
+    let chars_before = |end: usize| {
+        let mut units = 0;
+        text.chars()
+            .take_while(|c| {
+                units += c.len_utf16();
+                units <= end
+            })
+            .count()
+    };
+    Some(chars_before(range.location)..chars_before(range.location + range.length))
+}
+
 /// 在窗口中显示 `text` 的系统释义浮窗：`x`、`y` 是文字起点与基线（AppKit 点），`size` 是字号。
 pub fn show_definition(window: &Window, text: &str, (x, y): (f32, f32), size: f32) {
     let (Some(view), Some(text), Some(key)) =

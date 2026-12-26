@@ -51,7 +51,9 @@ pub use pasteboard::{
     pasteboard_has_image, pasteboard_png, pasteboard_vscode_files, set_pasteboard_png,
 };
 pub use recent_documents::sync_recent_documents;
-pub use text_input::{InputContext, hook_text_input, show_definition, with_inserted_text};
+pub use text_input::{
+    InputContext, hook_text_input, show_definition, system_word_at, with_inserted_text,
+};
 pub use updates::{check as check_for_updates, start as start_updates};
 pub use window::{
     TrafficLights, has_sheet, keep_title_bar_drags, make_invisible, mouse_location, os_version,

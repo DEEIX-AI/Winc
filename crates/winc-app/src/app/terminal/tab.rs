@@ -1436,7 +1436,7 @@ fn is_word(c: char) -> bool {
 /// 一行里每个字：（起始格，占几格，字）。
 ///
 /// 组合字符并到前一个字里不单列。
-fn cell_chars(text: &str) -> Vec<(usize, usize, char)> {
+pub(super) fn cell_chars(text: &str) -> Vec<(usize, usize, char)> {
     let mut out = Vec::with_capacity(text.len());
     let mut col = 0;
     for (c, w) in cells(text) {

@@ -9,9 +9,9 @@ use winit::event::MouseButton;
 use winc_pty::input::{self, Button, MouseAction};
 use winc_pty::protocol::Modes;
 
-#[cfg(target_os = "macos")]
-use super::tab::cells_text;
 use super::tab::{Point, Selection, Unit, ViewRow};
+#[cfg(target_os = "macos")]
+use super::tab::{cell_chars, cells_text};
 use super::{App, Focus};
 use crate::app::Drag;
 #[cfg(target_os = "macos")]
@@ -109,10 +109,22 @@ impl App {
             .terminal_point(x, y, false)
             .filter(|_| self.terminal_shows_line(y))?;
         let tab = self.terminal.tab()?;
-        let (from, to) = tab
+        let picked = tab
             .selection_range()
-            .filter(|(from, to)| from.line == to.line && (*from..*to).contains(&point))
-            .or_else(|| tab.word_at(point))?;
+            .filter(|(from, to)| from.line == to.line && (*from..*to).contains(&point));
+        let (mut from, mut to) = picked.or_else(|| tab.word_at(point))?;
+        if picked.is_none() && from.line == to.line {
+            let mut cells = cell_chars(&tab.line(from.line)?.text);
+            cells.retain(|&(col, ..)| (from.col..to.col).contains(&col));
+            let word: String = cells.iter().map(|&(.., c)| c).collect();
+            let at = cells.iter().position(|&(col, w, _)| point.col < col + w)?;
+            if let Some(word) = crate::macos::system_word_at(&word, at)
+                && let Some(cells) = cells.get(word)
+                && let (Some(first), Some(last)) = (cells.first(), cells.last())
+            {
+                (from.col, to.col) = (first.0, last.0 + last.1);
+            }
+        }
         let text: String = (from.line..=to.line)
             .filter_map(|l| {
                 let start = if l == from.line { from.col } else { 0 };

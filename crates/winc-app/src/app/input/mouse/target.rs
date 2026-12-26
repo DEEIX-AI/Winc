@@ -441,10 +441,10 @@ impl App {
     }
 
     /// 返回指针处要查询释义的文字、它的起点与基线（逻辑像素）和字号：指针在选区上时为选中的文字，
-    /// 否则为所在的词；不在编辑区或终端的文字上时返回 `None`。
+    /// 否则为所在的词，中文等连写的文字由系统分词。不在编辑区或终端的文字上时返回 `None`。
     #[cfg(target_os = "macos")]
     pub(in crate::app) fn look_up_target(&self) -> Option<(String, (f32, f32), f32)> {
-        // 选区更长时（字符）按词查询，不把大段文字交给系统。
+        // 选区更长时（字符）按词查询，词更长时不查询，不把大段文字交给系统。
         const LIMIT: usize = 256;
         if self.settings.open || self.overlays.has_dialog() {
             return None;
@@ -453,12 +453,19 @@ impl App {
         let (text, row, size, metrics) = if self.over_editor_text() {
             let doc = self.editor.active()?;
             let at = self.pos_under(x, y)?;
-            let (from, to) = Some((doc.selection.from(), doc.selection.to()))
-                .filter(|&(from, to)| (from..to).contains(&at) && to - from <= LIMIT)
-                .unwrap_or_else(|| winc_core::movement::word_at(doc.text(), at));
+            let picked = Some((doc.selection.from(), doc.selection.to()))
+                .filter(|&(from, to)| (from..to).contains(&at) && to - from <= LIMIT);
+            let (mut from, mut to) =
+                picked.unwrap_or_else(|| winc_core::movement::word_at(doc.text(), at));
             // 行尾之后的空白处归到行末，不在词上。
-            if !(from..to).contains(&at) {
+            if !(from..to).contains(&at) || to - from > LIMIT {
                 return None;
+            }
+            if picked.is_none()
+                && let Some(word) =
+                    crate::macos::system_word_at(&doc.text_range(from, to)?, at - from)
+            {
+                (from, to) = (from + word.start, from + word.end);
             }
             let (left, top) = self.anchor_point(from)?;
             let row = cpui_render::Rect::new(left, top, 0.0, self.fonts.line_height);
