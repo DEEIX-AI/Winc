@@ -76,6 +76,8 @@ pub enum Setting {
     WheelZoom,
     /// 在请求文件旁边的窗格里显示 HTTP 响应（`editor.httpResponseBeside`）。
     HttpResponseBeside,
+    /// 单击位置浮窗中的一项时在旁边的窗格打开（`editor.openPlacesBeside`）。
+    OpenPlacesBeside,
     /// Tab 宽度。
     TabWidth,
     /// 按 Tab 键时使用空格替代制表符（`editor.insertSpaces`）。
@@ -205,7 +207,7 @@ pub enum Setting {
     OpenFilesInNewWindow,
     /// 播放界面的过渡动画。
     Animations,
-    /// 鼠标滚轮平滑滚动（`editor.smoothScrolling`）。
+    /// 鼠标滚轮和 Windows 触控板平滑滚动（`editor.smoothScrolling`）。
     SmoothScrolling,
     /// 窗口的背景图片（`ui.backgroundImage`）。
     BackgroundImage,

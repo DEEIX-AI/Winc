@@ -178,6 +178,7 @@ impl Setting {
             | Setting::ItalicComments
             | Setting::WheelZoom
             | Setting::HttpResponseBeside
+            | Setting::OpenPlacesBeside
             | Setting::Outline
             | Setting::LineNumbers
             | Setting::DiffInline

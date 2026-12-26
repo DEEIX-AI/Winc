@@ -31,6 +31,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("italicComments", editor_italic_comments),
     bool_field!("wheelZoom", wheel_zoom),
     bool_field!("httpResponseBeside", http_split_response),
+    bool_field!("openPlacesBeside", open_places_beside),
     Field {
         key: "rulers",
         hint: Hint::Array,

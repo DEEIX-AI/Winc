@@ -213,7 +213,7 @@ pub fn run() {
         std::process::exit(1);
     }
     let failed = shell_command::report_unreadable(&mut args);
-    if failed && args.targets.is_empty() {
+    if failed && args.targets.is_empty() && !args.stdin && args.diffs.is_empty() {
         std::process::exit(1);
     }
     let owner = std::env::var_os(app::terminal::TERMINAL_ENV).filter(|_| {

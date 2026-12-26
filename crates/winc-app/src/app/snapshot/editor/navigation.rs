@@ -219,3 +219,57 @@ fn definition_search_scopes_to_related_languages_and_skips_unrelated_assets() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `editor.openPlacesBeside` 控制单击位置浮窗中的结果是否拆屏到旁边窗格，Alt 单击始终在旁边打开。
+#[test]
+fn open_places_beside_controls_clicking_a_places_row() {
+    let dir = sample_folder("places-click-beside");
+    let main = dir.join("main.rs");
+    let first = dir.join("first.rs");
+    let second = dir.join("second.rs");
+    std::fs::write(&main, "fn run() {\n    target();\n}\n").unwrap();
+    std::fs::write(&first, "pub fn target() {}\n").unwrap();
+    std::fs::write(&second, "pub fn target() {}\n").unwrap();
+
+    let click_first_row = |app: &mut App, alt: bool| {
+        caret_on(app, "target", 0);
+        app.go_to_definition();
+        app.poll_definitions();
+        assert!(app.overlays.picker.places().is_some());
+        paint(app);
+        let parts = crate::app::workspace::picker::picker_parts(app, app.layout.picker);
+        let row = parts.row(0, app.overlays.picker.scroll);
+        app.pointer.modifiers = if alt {
+            ModifiersState::ALT
+        } else {
+            ModifiersState::empty()
+        };
+        click(app, (row.x + 12.0, row.y + row.h / 2.0));
+        app.pointer.modifiers = ModifiersState::empty();
+    };
+
+    // 关闭开关后：普通单击留在当前窗格，不拆屏；Alt 单击仍在旁边窗格打开。
+    let mut app = app_with(&dir, false);
+    app.config.open_places_beside = Some(false);
+    app.open_path(&main);
+    click_first_row(&mut app, false);
+    assert!(!app.editor.panes.is_split());
+    assert!(matches!(
+        active_name(&app).as_str(),
+        "first.rs" | "second.rs"
+    ));
+
+    app.open_path(&main);
+    click_first_row(&mut app, true);
+    assert!(app.editor.panes.is_split());
+
+    // 恢复默认（开启）：回到单窗格后，普通单击拆屏到旁边窗格。
+    app.close_tab(app.editor.active.unwrap());
+    assert!(!app.editor.panes.is_split());
+    app.config.open_places_beside = None;
+    app.open_path(&main);
+    click_first_row(&mut app, false);
+    assert!(app.editor.panes.is_split());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

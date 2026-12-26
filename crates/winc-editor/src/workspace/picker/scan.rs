@@ -30,10 +30,11 @@ fn with_parts(
     let mut paths: Packed = main.paths.iter().collect();
     let mut dirs: Vec<String> = main.dirs.iter().map(str::to_owned).collect();
     let mut scratch = String::new();
-    let mut failed = main.failed;
+    let (mut failed, mut truncated) = (main.failed, main.truncated);
     for (label, folder) in parts {
         let part = collect(folder, limit.saturating_sub(paths.len()), cancel);
         failed |= part.failed;
+        truncated |= part.truncated;
         dirs.push(label.clone());
         dirs.extend(part.dirs.iter().map(|dir| format!("{label}/{dir}")));
         for path in part.paths.iter() {
@@ -46,6 +47,7 @@ fn with_parts(
     }
     let mut table = Files::sorted(&paths, limit);
     table.layers = main.layers;
+    table.truncated |= truncated;
     table.failed = failed;
     table.dirs = DirSet::new(dirs.iter().map(String::as_str));
     table
@@ -116,6 +118,7 @@ pub(super) fn collect(root: &Path, limit: usize, cancel: &AtomicBool) -> Files {
 
     let mut table = Files::sorted(&files, limit);
     table.layers = layers;
+    table.truncated |= layers.is_some();
     table.dirs = DirSet::new(dirs.iter());
     let parts: Vec<(String, PathBuf)> = (nested.into_iter())
         .map(|rel| {
@@ -367,6 +370,7 @@ fn merge(
     // 按上限预留，建好后去掉多余的容量：新表会一直留着，不能带着去掉的路径和扩容的余量。
     let mut files = Files {
         layers: base.layers,
+        truncated: base.truncated,
         failed: base.failed,
         dirs: DirSet::new(
             base.dirs
@@ -439,6 +443,7 @@ fn collect_remote(root: &Path, limit: usize, cancel: &AtomicBool) -> Files {
     let files: Packed = files.iter().map(String::as_str).collect();
     let mut table = Files::sorted(&files, limit);
     table.layers = layers;
+    table.truncated |= layers.is_some();
     table.dirs = DirSet::new(dirs.iter().map(String::as_str));
     table
 }

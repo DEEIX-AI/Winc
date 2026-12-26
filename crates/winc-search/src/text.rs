@@ -186,23 +186,41 @@ pub fn utf16_bom(bytes: &[u8]) -> bool {
 /// 识别不带 BOM 的 UTF-16 时看的文件前缀长度（字节）。
 const UNMARKED_SNIFF: usize = 512;
 
-/// 不带 BOM 的 UTF-16 的字节序：开头 512 字节里有 NUL，并且每两个字节中恰好
-/// 高位那个是 NUL（小端在后、大端在前）。只认得出以 ASCII 字符为主的文字；不足该长度、字节数
-/// 又是奇数的不是 UTF-16。
+/// 不带 BOM 的 UTF-16 的字节序：开头 512 字节里至少四分之一是 ASCII 字符（高位字节为 NUL，
+/// 小端在后、大端在前），按该字节序解码后全部是文字。
+///
+/// 低位字节为 NUL 的字符（如「一」）不超过 ASCII 字符的四分之一。其余字符中两个字节都是可见
+/// ASCII 的不超过四分之三：以 NUL 分隔的 ASCII 文字不是 UTF-16。不足该长度、字节数又是奇数的
+/// 也不是。
 pub fn utf16_unmarked(bytes: &[u8]) -> Option<Encoding> {
     let head = &bytes[..bytes.len().min(UNMARKED_SNIFF)];
-    if !head.contains(&0) || head.len() % 2 == 1 {
+    let pairs = head.as_chunks::<2>().0;
+    let nuls = |at: usize| pairs.iter().filter(|pair| pair[at] == 0).count();
+    let (even, odd) = (nuls(0), nuls(1));
+    let (ascii, other) = (even.max(odd), even.min(odd));
+    if head.len() % 2 == 1 || ascii == 0 || ascii * 4 < pairs.len() || other * 4 > ascii {
         return None;
     }
-    let fits =
-        |odd: bool| (head.iter().enumerate()).all(|(i, &b)| (b == 0) == ((i % 2 == 1) == odd));
-    if fits(true) {
-        Some(Encoding::Utf16Le)
-    } else if fits(false) {
-        Some(Encoding::Utf16Be)
-    } else {
-        None
+    let wide = || pairs.iter().filter(|pair| !pair.contains(&0));
+    let visible = wide().filter(|pair| pair.iter().all(|b| matches!(b, b' '..=b'~')));
+    if visible.count() * 4 > wide().count() * 3 {
+        return None;
     }
+    let little = odd > even;
+    let unit = |&pair: &[u8; 2]| match little {
+        true => u16::from_le_bytes(pair),
+        false => u16::from_be_bytes(pair),
+    };
+    let mut units: Vec<u16> = pairs.iter().map(unit).collect();
+    // 开头这段可能在一对代理项的中间结束。
+    units.pop_if(|last| (0xD800..0xDC00).contains(last));
+    char::decode_utf16(units)
+        .all(|c| c.is_ok_and(crate::file::is_text_char))
+        .then_some(if little {
+            Encoding::Utf16Le
+        } else {
+            Encoding::Utf16Be
+        })
 }
 
 /// 由文件头识别 UTF-8 BOM、UTF-16 BOM 或可识别的无 BOM UTF-16。
