@@ -264,7 +264,7 @@ fn a_symlink_cycle_does_not_expand_forever() {
 }
 
 #[test]
-fn sort_by_type_orders_dirs_hidden_extensions_and_extensionless() {
+fn sort_by_type_orders_dirs_by_extension_with_empty_first() {
     let entry = |name: &str, kind: EntryKind| DirEntry {
         path: std::path::PathBuf::from(name),
         name: name.to_owned(),
@@ -311,12 +311,14 @@ fn sort_by_type_orders_dirs_hidden_extensions_and_extensionless() {
             "docs",
             "src",
             ".env",
-            ".env.local",
             ".gitignore",
+            "LICENSE",
+            "README",
             "style.css",
             "archive.tar.gz",
             "data.tar.gz",
             "index.html",
+            ".env.local",
             "guide.md",
             "README.md",
             "icon.png",
@@ -331,8 +333,6 @@ fn sort_by_type_orders_dirs_hidden_extensions_and_extensionless() {
             "types.d.ts",
             "notes.txt",
             "z.TXT",
-            "LICENSE",
-            "README",
         ]
     );
 
