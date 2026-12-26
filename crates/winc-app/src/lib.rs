@@ -495,6 +495,7 @@ pub fn run() {
         if app.store.state_path.is_some() {
             app.note_version();
             app.note_language_plugins();
+            app.check_recent_paths();
         }
         // 从命令行打开的目录和文件同样记入「最近打开」。
         app.remember_workspace();

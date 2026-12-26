@@ -550,6 +550,8 @@ pub enum UserEvent {
     FolderDropped(PathBuf, Option<PathBuf>, bool, bool),
     /// 确认清空最近列表。
     ClearRecent,
+    /// 启动时在后台查出了已不存在的最近目录和文件。
+    RecentChecked(RecentChange),
     /// 后台已计算完一个文档的逐行追溯。
     GitBlame,
     /// 后台已编译完一个 LaTeX 文档。

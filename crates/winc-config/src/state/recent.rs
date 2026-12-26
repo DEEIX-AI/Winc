@@ -33,6 +33,24 @@ impl State {
         self.assign_badges();
     }
 
+    /// 移除启动时查出已不存在的目录和文件。打开时间与检查前不同的条目已重新打开，予以保留。
+    /// 置顶的目录和各目录的现场不受影响。
+    pub fn remove_missing_recents(
+        &mut self,
+        folders: &BTreeMap<PathBuf, Option<u64>>,
+        files: &BTreeMap<PathBuf, Option<u64>>,
+    ) {
+        let details = &self.recent_details;
+        self.recent.retain(|path| {
+            details.pinned.contains(path)
+                || folders.get(path) != Some(&details.folder_times.get(path).copied())
+        });
+        self.recent_files
+            .retain(|path| files.get(path) != Some(&details.file_times.get(path).copied()));
+        self.prune_recent_details();
+        self.assign_badges();
+    }
+
     /// 清空最近目录、最近文件和最近用过的命令。现场、上次的目录和别名都保留。
     pub fn clear_recent(&mut self) {
         self.recent.clear();
