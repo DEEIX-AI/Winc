@@ -112,6 +112,7 @@ impl Setting {
             Setting::OpenFilesInNewWindow => Some(t!("settings-open-files-in-new-window-desc")),
             Setting::Animations => Some(t!("settings-animations-desc")),
             Setting::SmoothScrolling => Some(t!("settings-smooth-scrolling-desc")),
+            Setting::MouseWheelSpeed => Some(t!("settings-mouse-wheel-speed-desc")),
             Setting::BackgroundImage => Some(t!("settings-background-image-desc")),
             Setting::BackgroundFit => Some(t!("settings-background-fit-desc")),
             Setting::BackgroundOpacity => Some(t!("settings-background-opacity-desc")),
