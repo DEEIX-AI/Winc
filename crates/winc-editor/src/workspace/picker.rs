@@ -66,6 +66,8 @@ struct Files {
     names: Vec<u32>,
     /// 文件太多、只收录了浅层目录时，收录的层数（从 1 起）；全部收录时为 `None`。
     layers: Option<usize>,
+    /// 文件超过上限，有文件不在表中。
+    truncated: bool,
     /// 有远端的目录没能列出文件，其中的文件不在表中。
     failed: bool,
     /// 遍历过的目录（相对路径，不含根目录）。
@@ -195,6 +197,7 @@ impl Files {
         for index in order {
             files.push(paths.get(index as usize));
         }
+        files.truncated = paths.len() > limit;
         files
     }
 
@@ -561,6 +564,11 @@ impl FileIndex {
     /// 是否有远端的目录没能列出文件；此时文件表不全，[`Self::refresh`] 会重试。
     pub fn failed(&self) -> bool {
         self.files.failed
+    }
+
+    /// 是否因文件太多而没有收录全部文件。
+    pub fn truncated(&self) -> bool {
+        self.files.truncated
     }
 
     /// 取走后台更新时确认已不存在的文件和目录（绝对路径）：调用方据此清理别处记着的这些路径，

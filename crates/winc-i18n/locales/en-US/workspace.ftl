@@ -453,6 +453,7 @@ workspace-picker-files = { $count ->
         [one] { $count } file
        *[other] { $count } files
     }
+workspace-picker-files-incomplete = { $files }, index incomplete
 workspace-picker-placeholder = Search files by name…
 workspace-picker-recent-files = { $count ->
         [one] { $count } recent file

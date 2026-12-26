@@ -375,6 +375,7 @@ workspace-picker-commands = { $count } 个命令
 workspace-picker-symbols = { $count } 个符号
 workspace-picker-files-matched = { $matched } / { $total } 个文件
 workspace-picker-files = { $count } 个文件
+workspace-picker-files-incomplete = { $files }，索引不完整
 workspace-picker-placeholder = 按文件名查找…
 workspace-picker-recent-files = { $count } 个最近的文件
 workspace-picker-recent-files-placeholder = 筛选最近打开的文件…

@@ -215,10 +215,16 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
             String::new()
         } else {
             // 有查询时写成「命中数 / 总数」，否则只显示总数，无法看出筛选后的数量。
-            let total = app_mut.overlays.picker.index.quick_open_len();
-            match app_mut.overlays.picker.index.matches() {
+            let index = &app_mut.overlays.picker.index;
+            let total = index.quick_open_len();
+            let files = match index.matches() {
                 Some(n) => t!("workspace-picker-files-matched", matched = n, total = total),
                 None => t!("workspace-picker-files", count = total),
+            };
+            if index.truncated() {
+                t!("workspace-picker-files-incomplete", files = files)
+            } else {
+                files
             }
         };
         let hint_w = frame.measure(Font::ui(app_mut.fonts.ui_small), &total);
