@@ -33,18 +33,32 @@ impl App {
                     .map_or_else(Vec::new, |plugin| {
                         let serves_lsp = !plugin.language_servers.is_empty()
                             && (full || (tools_only && self.config.lsp_enabled != Some(false)));
+                        let saved = installed
+                            .owns_values()
+                            .then(|| self.config.plugins_settings.get(&plugin.id))
+                            .flatten();
                         plugin
                             .settings
                             .iter()
-                            .map(|setting| PluginValueRow {
-                                kind: setting.kind,
-                                title: setting.title.clone(),
-                                description: setting.description.clone(),
-                                checks: match setting.kind {
-                                    plugin::SettingType::Flags => setting.options.len(),
-                                    _ => 0,
-                                },
-                                lsp: serves_lsp && setting.lsp_page,
+                            .map(|setting| {
+                                let visible = setting.when.settings_hold(|key| {
+                                    plugin
+                                        .settings
+                                        .iter()
+                                        .find(|other| other.key == key)
+                                        .map(|other| other.value(saved))
+                                });
+                                PluginValueRow {
+                                    kind: setting.kind,
+                                    title: setting.title.clone(),
+                                    description: setting.description.clone(),
+                                    checks: match setting.kind {
+                                        plugin::SettingType::Flags => setting.options.len(),
+                                        _ => 0,
+                                    },
+                                    lsp: serves_lsp && setting.lsp_page,
+                                    visible,
+                                }
                             })
                             .collect()
                     })

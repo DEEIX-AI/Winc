@@ -13,6 +13,7 @@ use super::issue::{
     string, strings, text_field, unknown_keys,
 };
 use super::keys::{SETTING_FIELDS, SETTING_PAGES, SETTING_TYPES};
+use super::when::When;
 
 pub(crate) fn valid_key(key: &str) -> bool {
     key.as_bytes().split_first().is_some_and(|(first, rest)| {
@@ -75,6 +76,8 @@ pub struct Setting {
     pub discover: Option<Discover>,
     /// 是否同时列在设置的语言服务器页中。
     pub lsp_page: bool,
+    /// 显示条件。只读取 `settings`，为空时始终显示。
+    pub when: When,
 }
 
 impl Setting {
@@ -132,6 +135,7 @@ impl Setting {
             _ => Discover::parse(item, false)?,
         };
         let lsp_page = optional_choice(item, "page", SETTING_PAGES)?.is_some();
+        let when = When::parse_settings(item, notes)?;
         let default = match (kind, item.get("default")) {
             (SettingType::Secret, None) => Json::String(String::new()),
             (SettingType::Choice, None) if discover.is_some() => Json::String(String::new()),
@@ -167,6 +171,7 @@ impl Setting {
             flag,
             discover,
             lsp_page,
+            when,
         };
         if !setting.is_secret() {
             setting

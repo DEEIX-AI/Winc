@@ -528,6 +528,7 @@ impl Plugin {
                 discover::parse_commands(discover, &Scope { settings, ..base }, notes)
             },
         );
+        setting_conditions(contributes, report, &mut settings);
         let mut input_keys = std::collections::BTreeSet::new();
         let mut count = 0;
         self.inputs = items(contributes, "inputs", report, |item, notes| {
@@ -993,6 +994,35 @@ fn item_target(
     match invalid_target(target, plugin, invalid) {
         Some(reason) => Err(Issue::from(reason).at("command")),
         None => Ok(()),
+    }
+}
+
+/// 检查各设置 `when` 中引用的设置与取值；无效的设置去掉。
+fn setting_conditions(contributes: &Json, report: &mut Report, settings: &mut Vec<Setting>) {
+    let listed = contributes.get("settings").and_then(Json::as_array);
+    loop {
+        let failed = (0..settings.len()).find_map(|index| {
+            settings[index]
+                .when
+                .check_settings(settings)
+                .map_err(|issue| issue.at("when"))
+                .err()
+                .map(|issue| (index, issue))
+        });
+        let Some((index, issue)) = failed else {
+            break;
+        };
+        let key = settings[index].key.clone();
+        let found = (listed.into_iter().flatten().enumerate())
+            .find(|(_, item)| item.get("key").and_then(Json::as_str) == Some(key.as_str()));
+        match found {
+            Some((at, item)) => {
+                report.entry("settings", at, item, issue, true);
+                report.withdraw("settings", at, item);
+            }
+            None => report.top(issue.at("settings").at("contributes"), true),
+        }
+        settings.remove(index);
     }
 }
 
