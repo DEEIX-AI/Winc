@@ -909,15 +909,18 @@ impl App {
                 Some(ContainerListing::Failed(error)) => {
                     Some(t!("workspace-picker-remote-failed", error = error.as_str()))
                 }
-                Some(ContainerListing::Ready(_)) if list.rows.is_empty() => Some(
-                    if typed.trim().is_empty() {
-                        t!("workspace-picker-remote-no-containers")
-                    } else {
-                        t!("workspace-picker-remote-no-matching-containers")
-                    }
-                    .to_owned(),
-                ),
-                Some(ContainerListing::Ready(_)) => None,
+                // 容器排在 SSH 主机之前，第一行不是容器时说明没有容器。
+                Some(ContainerListing::Ready(_)) => {
+                    let first = list.rows.first().map(|row| &row.action);
+                    (!matches!(first, Some(RowAction::Host(_)))).then(|| {
+                        if typed.trim().is_empty() {
+                            t!("workspace-picker-remote-no-containers")
+                        } else {
+                            t!("workspace-picker-remote-no-matching-containers")
+                        }
+                        .to_owned()
+                    })
+                }
             },
             Stage::Browse { target, dir, .. } => {
                 match list.listings.get(&(target.clone(), dir.clone())) {
@@ -1332,6 +1335,9 @@ impl App {
             }
             let listing = match found {
                 Ok(found) => ContainerListing::Ready(found),
+                Err(e) if host.is_none() && e.kind() == std::io::ErrorKind::NotFound => {
+                    ContainerListing::Failed(t!("workspace-picker-remote-no-docker").to_owned())
+                }
                 Err(error) => ContainerListing::Failed(error.to_string()),
             };
             list.containers.insert(host, listing);
