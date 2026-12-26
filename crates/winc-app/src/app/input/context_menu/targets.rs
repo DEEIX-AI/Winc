@@ -271,6 +271,13 @@ impl App {
         self.terminal.tabs.get(index).map(|t| (t.id, pane))
     }
 
+    /// 右键点在终端工具栏的「+」按钮上且存在可选 Shell / SSH 时，弹出 Shell 菜单。
+    pub(super) fn terminal_new_context_target(&mut self, x: f32, y: f32) -> bool {
+        use crate::app::terminal::HeaderHit;
+        winc_layout::hit(self.terminal_hits_at(x, y), x, y) == Some(HeaderHit::New)
+            && self.terminal_menu_shown()
+    }
+
     /// 右键点在终端面板的网格上（标签栏以下）：焦点给终端，弹终端的菜单；返回点着的命令块。
     ///
     /// 程序要了鼠标时右键已经上报给程序了，到不了这里（按着 `⇧` 时才到）。

@@ -642,10 +642,18 @@ impl App {
                             && hit.tab.contains(x, y)
                     })
             } else {
+                use crate::app::terminal::HeaderHit;
                 self.hits.terminal.iter().any(|(rect, hit)| {
-                    matches!(hit, crate::app::terminal::HeaderHit::Tab(index)
-                        if rect.contains(x, y)
-                            && self.terminal.tabs.get(*index).is_some_and(|tab| tab.id == *id))
+                    rect.contains(x, y)
+                        && match *hit {
+                            HeaderHit::Tab(index) => {
+                                self.terminal.tabs.get(index).is_some_and(|t| t.id == *id)
+                            }
+                            HeaderHit::TerminalPicker => {
+                                self.terminal.tab().is_some_and(|t| t.id == *id)
+                            }
+                            _ => false,
+                        }
                 })
             };
             (Focus::TerminalRename, shown, field)

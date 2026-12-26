@@ -975,14 +975,27 @@ impl App {
                         | HeaderHit::AuxClose(_)
                         | HeaderHit::OutlineFold
                         | HeaderHit::SearchDialog
-                        | HeaderHit::Position
+                        | HeaderHit::More
                         | HeaderHit::Maximize
                         | HeaderHit::Hide
                 );
-                if matches!(hit, HeaderHit::Tab(_) | HeaderHit::New)
-                    && self.aux_tab_group(self.terminal.group_at)
+                if matches!(
+                    hit,
+                    HeaderHit::Tab(_)
+                        | HeaderHit::New
+                        | HeaderHit::TerminalTab
+                        | HeaderHit::TerminalPicker
+                ) && self.aux_tab_group(self.terminal.group_at)
                 {
+                    let aux_shown = self.aux_tab_shown_in_group(self.terminal.group_at);
                     self.hide_aux_tab(self.terminal.group_dock(self.terminal.group_at));
+                    // 窄栏竖向模式下正处于辅助页时，点击下拉胶囊先切回终端，再点一次才展开列表。
+                    if hit == HeaderHit::TerminalPicker && aux_shown {
+                        self.set_focus(Focus::Terminal);
+                        self.relayout();
+                        self.request_redraw();
+                        return;
+                    }
                 }
                 if terminal_focus {
                     self.set_focus(Focus::Terminal);
@@ -999,6 +1012,12 @@ impl App {
                     HeaderHit::AuxClose(tab) => self.close_aux_tab(tab),
                     HeaderHit::OutlineFold => self.fold_all_outline(),
                     HeaderHit::SearchDialog => self.open_search_dialog_with(None),
+                    HeaderHit::TerminalTab => {
+                        self.ensure_open_terminal_tab();
+                        self.relayout();
+                        self.request_redraw();
+                    }
+                    HeaderHit::TerminalPicker => self.open_terminal_picker_menu(),
                     // 双击标签重命名。
                     HeaderHit::Tab(i) if self.click_count(x, y) == 2 => {
                         self.activate_terminal_tab(i);
@@ -1017,22 +1036,14 @@ impl App {
                     HeaderHit::Pane(i, at) => self.select_terminal_pane(i, at),
                     HeaderHit::ClosePane(i, at) => self.close_terminal_pane_at(i, at),
                     HeaderHit::New => self.new_terminal_tab(),
-                    HeaderHit::ShellMenu => self.open_terminal_shell_menu(),
                     HeaderHit::Restart => self.request_terminal_restart(),
-                    HeaderHit::Position if self.aux_tab_shown_in_group(self.terminal.group_at) => {
-                        let dock = self.terminal.group_dock(self.terminal.group_at);
-                        if let Some(tab) = self.shown_aux_tab_in(dock) {
-                            self.move_aux_tab(tab, !self.aux_tab_right(tab));
-                        }
-                    }
-                    HeaderHit::Position => self.toggle_terminal_position(),
+                    HeaderHit::More => self.open_terminal_more_menu(),
                     HeaderHit::Maximize => {
                         let dock = self.terminal.group_dock(self.terminal.group_at);
                         self.toggle_terminal_maximized_dock(dock);
                     }
                     HeaderHit::Split => self.split_terminal(None),
                     HeaderHit::Hide => self.collapse_terminal_dock(),
-                    HeaderHit::Editor => self.move_terminal_to_editor(),
                     HeaderHit::Panel => self.move_terminal_to_panel(),
                     HeaderHit::Run(_) | HeaderHit::Find(_) => {}
                 }
