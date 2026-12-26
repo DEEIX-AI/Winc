@@ -550,8 +550,8 @@ impl App {
         rect
     }
 
-    /// 面板是否按输入框的前缀切换内容（文件、`>` 命令、`@` 符号、`#` 工作区符号、`%` 正文、`:` 位置）：
-    /// 位置浮窗和分支、位置、目录、语言、提示、Vim、远端等列表不按前缀切换。
+    /// 面板是否按输入框的前缀切换内容（文件、`>` 命令、`@` 符号、`#` 工作区符号、`%` 正文、`:`
+    /// 位置）：位置浮窗和分支、位置、目录、语言、提示、Vim、远端等列表不按前缀切换。
     pub(crate) fn picker_in_text_mode(&self) -> bool {
         let picker = &self.overlays.picker;
         matches!(picker.mode, PickerMode::Text)
