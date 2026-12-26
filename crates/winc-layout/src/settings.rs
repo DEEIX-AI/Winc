@@ -207,7 +207,7 @@ pub enum Setting {
     OpenFilesInNewWindow,
     /// 播放界面的过渡动画。
     Animations,
-    /// 鼠标滚轮平滑滚动（`editor.smoothScrolling`）。
+    /// 鼠标滚轮和 Windows 触控板平滑滚动（`editor.smoothScrolling`）。
     SmoothScrolling,
     /// 窗口的背景图片（`ui.backgroundImage`）。
     BackgroundImage,
