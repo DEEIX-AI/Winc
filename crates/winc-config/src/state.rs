@@ -259,6 +259,8 @@ pub struct State {
     pub language_plugins: Option<Vec<String>>,
     /// 插件运行时输入的按项目记住值，最近使用的项目在前，最多 [`MAX_PLUGIN_INPUT_PROJECTS`] 项。
     plugin_inputs: Vec<PluginProjectInputs>,
+    /// 各项目中单独保存的插件设置，最近修改的项目在前，数量上限同上。
+    plugin_settings: Vec<PluginProjectInputs>,
     /// 用户关掉的插件文件页面，每项为插件标识、点号和页面标识。
     file_pages_off: std::collections::BTreeSet<String>,
     file_page_defaults: Vec<file_pages::DefaultPage>,
@@ -532,7 +534,8 @@ impl State {
         let plugin_sources = read_plugin_sources(root);
         let plugin_trees = read_plugin_trees(root, &plugin_sources);
         let plugin_updates = read_plugin_updates(root);
-        let plugin_inputs = read_plugin_inputs(root);
+        let plugin_inputs = read_plugin_inputs(root, "pluginInputs");
+        let plugin_settings = read_plugin_inputs(root, "pluginSettings");
 
         // 指纹是 64 位，存成十六进制字符串：JSON 的数字按 f64 读，精度不够，装不下。
         let trusted_repos = root
@@ -584,6 +587,7 @@ impl State {
                 .and_then(Json::as_array)
                 .map(|ids| (ids.iter().filter_map(Json::as_str).map(str::to_owned)).collect()),
             plugin_inputs,
+            plugin_settings,
             file_pages_off: read_file_pages_off(root),
             file_page_defaults: file_pages::defaults(root, "filePageDefaults"),
             preview_defaults: file_pages::defaults(root, "previewDefaults"),
@@ -1029,6 +1033,9 @@ impl State {
         }
         if let Some(inputs) = plugin_inputs_json(&self.plugin_inputs) {
             fields.push(("pluginInputs", inputs));
+        }
+        if let Some(settings) = plugin_inputs_json(&self.plugin_settings) {
+            fields.push(("pluginSettings", settings));
         }
         fields.extend(
             file_pages::defaults_json(&self.preview_defaults).map(|v| ("previewDefaults", v)),

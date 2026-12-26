@@ -235,6 +235,7 @@ impl Setting {
             | Setting::Plugin(_)
             | Setting::PluginHeader(_)
             | Setting::PluginFilePage(..)
+            | Setting::PluginOwnSettings(_)
             | Setting::RemoteRememberPasswords
             | Setting::RemoteGitIdentity
             | Setting::TerminalCursorBlinking

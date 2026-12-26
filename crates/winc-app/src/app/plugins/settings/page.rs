@@ -315,6 +315,7 @@ impl App {
                 | Setting::PluginForgetInputs(_)
                 | Setting::PluginRun(..)
                 | Setting::PluginLog(_)
+                | Setting::PluginOwnSettings(_)
                 | Setting::PluginFilePage(..) => items.push(setting),
                 Setting::PluginKey(..) if self.settings.listed.plugin_key_opens(setting) => {
                     items.push(setting);

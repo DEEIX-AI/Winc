@@ -384,8 +384,8 @@ impl App {
         if !self.plugin_on(index) {
             return None;
         }
-        let (values, arguments) =
-            setting_values(plugin, self.config.plugins_settings.get(plugin_id));
+        let config = self.project_plugin_config();
+        let (values, arguments) = setting_values(plugin, config.plugins_settings.get(plugin_id));
         let (source, bins) = (Arc::from(plugin.name.as_str()), plugin_bins(plugin));
         let from = CommandFrom {
             installed,

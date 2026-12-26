@@ -169,6 +169,8 @@ pub struct PluginPageRow {
     pub problems: Vec<String>,
     /// 开关或配置较上次保存是否已变动。
     pub changed: bool,
+    /// 当前项目是否使用单独的设置。
+    pub own: bool,
     /// 插件的开关是否开启。
     pub on: bool,
     /// 从 Git 安装的插件是否有可用更新。
@@ -259,10 +261,19 @@ impl Listed {
         {
             items.push(Setting::PluginResetAll(plugin));
         }
-        items.push(Setting::PluginGlobalScope);
+        let own = (self.plugin_details_page.get(plugin)).is_some_and(|row| row.own);
+        if self.plugin_project.is_some() {
+            items.push(Setting::PluginOwnSettings(plugin));
+        }
+        if !own {
+            items.push(Setting::PluginGlobalScope);
+        }
         items.extend(self.plugin_value_rows(plugin));
         Some(Section {
-            title: Some(t!("settings-plugin-global")),
+            title: Some(match own {
+                true => t!("settings-plugin-own-title"),
+                false => t!("settings-plugin-global"),
+            }),
             items,
         })
     }

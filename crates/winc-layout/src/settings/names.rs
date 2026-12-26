@@ -248,7 +248,7 @@ impl Setting {
             }
             S::PluginRun(..) | S::PluginLog(_) | S::PluginShown(..) => return None,
             // 保存在状态文件中。
-            S::PluginFilePage(..) => return None,
+            S::PluginFilePage(..) | S::PluginOwnSettings(_) => return None,
             S::PluginShownNote => return None,
             S::PluginRememberedValue(..) | S::PluginEditInputs(_) => return None,
             S::PluginForgetInputs(_) | S::PluginUpdateAll => return None,
@@ -476,6 +476,7 @@ impl Setting {
             Setting::PluginActions(_) => t!("settings-plugin-settings"),
             Setting::PluginReset(..) => t!("settings-reset"),
             Setting::PluginResetAll(_) => t!("settings-plugin-reset-all"),
+            Setting::PluginOwnSettings(_) => t!("settings-plugin-own"),
             Setting::PluginGlobalScope => t!("settings-plugin-global-scope"),
             Setting::PluginProject => t!("settings-plugin-project-none"),
             Setting::PluginProblem(..) => t!("settings-plugin-problems"),

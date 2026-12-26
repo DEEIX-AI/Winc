@@ -500,6 +500,8 @@ pub enum Setting {
     PluginResetAll(usize),
     /// 插件全局设置的生效范围。
     PluginGlobalScope,
+    /// 当前项目是否使用单独的插件设置。
+    PluginOwnSettings(usize),
     /// 插件记住值所属的项目。
     PluginProject,
     /// 插件设置页中的一条问题说明。
