@@ -729,7 +729,7 @@ impl App {
             Target::Tab(index, false) => {
                 // 两次按下之间标签栏可能滚动、窗格可能展开，同一位置已是另一个标签：只有两次都按在
                 // 同一个标签上才算双击。设置为双击关闭时关闭该标签；编辑器里的终端标签双击进入
-                // 标签重命名；否则双击预览标签使其成为普通标签，拆分时双击其他标签，松开时切换
+                // 标签重命名（未拖动时）；否则双击预览标签使其成为普通标签，拆分时双击其他标签，松开时切换
                 // 是否展开前台窗格（见 `App::finish_press`）。按着修饰键的双击用于多选，既不关闭
                 // 标签，也不切换展开。
                 let doc = self.editor.documents.get(index);
@@ -741,6 +741,7 @@ impl App {
                 } else {
                     let preview = self.preview_index() == Some(index);
                     let was_active = self.editor.active == Some(index);
+                    let rename_terminal = double && terminal && self.pointer.modifiers.is_empty();
                     let can_rename = !double
                         && self.config.rename_on_tab_click != Some(false)
                         && !preview
@@ -752,7 +753,11 @@ impl App {
                             .documents
                             .get(index)
                             .is_some_and(App::can_rename_tab);
-                    self.tabs.rename_pending = can_rename.then_some(id).flatten();
+                    self.tabs.rename_pending = if rename_terminal || can_rename {
+                        id
+                    } else {
+                        None
+                    };
                     self.pointer.pressed_tab = id;
                     self.press_tab(index, (x, y));
                     if self.plugins.is_some() && self.editor.active == Some(index) {
@@ -767,13 +772,6 @@ impl App {
                     {
                         let pane = self.editor.panes.focused;
                         self.pointer.expand_tab = id.map(|id| (pane, id));
-                    }
-                    if double
-                        && terminal
-                        && self.pointer.modifiers.is_empty()
-                        && let Some(id) = id
-                    {
-                        self.open_editor_terminal_rename(id);
                     }
                 }
             }

@@ -198,6 +198,7 @@ impl App {
         self.panes.drop = None;
         self.tabs.save_into = None;
         self.tabs.drag = None;
+        self.tabs.rename_pending = None;
         self.finish_terminal_drag_panel();
         self.request_redraw();
     }
@@ -206,6 +207,7 @@ impl App {
     ///
     /// 没有形成拖动（仍是单击）时不移动；按在多选的标签上时只选它。
     pub(in crate::app) fn release_tab(&mut self) {
+        let rename = self.tabs.rename_pending.take();
         let Some(drag) = self.tabs.drag.take() else {
             return;
         };
@@ -214,12 +216,20 @@ impl App {
                 self.tabs.marked.clear();
                 self.tabs.anchor = Some(drag.id);
                 self.request_redraw();
-            } else if self.tabs.rename_pending.take() == Some(drag.id) {
-                self.open_tab_rename(drag.id);
+            }
+            if rename == Some(drag.id) {
+                if self
+                    .editor
+                    .document(drag.id)
+                    .is_some_and(|doc| doc.terminal)
+                {
+                    self.open_editor_terminal_rename(drag.id);
+                } else if !drag.grouped {
+                    self.open_tab_rename(drag.id);
+                }
             }
             return;
         }
-        self.tabs.rename_pending = None;
         if drag.outside {
             // 松开前才按下或放开 `⌥` 时，放置目标按松开时的重新计算。
             let docs = self.dragged_block(drag);

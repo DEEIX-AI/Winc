@@ -114,7 +114,7 @@ pub struct TabBar {
     pub rename: Option<(DocumentId, crate::field::TextField)>,
     /// 内联重命名输入框上一帧的绘制矩形，供鼠标命中测试使用。
     pub rename_rect: Option<Rect>,
-    /// 按在当前激活文件标签上等待松开时触发重命名的文档编号（发生拖动时清除）。
+    /// 等待松开时触发重命名的文档编号（发生拖动时清除）。
     pub rename_pending: Option<DocumentId>,
     /// 刚关掉、正在原地淡出的标签（右边的标签同时滑过来补上它的位置）。
     pub closing: Vec<TabGhost>,

@@ -113,7 +113,9 @@ fn double_clicking_an_editor_terminal_tab_renames_it() {
         .tab;
     let at = (tab.x + tab.w / 2.0, tab.y + tab.h / 2.0);
     click(&mut app, at);
-    click(&mut app, at);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(app.terminal.rename.is_none());
+    app.on_mouse_up(MouseButton::Left);
     assert_eq!(app.focus, Focus::TerminalRename);
     assert!(app.terminal.rename.is_some());
     paint(&mut app);
@@ -124,5 +126,29 @@ fn double_clicking_an_editor_terminal_tab_renames_it() {
         app.editor.active().unwrap().title.as_deref(),
         Some("server")
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dragging_an_editor_terminal_tab_after_a_click_does_not_rename_it() {
+    let (mut app, dir, _) = terminal_app("terminal-editor-click-drag");
+    app.move_terminal_to_editor();
+    paint(&mut app);
+    let index = app.editor.active.unwrap();
+    let tab = app
+        .hits
+        .tabs
+        .iter()
+        .find(|hit| hit.index == index)
+        .unwrap()
+        .tab;
+    let at = (tab.x + tab.w / 2.0, tab.y + tab.h / 2.0);
+    click(&mut app, at);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(at.0 + 12.0, at.1);
+    assert!(app.tab_dragging());
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.terminal.rename.is_none());
+    assert_eq!(app.focus, Focus::Terminal);
     std::fs::remove_dir_all(dir).unwrap();
 }
