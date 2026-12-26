@@ -31,6 +31,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("italicComments", editor_italic_comments),
     bool_field!("wheelZoom", wheel_zoom),
     bool_field!("httpResponseBeside", http_split_response),
+    bool_field!("openPlacesBeside", open_places_beside),
     Field {
         key: "rulers",
         hint: Hint::Array,
@@ -237,6 +238,14 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("bracketPairColorization", bracket_pair_colorization),
     string_field!("wordSeparators", word_separators),
     Field {
+        key: "indentGuides",
+        hint: Hint::Bool,
+        read: |config, value, name, problems| {
+            config.indent_guides = read_bracket_guides(value, name, problems);
+        },
+        write: |config| config.indent_guides.map(bracket_guides_json),
+    },
+    Field {
         key: "bracketPairGuides",
         hint: Hint::Bool,
         read: |config, value, name, problems| {
@@ -319,11 +328,14 @@ pub(super) const EDITOR: &[Field] = &[
     cursor_style_field!(cursor_style),
     bool_field!("cursorBlinking", cursor_blinking),
     bool_field!("diffInline", diff_inline),
+    bool_field!("diffAlignUnchanged", diff_align_unchanged),
     bool_field!("diffCollapseUnchanged", diff_collapse_unchanged),
     bool_field!("diffIndentHeuristic", diff_indent_heuristic),
     bool_field!("lineNumbers", line_numbers),
     bool_field!("statusBar", status_bar),
     bool_field!("fullTabNames", full_tab_names),
+    bool_field!("tabBarNavigation", tab_bar_navigation),
+    bool_field!("tabActionCloseVisibility", tab_action_close_visibility),
     bool_field!("closeTabOnDoubleClick", close_tab_on_double_click),
     bool_field!("renameOnTabClick", rename_on_tab_click),
     bool_field!("newFileOnDoubleClick", new_file_on_double_click),

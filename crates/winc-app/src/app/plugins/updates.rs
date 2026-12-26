@@ -23,7 +23,7 @@ mod all;
 const FIRST_DELAY: Duration = Duration::from_secs(60);
 
 /// 两次后台检查之间至少相隔的系统时间（24 小时，秒）。
-const CHECK_INTERVAL: u64 = 24 * 60 * 60;
+pub(super) const CHECK_INTERVAL: u64 = 24 * 60 * 60;
 
 /// 打开插件页时，距上次检查超过该时间（1 小时，秒）才再次检查。
 const PAGE_INTERVAL: u64 = 60 * 60;
@@ -189,7 +189,7 @@ pub struct PluginUpdateReport {
     market: Option<CommunityOutcome>,
 }
 
-fn epoch_seconds(time: SystemTime) -> u64 {
+pub(super) fn epoch_seconds(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
 }
@@ -202,7 +202,7 @@ fn fake_blob(path: &str, version: &Option<String>) -> String {
     format!("{:040x}", hasher.finish())
 }
 
-fn check_due(checked: Option<u64>, now: u64, interval: u64) -> bool {
+pub(super) fn check_due(checked: Option<u64>, now: u64, interval: u64) -> bool {
     checked.is_none_or(|checked| checked > now || now - checked >= interval)
 }
 
@@ -423,6 +423,7 @@ impl App {
 
     /// 与 [`App::plugin_updates_page_opened`] 相同，系统时间由 `wall` 给出。
     pub(in crate::app) fn plugin_updates_page_opened_at(&mut self, wall: SystemTime) {
+        self.refresh_risk_feed(false);
         self.check_plugin_updates(wall, PAGE_INTERVAL);
     }
 
@@ -469,6 +470,7 @@ impl App {
         {
             return;
         }
+        self.refresh_risk_feed(false);
         let now = epoch_seconds(wall);
         if !check_due(self.state.plugin_updates_checked(), now, interval) {
             return;

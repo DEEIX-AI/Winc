@@ -10,6 +10,11 @@ on:
         description: arm64 or x64
         required: true
         type: string
+      environment:
+        description: GitHub environment holding signing secrets (release or nightly)
+        required: false
+        type: string
+        default: release
 
 permissions:
   contents: read
@@ -21,7 +26,7 @@ jobs:
     # The signing keys are secrets of the release environment: a job gets them only on a v* tag
     # and after a maintainer approves the run. No deployment is recorded.
     environment:
-      name: release
+      name: ${{ inputs.environment }}
       deployment: false
     timeout-minutes: 60
     env:
@@ -49,6 +54,7 @@ jobs:
       - name: Configure build
         env:
           WINC_UPDATE_PRIVATE_KEY: ${{ secrets.WINC_UPDATE_PRIVATE_KEY }}
+          WINC_TELEMETRY_ENDPOINT: ${{ vars.WINC_TELEMETRY_ENDPOINT }}
         run: |
           node release/common/config.mjs --output "$RUNNER_TEMP/build-config.json"
       # The packages do not carry the remote servers. The build records their sizes and SHA-256

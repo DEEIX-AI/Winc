@@ -17,22 +17,13 @@ const LINE_HEIGHT_DIVISIONS: f32 = 10.0;
 /// 设置页中等待模型响应的时间每次调整的量（秒）：取自调参，逐秒调整过细。
 const AI_TIMEOUT_STEP: u64 = 10;
 
+/// 设置页中行尾追溯悬浮延迟每次调整的量（毫秒）。
+const BLAME_HOVER_DELAY_STEP: u64 = 100;
+
 /// 把 `value` 加 1（`up` 为 `true`）或减 1，结果限制在 `range` 之内。
 pub(super) fn step(value: f32, up: bool, range: RangeInclusive<f32>) -> f32 {
     let next = if up { value + 1.0 } else { value - 1.0 };
     next.clamp(*range.start(), *range.end())
-}
-
-/// 把字重 `current` 按 [`FONT_WEIGHT_STEP`] 调粗（`up` 为 `true`）或调细一档，限制在 `range` 内。
-///
-/// 不在档位上的值移到该方向上最近的一档。
-fn step_weight(current: u16, up: bool, range: RangeInclusive<f32>) -> u16 {
-    let next = if up {
-        (current / FONT_WEIGHT_STEP + 1) * FONT_WEIGHT_STEP
-    } else {
-        current.saturating_sub(1) / FONT_WEIGHT_STEP * FONT_WEIGHT_STEP
-    };
-    next.clamp(*range.start() as u16, *range.end() as u16)
 }
 
 /// 把行高与字号之比 `current` 调大（`up` 为 `true`）或调小一档，限制在
@@ -119,6 +110,12 @@ impl App {
                 self.repository_scan_depth() as f32,
                 Config::REPOSITORY_SCAN_DEPTH_RANGE,
             ),
+            Setting::GitInlineBlameHoverDelay => (
+                self.config
+                    .git_inline_blame_hover_delay
+                    .unwrap_or(Config::GIT_INLINE_BLAME_HOVER_DELAY) as f32,
+                Config::GIT_INLINE_BLAME_HOVER_DELAY_RANGE,
+            ),
             Setting::LspInitializeTimeout => (
                 self.config
                     .lsp_initialize_timeout
@@ -140,6 +137,23 @@ impl App {
         (text, value <= *range.start(), value >= *range.end())
     }
 
+    /// 把字重设置改为 `weight` 并写回配置，值没有变化时不做任何事。
+    pub(super) fn set_font_weight(&mut self, setting: Setting, weight: u16) {
+        if self.setting_value(setting).0 == weight.to_string() {
+            return;
+        }
+        let changed = (weight != Config::FONT_WEIGHT).then_some(weight);
+        match setting {
+            Setting::FontWeight => self.config.ui_font_weight = changed,
+            Setting::EditorFontWeight => self.config.editor_font_weight = changed,
+            // 与终端字号相同：调整后写入配置，不再随编辑区字重变化。
+            _ => self.config.terminal_font_weight = Some(weight),
+        }
+        self.apply_fonts().ok();
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 把字号、行高、制表符长度这类数值设置调大（`up` 为 `true`）或调小一档，并写回配置。
     pub(in crate::app) fn settings_adjust(&mut self, setting: Setting, up: bool) {
         match setting {
@@ -159,25 +173,20 @@ impl App {
                 self.config.ui_size = Some(step(current, up, Config::UI_SIZE_RANGE));
                 self.apply_fonts().ok();
             }
-            // 配置中的值不在档位上时，移到该方向上最近的一档。
-            Setting::FontWeight => {
-                let current = ui_font_weight(&self.config);
-                let next = step_weight(current, up, Config::FONT_WEIGHT_RANGE);
-                self.config.ui_font_weight = (next != Config::FONT_WEIGHT).then_some(next);
-                self.apply_fonts().ok();
-            }
-            Setting::EditorFontWeight => {
-                let current = editor_font_weight(&self.config);
-                let next = step_weight(current, up, Config::FONT_WEIGHT_RANGE);
-                self.config.editor_font_weight = (next != Config::FONT_WEIGHT).then_some(next);
-                self.apply_fonts().ok();
-            }
-            // 与终端字号相同：调整后写入配置，不再随编辑区字重变化。
-            Setting::TerminalFontWeight => {
-                let current = terminal_font_weight(&self.config);
-                let next = step_weight(current, up, Config::FONT_WEIGHT_RANGE);
-                self.config.terminal_font_weight = Some(next);
-                self.apply_fonts().ok();
+            Setting::FontWeight | Setting::EditorFontWeight | Setting::TerminalFontWeight => {
+                let current = match setting {
+                    Setting::FontWeight => ui_font_weight(&self.config),
+                    Setting::EditorFontWeight => editor_font_weight(&self.config),
+                    _ => terminal_font_weight(&self.config),
+                };
+                let next = if up {
+                    current + FONT_WEIGHT_STEP
+                } else {
+                    current.saturating_sub(FONT_WEIGHT_STEP)
+                };
+                let range = Config::FONT_WEIGHT_RANGE;
+                let next = next.clamp(*range.start() as u16, *range.end() as u16);
+                return self.set_font_weight(setting, next);
             }
             Setting::BackgroundOpacity => {
                 let range = Config::BACKGROUND_OPACITY_RANGE;
@@ -243,6 +252,16 @@ impl App {
                     self.config.ai_timeout.unwrap_or(Config::AI_TIMEOUT),
                     AI_TIMEOUT_STEP,
                     Config::AI_TIMEOUT_RANGE,
+                    up,
+                ));
+            }
+            Setting::GitInlineBlameHoverDelay => {
+                self.config.git_inline_blame_hover_delay = Some(step_u64(
+                    self.config
+                        .git_inline_blame_hover_delay
+                        .unwrap_or(Config::GIT_INLINE_BLAME_HOVER_DELAY),
+                    BLAME_HOVER_DELAY_STEP,
+                    Config::GIT_INLINE_BLAME_HOVER_DELAY_RANGE,
                     up,
                 ));
             }
