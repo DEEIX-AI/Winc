@@ -50,6 +50,21 @@ mod boot {
 }
 
 #[test]
+fn wsl_workspace_shell_gets_a_nonce_without_rewriting_other_commands() {
+    let wsl = br"C:\Windows\System32\wsl.exe";
+    let launch = |command: &str| args(&["~", "-d", "Ubuntu", "--exec", "sh", "-c", command]);
+    let start =
+        winc_pty::scripts::remote_command(true, "1", None, true, "/home/me/.winc-server/shell");
+    let mut shell = launch(&format!("cd '/work' && {start}"));
+    let nonce = inject_remote(wsl, &mut shell).unwrap();
+    assert!(shell.last().unwrap().ends_with(nonce.as_bytes()));
+
+    let mut other = launch("echo @WINC_NONCE@");
+    assert_eq!(inject_remote(wsl, &mut other), None);
+    assert_eq!(other, launch("echo @WINC_NONCE@"));
+}
+
+#[test]
 fn a_remote_shell_gets_a_fresh_nonce_in_its_command() {
     let command = |text: &str| vec![b"-t".to_vec(), b"host".to_vec(), text.as_bytes().to_vec()];
     // 只换最后一处：目录名里恰好有这个记号时不动它。

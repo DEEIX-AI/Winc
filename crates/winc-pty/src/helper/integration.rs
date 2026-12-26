@@ -165,12 +165,25 @@ fn prepare(
     Some(nonce)
 }
 
-/// 为经 `ssh` 在远端主机上启动的 shell 准备注入：`args` 的最后一项（在远端运行的命令）里有
+/// 为经 `ssh` 或 `wsl.exe` 在远端启动的 shell 准备注入：`args` 的最后一项（在远端运行的命令）里有
 /// [`winc_pty::scripts::REMOTE_NONCE`] 时，把最后一处换成新生成的随机数并返回它。
 ///
 /// 脚本已由 winc 经它自己的连接写到远端；命令里没有该记号（没有启用集成、脚本没有写好）时
 /// 不注入，返回 `None`。
 pub fn inject_remote(program: &[u8], args: &mut [Vec<u8>]) -> Option<String> {
+    // WSL 工作区通过 wsl.exe 运行已部署的集成脚本。普通 WSL 命令中的同名文本保持原样。
+    #[cfg(any(windows, test))]
+    if is_wsl(program) {
+        let [exec, shell, flag, command] = args.last_chunk_mut()?;
+        if exec == b"--exec"
+            && shell == b"sh"
+            && flag == b"-c"
+            && winc_pty::scripts::is_remote_command(command)
+        {
+            return set_remote_nonce(command);
+        }
+        return None;
+    }
     let name = program
         .rsplit(|&b| b == b'/' || b == b'\\')
         .next()
