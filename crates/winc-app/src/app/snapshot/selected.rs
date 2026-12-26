@@ -45,3 +45,28 @@ fn the_editor_selection_is_read_by_utf16_offsets() {
     assert_eq!(app.picked_selection(), Picked::Nothing);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 查询释义的是指针处的词，指针在选区上时是选中的文字；行尾之后的空白处没有。
+#[cfg(target_os = "macos")]
+#[test]
+fn look_up_reads_the_word_under_the_pointer() {
+    let (mut app, dir) = open("look-up", "a.txt", "first line\nhello brave world\n");
+    let mut look_up = |pos: usize, dx: f32, selection: Selection| {
+        app.editor.active_mut().unwrap().selection = selection;
+        let (x, y) = app.anchor_point(pos).unwrap();
+        app.pointer.mouse = (x + dx, y + app.fonts.line_height / 2.0);
+        app.look_up_target()
+            .map(|(text, (left, _), _)| (text, left))
+    };
+    let caret = Selection::point(0);
+    // 「brave」从第 17 个字符起，指针在其中的 `a` 上。
+    let (text, left) = look_up(19, 1.0, caret).unwrap();
+    assert_eq!(text, "brave");
+    let selected = look_up(19, 1.0, Selection::new(17, 28)).unwrap();
+    assert_eq!(selected, ("brave world".to_owned(), left));
+    // 选区在别处时仍取指针处的词。
+    let (text, _) = look_up(19, 1.0, Selection::new(0, 5)).unwrap();
+    assert_eq!(text, "brave");
+    assert_eq!(look_up(28, 40.0, caret), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}

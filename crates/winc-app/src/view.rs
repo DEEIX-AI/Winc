@@ -485,7 +485,7 @@ fn round_island(app: &App, frame: &mut Frame<'_>, rect: Rect) {
 }
 
 /// 返回文本在 `rect` 内垂直居中时的基线 y 坐标（逻辑像素，取整）。
-fn baseline_in(rect: Rect, ascent: f32, descent: f32) -> f32 {
+pub(crate) fn baseline_in(rect: Rect, ascent: f32, descent: f32) -> f32 {
     (rect.y + (rect.h - (ascent + descent)) / 2.0 + ascent).round()
 }
 

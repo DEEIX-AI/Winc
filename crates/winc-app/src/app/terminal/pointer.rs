@@ -9,9 +9,13 @@ use winit::event::MouseButton;
 use winc_pty::input::{self, Button, MouseAction};
 use winc_pty::protocol::Modes;
 
+#[cfg(target_os = "macos")]
+use super::tab::cells_text;
 use super::tab::{Point, Selection, Unit, ViewRow};
 use super::{App, Focus};
 use crate::app::Drag;
+#[cfg(target_os = "macos")]
+use cpui_render::Rect;
 
 /// 命令块上可以点的地方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +100,33 @@ impl App {
         }
         .min(usize::from(tab.size.cols));
         Some(Point { line, col })
+    }
+
+    /// 窗口坐标处的文字和它起点所在的格子：在单行选区上时为选中的文字，否则为所在的词。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) fn terminal_text_under(&self, x: f32, y: f32) -> Option<(String, Rect)> {
+        let point = self
+            .terminal_point(x, y, false)
+            .filter(|_| self.terminal_shows_line(y))?;
+        let tab = self.terminal.tab()?;
+        let (from, to) = tab
+            .selection_range()
+            .filter(|(from, to)| from.line == to.line && (*from..*to).contains(&point))
+            .or_else(|| tab.word_at(point))?;
+        let text: String = (from.line..=to.line)
+            .filter_map(|l| {
+                let start = if l == from.line { from.col } else { 0 };
+                let end = if l == to.line { to.col } else { usize::MAX };
+                Some(cells_text(tab.line(l)?, start, end).trim_end().to_owned())
+            })
+            .collect();
+        // 终端的词包含 `.`、`:` 等，句末的标点不参与查询。
+        let text = text.trim_end_matches(|c: char| !c.is_alphanumeric());
+        let (cell, height) = (self.metrics.terminal_cell, self.fonts.terminal_line_height);
+        let (first, origin) = self.terminal_origin();
+        let left = self.terminal_grid().x + from.col as f32 * cell;
+        let top = origin + (tab.display_of(from.line) as f32 - first as f32) * height;
+        Some((text.to_owned(), Rect::new(left, top, cell, height)))
     }
 
     /// 窗口坐标落在命令块的哪个可以点的地方：吸顶的命令行、色带（网格左边）、折起的那一行。
