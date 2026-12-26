@@ -183,7 +183,7 @@ impl App {
                 .then_some(RecentChange::Missing { folders, files })
         };
         if let Some(proxy) = self.link.proxy.clone() {
-            winc_editor::background::spawn(move || {
+            winc_editor::background::spawn_blocking(move || {
                 if let Some(change) = check() {
                     let _ = proxy.send_event(UserEvent::RecentChecked(change));
                 }
