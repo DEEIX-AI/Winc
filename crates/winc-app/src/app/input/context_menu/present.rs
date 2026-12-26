@@ -1485,10 +1485,10 @@ impl App {
         // 菜单项是否打勾、显示什么取决于目标，因此先记录目标，再准备菜单项。
         let (branches, stashes) = match target {
             MenuTarget::BranchOps(_) | MenuTarget::CommitMore => {
-                (self.git.branches.clone(), self.git.stashes.clone())
+                (self.git.branches.to_vec(), self.git.stashes.clone())
             }
             MenuTarget::LogCommit(_) | MenuTarget::HistoryCommit(_) => {
-                (self.git.branches.clone(), Vec::new())
+                (self.git.branches.to_vec(), Vec::new())
             }
             MenuTarget::StashRow(_) | MenuTarget::StashList => {
                 (Vec::new(), self.git.stashes.clone())

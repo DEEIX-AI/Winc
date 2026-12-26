@@ -139,6 +139,7 @@ impl App {
                     if let Some(dialog) = &mut self.overlays.form_dialog {
                         dialog.error = None;
                     }
+                    self.suggest_branches();
                     self.refresh_transfer_list();
                     self.refresh_clone_check();
                 }

@@ -5,6 +5,8 @@
 //! 置灰，原因显示在输入框右端（[`FormPlan`]）。`Tab` 焦点在名称以外的部件上时绘制强调色细线，
 //! `git` 执行期间主按钮显示「正在创建…」，`git` 拒绝时原因显示在表单和操作按钮之间。
 
+mod branches;
+
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use cpui_render::{Font, Frame, Rect, Stroke};
@@ -66,6 +68,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         draw_card(app, frame, &layout);
         draw_error(app, frame, &layout);
     });
+    branches::draw(app, frame, layout.branch);
 }
 
 /// 关闭后淡出期间绘制：遮罩和卡片一起淡出。

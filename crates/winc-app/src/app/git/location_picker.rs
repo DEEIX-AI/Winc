@@ -76,7 +76,7 @@ impl PlaceState {
 
 /// 离开一个仓库时记下的内容，见 `GitState::kept`。
 pub(super) struct KeptRefs {
-    pub(super) branches: Vec<Branch>,
+    pub(super) branches: Arc<Vec<Branch>>,
     pub(super) tags: Vec<String>,
     pub(super) stashes: Vec<Stash>,
     pub(super) worktrees: Vec<Worktree>,

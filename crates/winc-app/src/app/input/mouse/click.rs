@@ -286,6 +286,10 @@ impl App {
             return;
         }
 
+        if self.click_branch_suggestions(x, y, button == MouseButton::Left && !control_click) {
+            return;
+        }
+
         // 中键和侧面的两个键可以绑定命令（侧键默认是后退、前进）。全局的绑定先于下面切换窗格和
         // 终端执行，不移动光标，也不改变焦点。
         if self.global_mouse_shortcut(button, x, y) {

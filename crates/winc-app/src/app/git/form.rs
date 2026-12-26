@@ -6,6 +6,8 @@
 //! 按「创建」执行的操作随输入的名称变化（[`FormPlan`]）：新建工作树时可能是新建分支、签出已有的、
 //! 跟踪远程的，或者已经在别的工作树里签出着（主按钮换成「打开」）；不能做的原因写在框里。
 
+pub(crate) mod branches;
+
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError};
 
@@ -116,6 +118,10 @@ pub(crate) struct TransferForm {
     pub repos: Vec<PushRepoEntry>,
     /// 多仓库推送列表的滚动量（逻辑像素），使用时按内容的高度收紧。
     pub scroll: f32,
+    /// 是否手动编辑过目标分支。
+    edited: bool,
+    /// 编辑目标分支后显示的候选列表。
+    pub(crate) suggestions: Option<Box<branches::Suggestions>>,
 }
 
 impl Eq for TransferForm {}
@@ -403,6 +409,8 @@ impl App {
             source,
             repos,
             scroll: 0.0,
+            edited: false,
+            suggestions: None,
         };
         self.show_form_dialog(
             FormKind::Transfer(Box::new(form)),
@@ -1249,6 +1257,12 @@ impl App {
     /// 对话框中窗口坐标 (`x`, `y`) 处的部件；主按钮不能按、起点不能选时不算。
     pub(in crate::app) fn dialog_part_at(&self, x: f32, y: f32) -> Option<DialogPart> {
         let dialog = self.overlays.form_dialog.as_ref()?;
+        if self
+            .branch_suggestions()
+            .is_some_and(|s| s.card.contains(x, y))
+        {
+            return None;
+        }
         let layout = self.dialog_layout();
         if let FormKind::Rebase(form) = &dialog.kind
             && let Some(part) = self.rebase_part_at(&layout, form, x, y)
@@ -1377,6 +1391,9 @@ impl App {
 
     /// 对话框打开时移动鼠标：只认对话框里的部件；在输入框里拖动时选择文字。
     pub(in crate::app) fn hover_form_dialog(&mut self, x: f32, y: f32) {
+        if self.hover_branch_suggestions(x, y) {
+            return;
+        }
         let part = self.dialog_part_at(x, y);
         if let Some(dialog) = &mut self.overlays.form_dialog
             && dialog.hover != part
@@ -1392,18 +1409,6 @@ impl App {
             field.set_caret(pos, true);
             self.request_redraw();
         }
-    }
-
-    /// 设置表单起点或传输目标。新建分支和工作树时，`None` 表示当前提交。
-    pub(in crate::app) fn choose_form_base(&mut self, base: Option<String>) {
-        if let Some(dialog) = &mut self.overlays.form_dialog
-            && dialog.base != base
-        {
-            dialog.base = base;
-            dialog.error = None;
-        }
-        self.refresh_transfer_list();
-        self.request_redraw();
     }
 
     /// 推送或拉取对话框的目标（远程、分支）改了以后，在后台重读会送出或带来的提交，读到时由
