@@ -168,13 +168,10 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        if doc.ghost().is_none() {
-            return false;
-        }
-        let id = doc.id;
-        let Some(ghost) = doc.stored_ghost().cloned() else {
+        let Some(ghost) = doc.ghost().cloned() else {
             return false;
         };
+        let id = doc.id;
         let position = line_col(doc.text(), ghost.at);
         let Some(doc) = self.editor.document_mut(id) else {
             return false;

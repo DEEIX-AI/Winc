@@ -10,6 +10,15 @@ use winc_config::{Config, State};
 use super::super::contributions::setting_values;
 use super::*;
 
+/// 设置项当前值 `value` 相对回退值 `default` 是否有变化；多选按实际代入的选项比较。
+pub(super) fn setting_differs(setting: &plugin::Setting, value: &Json, default: &Json) -> bool {
+    if setting.kind == plugin::SettingType::Flags {
+        setting.arguments(value) != setting.arguments(default)
+    } else {
+        value != default
+    }
+}
+
 /// 返回插件设置换成在项目 `root` 中生效的值之后的配置。
 pub(in crate::app::plugins) fn config<'a>(
     config: &'a Config,
@@ -94,8 +103,9 @@ impl App {
                 let state = self.plugin_secret_state(&manifest.id, &setting.key);
                 return !own && state == SecretState::Set;
             }
-            setting.value(self.saved_plugin_values(&manifest.id, &setting.key))
-                != self.plugin_value_default(&manifest.id, setting)
+            let value = setting.value(self.saved_plugin_values(&manifest.id, &setting.key));
+            let default = self.plugin_value_default(&manifest.id, setting);
+            setting_differs(setting, value, default)
         })
     }
 

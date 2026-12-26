@@ -250,11 +250,7 @@ impl App {
             }
             let value = setting.value(self.saved_plugin_values(id, &setting.key));
             let default = self.plugin_value_default(id, setting);
-            // 多选的值中已不是选项的项不起作用，按实际代入的选项与默认值比较。
-            if setting.kind == plugin::SettingType::Flags {
-                return setting.arguments(value) != setting.arguments(default);
-            }
-            value != default
+            project::setting_differs(setting, value, default)
         })
     }
 
@@ -345,7 +341,9 @@ impl App {
             return;
         }
         let (id, key) = (id.to_owned(), setting.key.clone());
-        self.write_plugin_values(&id, vec![(key, Some(value))]);
+        let unchanged =
+            !project::setting_differs(setting, &value, self.plugin_value_default(&id, setting));
+        self.write_plugin_values(&id, vec![(key, (!unchanged).then_some(value))]);
     }
 
     /// 返回多选设置行 `row` 各选项的标签与是否勾选，按 `options` 的顺序排列。

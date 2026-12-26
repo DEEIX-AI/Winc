@@ -316,11 +316,6 @@ impl Folds {
         self.ghost = ghost.filter(|&(_, extra)| extra > 0);
     }
 
-    /// 返回幽灵文本占据的额外显示行配置。
-    pub fn ghost(&self) -> Option<(usize, usize)> {
-        self.ghost
-    }
-
     /// 返回幽灵文本续行占据的显示行范围（左闭右开）；没有时返回 `None`。
     pub fn ghost_rows(&self) -> Option<std::ops::Range<usize>> {
         let (anchor, extra) = self.ghost?;
@@ -329,6 +324,22 @@ impl Folds {
         }
         let start = self.base_row_of(anchor) + self.base_rows_of(anchor);
         Some(start..start + extra)
+    }
+
+    /// `row` 落在幽灵文本续行内时沿移动方向 `delta` 跳过这些虚拟行。
+    pub(crate) fn skip_ghost_row(&self, row: isize, delta: isize) -> isize {
+        let Some(range) = self.ghost_rows() else {
+            return row;
+        };
+        if (range.start as isize..range.end as isize).contains(&row) {
+            if delta > 0 {
+                range.end as isize
+            } else {
+                range.start as isize - 1
+            }
+        } else {
+            row
+        }
     }
 
     /// 返回第 `line` 行之前处于显示状态、被断开的行共额外占用的显示行数。

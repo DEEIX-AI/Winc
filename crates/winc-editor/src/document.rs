@@ -1464,16 +1464,21 @@ impl Document {
     pub(crate) fn after_change(&mut self, first_offset: usize) {
         let line = self.text.line_of(first_offset);
         self.highlighter.invalidate_from(line);
-        self.finish_change(first_offset, line);
+        self.finish_change(first_offset, line, None);
     }
 
-    fn finish_change(&mut self, first_offset: usize, line: usize) {
+    fn finish_change(
+        &mut self,
+        first_offset: usize,
+        line: usize,
+        inserted: Option<std::ops::Range<usize>>,
+    ) {
         self.plugin_changed();
         self.sticky_memo.edited(self.revision, line);
         self.revision += 1;
         self.note_edit(line, first_offset);
         self.refresh_folds();
-        self.follow_ghost(first_offset);
+        self.follow_ghost(inserted);
         // 正在预览的 SVG 内容变化（例如文件被外部修改后重新读取）时，按新内容重新绘制。
         if self.picture.is_some() {
             self.picture = Some(PictureState::Loading);

@@ -75,7 +75,13 @@ pub fn fenced_code_at(source: &str, at: usize) -> Option<FencedCode> {
     }
     // 文档或外层容器结束时解析器也会结束代码块，只有显式闭合时正文之后才有围栏。
     let range = start..end;
-    let mark = char::from(source.as_bytes()[block.start]);
+    let mark = source[block.start..start]
+        .trim_start()
+        .as_bytes()
+        .first()
+        .copied()
+        .filter(|&b| matches!(b, b'`' | b'~'))?;
+    let mark = char::from(mark);
     if !range.contains(&at)
         || text.trim().is_empty()
         || !source[end..block.end].trim_end().ends_with(mark)
@@ -96,5 +102,22 @@ pub(super) fn link_url(kind: LinkType, dest: &str) -> String {
     match kind {
         LinkType::WikiLink { .. } => format!("{WIKI}{dest}"),
         _ => dest.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fenced_code_at_handles_indented_and_unclosed_fences() {
+        let indented = "  ```rust\n  let x = 1;\n  ```\n";
+        let at = indented.find("let").unwrap();
+        let block = fenced_code_at(indented, at).unwrap();
+        assert_eq!(block.language.as_deref(), Some("rust"));
+        assert_eq!(block.text, "let x = 1;\n");
+
+        let unclosed = "  ```rust\n  let x = 1;\n";
+        assert!(fenced_code_at(unclosed, unclosed.find("let").unwrap()).is_none());
     }
 }

@@ -52,7 +52,8 @@ impl Document {
         let new_end = self.text.line_of(span.new.end) + 1;
         self.highlighter
             .invalidate_edit(&self.text, line.min(lines.start), lines.end, new_end);
-        self.finish_change(first, line);
+        let inserted = (single && span.old.is_empty()).then_some(span.new.clone());
+        self.finish_change(first, line, inserted);
         if let Some(rope) = self.text.rope() {
             let start = rope.char_to_byte(span.old.start.min(rope.len_chars()));
             let new_end = rope.char_to_byte(span.new.end.min(rope.len_chars()));

@@ -12,10 +12,12 @@ pub struct GhostText {
     pub text: String,
     /// 建议对应的文档版本号。
     pub revision: u64,
-    /// 该版本的文本长度（字符）。
-    end: usize,
     /// 提供建议的插件标识。
     pub plugin: String,
+}
+
+fn normalize_lf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 impl GhostText {
@@ -44,10 +46,7 @@ impl Document {
         if revision != self.revision || at > self.text.end_pos() || text.is_empty() {
             return false;
         }
-        let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        if text.is_empty() {
-            return false;
-        }
+        let text = normalize_lf(text);
         let line = self.text.line_of(at);
         // 超长行只绘制其中一段，没有显示建议的位置。
         if self.folds.is_hidden(line) || self.text.line_len(line) > winc_core::text::MAX_LINE_CHARS
@@ -58,7 +57,6 @@ impl Document {
             at,
             text,
             revision,
-            end: self.text.end_pos(),
             plugin: plugin.to_owned(),
         };
         let extra = ghost.extra_rows();
@@ -104,24 +102,22 @@ impl Document {
         .then_some(ghost)
     }
 
-    /// 第 `first` 个字符起的文本被修改后更新建议：在锚点处键入的文字与建议的开头相同时去掉这一
-    /// 部分，其余修改使建议失效，由 [`Document::clear_ghost_text`] 清除。
-    pub(crate) fn follow_ghost(&mut self, first: usize) {
+    /// 文本变化后更新建议：仅当本次为锚点处的单处纯插入且键入文字与建议开头相同时去掉这一部分，
+    /// 其余修改（含替换、多处编辑或整文重载）使建议失效，由 [`Document::clear_ghost_text`] 清除。
+    pub(crate) fn follow_ghost(&mut self, inserted: Option<std::ops::Range<usize>>) {
         let Some(mut ghost) = self.ghost.take() else {
             return;
         };
         self.folds.set_ghost(None);
         self.inlay_epoch += 1;
-        let end = self.text.end_pos();
-        let typed = (end.checked_sub(ghost.end))
-            .filter(|typed| first == ghost.at && (1..=2 * ghost.text.len()).contains(typed));
-        if let Some(typed) = typed {
-            let text = self.text.substring(first, first + typed);
-            let rest = ghost.text.strip_prefix(&*text.replace("\r\n", "\n"));
-            if let Some(rest) = rest.filter(|rest| !rest.is_empty()) {
+        let inserted = inserted.filter(|span| {
+            span.start == ghost.at && (1..=2 * ghost.text.len()).contains(&span.len())
+        });
+        if let Some(span) = inserted {
+            let text = normalize_lf(&self.text.substring(span.start, span.end));
+            if let Some(rest) = ghost.text.strip_prefix(&text).filter(|r| !r.is_empty()) {
                 ghost.text = rest.to_owned();
-                ghost.at += typed;
-                ghost.end = end;
+                ghost.at = span.end;
                 ghost.revision = self.revision;
                 let line = self.text.line_of(ghost.at);
                 self.folds.set_ghost(Some((line, ghost.extra_rows())));
@@ -147,5 +143,11 @@ mod tests {
         assert!(doc.replace_text_range(6..6, "x".into(), Selection::point(7)));
         assert!(doc.ghost().is_none());
         assert_eq!(doc.rows_of(1), 1);
+
+        // 替换已有字符而非纯插入时，即使开头与建议一致也不应误保留建议。
+        doc.selection = Selection::point(0);
+        assert!(doc.set_ghost_text("p", doc.revision, 0, "onexyz"));
+        assert!(doc.replace_text_range(0..1, "one".into(), Selection::point(3)));
+        assert!(doc.ghost().is_none());
     }
 }

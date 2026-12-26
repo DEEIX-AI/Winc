@@ -25,7 +25,9 @@ fn invalid_setting_when_conditions_drop_only_the_affected_setting() {
         {"key":"flagsRef","title":"Flags ref","type":"string","default":"",
          "when":{"settings":{"features":["a"]}}},
         {"key":"badValue","title":"Bad value","type":"string","default":"",
-         "when":{"settings":{"provider":["other"]}}}
+         "when":{"settings":{"provider":["other"]}}},
+        {"key":"selfRef","title":"Self ref","type":"bool","default":false,
+         "when":{"settings":{"selfRef":true}}}
         "#,
     );
     let plugin = Plugin::parse(&text, "0.2.500").unwrap();

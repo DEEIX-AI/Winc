@@ -205,9 +205,20 @@ impl When {
     /// 检查 `settings` 与 `gitHosts` 引用的设置：须为本插件的非机密设置，取值须符合设置的
     /// 声明，`gitHosts` 引用的须为字符串设置。问题的位置相对于条件对象。
     pub(super) fn check_settings(&self, settings: &[Setting]) -> Result<(), Issue> {
+        self.check_settings_for(settings, None)
+    }
+
+    pub(super) fn check_settings_for(
+        &self,
+        settings: &[Setting],
+        self_key: Option<&str>,
+    ) -> Result<(), Issue> {
         for (key, values) in self.settings.iter().flatten() {
             let at = |reason: Reason| Issue::from(reason).at(key).at("settings");
-            let Some(setting) = settings.iter().find(|setting| setting.key == *key) else {
+            let Some(setting) = settings
+                .iter()
+                .find(|setting| setting.key == *key && self_key != Some(setting.key.as_str()))
+            else {
                 return Err(at(Reason::UnknownSetting(key.clone())).on_key());
             };
             if setting.is_secret() {

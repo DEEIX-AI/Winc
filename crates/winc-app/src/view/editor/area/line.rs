@@ -349,10 +349,10 @@ impl Screen<'_> {
         let units = self.draw_content_units(frame, &row, style);
         if !gaps.is_empty() {
             self.draw_inlays(frame, &row, inlay_hits);
-            self.draw_swatches(frame, &row, row.gaps);
+            self.draw_swatches(frame, &row, gaps);
         }
         if let Some((col, ghost)) = ghost {
-            self.draw_ghost(frame, &row, (col, ghost));
+            self.draw_ghost(frame, &row, (col, gaps.at(col), ghost));
         }
         self.draw_line_ending(frame, &row);
         let worst = (self.doc.has_diagnostics())
@@ -843,12 +843,13 @@ impl Screen<'_> {
         end + row.gaps.at(row.chars.len()) * text::SUB
     }
 
-    /// 在行内绘制幽灵文本：首行从锚点列开始，续行作为虚拟行绘制在锚点行下方。
+    /// 在行内绘制幽灵文本：首行从锚点列（跳过该列已有的内联提示与色块）开始，续行作为虚拟行绘制在
+    /// 锚点行下方。
     fn draw_ghost(
         &self,
         frame: &mut Frame<'_>,
         row: &Row<'_>,
-        (col, ghost): (usize, &winc_editor::GhostText),
+        (col, inlay, ghost): (usize, usize, &winc_editor::GhostText),
     ) {
         let (app, p, clip) = (self.app, &*self.app.palette, self.text_rect);
         let font = Font::mono(app.fonts.code);
@@ -858,6 +859,7 @@ impl Screen<'_> {
             .rows_of(row.line)
             .saturating_sub(ghost.extra_rows());
         let (part, x) = self.place(row, row.line_start + col);
+        let x = x + inlay as f32 * self.cell;
         let spaced = |line: &str| {
             line.chars().fold(String::new(), |mut out, c| {
                 match c {

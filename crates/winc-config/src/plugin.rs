@@ -1004,7 +1004,7 @@ fn setting_conditions(contributes: &Json, report: &mut Report, settings: &mut Ve
         let failed = (0..settings.len()).find_map(|index| {
             settings[index]
                 .when
-                .check_settings(settings)
+                .check_settings_for(settings, Some(&settings[index].key))
                 .map_err(|issue| issue.at("when"))
                 .err()
                 .map(|issue| (index, issue))
