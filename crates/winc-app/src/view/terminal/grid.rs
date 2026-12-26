@@ -97,17 +97,17 @@ pub(super) struct Colors<'a> {
 impl Colors<'_> {
     fn default_fg(&self) -> Color {
         if self.reverse {
-            self.p.editor_bg
+            self.p.terminal_bg
         } else {
-            self.p.syntax_text
+            self.p.terminal_fg
         }
     }
 
     pub(super) fn default_bg(&self) -> Color {
         if self.reverse {
-            self.p.syntax_text
+            self.p.terminal_fg
         } else {
-            self.p.editor_bg
+            self.p.terminal_bg
         }
     }
 
@@ -597,7 +597,7 @@ pub(super) fn draw_cursor(
     let (caret, ink) = if colors.reverse {
         (colors.default_fg(), colors.default_bg())
     } else {
-        (app.palette.caret, app.palette.editor_bg)
+        (colors.p.terminal_cursor, colors.p.terminal_cursor_text)
     };
     let (ascent, descent) = (app.metrics.terminal.ascent, app.metrics.terminal.descent);
     let baseline = baseline_in(at, ascent, descent);
@@ -780,7 +780,7 @@ pub(super) fn draw_preedit(
     frame.surface_clipped(
         Rect::new(x, y, width, app.fonts.terminal_line_height),
         0.0,
-        p.editor_bg,
+        p.terminal_bg,
         clip,
     );
     let mut px = x;
@@ -797,7 +797,7 @@ pub(super) fn draw_preedit(
                     (font.0, cell, width as f32 * cell),
                     at,
                     (&chars, col),
-                    p.text,
+                    p.terminal_preedit,
                     clip,
                 );
         }
@@ -813,7 +813,7 @@ pub(super) fn draw_preedit(
     if app.blink.visible {
         let lh = app.fonts.terminal_line_height;
         let bar = Rect::new(at.round(), y + 1.0, 2.0, lh - 2.0);
-        frame.rect_clipped(bar, 1.0, p.caret, clip);
+        frame.rect_clipped(bar, 1.0, p.terminal_cursor, clip);
     }
     Some(at)
 }

@@ -5,7 +5,7 @@ use super::*;
 use crate::app::plugins::code::views::{Paint, Status};
 use crate::app::plugins::pages::DocumentSpec;
 
-/// 选区和查找标记叠在页面图块上的不透明度。
+/// 选区叠在页面图块上的不透明度。
 const MARK_ALPHA: f32 = 0.4;
 /// 纸张的颜色。
 const PAPER: Color = Color::hex(0xffffff);
@@ -68,10 +68,8 @@ pub(super) fn draw(
                 // 文字在图块像素里，标记用半透明色叠在上面，字形仍可辨认。
                 let color = if selected {
                     p.selection.alpha(MARK_ALPHA)
-                } else if current {
-                    p.search_current.alpha(MARK_ALPHA)
                 } else {
-                    p.search_match.alpha(MARK_ALPHA)
+                    p.search_overlay(current)
                 };
                 frame.rect_clipped(r, 0., color, clip);
             }

@@ -578,9 +578,9 @@ fn theme_colors(p: &Palette) -> Theme {
         *slot = rgb(color);
     }
     Theme {
-        fg: rgb(p.syntax_text),
-        bg: rgb(p.editor_bg),
-        cursor: rgb(p.caret),
+        fg: rgb(p.terminal_fg),
+        bg: rgb(p.terminal_bg),
+        cursor: rgb(p.terminal_cursor),
         palette,
     }
 }
