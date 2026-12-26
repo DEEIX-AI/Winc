@@ -267,16 +267,27 @@ fn leading_target(components: &mut std::path::Components<'_>) -> Option<Target> 
 ///
 /// 本机与远端之间换算一次（见 `escape::carry`）：Windows 上远端的文件名在虚拟路径中经过转义，
 /// 复制到本机时还原，本机不允许的部分写成 `%XX`（`50%25.txt` 为 `50%.txt`，`a?.md` 为
-/// `a%3F.md`）；本机的名字复制到远端时转义。同在本机、同在远端，以及其他系统上原样返回。
+/// `a%3F.md`）。复制到远端 Windows 主机时也先换成该系统可用的名字，再按本机需要转义。
 pub fn carry_name(name: &std::ffi::OsStr, from: &Path, to: &Path) -> std::ffi::OsString {
+    if let Some(dest) = locate(to)
+        && remote::host(&dest.target).is_some_and(Host::is_windows)
+        && locate(from).is_none_or(|src| src.target != dest.target)
+    {
+        let bytes = if is_remote(from) {
+            segment_bytes(name)
+        } else {
+            Some(crate::host_path::bytes(name))
+        };
+        if let Some(bytes) = bytes {
+            return segment_name(crate::escape::windows_name(&bytes).as_bytes());
+        }
+    }
     #[cfg(windows)]
     if let Some(carried) =
         (name.to_str()).and_then(|text| crate::escape::carry(text, is_remote(from), is_remote(to)))
     {
         return carried.into();
     }
-    #[cfg(not(windows))]
-    let _ = (from, to);
     name.to_owned()
 }
 

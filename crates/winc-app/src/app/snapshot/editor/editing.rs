@@ -335,6 +335,25 @@ fn ime_reveals_the_start_of_an_offscreen_selection() {
 }
 
 #[test]
+fn failed_clipboard_writes_keep_the_cut_text() {
+    let mut app = blank_app(false);
+    app.editor.open_untitled_with("cut", "abc\ndef");
+    app.clipboard.unavailable = true;
+    app.select(1, 1);
+    app.cut_to_line_end();
+    assert_eq!(text(&app), "abc\ndef");
+    app.select(0, 2);
+    app.copy(true);
+    assert_eq!(text(&app), "abc\ndef");
+    app.editor
+        .active_mut()
+        .unwrap()
+        .set_selections(vec![Selection::new(0, 2), Selection::new(4, 6)], 0);
+    app.copy(true);
+    assert_eq!(text(&app), "abc\ndef");
+}
+
+#[test]
 fn copy_writes_syntax_highlighted_html_without_breaking_markdown_paste() {
     let dir = sample_folder("html-copy");
     let rs = dir.join("code.rs");

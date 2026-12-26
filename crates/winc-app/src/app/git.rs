@@ -398,6 +398,8 @@ pub(crate) struct GitState {
     summaries_running: Option<Cancel>,
     /// 正在运行的读取尚未读到的仓库，读取结束后为 `None`。
     summaries_queue: Arc<Mutex<Option<VecDeque<PathBuf>>>>,
+    /// 监视通知要求重读其他仓库的时刻和仓库集合。
+    summaries_due: Option<(Instant, HashSet<PathBuf>)>,
     /// 上次读取全部仓库之后，仓库列表不变时各仓库的状态是否仍可能已变化。
     summaries_stale: bool,
     /// 当前仓库的状态刷新后是否重读其他仓库：变化可能不只发生在当前仓库时为 `true`。
@@ -537,6 +539,8 @@ pub(crate) struct GitState {
     version_read: HashSet<PathBuf>,
     /// 输出标签的文档标识和已显示的字节数。
     output_shown: Option<(DocumentId, u64)>,
+    /// 输出标签已打开且没有待处理的更新通知。
+    output_ready: Arc<std::sync::atomic::AtomicBool>,
     /// 分支选择器里改变过默认展开状态的目录：（是否远程，目录路径）。
     pub branch_folders: HashSet<(bool, String)>,
 }
@@ -565,6 +569,7 @@ impl Default for GitState {
             summary_divergence: Arc::default(),
             summaries_running: None,
             summaries_queue: Arc::default(),
+            summaries_due: None,
             summaries_stale: false,
             others_wanted: false,
             scanned: Arc::default(),
@@ -618,6 +623,7 @@ impl Default for GitState {
             merge: Default::default(),
             location_all: false,
             output_shown: None,
+            output_ready: Arc::default(),
             push_preview: Arc::default(),
             transfer_commits: Arc::default(),
             clone_check: Arc::default(),
@@ -854,7 +860,15 @@ impl App {
             self.schedule_git_refresh();
         }
         // 其他仓库里的文件变了：重新读取这些仓库的状态，文件树里的标记随之更新。
-        self.git_reread_summaries(others);
+        if self.window.handle.is_none() {
+            self.git_reread_summaries(others);
+        } else if !others.is_empty() {
+            self.git
+                .summaries_due
+                .get_or_insert_with(|| (Instant::now() + WATCH_COALESCE, HashSet::new()))
+                .1
+                .extend(others);
+        }
     }
 
     /// 在没有前台分支操作或暂存进行时立即刷新状态，否则退回合并节流调度。
@@ -892,13 +906,8 @@ impl App {
             self.git_refresh_status();
             return;
         }
-        if self.git.running.is_some() {
-            self.git.again = true;
-            return;
-        }
-        let due = Instant::now() + WATCH_COALESCE;
-        if self.git.refresh_due.is_none() {
-            self.git.refresh_due = Some(due);
+        if self.git.refresh_due.is_none() || self.git.running.is_some() {
+            self.git.refresh_due = Some(Instant::now() + WATCH_COALESCE);
         }
     }
 
@@ -1021,19 +1030,25 @@ impl App {
         done: UserEvent,
         work: impl FnOnce(Result<Git, Unavailable>) + Send + 'static,
     ) {
+        let resolve = self.git_resolver();
+        self.spawn_blocking_then(done, move || work(resolve()));
+    }
+
+    // 各种后台任务共用配置快照的构造和解析逻辑。
+    #[inline(never)]
+    fn git_resolver(&self) -> impl FnOnce() -> Result<Git, Unavailable> + Send + use<> {
         let (tool, shell) = (self.git.tool.clone(), self.format.formatter.shell().clone());
         let program = self.config.git_path.clone();
         // 共用的 `git` 只在这里取得：是否信任所有仓库、是否借用本机的提交者身份由各副本共用。
         let trust_all = self.config.git_trust_all_repositories == Some(true);
         let identity = self.config.remote_git_identity == Some(true);
-        self.spawn_blocking_then(done, move || {
-            let git = tool.resolve(&shell, program.as_deref());
-            if let Ok(git) = &git {
-                git.trust_all(trust_all);
-                git.borrow_identity(identity);
-            }
-            work(git)
-        });
+        #[inline(never)]
+        move || {
+            let git = tool.resolve(&shell, program.as_deref())?;
+            git.trust_all(trust_all);
+            git.borrow_identity(identity);
+            Ok(git)
+        }
     }
 
     /// 接收后台刷新的结果；成功时同时更新已打开的 Git 差异。
@@ -1066,7 +1081,6 @@ impl App {
                 reread = true;
                 continue;
             }
-            let had_refs = outcome.refs.is_some();
             match outcome.status {
                 Ok(status) => {
                     // `HEAD`、分支或标签变化（提交、切换、新建、删除）时，重新读取已打开的日志。
@@ -1180,9 +1194,6 @@ impl App {
                     self.git.missing = false;
                     self.fetch_last_commit();
                     refreshed = true;
-                    if had_refs {
-                        self.start_waiting_logs();
-                    }
                     if forced_reload || head_moved {
                         self.git.log_reload_due = None;
                         self.reload_logs();
@@ -1202,7 +1213,6 @@ impl App {
                     self.git.decorations.clear();
                     self.git.problem = Some(e);
                     self.git.missing = outcome.missing;
-                    self.start_waiting_logs();
                 }
             }
             self.git.generation += 1;
@@ -1450,7 +1460,9 @@ impl App {
     /// 没有其他标签打开同一文件时，同时释放该文件在 `HEAD` 中的内容（基准）；日志都已关闭时，日志
     /// 的位置回到设置（见 [`App::settle_log_placement`]）。
     pub(super) fn forget_git_document(&mut self, id: DocumentId, path: Option<&Path>) {
-        self.git.output_shown = self.git.output_shown.filter(|&(doc, _)| doc != id);
+        if self.git.output_shown.is_some_and(|(doc, _)| doc == id) {
+            self.stop_git_output();
+        }
         self.git.blame.forget(id);
         self.git.log.forget(id);
         self.settle_log_placement();

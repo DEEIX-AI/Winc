@@ -36,6 +36,19 @@ impl App {
             self.close_picker();
             return;
         }
+        // 插件和 Git 的对话框关闭后焦点回到查找对话框，其间查找对话框不关闭。
+        if self.search_dialog.open
+            && !matches!(
+                self.focus,
+                Focus::SearchDialog
+                    | Focus::SearchMask
+                    | Focus::SearchExclude
+                    | Focus::PluginInput
+                    | Focus::Dialog
+            )
+        {
+            self.close_search_dialog();
+        }
         if self.bars.goto_input.is_some() && self.focus != Focus::Prompt {
             self.bars.goto_input = None;
             // 焦点移到了别处（例如点了编辑区）：停在预览的位置，不再滚回去。
@@ -102,22 +115,9 @@ impl App {
         }
         self.sync_plugin_selection();
         self.sync_plugin_buttons();
-        if !self.showing_background_pane()
-            && (self.toolbar_has_builtin()
-                || !self
-                    .visible_plugin_buttons(ButtonLocation::Toolbar)
-                    .is_empty())
-        {
-            self.layout.reserve_plugin_toolbar();
-        }
         // 快速打开面板至少显示一行，最多显示 `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
         if self.overlays.picker.open {
-            let bar = self.layout.plugin_toolbar;
-            let top = if bar.y == TOP_BAR_END {
-                bar.bottom()
-            } else {
-                TOP_BAR_END
-            };
+            let top = TOP_BAR_END;
             let room = (h - status_height - top - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
             let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
             self.layout
@@ -161,9 +161,10 @@ impl App {
         self.select_document_pane();
         self.prepare_preview();
         self.place_terminal_return();
+        self.place_toolbar_capsule();
+        self.place_plugin_buttons();
         self.place_preview_button();
         self.place_bar_buttons();
-        self.place_plugin_buttons();
         self.place_split();
         self.place_preview_page();
         self.place_merge_panes();
@@ -216,24 +217,16 @@ impl App {
         l.tabs.w -= (full + TAB_GAP) * share;
     }
 
-    /// 在标签栏和工具栏的右端放置内置按钮（[`PLACED`]），标签栏让出按钮所占的宽度。出现、消失的
-    /// 动画同预览切换。
+    /// 在标签栏右端放置标签栏内置按钮（[`PLACED`]），标签栏让出按钮所占的宽度；工具栏内置按钮
+    /// 已在 `place_toolbar_capsule` 中排入最右端胶囊，这里保持不变。
     fn place_bar_buttons(&mut self) {
-        let bar = self.layout.plugin_toolbar.inset(TAB_GAP, 0.0);
-        let mut right = bar.right();
-        self.layout.bar_buttons = std::array::from_fn(|i| {
-            let (share, _) = PLACED[i].reveal(self);
-            if PLACED[i].bar != ButtonLocation::Toolbar {
-                return self.take_tab_button(share);
+        for (i, button) in PLACED.iter().enumerate() {
+            if button.bar == ButtonLocation::Toolbar {
+                continue;
             }
-            if share <= 0.0 || right - bar.x < BUTTON {
-                return Rect::default();
-            }
-            let h = BUTTON_SMALL.min(bar.h);
-            let rect = Rect::new(right - BUTTON, bar.y + (bar.h - h) / 2.0, BUTTON, h);
-            right = rect.x - TAB_GAP;
-            rect
-        });
+            let (share, _) = button.reveal(self);
+            self.layout.bar_buttons[i] = self.take_tab_button(share);
+        }
     }
 
     /// 在标签栏右端按出现的比例 `share`（0 到 1）留出一个按钮，标签栏让出该处，返回按钮的位置；

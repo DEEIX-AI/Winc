@@ -16,7 +16,7 @@ use crate::fs::{Kind, Metadata, Stamp, Unix};
 /// 不一致说明远端的程序不是这一版安装包上传的。
 ///
 /// 只在已发布的版本之后帧的格式或含义有变化时加一，与本程序的版本号无关。
-pub(crate) const VERSION: u32 = 5;
+pub(crate) const VERSION: u32 = 6;
 /// 普通保存超过此字节数后，双方启用分块确认。
 pub(super) const UPLOAD_MAX: usize = 64 << 20;
 /// 输出按需发送的命令尚未被读走的输出的上限（字节，256 KiB）。
@@ -106,7 +106,7 @@ pub(crate) mod kind {
     /// [`SAVED`] 等）。为 [`SAVED`] 时其后是写入后的文件信息。
     /// 受版本约束时载荷为内容为空的限时文件写入请求，应答仅含文件信息。
     pub(crate) const SAVE_END: u8 = 18;
-    /// 提交保存并在文件信息后返回解析出的路径，普通提交仍用一。
+    /// 提交保存并在文件信息后返回解析出的路径。可附上传前的存在标志和已有文件的信息。
     pub(crate) const SAVE_RESOLVED: u8 = 2;
     /// 删除文件，或目录连同其中的全部内容：载荷是路径，应答为空。
     pub(crate) const REMOVE_ALL: u8 = 19;

@@ -61,6 +61,7 @@ pub(super) fn run(
     folder: &str,
 ) -> io::Result<()> {
     let mut stdout = BufReader::new(stdout);
+    let windows = files.windows();
     let mut body = Vec::new();
     loop {
         match transport::read(&mut stdout, &mut body)? {
@@ -92,7 +93,9 @@ pub(super) fn run(
                 if id.0.starts_with('"') || id.number::<i32>().is_some() {
                     if method == "workspace/applyEdit" {
                         let id = crate::ServerRequestId(id.0.to_owned());
-                        if let Some(edit) = params.field("edit").and_then(protocol::workspace_edit)
+                        if let Some(edit) = params
+                            .field("edit")
+                            .and_then(|v| protocol::workspace_edit(v, windows))
                         {
                             shared.push(Event::ApplyEdit { id, edit });
                         } else {
@@ -103,7 +106,7 @@ pub(super) fn run(
                         }
                     } else if method == "window/showDocument" {
                         let id = crate::ServerRequestId(id.0.to_owned());
-                        match protocol::show_document(params) {
+                        match protocol::show_document(params, windows) {
                             Some(request) => shared.push(Event::ShowDocument { id, request }),
                             None => {
                                 let _ = send.send(Input::Reply(show_reply(&id, false)));
@@ -137,10 +140,10 @@ pub(super) fn run(
             } else {
                 let event = match method.as_ref() {
                     "textDocument/publishDiagnostics" => {
-                        protocol::diagnostics(params).map(Event::Diagnostics)
+                        protocol::diagnostics(params, windows).map(Event::Diagnostics)
                     }
                     "textDocument/inactiveRegions" => {
-                        protocol::inactive_regions(params).map(Event::InactiveRegions)
+                        protocol::inactive_regions(params, windows).map(Event::InactiveRegions)
                     }
                     "$/progress" => protocol::progress(params).map(Event::Progress),
                     "window/logMessage" => protocol::log(params, false).map(Event::Log),
@@ -198,7 +201,7 @@ pub(super) fn run(
                         Err(RequestError::Server(error))
                     } else {
                         result
-                            .and_then(|value| decode(value, kind, resolve))
+                            .and_then(|value| decode(value, kind, resolve, windows))
                             .ok_or(RequestError::InvalidResponse)
                     };
                     let (pending, empty) = {
@@ -229,7 +232,7 @@ pub(super) fn warn(shared: &Shared, message: &str) {
 }
 
 /// 按原请求类型解码响应。服务器支持获取补全详情时，共享补全列表的原始 JSON。
-fn decode(value: Value<'_>, kind: ResponseKind, resolve: bool) -> Option<Response> {
+fn decode(value: Value<'_>, kind: ResponseKind, resolve: bool, windows: bool) -> Option<Response> {
     Some(match kind {
         ResponseKind::Hover if value.is_null() => Response::Hover(None),
         ResponseKind::Hover => Response::Hover(Some(protocol::hover(value)?)),
@@ -246,7 +249,7 @@ fn decode(value: Value<'_>, kind: ResponseKind, resolve: bool) -> Option<Respons
         }
         ResponseKind::Completion => Response::Completion(Some(protocol::completion(value, None)?)),
         ResponseKind::Interactive(kind) => {
-            Response::Interactive(protocol::interactive_response(value, kind)?)
+            Response::Interactive(protocol::interactive_response(value, kind, windows)?)
         }
         ResponseKind::Raw => Response::Raw(value.0.into()),
         ResponseKind::Resolved => {

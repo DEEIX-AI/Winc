@@ -131,7 +131,9 @@ impl App {
         // 另存为到已在其他标签中打开的文件时，两个标签对应同一个文件，但内容各自独立，
         // 先保存哪一个都会覆盖另一个的内容。因此对方有未保存的修改时不保存；对方没有修改时
         // 关闭对方的标签，内容以本次保存的为准。
-        let to = to.map(|path| self.editor.document_path(&path));
+        let destination = to.as_deref();
+        let to = destination.map(|path| self.editor.document_path(path));
+        let saved_as = to.is_some();
         let other = to.as_ref().and_then(|path| {
             self.editor
                 .documents
@@ -155,6 +157,15 @@ impl App {
             return false;
         };
         let target = to.as_deref().or(doc.path.as_deref());
+        // 改名、移动或删除的结果尚未返回时文档仍对应原来的路径，立即写入会重新创建已经移走的文件。
+        // 上一次保存因远端没有响应而未写完时，也不再提交一次。
+        if !saved_as
+            && (self.saving(id)
+                || !background && target.is_some_and(|path| self.file_work_affects(path)))
+        {
+            self.notify(NoticeKind::Warning, t!("plugin-page-files-busy"));
+            return false;
+        }
         let user_config = target.is_some_and(|path| self.is_user_config(path));
         if user_config && !self.check_user_config_encoding(doc.encoding) {
             return false;
@@ -162,7 +173,6 @@ impl App {
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
-        let saved_as = to.is_some();
         // 所有保存都经过这里：磁盘上的文件已被其他程序修改、用户还没选择保留哪一边时不写，
         // 切到该标签，由冲突卡片决定。关闭时选「保存」、保存时格式化期间才发现冲突，都在这里拦下。
         if !saved_as && doc.check_overwrite() {
@@ -253,7 +263,10 @@ impl App {
                 None => doc.save(),
             }
         };
-        let name = doc.name().into_owned();
+        let name = match (&result, destination) {
+            (Err(_), Some(path)) => winc_editor::display_name(path).into_owned(),
+            _ => doc.name().into_owned(),
+        };
 
         match result {
             Ok(()) => {

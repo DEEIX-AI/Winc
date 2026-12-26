@@ -77,8 +77,19 @@ const MAX_DOC_WATCHERS: usize = 32;
 /// 后台启动好的监视：目录、是否仅非递归监视，以及监视器（启动失败时为 `None`）。
 pub(in crate::app) type Started = Arc<Mutex<Vec<(PathBuf, bool, Option<Watcher>)>>>;
 
-/// 后台重读的一批目录：各目录的读取代号（按读取顺序）、目录内容，和读好后要继续做的事的编号。
-type ScanBack = (Vec<u64>, DirListing, Option<u64>);
+/// 后台重读的一批目录：各目录的读取代号（按读取顺序）、目录内容和重读的原因。
+type ScanBack = (Vec<u64>, DirListing, Scanned);
+
+/// 重读的原因。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::app) enum Scanned {
+    /// 首次读取需要显示的目录。
+    Shown,
+    /// 磁盘上的目录有变化，附重读所用的时间。
+    Changed(Duration),
+    /// 读好后要继续做这个编号的事。
+    Then(u64),
+}
 
 /// 文件树重读完成后在界面线程上继续做的事（选中、展开到某一行）。
 type AfterScan = Box<dyn FnOnce(&mut App)>;
@@ -91,6 +102,12 @@ pub(crate) struct TreeScans {
     pub(in crate::app) tickets: Tickets<PathBuf>,
     /// 后台重读结果的通道：发送端交给工作线程，接收端由界面线程轮询。
     pub(in crate::app) results: (mpsc::Sender<ScanBack>, mpsc::Receiver<ScanBack>),
+    /// 因磁盘变化而发出的重读是否还没有读好，同时只进行一次。
+    running: bool,
+    /// 因磁盘变化而重读的目录在此时刻之后才再次重读。
+    rest: Option<Instant>,
+    /// 有变化、等待重读的目录。
+    waiting: std::collections::BTreeSet<PathBuf>,
     /// 等某一批重读读好后要做的事：编号、是否改为等下一批（这一批里有目录被更新的重读取代）。
     after: Vec<(u64, bool, AfterScan)>,
     /// 已经发出过几件要继续做的事，用作编号。
@@ -112,20 +129,14 @@ type FetchBack = (u64, winc_editor::DirFetched);
 /// 目录读好并放进文件树的缓存后要做的事，参数是递归展开的范围。
 type AfterFetch = Box<dyn FnOnce(&mut App, winc_editor::Expansion)>;
 
-impl TreeScans {
-    /// 丢弃等目录读好后要做的事：换了打开的目录，它们说的行和路径属于原来的目录。
-    pub(in crate::app) fn forget_follow_ups(&mut self) {
-        self.after.clear();
-        self.then.clear();
-        self.new_file = None;
-    }
-}
-
 impl Default for TreeScans {
     fn default() -> Self {
         Self {
             tickets: Tickets::default(),
             results: mpsc::channel(),
+            running: false,
+            rest: None,
+            waiting: Default::default(),
             after: Vec::new(),
             issued: 0,
             fetched: mpsc::channel(),
@@ -286,9 +297,12 @@ impl App {
 
     /// 到达处理时间后处理已累积的变化，返回下一次需要检查的时刻；没有待处理的批次时返回 `None`。
     pub(in crate::app) fn changes_tick(&mut self, now: Instant) -> Option<Instant> {
-        let due = self.disk.changes_due?;
+        let waiting = self.waiting_changes_tick(now);
+        let Some(due) = self.disk.changes_due else {
+            return waiting;
+        };
         if now < due {
-            return Some(due);
+            return Some(waiting.map_or(due, |waiting| waiting.min(due)));
         }
         self.disk.changes_due = None;
         self.forget_checked_links();
@@ -338,7 +352,22 @@ impl App {
         for (origin, changes) in doc_changes {
             self.apply_document_dir_changes(changes, &origin);
         }
-        None
+        self.waiting_changes_tick(now)
+    }
+
+    /// 间隔已过时处理文件树、文件表和插件暂存的变化，返回下一次需要检查的时刻。
+    fn waiting_changes_tick(&mut self, now: Instant) -> Option<Instant> {
+        let eager = self.file_index_shown();
+        let index = self.overlays.picker.index.apply_queued(now, eager);
+        [self.scan_waiting(now), index, self.plugin_root_tick(now)]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
+    /// 文件表的内容是否正在显示。
+    fn file_index_shown(&self) -> bool {
+        self.overlays.picker.open || self.panels.tree.filter.is_some()
     }
 
     /// 使附加目录的监视与工作区一致：新添加的开始监视，已移除的停止；同时更新工作区外已打开
@@ -484,9 +513,7 @@ impl App {
             } else {
                 ws.scan(Some(changes.paths.as_slice()))
             };
-            if !scan.dirs().is_empty() {
-                self.spawn_scan(scan, None);
-            }
+            self.scan_changed(scan);
         }
 
         self.run_configs_changed(changes.rescan, &changes.paths);
@@ -528,7 +555,7 @@ impl App {
             } else {
                 self.results_touched(&changes.paths);
             }
-            let eager = self.overlays.picker.open || self.panels.tree.filter.is_some();
+            let eager = self.file_index_shown();
             if self.overlays.picker.index.apply_when(changes, eager) {
                 self.overlays.picker.stale = true;
             }
@@ -578,7 +605,7 @@ impl App {
         if let Some(ws) = &self.editor.workspace {
             let scan = ws.scan(Some(paths));
             if !scan.dirs().is_empty() {
-                self.spawn_scan(scan, None);
+                self.spawn_scan(scan, Scanned::Shown);
             }
         }
     }
@@ -594,17 +621,53 @@ impl App {
         scans.issued += 1;
         let batch = scans.issued;
         scans.after.push((batch, false, Box::new(after)));
-        self.spawn_scan(scan, Some(batch));
+        self.spawn_scan(scan, Scanned::Then(batch));
     }
 
-    /// 在后台执行 `scan`，读好后由 [`App::poll_tree_scans`] 换入；`batch` 是读好后要做的事的编号。
-    fn spawn_scan(&mut self, scan: winc_editor::DirScan, batch: Option<u64>) {
+    /// 重读磁盘上有变化的目录 `scan`。上一次还没有读好或仍在间隔中时先记下，到时一并重读。
+    fn scan_changed(&mut self, scan: winc_editor::DirScan) {
+        if scan.dirs().is_empty() {
+            return;
+        }
+        let scans = &mut self.panels.tree.scans;
+        if scans.running || scans.rest.is_some_and(|rest| Instant::now() < rest) {
+            scans.waiting.extend(scan.dirs().iter().cloned());
+            return;
+        }
+        scans.running = true;
+        self.spawn_scan(scan, Scanned::Changed(Duration::ZERO));
+    }
+
+    /// 间隔已过时重读记下的目录，返回仍要等到的时刻。
+    fn scan_waiting(&mut self, now: Instant) -> Option<Instant> {
+        let scans = &mut self.panels.tree.scans;
+        if scans.running || scans.waiting.is_empty() {
+            return None;
+        }
+        if let Some(rest) = scans.rest.filter(|rest| now < *rest) {
+            return Some(rest);
+        }
+        let dirs = std::mem::take(&mut scans.waiting);
+        if let Some(ws) = &self.editor.workspace {
+            self.scan_changed(ws.scan_dirs(dirs.iter().map(PathBuf::as_path)));
+        }
+        None
+    }
+
+    /// 在后台执行 `scan`，读好后由 [`App::poll_tree_scans`] 换入。
+    fn spawn_scan(&mut self, scan: winc_editor::DirScan, reason: Scanned) {
         let tickets = (scan.dirs().iter())
             .map(|dir| self.panels.tree.scans.tickets.issue(dir.clone()))
             .collect();
         let sender = self.panels.tree.scans.results.0.clone();
         self.spawn_then(UserEvent::TreeScanned, move || {
-            let _ = sender.send((tickets, scan.run(), batch));
+            let start = Instant::now();
+            let listing = scan.run();
+            let reason = match reason {
+                Scanned::Changed(_) => Scanned::Changed(start.elapsed()),
+                reason => reason,
+            };
+            let _ = sender.send((tickets, listing, reason));
         });
     }
 
@@ -674,7 +737,16 @@ impl App {
     pub(in crate::app) fn poll_tree_scans(&mut self) {
         let mut changed = false;
         let mut revealed = false;
-        while let Ok((tickets, mut listing, batch)) = self.panels.tree.scans.results.1.try_recv() {
+        while let Ok((tickets, mut listing, reason)) = self.panels.tree.scans.results.1.try_recv() {
+            if let Scanned::Changed(took) = reason {
+                let now = Instant::now();
+                let scans = &mut self.panels.tree.scans;
+                scans.running = false;
+                if self.link.proxy.is_some() {
+                    scans.rest = winc_editor::rest_after(took).map(|rest| now + rest);
+                }
+                self.scan_waiting(now);
+            }
             let mut tickets = tickets.into_iter();
             let scans = &mut self.panels.tree.scans.tickets;
             let mut superseded = false;
@@ -698,10 +770,10 @@ impl App {
             // 这一批要继续做的事，连同之前改为等下一批的；有目录被取代时内容还不是最新的，再等。
             let after = std::mem::take(&mut self.panels.tree.scans.after);
             for (id, late, run) in after {
-                if (late || Some(id) == batch) && !superseded {
+                if (late || reason == Scanned::Then(id)) && !superseded {
                     run(self);
                 } else {
-                    let late = late || Some(id) == batch;
+                    let late = late || reason == Scanned::Then(id);
                     self.panels.tree.scans.after.push((id, late, run));
                 }
             }
@@ -729,7 +801,7 @@ impl App {
         let Some(scan) = (self.editor.workspace.as_mut()).and_then(|ws| ws.take_missing()) else {
             return;
         };
-        self.spawn_scan(scan, None);
+        self.spawn_scan(scan, Scanned::Shown);
     }
 
     /// 收取后台检查、重读的结果（见 [`Rereads`]）。

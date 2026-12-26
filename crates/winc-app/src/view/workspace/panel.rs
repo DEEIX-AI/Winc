@@ -1444,13 +1444,13 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         Hover::RowAction(index, action) => {
             let (replace, dismiss) = app.result_actions(index);
-            let is_file = matches!(
+            let whole = matches!(
                 app.panels.global.rows().get(index),
-                Some(ResultRow::File(_))
+                Some(ResultRow::Dir(_) | ResultRow::File(_))
             );
             match action {
                 RowAction::Replace => {
-                    let label = if is_file {
+                    let label = if whole {
                         t!("workspace-search-row-replace-all")
                     } else {
                         t!("workspace-search-row-replace")

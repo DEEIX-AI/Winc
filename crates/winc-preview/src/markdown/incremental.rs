@@ -336,10 +336,11 @@ impl Markdown {
         })
     }
 
-    /// 把原文的 `old_edit` 换成 `new_edit` 后，只重新解析改动所在的顶层块；返回是否已更新。
+    /// 把原文的 `old_edit` 换成 `new_edit` 后，只重新解析改动所在的顶层块。
+    /// 成功时返回能否沿用各块的标题列表和分节信息。
     ///
     /// 结果与全文解析（及 [`Markdown::with_blank_lines`]）逐项相同，其余块原样保留。改动可能影响
-    /// 窗口之外的结构，或窗口超过 `max_window` 字节时不做改动并返回 `false`，调用方应解析全文。
+    /// 窗口之外的结构，或窗口超过 `max_window` 字节时不做改动并返回 `None`，调用方应解析全文。
     /// `new_len` 是改动后原文的字节数；`line_of_byte`、`slice` 读取改动后的原文：字节位置所在的
     /// 行（从 0 起）和一段字节范围的文字。
     pub fn reparse_local(
@@ -348,10 +349,8 @@ impl Markdown {
         (new_len, max_window): (usize, usize),
         line_of_byte: impl Fn(usize) -> usize,
         slice: impl Fn(Range<usize>) -> String,
-    ) -> bool {
-        let Some(plan) = self.plan_local(edit, (new_len, max_window), &line_of_byte, &slice) else {
-            return false;
-        };
+    ) -> Option<bool> {
+        let plan = self.plan_local(edit, (new_len, max_window), &line_of_byte, &slice)?;
         let LocalPlan {
             blocks,
             body,
@@ -403,13 +402,18 @@ impl Markdown {
             range: l.range.start + at..l.range.end + at,
             ..l
         });
+        let keep_sections = blocks.len() == new_blocks.len()
+            && self.blocks[blocks.clone()]
+                .iter()
+                .chain(&new_blocks)
+                .all(|b| !matches!(b, Block::Heading(..)));
         self.blocks.splice(blocks.clone(), new_blocks);
         self.hashes.splice(blocks.clone(), new_hashes);
         self.ranges.splice(blocks.clone(), new_ranges);
         self.lines.splice(blocks, new_lines);
         self.leaves.splice(leaves, new_leaves);
         self.len = new_len;
-        true
+        Some(keep_sections)
     }
 }
 

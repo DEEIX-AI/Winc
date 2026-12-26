@@ -2,8 +2,8 @@
 //! [`crate::svg`] 按显示大小现场绘制。
 //!
 //! 解码在后台线程进行，标签先打开。很大的图先缩到长边不超过 `KEEP_MAX`（2560 像素）再保留：
-//! 一张 4000×3000 的照片按 RGBA8 原样保留要 48 MB，缩小后约 20 MB。长截图等竖长的图另按宽度保留
-//! （见 `kept_size`）。PNG 边解码边缩小。macOS 上要缩小的 JPEG 由 `ImageIO` 按目标大小解码（见
+//! 一张 4000×3000 的照片按 RGBA8 原样保留要 48 MB，缩小后约 20 MB。长截图等竖长的图另按像素数
+//! 保留（见 `kept_size`）。PNG 边解码边缩小。macOS 上要缩小的 JPEG 由 `ImageIO` 按目标大小解码（见
 //! `image/imageio.rs`）。
 //! 复制到剪贴板时按原图解码全部像素（[`load_full`]）。
 
@@ -26,12 +26,13 @@ mod tiff;
 ///
 /// 取自调参：长边超过该值的图在解码后缩小，限制内存占用。
 pub const KEEP_MAX: u32 = 2560;
-/// 竖长的图解码后至少保留的宽度（像素），原图更窄时为原图的宽度。
+/// 竖长的图按长边缩小后宽度（像素）不足该值时，改为按 [`TALL_PIXELS`] 保留。
 ///
 /// 预览按宽度显示这类图片，只按长边缩小时宽度所剩无几，文字无法辨认。
 const TALL_WIDTH: u32 = 1440;
-/// 竖长的图按 [`TALL_WIDTH`] 保留时的最大像素数（宽 × 高），按 RGBA8 计为 64 MB。
-const TALL_PIXELS: u64 = 16_000_000;
+/// 竖长的图保留的最大像素数（宽 × 高），按 RGBA8 计为 80 MB。不超过时保留原图的全部像素，放大后
+/// 文字仍然清晰。
+const TALL_PIXELS: u64 = 20_000_000;
 /// 表示不缩小的边长上限（像素）：复制图片时保留原图的全部像素。
 const FULL: u32 = u32::MAX;
 /// 允许解码的最大像素数（宽 × 高，像素）。
@@ -1245,8 +1246,8 @@ fn shrink(pixels: Pixels, max: u32) -> Pixels {
 
 /// 返回按 `max` 缩小之后的（宽，高），每边至少为 1 像素。
 ///
-/// 长边不超过 `max`。竖长的图这样缩小后宽度不足 [`TALL_WIDTH`] 时，改为按该宽度缩小，像素数不
-/// 超过 [`TALL_PIXELS`]。
+/// 长边不超过 `max`。竖长的图这样缩小后宽度不足 [`TALL_WIDTH`] 时，只缩小到像素数不超过
+/// [`TALL_PIXELS`]。
 fn kept_size(width: u32, height: u32, max: u32) -> (u32, u32) {
     let long = width.max(height);
     if long <= max {
@@ -1254,9 +1255,9 @@ fn kept_size(width: u32, height: u32, max: u32) -> (u32, u32) {
     }
     let scale = |n: u32, to: u32, of: u32| (u64::from(n) * u64::from(to) / u64::from(of)).max(1);
     let fitted = scale(width, max, long) as u32;
-    if height > width {
+    if height > width && fitted < TALL_WIDTH {
         let budget = (TALL_PIXELS * u64::from(width) / u64::from(height)).isqrt() as u32;
-        let tall = width.min(TALL_WIDTH).min(budget);
+        let tall = width.min(budget);
         if tall > fitted {
             return (tall, scale(height, tall, width) as u32);
         }

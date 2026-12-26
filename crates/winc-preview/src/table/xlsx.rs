@@ -358,20 +358,20 @@ struct Cell {
 ///
 /// 行、单元格通常按行号、列号升序写出，逐行追加；行号小于已有行数的行先记下，读完后放回
 /// 所在的位置。
-pub(super) fn worksheet(xml: &str, name: String, context: &Context) -> Option<Sheet> {
+pub(super) fn worksheet<'a>(xml: &str, name: String, context: &'a Context) -> Option<Sheet> {
     let mut rows = Rows::default();
     let mut truncated = false;
-    let mut late: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut late = BTreeMap::new();
     let mut merges: Vec<Area> = Vec::new();
     // 当前行各列的文字，逐行重复使用；`used` 是当前行用到的列数。
-    let (mut cells, mut used): (Vec<String>, usize) = (Vec::new(), 0);
+    let (mut cells, mut used): (Vec<Cow<'_, str>>, usize) = (Vec::new(), 0);
     // 当前行的行号，不在行中或该行超出上限时为 `None`；`next` 是没有写行号、列号时的默认值。
     let (mut row, mut next_row, mut next_column) = (None, 0usize, 0usize);
     let mut cell: Option<Cell> = None;
     let (mut in_value, mut in_inline, mut in_text, mut phonetic) = (false, false, false, 0usize);
     // 已保存的有内容的单元格数和空单元格数，见 `PADDING_BASE`。
     let (mut filled, mut padding, mut sparse) = (0usize, 0usize, false);
-    let mut end_row = |index: usize, cells: &mut [String], rows: &mut Rows| {
+    let mut end_row = |index: usize, cells: &[Cow<'a, str>], rows: &mut Rows| {
         let written = cells.iter().filter(|cell| !cell.is_empty()).count();
         filled += written;
         padding += cells.len() - written;
@@ -403,12 +403,12 @@ pub(super) fn worksheet(xml: &str, name: String, context: &Context) -> Option<Sh
                     .and_then(|r| r.checked_sub(1))
                     .unwrap_or(next_row);
                 next_row = index + 1;
-                cells[..used].iter_mut().for_each(String::clear);
+                cells[..used].fill(Cow::Borrowed(""));
                 (used, next_column) = (0, 0);
                 row = (index < MAX_ROWS).then_some(index);
                 truncated |= row.is_none();
                 if let Some(index) = row.filter(|_| empty) {
-                    end_row(index, &mut cells[..0], &mut rows);
+                    end_row(index, &[], &mut rows);
                     row = None;
                 }
             }
@@ -488,17 +488,17 @@ pub(super) fn worksheet(xml: &str, name: String, context: &Context) -> Option<Sh
             Token::Close("rPh") => phonetic = phonetic.saturating_sub(1),
             Token::Close("c") => {
                 if let Some(cell) = cell.take() {
-                    if cells.len() <= cell.column {
-                        cells.resize(cell.column + 1, String::new());
+                    let column = cell.column;
+                    if cells.len() <= column {
+                        cells.resize(column + 1, Cow::Borrowed(""));
                     }
-                    used = used.max(cell.column + 1);
-                    cells[cell.column].clear();
-                    write_cell(&mut cells[cell.column], &cell, context);
+                    used = used.max(column + 1);
+                    cells[column] = cell_text(cell, context);
                 }
             }
             Token::Close("row") => {
                 if let Some(index) = row.take() {
-                    end_row(index, &mut cells[..used], &mut rows);
+                    end_row(index, &cells[..used], &mut rows);
                 }
             }
             _ => {}
@@ -550,31 +550,31 @@ pub(super) fn column_of(reference: &str) -> Option<usize> {
     letters.checked_sub(1)
 }
 
-/// 把单元格 `cell` 按 `context` 中的共享字符串和样式显示的文字写入 `out`。
-fn write_cell(out: &mut String, cell: &Cell, context: &Context) {
+/// 单元格的显示文字。共享字符串在写入工作表并核对文字总量时才复制。
+fn cell_text(cell: Cell, context: &Context) -> Cow<'_, str> {
     let value = cell.value.as_str();
     match cell.kind.as_str() {
         "s" => {
             let shared = value.trim().parse::<usize>().ok();
-            out.push_str(
+            Cow::Borrowed(
                 shared
                     .and_then(|i| context.shared.get(i))
                     .map_or("", String::as_str),
-            );
+            )
         }
-        "inlineStr" => out.push_str(&cell.inline),
-        "b" => out.push_str(match value.trim() {
-            "1" => "TRUE",
-            "0" => "FALSE",
-            other => other,
-        }),
-        "str" | "e" | "d" => out.push_str(value),
+        "inlineStr" => Cow::Owned(cell.inline),
+        "b" => match value.trim() {
+            "1" => Cow::Borrowed("TRUE"),
+            "0" => Cow::Borrowed("FALSE"),
+            other => Cow::Owned(other.to_owned()),
+        },
+        "str" | "e" | "d" => Cow::Owned(cell.value),
         _ => {
             let format = (cell.style.and_then(|s| context.formats.get(s)).copied())
                 .unwrap_or(NumberFormat::General);
             match value.trim().parse::<f64>() {
-                Ok(number) => out.push_str(&format_number(number, format, context.date1904)),
-                Err(_) => out.push_str(value),
+                Ok(number) => Cow::Owned(format_number(number, format, context.date1904)),
+                Err(_) => Cow::Owned(cell.value),
             }
         }
     }

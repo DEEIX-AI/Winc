@@ -279,7 +279,7 @@ impl Git {
             .filter(|(_, metadata)| metadata.is_ok())
             .map(|(name, _)| name);
         let text = starter_ignore(&present.collect::<Vec<_>>());
-        winc_backend::fs::write(&file, text).is_ok()
+        winc_backend::fs::create_new(&file, text.as_bytes()).is_ok()
     }
 
     /// 把 `url` 克隆到目录 `parent` 下的 `dir`（相对路径），返回 `git` 的结论。

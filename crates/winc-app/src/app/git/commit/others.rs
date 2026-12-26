@@ -261,6 +261,13 @@ impl App {
         self.commit_all_repositories() && self.git.repositories.len() >= 2
     }
 
+    /// 提交时是否一并提交其他仓库：修改上一次提交、当前仓库有合并或变基进行中时只提交当前仓库。
+    pub(super) fn commit_includes_others(&self) -> bool {
+        self.commit_shows_others()
+            && !self.git.commit.amend
+            && (self.git.status.as_ref()).is_some_and(|s| s.operation.is_none())
+    }
+
     /// 返回多仓库时当前仓库那一节以外的各行，按仓库列表的顺序；当前仓库的位置是一行
     /// [`OtherRow::Current`]，它的改动列表画在那一行下面。不列出其他仓库时为空。
     ///
@@ -774,7 +781,7 @@ impl App {
 
     /// 会随这次提交一并提交（「提交并推送」时也一并推送）的其他仓库，写成仓库列表里的名字。
     pub(crate) fn other_commit_names(&self) -> Vec<String> {
-        if self.git.commit.amend || !self.commit_shows_others() {
+        if !self.commit_includes_others() {
             return Vec::new();
         }
         let roots: Vec<PathBuf> = match self.git.commit.staging() {
@@ -1044,7 +1051,7 @@ impl App {
     /// 勾上、没有按处取消勾选的；暂存区视图中暂存了、工作区里没有另外改动的）。修改上一次提交、
     /// 有合并或变基进行中的仓库不一并提交，也不格式化。
     pub(super) fn other_reformat_paths(&self) -> Vec<(PathBuf, PathBuf)> {
-        if !self.commit_shows_others() || self.git.commit.amend {
+        if !self.commit_includes_others() {
             return Vec::new();
         }
         let root = self.git.root.as_deref();
@@ -1153,7 +1160,7 @@ impl App {
         if !self.save_dirty_documents(&unsaved) {
             return;
         }
-        let mut touched = Vec::new();
+        let mut touched = StagePaths::default();
         {
             let mut summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
             let Some(status) = summaries.get_mut(&root) else {
@@ -1181,7 +1188,7 @@ impl App {
 
     /// 队列中有等待的操作、且没有操作正在执行时，在后台执行下一步。
     fn pump_other_staging(&mut self) {
-        if self.git.commit.other_stage_running || self.git.root.is_none() {
+        if self.git.commit.other_stage_running {
             return;
         }
         let Some((other, on, paths)) = self.git.commit.other_stage_queue.pop_front() else {
@@ -1189,10 +1196,10 @@ impl App {
         };
         self.git.commit.other_stage_running = true;
         let sender = self.git.commit.results.0.clone();
-        self.run_git_job(move |git, _| {
-            let result = git.and_then(|git| match on {
-                true => git.stage(&other, &paths).map(drop),
-                false => git.unstage(&other, &paths),
+        self.spawn_git(UserEvent::GitCommit, move |tool| {
+            let result = tool.as_ref().map_err(unusable).and_then(|git| match on {
+                true => paths.stage(git, &other),
+                false => git.unstage(&other, &paths.files),
             });
             let _ = sender.send(Outcome::OtherStaged(result));
         });

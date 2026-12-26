@@ -103,7 +103,8 @@ pub(super) fn resolve<'a, 'b>(
         let dir = if tail == "." {
             anchor.to_path_buf()
         } else {
-            anchor.join(relative_path(&tail).ok_or_else(|| invalid(&tail))?)
+            relative_path(&tail).ok_or_else(|| invalid(&tail))?;
+            winc_backend::join(anchor, &tail)
         };
         config.cwd = Some(dir.to_str().ok_or_else(|| invalid(&tail))?.to_owned());
     }

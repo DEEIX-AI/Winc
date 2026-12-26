@@ -74,11 +74,7 @@ const STALE_ALPHA: f32 = 0.45;
 /// 侧栏收起时其矩形位于窗口之外。
 pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     let (l, p) = (&app.layout, &*app.palette);
-    let content = app.panes.card.unwrap_or_else(|| {
-        let editor = l.editor;
-        let h = l.plugin_toolbar.h;
-        Rect::new(editor.x, editor.y - h, editor.w, editor.h + h)
-    });
+    let content = app.panes.card.unwrap_or(l.editor);
     [
         (l.sidebar, p.sidebar_bg),
         (l.top_bar, p.editor_bg),
@@ -109,13 +105,8 @@ fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
     if !partial || frame.damaged(app.layout.top_bar) {
         draw_top_bar(app, frame);
     }
-    if front {
-        if !partial || frame.damaged(app.layout.plugin_toolbar) {
-            bar_buttons::draw_toolbar(app, frame);
-        }
-        if !partial {
-            app.sync_merge_panes();
-        }
+    if front && !partial {
+        app.sync_merge_panes();
     }
     if !partial || frame.damaged(app.layout.editor) {
         draw_editor(app, frame);

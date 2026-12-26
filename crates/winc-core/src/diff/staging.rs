@@ -104,8 +104,8 @@ pub fn stage(
         },
         _ => Pick::Skip,
     };
-    pick_changes(index, work, indent_heuristic, |_, old| {
-        (unstaged.iter().find(|h| h.old == old)).map_or(Pick::Skip, pick)
+    rebuild(index, work, false, indent_heuristic, |_, old, new| {
+        pick(&LineHunk { old, new })
     })
 }
 
@@ -154,8 +154,8 @@ pub fn unstage(
         },
         _ => Pick::Apply,
     };
-    pick_changes(head, index, indent_heuristic, |_, old| {
-        (staged.iter().find(|h| h.old == old)).map_or(Pick::Apply, pick)
+    rebuild(head, index, false, indent_heuristic, |_, old, new| {
+        pick(&LineHunk { old, new })
     })
 }
 
@@ -271,10 +271,9 @@ pub fn drop_hunk(
 
 /// 第 `line` 行是否落在 `hunks` 中某段改动的旧侧（`old` 为真）或新侧之内。
 fn covers(hunks: &[LineHunk], line: usize, old: bool) -> bool {
-    hunks.iter().any(|h| {
-        let range = if old { &h.old } else { &h.new };
-        range.contains(&line)
-    })
+    let range = |h: &LineHunk| if old { h.old.clone() } else { h.new.clone() };
+    let at = hunks.partition_point(|h| range(h).end <= line);
+    hunks.get(at).is_some_and(|h| range(h).start <= line)
 }
 
 /// 两个行区间是否属于同一处改动：都不为空时须有重叠；有一个为空（只是插入位置）时相接即可。

@@ -954,9 +954,18 @@ impl App {
     /// 下级，回车跳转，`Esc` 把焦点还给编辑区。
     pub(in crate::app) fn outline_key(&mut self, key: &Key) {
         let rows = self.outline_rows();
+        // 光标在第一个符号之前时没有高亮的行，移动选中项的键从第一行或最后一行开始。
         let Some(at) = self.outline_highlight(&rows) else {
-            if matches!(key, Key::Named(NamedKey::Escape)) {
-                self.set_focus(Focus::Editor);
+            let row = match key {
+                Key::Named(NamedKey::Escape) => return self.set_focus(Focus::Editor),
+                Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown | NamedKey::Home) => 0,
+                Key::Named(NamedKey::End) => rows.len().saturating_sub(1),
+                _ => return,
+            };
+            if let Some(&target) = rows.get(row) {
+                self.panels.outline.selected = Some(target);
+                self.scroll_outline_to(row);
+                self.request_redraw();
             }
             return;
         };

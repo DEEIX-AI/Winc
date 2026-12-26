@@ -50,7 +50,7 @@ mod view_state;
 pub(crate) use view_state::ContextRow;
 
 use picks::FileSkips;
-use staging::StageJob;
+use staging::{StageJob, StagePaths};
 use state::*;
 pub(crate) use state::{CommitScope, stages_by_hunk};
 pub(in crate::app::git) use state::{NaturalName, only_subdir};
@@ -705,8 +705,8 @@ enum Outcome {
     ///
     /// 第二项是提交的信息，第三项是在哪个仓库里提交的，第四项是成功以后是否继续推送。
     Committed(Result<String, String>, String, PathBuf, bool),
-    /// 取到了上一次提交的信息（打开「修改上一次提交」时）。
-    LastMessage(String),
+    /// 取到了上一次提交的信息（打开「修改上一次提交」时），第二项是在哪个仓库里取的。
+    LastMessage(String, PathBuf),
     /// 取到了 `HEAD` 指向的提交（`HEAD` 变了以后），第二项是在哪个仓库里取的。
     Last(Option<LastCommit>, PathBuf),
     /// 撤销上一次提交完成：成功或失败的原因、撤销的提交、在哪个仓库里撤销的。
@@ -861,7 +861,7 @@ pub(crate) struct CommitState {
     /// 提交前的格式化已经做过，放行下一次提交。
     reformat_passed: bool,
     /// 等待写入其他仓库暂存区的操作：仓库的根目录、暂存还是取消暂存、各个文件。
-    other_stage_queue: VecDeque<(PathBuf, bool, Vec<PathBuf>)>,
+    other_stage_queue: VecDeque<(PathBuf, bool, StagePaths)>,
     /// 是否有写入其他仓库暂存区的操作正在后台执行。
     pub(super) other_stage_running: bool,
     /// 暂存区写完之后随后提交：按下提交时暂存的操作尚未完成。

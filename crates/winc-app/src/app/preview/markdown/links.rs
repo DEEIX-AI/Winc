@@ -346,7 +346,10 @@ impl App {
             (std::cmp::Reverse(near), path.components().count())
         };
         found.min_by_key(shared).or_else(|| {
-            let sibling = here?.join(&wanted);
+            let here = here?;
+            // 远端文档中以 `/` 开头的路径仍指向同一主机。
+            let sibling =
+                winc_backend::resolve(here, &wanted).unwrap_or_else(|| here.join(&wanted));
             (preview || self.may_be_file(&sibling)).then_some(sibling)
         })
     }

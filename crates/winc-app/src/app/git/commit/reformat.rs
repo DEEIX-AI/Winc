@@ -56,19 +56,19 @@ impl App {
         let mut targets: Vec<(PathBuf, PathBuf)> =
             paths.into_iter().map(|p| (p, root.clone())).collect();
         targets.extend(self.other_reformat_paths());
-        if staging {
+        let dirty: HashSet<PathBuf> = if staging {
             // 不保存也不整理有未保存修改的文件：保存后重新暂存会把没有暂存的修改带进提交。
-            let dirty: Vec<&Path> = (self.editor.documents.iter())
+            (self.editor.documents.iter())
                 .filter(|d| d.is_dirty())
-                .filter_map(|d| d.path.as_deref())
-                .collect();
-            targets.retain(|(p, _)| !dirty.contains(&self.editor.document_path(p).as_path()));
+                .filter_map(|d| d.path.clone())
+                .collect()
         } else {
             let paths: Vec<PathBuf> = targets.iter().map(|(p, _)| p.clone()).collect();
             if !self.save_dirty_documents(&paths) {
                 return false;
             }
-        }
+            HashSet::new()
+        };
         let project = self.project_format();
         // 每个文件依次修复、格式化，与保存时的先后相同。
         let tools: Vec<(PathBuf, PathBuf, Vec<CommitTool>)> = (targets.into_iter())
@@ -88,6 +88,7 @@ impl App {
         // 选择工具要逐级检查项目中的文件，与格式化一起在后台进行。
         // 后台核对用户对项目工具的选择时，使用开始整理时状态的副本。
         let workspace = self.editor.root().map(Path::to_path_buf);
+        let links = self.editor.folder_links();
         let state = self.state.clone();
         self.git.commit.busy = true;
         self.run_git_job(move |git, root| {
@@ -96,6 +97,11 @@ impl App {
             // 各文件共用一次查询：同一级目录中的同一个文件只检查一次。
             let mut survey = Survey::default();
             for (path, repo, tools) in tools {
+                // 符号链接指向的文件不在这次提交中，不整理。
+                let regular = winc_backend::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
+                if !regular || (!dirty.is_empty() && dirty.contains(&links.document_path(&path))) {
+                    continue;
+                }
                 // 状态可能已经过时：磁盘上的内容此刻与暂存区不同的文件照原样提交。
                 let matches = || (git.as_ref()).is_ok_and(|git| git.matches_index(&repo, &path));
                 if staging && !matches() {

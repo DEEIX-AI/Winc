@@ -85,8 +85,7 @@ impl CommitState {
     /// 返回文件 `path` 在仓库 `root` 中所属的自定义列表编号；归属默认列表时返回 `None`。
     pub(crate) fn file_changelist(&self, root: &Path, path: &Path) -> Option<u32> {
         let changelists = self.changelists.get(root)?;
-        let rel = relative_path(root, path);
-        changelists.owner(&rel)
+        changelists.owner(path.strip_prefix(root).unwrap_or(path))
     }
 
     /// 文件 `entry` 在仓库 `root` 下是否属于组 `group`。

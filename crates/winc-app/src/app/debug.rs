@@ -498,7 +498,8 @@ impl App {
         {
             entry.folder = root;
         }
-        entry.target = target;
+        // 配置中的程序在它所属目录的主机上运行，不能使用其他主机上的文件。
+        entry.target = target.filter(|file| winc_editor::host::same_host(file, &entry.folder));
         let config = &entry.config;
         // 没有窗口（测试）时无法询问。
         if entry.file

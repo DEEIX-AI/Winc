@@ -46,6 +46,44 @@ impl Source {
 }
 
 impl Document {
+    /// 移入的文档占用原路径时，将仍打开的旧文本保留为未命名文档，避免共用保存和备份路径。
+    pub(crate) fn detach_replaced(documents: &mut [Self], from: &Path, to: &Path) {
+        let incoming: std::collections::HashSet<_> = documents
+            .iter()
+            .filter_map(|doc| doc.path.as_deref()?.strip_prefix(from).ok())
+            .collect();
+        if incoming.is_empty() || from == to {
+            return;
+        }
+        let replaced: Vec<_> = documents
+            .iter()
+            .enumerate()
+            .filter_map(|(index, doc)| {
+                let rest = doc.path.as_deref()?.strip_prefix(to).ok()?;
+                (incoming.contains(rest) && doc.text_editable()).then_some(index)
+            })
+            .collect();
+        for index in replaced {
+            let doc = &mut documents[index];
+            doc.untitled_name = Some(doc.name().into_owned());
+            doc.path = None;
+            doc.opened_path = None;
+            doc.source = None;
+            doc.disk_mtime = None;
+            doc.disk_len = 0;
+            doc.deleted_on_disk = false;
+            doc.conflict = false;
+            doc.editorconfig = FileConfig::default();
+            doc.empty_origin = false;
+            if doc.was_dirty() {
+                doc.history.mark_unsaved();
+            }
+            doc.clear_plugin_diagnostics();
+            doc.move_subscriptions(None);
+            doc.plugin_changed();
+        }
+    }
+
     /// 文档路径和远端解析出的来源路径分别跟随所在目录的移动。
     pub(crate) fn moved_under(
         &mut self,

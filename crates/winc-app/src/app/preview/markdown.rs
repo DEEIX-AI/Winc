@@ -74,12 +74,13 @@ enum Done {
     ),
     /// docx、EPUB 文档、所依据的文档版本、转换并解析的结果或失败的原因。
     Converted(DocumentId, u64, Result<Converted, String>),
-    /// 图片（解析后的本地路径）、读取结果。
-    Loaded(PathBuf, Result<Arc<Picture>, String>),
-    /// 图片、按显示大小（物理像素）绘制的像素。
-    Drawn(PathBuf, Arc<Pixels>),
-    /// 图片、未能绘制的大小（物理像素）：重新读取图片失败。
-    Undrawn(PathBuf, (u32, u32)),
+    /// 请求时的图片版本（见 [`MarkdownPreview::images_version`]）、图片（解析后的本地路径）、
+    /// 读取结果。
+    Loaded(u64, PathBuf, Result<Arc<Picture>, String>),
+    /// 请求时的图片版本、图片、按显示大小（物理像素）绘制的像素。
+    Drawn(u64, PathBuf, Arc<Pixels>),
+    /// 请求时的图片版本、图片、未能绘制的大小（物理像素）：重新读取图片失败。
+    Undrawn(u64, PathBuf, (u32, u32)),
 }
 
 pub(crate) use winc_typeset::ImageSlot;
@@ -808,14 +809,27 @@ impl App {
         // 只重新解析改动所在的块。绘制之前没有其他地方持有 `parsed`，就地修改不复制。
         if let (Some(parsed), Some(checked), Some(cost)) = (md.parsed.as_mut(), md.checked, md.cost)
             && let Some(edit) = doc.byte_edit_since(checked)
-            && Arc::make_mut(parsed).reparse_local(
+            && let Some(keep_sections) = Arc::make_mut(parsed).reparse_local(
                 (edit.old, edit.new),
                 (rope.len_bytes(), inline_bytes(rope.len_bytes(), cost)),
                 |at| rope.byte_to_line(at),
                 |range| rope.byte_slice(range).to_string(),
             )
         {
-            md.parse_serial = md.parse_serial.wrapping_add(1);
+            let previous = md.parse_serial;
+            md.parse_serial = previous.wrapping_add(1);
+            if keep_sections {
+                if let Some(laid) = &mut md.layout
+                    && laid.sections_source == previous
+                {
+                    laid.sections_source = md.parse_serial;
+                }
+                if let Some(toc) = &mut md.toc_titles
+                    && toc.serial == previous
+                {
+                    toc.serial = md.parse_serial;
+                }
+            }
             md.pending = None;
             md.checked = Some(revision);
             return true;
@@ -842,6 +856,15 @@ impl App {
         while let Ok(done) = self.preview.markdown.receiver.try_recv() {
             let md = &mut self.preview.markdown;
             match done {
+                // 请求之后图片已作废（切换了文档、重新转换或联网设置变化），同一路径可能对应
+                // 另一张图片，丢弃结果。
+                Done::Loaded(version, ..)
+                | Done::Drawn(version, ..)
+                | Done::Undrawn(version, ..)
+                    if version != md.images_version =>
+                {
+                    continue;
+                }
                 Done::Parsed(id, revision, parsed, cost, lines) => {
                     if md.doc != Some(id) || md.pending != Some(revision) {
                         continue;
@@ -888,8 +911,7 @@ impl App {
                         }
                     }
                 }
-                Done::Loaded(path, result) => {
-                    // 读取期间图片已作废（切换了文档或联网设置变化），丢弃结果。
+                Done::Loaded(_, path, result) => {
                     if !matches!(md.images.get(&path), Some(ImageSlot::Loading)) {
                         continue;
                     }
@@ -907,7 +929,7 @@ impl App {
                     md.images.insert(path.clone(), slot);
                     md.loaded.push(path);
                 }
-                Done::Drawn(path, drawn) => {
+                Done::Drawn(_, path, drawn) => {
                     if let Some(ImageSlot::Ready {
                         pixels, drawing, ..
                     }) = md.images.get_mut(&path)
@@ -919,10 +941,12 @@ impl App {
                         pixels.truncate(SIZES);
                     }
                 }
-                Done::Undrawn(path, size) => {
+                Done::Undrawn(_, path, size) => {
                     if let Some(ImageSlot::Ready { drawing, .. }) = md.images.get_mut(&path) {
                         drawing.retain(|&d| d != size);
                     }
+                    // 画面没有变化，等下一次重绘时再请求：为此重绘会立即再次请求，循环不止。
+                    continue;
                 }
             }
             changed = true;

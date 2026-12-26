@@ -198,7 +198,7 @@ impl App {
                 return true;
             }
             Payload::Files(files)
-        } else if let Some(image) = self.clipboard.image().filter(|_| text_empty) {
+        } else if text_empty && let Some(image) = self.clipboard.image() {
             Payload::Image(image)
         } else {
             return false;

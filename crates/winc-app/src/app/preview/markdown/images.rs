@@ -11,6 +11,7 @@ impl App {
         let md = &mut self.preview.markdown;
         md.images.insert(path.to_path_buf(), ImageSlot::Loading);
         md.urls.insert(path.to_path_buf(), url.to_owned());
+        let version = md.images_version;
         let (sender, proxy, path) = (
             md.sender.clone(),
             self.link.proxy.clone(),
@@ -19,7 +20,7 @@ impl App {
         let read = self.markdown_image_reader(&path, url);
         let load = move || {
             if sender
-                .send(Done::Loaded(path, read().map(Arc::new)))
+                .send(Done::Loaded(version, path, read().map(Arc::new)))
                 .is_ok()
                 && let Some(proxy) = proxy
             {
@@ -85,6 +86,7 @@ impl App {
         }
         drawing.push(size);
         let picture = picture.clone();
+        let version = self.preview.markdown.images_version;
         let url = self.preview.markdown.urls.get(path).cloned();
         let reread = picture.is_none().then(|| {
             let url = url.as_deref().unwrap_or_default();
@@ -103,10 +105,13 @@ impl App {
                 (None, None) => Err(String::new()),
             };
             let done = match picture {
-                Ok(picture) => Done::Drawn(path, Arc::new(picture.render(size.0, size.1))),
-                Err(_) => Done::Undrawn(path, size),
+                Ok(picture) => Done::Drawn(version, path, Arc::new(picture.render(size.0, size.1))),
+                Err(_) => Done::Undrawn(version, path, size),
             };
+            // 拆分窗格时图片就绪事件总会重绘。读取失败时不发出，结果留到下一次重绘时处理。
+            let drawn = matches!(done, Done::Drawn(..));
             if sender.send(done).is_ok()
+                && drawn
                 && let Some(proxy) = proxy
             {
                 let _ = proxy.send_event(UserEvent::ImageReady);

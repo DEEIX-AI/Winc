@@ -387,6 +387,13 @@ impl Document {
                     self.apply(transaction);
                 }
             }
+            Command::JumpToBracket => {
+                let quoted = self.highlighter.quoted_brackets(&self.text);
+                let target = transform::jump_to_bracket(&self.text, self.selection.head, quoted);
+                if let Some(target) = target {
+                    self.selection = Selection::point(target);
+                }
+            }
             command => {
                 let before = self.selection.head;
                 // 左右移动、按段落移动、移到文件末尾时跳过折叠隐藏的行。跳到配对括号、全选
@@ -537,9 +544,6 @@ impl Document {
             Command::DocStart { extend } => sel.moved_to(0, extend),
             Command::DocEnd { extend } => sel.moved_to(text.end_pos(), extend),
             Command::SelectAll => Selection::new(0, text.end_pos()),
-            Command::JumpToBracket => {
-                transform::jump_to_bracket(text, sel.head).map_or(sel, Selection::point)
-            }
             _ => sel,
         }
     }

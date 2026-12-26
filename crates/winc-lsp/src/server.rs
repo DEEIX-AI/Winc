@@ -214,26 +214,24 @@ pub fn path_uri(path: &[u8]) -> Option<String> {
 }
 
 /// 返回文件 URI 中解码后的路径（原始字节，以 `/` 开头），与 [`path_uri`] 互逆；不是没有主机名的
-/// 文件 URI 或无法解码时返回 `None`。
+/// 文件 URI 或无法解码时返回 `None`。盘符同样改为大写。
 pub fn uri_path(uri: &str) -> Option<Vec<u8>> {
     let rest = uri.strip_prefix("file://")?;
     let path = rest.strip_prefix("localhost").unwrap_or(rest);
     if !path.starts_with('/') || path.contains(['#', '?']) {
         return None;
     }
-    percent_decode(path).filter(|bytes| !bytes.contains(&0))
+    let mut bytes = percent_decode(path).filter(|bytes| !bytes.contains(&0))?;
+    upper_drive(&mut bytes);
+    Some(bytes)
 }
 
 /// 将服务器给出的文件 URI 改写为 [`file_uri`] 的写法，使同一文件的 URI 可以逐字节比较。
 ///
 /// 服务器常由路径重新生成 URI，盘符的大小写、`:` 是否写作 `%3A`、保留字符和非 ASCII 字符是否
 /// 编码都可能不同；解码后按同一规则重新编码即可消除差别。其他 URI 和无法解码的 URI 原样返回。
-pub(crate) fn canonical_uri(uri: &str) -> String {
-    canonical(uri, cfg!(windows))
-}
-
-/// 按 [`canonical_uri`] 改写 URI；`windows` 为真时把盘符改为大写。
-fn canonical(uri: &str, windows: bool) -> String {
+/// `windows` 表示服务器所在主机是否为 Windows，为真时把盘符改为大写。
+pub(crate) fn canonical_uri(uri: &str, windows: bool) -> String {
     let Some((host, path)) = (uri.strip_prefix("file://"))
         .and_then(|rest| Some(rest.split_at(rest.find('/')?)))
         .filter(|(_, path)| !path.contains(['#', '?']))
@@ -285,7 +283,7 @@ fn percent_decode(text: &str) -> Option<Vec<u8>> {
 }
 
 /// 把以 `/` 开头的 URI 路径中的盘符改为大写。Windows 的盘符不区分大小写。
-pub(crate) fn upper_drive(path: &mut [u8]) {
+fn upper_drive(path: &mut [u8]) {
     if let [b'/', drive, b':', ..] = path {
         drive.make_ascii_uppercase();
     }

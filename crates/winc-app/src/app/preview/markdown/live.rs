@@ -104,7 +104,7 @@ impl App {
             Key::Named(NamedKey::ArrowRight) => return self.live_horizontal(true),
             Key::Named(NamedKey::Space) if !shift && self.live_space() => return true,
             Key::Character(c) if c == " " && !shift && self.live_space() => return true,
-            Key::Character(c) if (c == "`" || c == "~") && self.live_fence_char(c) => {
+            Key::Character(c) if (c == "`" || c == "~") && self.live_fence(Some(c)) => {
                 return true;
             }
             _ => {}
@@ -446,7 +446,7 @@ impl App {
     /// 列表项或引用中时返回 `false`，由调用方按普通方式换行。
     fn live_enter(&mut self, shift: bool, source: bool) -> bool {
         use winc_preview::markdown::enter;
-        if !source && !shift && self.live_fence() {
+        if !source && !shift && self.live_fence(None) {
             return true;
         }
         if !source && self.live_leaf().is_some_and(|l| !l.prose) {
@@ -565,55 +565,6 @@ impl App {
     /// 在源代码中按 Tab 或 ⇧Tab：条件同 [`Self::source_markdown_enter`]，调整列表项的层级。
     pub(in crate::app) fn source_markdown_list_shift(&mut self, outdent: bool) -> bool {
         self.source_markdown_keys() && self.shift_list(outdent, true)
-    }
-
-    /// 补全闭围栏：在围栏行（```` ```rust ````、`$$`）末尾按回车时，光标移到两行围栏之间的空行。
-    ///
-    /// 规则见 `winc_preview::markdown::enter::fence`。光标位于代码块中间的行、有选区、
-    /// 或当前行不是围栏时返回 `false`。刚输入的围栏可能已解析为未闭合的代码块，
-    /// 也可能仍是正文段落，因此两种情况都按原文判断。
-    pub(super) fn live_fence(&mut self) -> bool {
-        let leaf = self.live_leaf();
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
-            return false;
-        }
-        let caret = doc.selection.head.min(rope.len_chars());
-        let line = rope.char_to_line(caret);
-        if leaf.is_some_and(|l| !l.prose && rope.byte_to_line(l.leaf.start) != line) {
-            return false;
-        }
-        let byte = rope.char_to_byte(caret);
-        let start = rope.line_to_byte(line);
-        let before = rope.byte_slice(start..byte).to_string();
-        let text = |l| crate::app::preview::line_text(rope, l);
-        let after = text(line)[byte - start..].to_owned();
-        if !before.contains(['`', '~', '$']) {
-            return false;
-        }
-        let below: Vec<String> = (line + 1..rope.len_lines()).map(text).collect();
-        let fence =
-            winc_preview::markdown::enter::fence(&before, &after, below.iter().map(String::as_str));
-        let Some((head, tail)) = fence else {
-            return false;
-        };
-        // 分两次插入：换行符按文档的行尾风格生成，光标停在两段文字之间。
-        self.run(winc_editor::Command::Insert(head));
-        let at = self.editor.active().map(|d| d.selection.head);
-        self.run(winc_editor::Command::Insert(tail));
-        if let Some(doc) = self.editor.active_mut()
-            && let Some(at) = at
-        {
-            doc.selection = winc_core::Selection::point(at);
-        }
-        self.preview.markdown.goal = None;
-        self.start_live_editing();
-        true
     }
 
     /// 按 Tab、⇧Tab 调整列表项的层级：缩进为上一项的子项，或退出一层。
@@ -1074,69 +1025,35 @@ impl App {
         true
     }
 
-    /// 处理正文中输入的 `` ` ``、`~`（`mark`）：输入后该行成为未闭合的开围栏时，立即在下一行
-    /// 补上闭围栏，光标留在开围栏之后，可以继续输入语言名。
-    ///
-    /// 未闭合的围栏会使其后的全部内容成为代码，补全之前整篇的外观都会改变。不构成开围栏、
-    /// 下方已有闭围栏、有选区、或光标位于代码块等块中时返回 `false`，按普通输入处理。
-    pub(super) fn live_fence_char(&mut self, mark: &str) -> bool {
-        let composing = !self.preedit_at(Focus::Editor).is_empty();
-        if composing || self.live_leaf().is_some_and(|l| !l.prose) {
-            return false;
-        }
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
-            return false;
-        }
-        let caret = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
-        let line = rope.byte_to_line(caret);
-        let text = |l| crate::app::preview::line_text(rope, l);
-        let current = text(line);
-        let at = (caret - rope.line_to_byte(line)).min(current.len());
-        let typed = format!("{}{mark}", &current[..at]);
-        // 只在恰好输入第三个字符时补全：更长的围栏由回车补全。
-        if typed.len() - typed.trim_end_matches(mark).len() != 3 * mark.len() {
-            return false;
-        }
-        let below: Vec<String> = (line + 1..rope.len_lines()).map(text).collect();
-        let below = below.iter().map(String::as_str);
-        let fence = winc_preview::markdown::enter::fence(&typed, &current[at..], below);
-        let Some((_, tail)) = fence else {
-            return false;
-        };
-        self.run(winc_editor::Command::Insert(mark.to_owned()));
-        let at = self.editor.active().map(|d| d.selection.head);
-        self.run(winc_editor::Command::Insert(tail));
-        if let Some(doc) = self.editor.active_mut()
-            && let Some(at) = at
-        {
-            doc.selection = winc_core::Selection::point(at);
-        }
-        self.preview.markdown.goal = None;
-        self.start_live_editing();
-        true
-    }
-
     /// 返回光标所在的围栏代码块或 `$$` 公式各行的位置；光标不在这类块中时为 `None`。
     pub(super) fn live_fenced(&self) -> Option<Fenced> {
         let live = self.live_leaf().filter(|l| !l.prose && !l.table)?;
         let rope = self.editor.active()?.text().rope()?;
         let len = rope.len_bytes();
-        // 引用、列表中的代码块各行带有引用标记和缩进。
+        let first = rope.byte_to_line(live.leaf.start.min(len));
+        let depth = (rope.line(first).chars())
+            .take_while(|c| matches!(c, ' ' | '\t' | '>'))
+            .filter(|&c| c == '>')
+            .count();
+        // 引用、列表中的代码块各行带有引用标记和缩进，比开围栏多出的 `>` 属于内容。
         let text = |l: usize| {
             let text = rope.line(l).to_string();
-            text.trim_matches([' ', '\t', '>', '\n', '\r']).to_owned()
+            let mut quotes = depth;
+            let text = text.trim_start_matches(|c| match c {
+                '>' if quotes > 0 => {
+                    quotes -= 1;
+                    true
+                }
+                _ => matches!(c, ' ' | '\t'),
+            });
+            text.trim_end_matches([' ', '\t', '\n', '\r']).to_owned()
         };
-        let first = rope.byte_to_line(live.leaf.start.min(len));
         let open = text(first);
         let mark = ["```", "~~~", "$$"]
             .into_iter()
             .find(|m| open.starts_with(m))?;
+        // 闭围栏不短于开围栏，较短的一行属于内容。
+        let run = open.len() - open.trim_start_matches(&mark[..1]).len();
         let end = live
             .leaf
             .end
@@ -1149,14 +1066,16 @@ impl App {
         }
         let close = text(last);
         let closed =
-            last > first && close.starts_with(mark) && close.chars().all(|c| mark.starts_with(c));
+            last > first && close.len() >= run && close.chars().all(|c| mark.starts_with(c));
         let content = first + 1..if closed { last } else { last + 1 };
         Some(Fenced {
             first,
             last,
             closed,
-            bare: open.chars().all(|c| mark.starts_with(c)),
-            empty: content.clone().all(|l| text(l).is_empty()),
+            bare: open.len() == run,
+            // 公式的内容可以从 `$$` 所在的一行开始。
+            empty: (mark != "$$" || open.len() == run)
+                && content.clone().all(|l| text(l).is_empty()),
             content,
         })
     }
@@ -1169,7 +1088,7 @@ impl App {
         let (a, b) = (rope.line_to_char(fenced.first), rope.line_end(fenced.last));
         self.run_in_range(
             winc_core::Selection::new(a, b),
-            winc_editor::Command::Insert(text),
+            winc_editor::Command::Paste(text),
             |doc| doc.selection = winc_core::Selection::point(a),
         );
         self.preview.markdown.goal = None;

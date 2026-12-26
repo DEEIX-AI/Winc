@@ -3,7 +3,8 @@
 #[cfg(test)]
 mod tests;
 
-use std::io::{self, Read, Seek};
+use std::borrow::Cow;
+use std::io::{self, Cursor, Read, Seek};
 use std::path::Path;
 
 use super::Metadata;
@@ -63,10 +64,8 @@ impl Opened {
             Source::Remote(target, path) => Ok(Box::new(Sequential {
                 target,
                 path,
-                prefix: &self.prefix.0,
-                offset: 0,
-                // 文件是空的、或开头的部分已是全部内容时，读完它就结束。
-                ended: self.prefix.1 && self.prefix.0.is_empty(),
+                chunk: Cursor::new(Cow::Borrowed(&self.prefix.0)),
+                offset: self.prefix.0.len() as u64,
                 complete: self.prefix.1,
             })),
         }
@@ -82,34 +81,24 @@ impl Opened {
 struct Sequential<'a> {
     target: &'a Target,
     path: &'a [u8],
-    /// 打开时已取回的开头部分，以及它是否已是全部内容。
-    prefix: &'a [u8],
-    complete: bool,
+    /// 首段借用打开时的内容，后续各段按单次请求的上限取回。
+    chunk: Cursor<Cow<'a, [u8]>>,
     offset: u64,
-    ended: bool,
+    complete: bool,
 }
 
 impl Read for Sequential<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.ended || buf.is_empty() {
-            return Ok(0);
-        }
-        // 已取回的开头部分直接给出，不发请求。
-        let taken = usize::try_from(self.offset).unwrap_or(usize::MAX);
-        if let Some(rest) = self.prefix.get(taken..).filter(|rest| !rest.is_empty()) {
-            let count = rest.len().min(buf.len());
-            buf[..count].copy_from_slice(&rest[..count]);
-            self.offset += count as u64;
-            self.ended = self.complete && count == rest.len();
+        let count = self.chunk.read(buf)?;
+        if count != 0 || buf.is_empty() || self.complete {
             return Ok(count);
         }
-        let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
         let connection = remote::connection(self.target)?;
-        let (data, end) = connection.read_range(self.path, self.offset, len)?;
-        buf[..data.len()].copy_from_slice(&data);
+        let (data, end) = connection.read_range(self.path, self.offset, remote::MAX_READ)?;
         self.offset += data.len() as u64;
-        self.ended = end;
-        Ok(data.len())
+        self.chunk = Cursor::new(Cow::Owned(data));
+        self.complete = end;
+        self.chunk.read(buf)
     }
 }
 
@@ -194,11 +183,11 @@ impl From<std::fs::File> for Handle {
     }
 }
 
-fn check_regular(metadata: &Metadata) -> io::Result<()> {
-    if metadata.is_dir() {
+pub(super) fn check_regular(kind: super::Kind) -> io::Result<()> {
+    if kind.is_dir() {
         return Err(io::ErrorKind::IsADirectory.into());
     }
-    if !metadata.is_file() {
+    if !kind.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "not a regular file",
@@ -220,7 +209,7 @@ pub fn open(path: impl AsRef<Path>, sniff: usize) -> io::Result<Opened> {
         let connection = remote::connection(&at.target)?;
         let (metadata, real, prefix) = connection.open(&at.path, PREFIX)?;
         // 与本机一致：目录不能当作文件打开读取。
-        check_regular(&metadata)?;
+        check_regular(metadata.kind)?;
         // OPEN 读满时不一定已到文件末尾，后续以 READ 的结束标志为准。
         let complete = prefix.len() < PREFIX as usize;
         return Ok(Opened {
@@ -233,7 +222,7 @@ pub fn open(path: impl AsRef<Path>, sniff: usize) -> io::Result<Opened> {
     super::check_readable(path)?;
     let mut file = std::fs::File::open(path)?;
     let metadata = Metadata::from(&file.metadata()?);
-    check_regular(&metadata)?;
+    check_regular(metadata.kind)?;
     let mut head = Vec::with_capacity(sniff);
     (&mut file).take(sniff as u64).read_to_end(&mut head)?;
     Ok(Opened {

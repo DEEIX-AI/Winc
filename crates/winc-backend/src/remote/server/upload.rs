@@ -136,6 +136,15 @@ impl Upload {
 pub(super) fn finish_upload(upload: Option<Upload>, payload: &[u8]) -> io::Result<Vec<u8>> {
     let mut input = Reader::new(payload);
     let commit = input.u8()?;
+    let expected = if input.has_more() {
+        Some(
+            (input.u8()? != 0)
+                .then(|| wire::read_metadata(&mut input))
+                .transpose()?,
+        )
+    } else {
+        None
+    };
     input.finish()?;
     let upload = upload.ok_or_else(|| wire::invalid("save was not started"))?;
     if commit == 0 {
@@ -145,13 +154,14 @@ pub(super) fn finish_upload(upload: Option<Upload>, payload: &[u8]) -> io::Resul
     let options = crate::fs::SaveOptions {
         bom: upload.bom,
         in_memory: upload.in_memory,
+        expected: expected.as_ref(),
         ..Default::default()
     };
     // 符号链接写入其指向的文件，不替换链接本身；文件尚不存在时按原路径新建。
     let path = host_path::native(&upload.path)?;
     let resolved = real_path(&path).ok();
     let target = resolved.as_deref().unwrap_or(&path);
-    let saved = crate::fs::save(target, &options, |out| match &mut upload.spilled {
+    let saved = crate::fs::save_local(target, &options, |out| match &mut upload.spilled {
         Some(file) => {
             use std::io::Seek;
             file.rewind()?;

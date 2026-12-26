@@ -721,10 +721,12 @@ impl Document {
 
     /// 复制一份用于新窗口打开的文档副本，保留当前文本内容、未保存状态、语言、编码与视图位置。
     ///
-    /// 尚未读取或非内存文本的磁盘文档（如图片、PDF、十六进制视图、大文件）生成对应的待读取占位，
-    /// 由目标窗口重新打开；既非内存文本又无路径的特殊标签返回 `None`。
+    /// 尚未读取的文件、非文本视图和没有修改的大文件由目标窗口重新打开。
+    /// 无法复制文本或没有可重新打开的路径时返回 `None`。
     pub fn clone_for_window(&self, id: DocumentId) -> Option<Self> {
-        if self.pending || !self.edits_text() || self.text.rope().is_none() {
+        let mode = self.preview_mode();
+        let text = self.edits_text() || mode == PreviewMode::Preview;
+        if self.pending || !text || (self.is_large() && !self.is_dirty()) {
             let path = self.path.clone()?;
             let mut copy = Self::pending(id, path);
             copy.opened_path = self.opened_path.clone();
@@ -740,8 +742,7 @@ impl Document {
             }
             return Some(copy);
         }
-        let rope = self.text.rope()?;
-        let mut copy = Self::from_content(id, Content::Rope(rope.clone()));
+        let mut copy = Self::from_content(id, replaced::snapshot(&self.text)?);
         copy.path = self.path.clone();
         copy.opened_path = self.opened_path.clone();
         copy.untitled_name = self.untitled_name.clone();
@@ -758,14 +759,12 @@ impl Document {
         copy.editorconfig = self.editorconfig.clone();
         copy.indent_override = self.indent_override;
         copy.tab_width_override = self.tab_width_override;
-        copy.readonly = self.readonly;
+        copy.readonly = !self.text_editable();
         copy.locked = self.locked;
-        copy.preview_locked = self.preview_locked;
-        copy.split = self.split;
-        copy.rendered = self.rendered;
-        copy.readonly_before_preview = self.readonly_before_preview;
         copy.highlighter = Highlighter::new(self.highlighter.language());
         copy.language_chosen = self.language_chosen;
+        copy.set_preview_mode(mode);
+        copy.preview_locked = self.preview_locked;
         copy.disk_mtime = self.disk_mtime;
         copy.source = self.source.clone();
         copy.disk_len = self.disk_len;

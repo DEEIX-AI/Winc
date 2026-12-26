@@ -334,24 +334,40 @@ impl Git {
         Some(String::from_utf8_lossy(&stdout).trim().to_owned())
     }
 
-    /// 取出最新一条储藏并恢复其中的更改，已暂存的内容仍然暂存。
+    /// 按提交号 `oid` 恢复储藏中的更改，已暂存的内容仍然暂存。成功后删除该条储藏。暂存的内容与
+    /// 工作区不同又未能恢复时保留储藏，更改已恢复而储藏仍在时返回说明原因的提示。
     ///
     /// 暂存区无法恢复时 `git` 不改动工作区，这时只恢复工作区中的内容。其他失败（例如未跟踪的文件
     /// 已存在）可能已经恢复了一部分，不再重试。
     ///
     /// # Errors
     ///
-    /// 同 [`Git::operate`]，更改仍在储藏里。
-    pub fn restore_stash(&self, root: &Path) -> Result<String, String> {
-        self.operate(root, &["stash", "pop", "--index"])
-            .or_else(|error| {
-                let mut command = self.command(root);
-                command.args(["diff-index", "--quiet", "--ignore-submodules=all"]);
-                command.args(["HEAD", "--"]);
-                self.run(&mut command, STATUS_TIMEOUT, &Cancel::default())
-                    .map_err(|_| error)?;
-                self.operate(root, &["stash", "pop"])
-            })
+    /// 恢复储藏失败时返回 Git 给出的原因。
+    pub fn restore_stash(&self, root: &Path, oid: &str) -> Result<Option<String>, String> {
+        if let Err(error) = self.operate(
+            root,
+            &["stash", "apply", "--index", "--end-of-options", oid],
+        ) {
+            let mut command = self.command(root);
+            command.args(["diff-index", "--quiet", "--ignore-submodules=all"]);
+            command.args(["HEAD", "--"]);
+            self.run(&mut command, STATUS_TIMEOUT, &Cancel::default())
+                .map_err(|_| error)?;
+            self.operate(root, &["stash", "apply", "--end-of-options", oid])?;
+            // 储藏的第二个父提交是当时的暂存区。
+            let mut command = self.command(root);
+            command.args(["diff-tree", "--quiet", &format!("{oid}^2"), oid, "--"]);
+            if self
+                .run(&mut command, STATUS_TIMEOUT, &Cancel::default())
+                .is_err()
+            {
+                return Ok(Some(winc_i18n::t!("git-switch-index-kept").to_owned()));
+            }
+        }
+        Ok(self
+            .stash(root, "drop", oid)
+            .err()
+            .map(|error| winc_i18n::t!("git-switch-drop-failed", error = error)))
     }
 
     /// 是否工作区中有未合并（冲突）的文件；`git` 运行失败时按没有处理。

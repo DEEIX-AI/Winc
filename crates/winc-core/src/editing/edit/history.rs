@@ -15,8 +15,8 @@ pub struct History {
     redo: Vec<Transaction>,
     /// 撤销栈中各事务占用内存之和（字节），即各事务 `bytes` 之和。
     pub(super) undo_bytes: usize,
-    /// 撤销栈撤到底时的版本号：打开时的原始内容为 0；丢弃过最早的事务后，是被丢弃的最后一个事务
-    /// 的版本号，撤到底时的内容正是应用该事务之后的内容。
+    /// 撤销栈撤到底时的版本号：打开时的原始内容为 0，清空时重新分配。丢弃过最早的事务后，是被
+    /// 丢弃的最后一个事务的版本号，撤到底时的内容正是应用该事务之后的内容。
     base_version: u64,
     /// 已分配的最大版本号；下一个事务取该值加 1。
     next_version: u64,
@@ -166,9 +166,10 @@ impl History {
         self.undo.clear();
         self.redo.clear();
         self.undo_bytes = 0;
-        self.base_version = 0;
-        self.saved_version = Some(0);
-        self.sealed = true;
+        // 版本号不重复使用：清空之前发起的后台保存写完时，不会把新内容记为已保存。
+        self.next_version += 1;
+        self.base_version = self.next_version;
+        self.mark_saved();
     }
 
     /// 记录一个已经应用到文本上的事务。

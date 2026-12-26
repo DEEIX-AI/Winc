@@ -527,7 +527,7 @@ impl App {
         if let Some(entry) = self.git.blame.data.get_mut(&key)
             && entry.revision != revision
         {
-            entry.blame = Arc::new(shifted(&entry.blame, &entry.text, &rope));
+            shift_blame(Arc::make_mut(&mut entry.blame), &entry.text, &rope);
             entry.text = rope.clone();
             entry.revision = revision;
             self.git.blame.due.insert(key, Instant::now() + BLAME_IDLE);
@@ -957,11 +957,11 @@ pub(crate) fn blame_time(commit: &BlameCommit, now: i64) -> String {
     display_at(commit.time + commit.offset, commit.time, now)
 }
 
-/// 返回文本从 `old` 变为 `new` 后平移得到的逐行追溯。
+/// 文本从 `old` 变为 `new` 后同步移动逐行追溯记录。
 ///
 /// 首尾未变的行沿用 `blame` 中的提交，中间修改过的行记为「未提交」。只按整行比较首尾相同的
 /// 部分，不运行 `git`；行数随改动增减。`git` 不追溯末尾换行符之后的空行，此处同样不补。
-fn shifted(blame: &Blame, old: &Rope, new: &Rope) -> Blame {
+fn shift_blame(blame: &mut Blame, old: &Rope, new: &Rope) {
     let (old_n, new_n) = (old.len_lines(), new.len_lines());
     let (old_len, new_len) = (old.len_bytes(), new.len_bytes());
     let same = same_bytes(old, new, false);
@@ -980,37 +980,31 @@ fn shifted(blame: &Blame, old: &Rope, new: &Rope) -> Blame {
     let tail = lines_from(old, old_len - same)
         .min(lines_from(new, new_len - same))
         .min(old_n.min(new_n) - head);
-    let mut commits = blame.commits.clone();
-    let uncommitted = match commits.iter().position(|c| c.uncommitted) {
+    let uncommitted = match blame.commits.iter().position(|c| c.uncommitted) {
         Some(i) => i,
         None => {
-            commits.push(BlameCommit {
+            blame.commits.push(BlameCommit {
                 uncommitted: true,
                 ..BlameCommit::default()
             });
-            commits.len() - 1
+            blame.commits.len() - 1
         }
     } as u32;
-    let row = |line: usize| {
-        let commit = blame.lines.get(line).copied().unwrap_or(uncommitted);
-        let origin = blame.origins.get(line).copied().unwrap_or_default();
-        (commit, origin)
-    };
-    let (lines, origins) = (0..head)
-        .map(row)
-        .chain(std::iter::repeat_n(
-            (uncommitted, Default::default()),
-            new_n - head - tail,
-        ))
-        .chain((old_n - tail..old_n).map(row))
-        .take((blame.lines.len() + new_n).saturating_sub(old_n))
-        .unzip();
-    Blame {
-        commits,
-        lines,
-        origins,
-        files: blame.files.clone(),
-    }
+
+    // 末尾没有追溯记录的行数保持不变，提交编号和历史位置同步替换。
+    let missing = old_n.saturating_sub(blame.lines.len());
+    let len = new_n.saturating_sub(missing);
+    let start = head.min(blame.lines.len()).min(len);
+    let changed = start..(old_n - tail).min(blame.lines.len());
+    let count = (new_n - tail).min(len) - start;
+    blame
+        .lines
+        .splice(changed.clone(), std::iter::repeat_n(uncommitted, count));
+    blame
+        .origins
+        .splice(changed, std::iter::repeat_n(Default::default(), count));
+    blame.lines.truncate(len);
+    blame.origins.truncate(len);
 }
 
 /// 返回两份文本开头（`back` 为真时是末尾）相同的字节数，按块比较。

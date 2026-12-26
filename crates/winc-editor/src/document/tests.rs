@@ -577,6 +577,29 @@ fn large_file_refuses_to_save_after_external_change() {
 }
 
 #[test]
+fn a_background_save_does_not_mark_a_later_conversion_as_saved() {
+    use winc_backend::fs;
+
+    let dir = scratch("save-conversion");
+    let path = dir.join("lines.txt");
+    fs::write(&path, "a\nb\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    let file = fs::open(&path, 0).unwrap().into_handle();
+    doc.text = Content::Large(Box::new(LargeText::open(file).unwrap()));
+    let job = doc.begin_save().unwrap().unwrap();
+    let converted = doc
+        .large_format_source()
+        .unwrap()
+        .convert_line_endings(LineEnding::CrLf, &Default::default())
+        .unwrap()
+        .unwrap();
+    assert!(doc.apply_formatted_large(doc.revision, converted, LineEnding::CrLf));
+    doc.finish_save(job.run()).unwrap();
+    assert!(doc.is_dirty());
+    fs::remove_all(&dir).unwrap();
+}
+
+#[test]
 fn large_files_save_in_the_background_while_editing() {
     let dir = scratch("large-background");
     let path = dir.join("big.log");

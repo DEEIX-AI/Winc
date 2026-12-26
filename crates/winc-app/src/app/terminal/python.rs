@@ -139,7 +139,11 @@ impl App {
                     }
                 }
             } else {
-                let found = |venv: &PathBuf| winc_backend::fs::is_file(venv.join("pyvenv.cfg"));
+                // 集成脚本也加载没有 `pyvenv.cfg` 的 conda 环境，同样要先询问。
+                let found = |venv: &PathBuf| {
+                    winc_backend::fs::is_file(venv.join("pyvenv.cfg"))
+                        || winc_backend::fs::is_dir(venv.join("conda-meta"))
+                };
                 candidates.into_iter().find(found)
             };
             let Some(venv) = venv else {

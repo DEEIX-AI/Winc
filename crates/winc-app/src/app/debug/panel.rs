@@ -465,7 +465,7 @@ impl App {
                     None => format!("{} = {value}", node.name),
                 });
             }
-            DebugHit::CopyVariable(_) => return Some(t!("common-copy").to_owned()),
+            DebugHit::CopyVariable(_) => return Some(Action::Copy.title().to_owned()),
             DebugHit::CopyOutput => return Some(t!("debug-copy-output").to_owned()),
             DebugHit::ClearOutput => return Some(t!("debug-clear-output").to_owned()),
             DebugHit::Choose

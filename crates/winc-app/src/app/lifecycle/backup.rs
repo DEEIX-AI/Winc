@@ -105,8 +105,8 @@ impl Written {
 /// 按现场重新打开标签、恢复未保存的内容之后，需要交给界面记录的信息。
 #[derive(Default)]
 pub(crate) struct Restored {
-    /// 已恢复的文档及其备份文件。
-    backups: Vec<(DocumentId, PathBuf)>,
+    /// 已恢复的文档及其备份文件。备份改为恢复到未命名标签时，还有它原来对应的文件。
+    backups: Vec<(DocumentId, PathBuf, Option<PathBuf>)>,
     /// 磁盘上的文件在此期间被其他程序修改过的文档名。
     conflicts: Vec<String>,
     /// 占用的备份目录及其锁（见 `BackupState::lock`）。
@@ -310,24 +310,21 @@ pub(crate) fn restore_prepared(
     let earlier: Vec<DocumentId> = editor.tabs().iter().map(|doc| doc.id).collect();
     let earlier_active = editor.active().map(|doc| doc.id);
     let mut active = None;
-    // 先恢复书签、断点和折叠的块，之后打开各文件时由文件自行取用。
-    if let Some(session) = session {
-        editor.bookmarks = session
-            .bookmarks
-            .iter()
-            .map(|(path, lines)| (path.clone(), Bookmarks::from_lines(lines.clone())))
-            .collect();
-        for (path, lines) in &session.breakpoints {
-            let marks = editor.bookmarks.entry(path.clone()).or_default();
-            marks.set_breakpoints(lines.clone());
-        }
-        editor.folds = session.folds.iter().cloned().collect();
-    }
-
+    // 已打开的文件有未保存的修改时，备份恢复到未命名标签，不覆盖这些修改。
+    let dirty: HashSet<_> = editor
+        .documents
+        .iter()
+        .filter(|doc| doc.is_dirty())
+        .filter_map(|doc| doc.path.clone())
+        .collect();
     // 正文读不出来的备份不恢复（和头坏了的一样跳过），文件原样留在磁盘上。
     let mut put_back =
         |editor: &mut Editor, saved: (backup::Backup, Option<backup::BackupRead>)| {
-            let (backup, read) = saved;
+            let (mut backup, read) = saved;
+            let moved = backup.path.take_if(|path| {
+                !dirty.is_empty()
+                    && (dirty.contains(path) || dirty.contains(&editor.document_path(path)))
+            });
             let (index, conflict) = match read {
                 Some(read) => editor.restore_backup_with(&backup, read),
                 None => editor.restore_backup(&backup)?,
@@ -336,7 +333,8 @@ pub(crate) fn restore_prepared(
             if conflict {
                 restored.conflicts.push(doc.name().into_owned());
             }
-            restored.backups.push((doc.id, backup.file));
+            let moved = moved.or(backup.path.filter(|_| doc.path.is_none()));
+            restored.backups.push((doc.id, backup.file, moved));
             Some(index)
         };
 
@@ -408,7 +406,7 @@ pub(crate) fn restore_prepared(
     // 尚未读取的标签读取时按选过的编码解码，取自备份的标签之后从磁盘重读时按该编码解码；恢复
     // 之前已读取的标签不受影响。
     for (path, key) in session.iter().flat_map(|session| &session.encodings) {
-        let from_backup = |doc: &Document| restored.backups.iter().any(|(id, _)| *id == doc.id);
+        let from_backup = |doc: &Document| restored.backups.iter().any(|(id, ..)| *id == doc.id);
         let doc = (editor.documents.iter_mut())
             .find(|doc| doc.path.as_deref() == Some(path.as_path()))
             .filter(|doc| doc.is_pending() || from_backup(doc));
@@ -419,6 +417,18 @@ pub(crate) fn restore_prepared(
 
     let mut terminal_active = None;
     if let Some(session) = session {
+        // 行号对应备份中的正文，须在恢复未保存的修改之后应用。
+        let mut bookmarks: winc_editor::BookmarkMap = session
+            .bookmarks
+            .iter()
+            .map(|(path, lines)| (path.clone(), Bookmarks::from_lines(lines.clone())))
+            .collect();
+        for (path, lines) in &session.breakpoints {
+            let marks = bookmarks.entry(path.clone()).or_default();
+            marks.set_breakpoints(lines.clone());
+        }
+        editor.restore_annotations(bookmarks, session.folds.iter().cloned().collect());
+
         let markers = restore_session_panes(editor, session, &opened, &[]);
         let groups = session.terminal.iter().flat_map(|t| &t.groups);
         terminal_active = groups.clone().zip(&markers).find_map(|(group, id)| {
@@ -438,6 +448,14 @@ pub(crate) fn restore_prepared(
             editor.move_document(at, tabs - 1);
         }
     }
+    // 用户刚打开的文件只在其他窗格中时，换到那个窗格。
+    if let Some(id) = earlier_active
+        && !editor.tabs().iter().any(|doc| doc.id == id)
+        && let Some(pane) = (editor.panes.others.iter()).find(|pane| pane.tabs.contains(&id))
+    {
+        editor.focus_pane(pane.id);
+    }
+    let tabs = editor.tab_count();
     // 用户刚打开的文件优先，其次是现场中的终端、当时的当前标签；当前标签须属于前台窗格。
     let shown = |at: &usize| *at < tabs;
     editor.active = earlier_active
@@ -459,6 +477,21 @@ pub(crate) fn restore_launch(
     root: Option<&Path>,
     plugins: bool,
 ) -> Restored {
+    // 命令行文件先于所在目录打开，按目录的写法匹配现场中的标签和备份。
+    if let Some(workspace) = &editor.workspace {
+        for doc in &mut editor.documents {
+            if doc.is_pending()
+                && let Some(path) = doc
+                    .path
+                    .as_deref()
+                    .and_then(|p| workspace.links().logical(p))
+            {
+                let given = doc.opened_path.take().or_else(|| doc.path.take());
+                doc.opened_path = given.filter(|p| *p != path);
+                doc.path = Some(path);
+            }
+        }
+    }
     let prepared = prepare_restore(editor.root(), session, root);
     let restored = restore_prepared(editor, session, prepared, plugins);
     let path = editor.active().and_then(|d| d.path.as_deref());
@@ -537,18 +570,13 @@ impl App {
 
     /// 记录刚恢复的文档已有备份，不需要立即重写；对磁盘上的文件在此期间被修改过的文档，提示用户。
     pub(crate) fn adopt_restored(&mut self, restored: Restored) {
-        if !self.terminal_enabled() {
+        if !self.can_restore_terminal() {
             for (_, document) in &restored.terminal_groups {
                 if let Some(document) = document {
                     self.detach_terminal_editor_document(*document);
                 }
             }
-        }
-        if self.terminal_enabled()
-            && restored.terminal_groups.iter().any(|(_, id)| id.is_some())
-            && self.terminal.tab_count() == 0
-            && self.terminal.want.is_empty()
-        {
+        } else if restored.terminal_groups.iter().any(|(_, id)| id.is_some()) {
             self.terminal.groups = restored
                 .terminal_groups
                 .into_iter()
@@ -569,11 +597,12 @@ impl App {
         self.watch_document_dirs();
         let pages = (restored.pages.into_iter()).map(|(id, page)| (id, Some(page)));
         self.wait_for_pages(pages);
-        for (id, file) in restored.backups {
+        for (id, file, moved) in restored.backups {
             let Some(doc) = self.editor.document(id) else {
                 continue;
             };
             if doc.path.is_none()
+                && moved.is_none()
                 && let Some(name) = file.file_name()
             {
                 let name = name.to_string_lossy().into_owned();
@@ -581,6 +610,12 @@ impl App {
             }
             let revision = doc.revision;
             self.mark_written(id, file, revision, None);
+            // 有路径的备份恢复成未命名文档后，下次写入自己的备份文件。
+            if moved.is_some()
+                && let Some(written) = self.backup.written.get_mut(&id)
+            {
+                written.source = moved;
+            }
         }
         if !restored.conflicts.is_empty() {
             let names: Vec<String> = restored

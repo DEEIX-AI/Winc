@@ -332,7 +332,7 @@ impl App {
     /// 返回一并提交的其他仓库各自的范围：勾选式下为勾选的文件，暂存区视图中为暂存区的内容。修改
     /// 上一次提交时，以及正在合并或变基的仓库，不一并提交。
     fn other_scopes(&self) -> Vec<PendingScope> {
-        if !self.commit_shows_others() || self.git.commit.amend {
+        if !self.commit_includes_others() {
             return Vec::new();
         }
         if self.git.commit.staging() {

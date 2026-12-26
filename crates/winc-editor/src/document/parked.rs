@@ -35,6 +35,19 @@ impl Parked {
         self.views.is_empty()
     }
 
+    /// 整体换入文本时按原来的行列定位各窗格的光标，丢弃依赖原文的选区和断行。
+    pub(super) fn replace_text(&mut self, old: &Content, new: &Content) {
+        for (_, view) in &mut self.views {
+            let (line, col) = old.pos_to_line_col(view.selection.head);
+            *view = View {
+                selection: Selection::point(new.line_col_to_pos(line, col)),
+                top: view.top,
+                scroll_x: view.scroll_x,
+                ..View::default()
+            };
+        }
+    }
+
     /// 文本即将被修改：从 `start` 起的 `removed` 个字符换成 `inserted` 个字符，`lines` 是修改
     /// 开始的行和增加的行数（减少时为负）。
     pub(crate) fn edit(
@@ -128,6 +141,15 @@ impl Parked {
 }
 
 impl Document {
+    /// 移到其他窗口时清除原窗口的窗格状态、后台断行请求和查找条筛选。
+    pub(crate) fn detach_window(&mut self) {
+        self.parked = Parked::default();
+        self.invalidate_pending_wrap();
+        if self.folds.is_filtered() {
+            self.filter_lines(None, 0);
+        }
+    }
+
     /// 让文档显示在窗格 `pane` 里：当前的视图状态属于另一个窗格时先存入那个窗格，再换上
     /// `pane` 保存的；`pane` 没有保存时沿用 `from` 的副本，都没有时停在开头。当前的视图状态
     /// 不属于任何窗格时，`pane` 和 `from` 都没有保存就直接接过来。

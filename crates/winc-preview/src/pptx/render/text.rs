@@ -61,7 +61,7 @@ impl SvgBuilder<'_> {
             let ratio = (max_fit_h / laid.total_height).sqrt().clamp(0.55, 0.96);
             scale *= ratio;
             laid = layout_paragraphs(&raw_paragraphs, inner_w, wrap, scale, self.glyphs);
-            if laid.total_height > max_fit_h * 1.04 {
+            if scale > 0.50 && laid.total_height > max_fit_h * 1.04 {
                 scale = (scale * (max_fit_h / laid.total_height)).clamp(0.50, scale);
                 laid = layout_paragraphs(&raw_paragraphs, inner_w, wrap, scale, self.glyphs);
             }

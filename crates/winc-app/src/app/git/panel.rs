@@ -281,6 +281,9 @@ impl App {
         let clock = self.clock(crate::app::animation::SIDEBAR_ANIMATION);
         self.git.panel.motion = clock.map(|clock| (from, clock));
         self.fold_history_for_panel(open);
+        if open {
+            self.flush_dirty_log();
+        }
     }
 
     /// 隐藏面板；日志仍然保留，再次显示时原样出现。焦点在面板上时回到编辑区。
@@ -326,6 +329,7 @@ impl App {
             self.git.log.text_sel = None;
             self.git.log.refs_popover = None;
             self.sync_log_filter();
+            self.flush_dirty_log();
         }
         self.request_redraw();
     }
@@ -352,6 +356,7 @@ impl App {
         for doc in std::mem::take(&mut self.git.panel.docs) {
             self.git.log.forget(doc.id);
         }
+        self.git.log.clear_repo_cache();
         self.git.panel.at = 0;
         self.git.panel.open = false;
         self.git.panel.motion = None;
@@ -368,6 +373,7 @@ impl App {
             self.git.log.refs_popover = None;
             self.sync_log_filter();
             self.follow_panel_history();
+            self.flush_dirty_log();
         }
         self.set_focus(Focus::GitPanel);
         self.request_redraw();
@@ -427,6 +433,7 @@ impl App {
         }
         if let Some(index) = shown.and_then(|id| self.editor.index_of(id)) {
             self.editor.active = Some(index);
+            self.flush_dirty_log();
         }
         if self.focus == Focus::GitPanel {
             self.set_focus(Focus::Editor);

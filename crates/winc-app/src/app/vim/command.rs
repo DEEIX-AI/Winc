@@ -578,8 +578,10 @@ impl App {
             AppCommand::New { path: None } => self.new_file(),
             AppCommand::BufferStep(step) => {
                 let count = self.editor.tab_count();
-                for _ in 0..step.unsigned_abs().min(count) {
-                    self.cycle_tab(step > 0);
+                if count > 0 {
+                    let current = self.editor.active.unwrap_or(0);
+                    let offset = step.rem_euclid(count as isize) as usize;
+                    self.activate_tab((current + offset) % count);
                 }
             }
             AppCommand::BufferNumber(number) => self.vim_activate(number.checked_sub(1)),
@@ -596,6 +598,7 @@ impl App {
             }
             AppCommand::List(listing) => self.vim_show_list(listing),
             AppCommand::Definition => self.go_to_definition(),
+            AppCommand::Rename => self.show_lsp_rename(),
             AppCommand::Hover => self.show_lsp_hover(),
             AppCommand::SearchFiles => _ = self.run_action(Action::FindInFiles),
             AppCommand::OpenFile => self.vim_open_file(),

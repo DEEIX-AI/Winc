@@ -174,6 +174,7 @@ impl Document {
         let Some((_, saved)) = self.replaced.iter_mut().find(|(v, _)| *v == version) else {
             return;
         };
+        self.parked.replace_text(&self.text, saved);
         std::mem::swap(&mut self.text, saved);
         self.reset_run_text();
         self.reset_lsp_text();
@@ -202,7 +203,7 @@ impl Document {
 }
 
 /// 复制文本 `text`：大文件只复制片段表，复制文件句柄失败（打开的文件太多）时返回 `None`。
-fn snapshot(text: &Content) -> Option<Content> {
+pub(super) fn snapshot(text: &Content) -> Option<Content> {
     Some(match text {
         Content::Rope(rope) => Content::Rope(rope.clone()),
         Content::Large(large) => Content::Large(Box::new(large.try_clone().ok()?)),

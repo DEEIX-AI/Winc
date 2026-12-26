@@ -403,7 +403,7 @@ impl App {
         encoding: winc_lsp::PositionEncoding,
         name: &str,
     ) -> Option<Place> {
-        let path = self.lsp_uri_path(&location.uri)?;
+        let path = self.lsp_source_path(source.as_ref(), &location.uri)?;
         let target = ProtocolRange {
             source,
             encoding,

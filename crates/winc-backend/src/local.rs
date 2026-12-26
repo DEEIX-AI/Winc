@@ -37,6 +37,26 @@ pub(crate) fn is_held_open(error: &std::io::Error) -> bool {
         || is_sharing_violation(error)
 }
 
+/// 原地写入 `file` 之前截断它。
+///
+/// Windows 上其他程序锁住的内容不能写入，却会被截断，因此先确认能锁住整个文件。锁随即放开，其他
+/// 程序在写入期间仍可读取。文件系统不支持锁时照常截断。
+///
+/// # Errors
+///
+/// 其他程序锁住了文件的一部分，或截断失败时返回对应的 `std::io::Error`，文件内容不变。
+pub fn truncate_for_overwrite(file: &std::fs::File) -> std::io::Result<()> {
+    if cfg!(windows) {
+        if let Err(std::fs::TryLockError::WouldBlock) = file.try_lock() {
+            /// 其他程序锁住了文件的一部分（`ERROR_LOCK_VIOLATION`）。
+            const LOCK_VIOLATION: i32 = 33;
+            return Err(std::io::Error::from_raw_os_error(LOCK_VIOLATION));
+        }
+        let _ = file.unlock();
+    }
+    file.set_len(0)
+}
+
 /// 把写好的临时文件 `temp` 改名为 `path`，替换原有的文件。
 ///
 /// Windows 上目标正被打开时直接改名会报拒绝访问：先每隔几毫秒重试，累计约一秒；文件一直被

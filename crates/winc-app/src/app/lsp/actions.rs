@@ -44,10 +44,26 @@ pub(super) struct Actions {
     diagnosed: bool,
 }
 
+/// 同一次查询的操作共用发出请求时各文档的版本。
+pub(super) type Revisions = std::sync::Arc<[(DocumentId, u64)]>;
+
 /// 按菜单顺序排列的代码操作，每项带有给出它的服务器此次运行的唤醒标识。
-pub(super) type Found = Vec<(u64, CodeAction)>;
+#[derive(Clone)]
+pub(super) struct Found {
+    pub(super) items: Vec<(u64, CodeAction)>,
+    pub(super) revisions: Revisions,
+}
 
 impl App {
+    pub(super) fn action_revisions(&self) -> Revisions {
+        self.editor
+            .documents
+            .iter()
+            .filter(|doc| doc.path.is_some())
+            .map(|doc| (doc.id, doc.revision))
+            .collect()
+    }
+
     /// 光标或文本变化后取消旧操作，停稳时请求目前位置的操作。
     pub(super) fn lsp_action_tick(&mut self, now: Instant) -> Option<Instant> {
         let anchor = self.actions_anchor();
@@ -156,14 +172,20 @@ impl App {
             action.title = t!("config-move-options").into();
             action.kind = Some("quickfix".into());
             action.preferred = true;
-            self.lsp_actions_result(vec![(0, action)]);
+            self.lsp_actions_result(Found {
+                items: vec![(0, action)],
+                revisions: Revisions::default(),
+            });
             return true;
         }
         let automatic = !self.lsp.actions.show;
-        self.request_lsp(Feature::Actions, move |doc, caps| {
-            caps.interactive.code_actions.then_some(())?;
-            actions_request(doc, caps, doc.selection.range(), None, automatic)
-        })
+        self.request_lsp(
+            Feature::Actions(self.action_revisions()),
+            move |doc, caps| {
+                caps.interactive.code_actions.then_some(())?;
+                actions_request(doc, caps, doc.selection.range(), None, automatic)
+            },
+        )
     }
 
     /// 返回光标处查询到的代码操作；光标不是位于 `doc` 第 `revision` 版的 `at` 处时返回 `None`。
@@ -218,6 +240,7 @@ impl App {
                 .actions
                 .found
                 .as_ref()?
+                .items
                 .iter()
                 .any(|(_, action)| lights_gutter(action))
         {
@@ -231,7 +254,13 @@ impl App {
 
     /// 用鼠标或光标作为弹出菜单的定位基准。
     fn open_action_menu(&mut self) {
-        if self.lsp.actions.found.as_ref().is_none_or(Vec::is_empty) {
+        if self
+            .lsp
+            .actions
+            .found
+            .as_ref()
+            .is_none_or(|found| found.items.is_empty())
+        {
             self.hint_at_name(t!("lsp-no-actions"));
             return;
         }
@@ -261,7 +290,7 @@ impl App {
             .actions
             .found
             .as_ref()
-            .map_or(&[][..], Vec::as_slice);
+            .map_or(&[][..], |found| found.items.as_slice());
         action_menu(items)
     }
 
@@ -272,7 +301,7 @@ impl App {
             .actions
             .found
             .as_ref()
-            .and_then(|items| items.get(index))
+            .and_then(|found| found.items.get(index))
             .map(|(_, action)| action)
         {
             MenuLabel {
@@ -287,7 +316,7 @@ impl App {
 
     /// 返回代码操作菜单中一组的名称，`index` 为该组第一项的下标。
     pub(in crate::app) fn lsp_action_group_label(&self, index: usize) -> MenuLabel {
-        let action = (self.lsp.actions.found.as_ref()).and_then(|items| items.get(index));
+        let action = (self.lsp.actions.found.as_ref()).and_then(|found| found.items.get(index));
         MenuLabel::plain(action.map_or("", |(_, action)| ActionGroup::of(action).label()))
     }
 
@@ -296,8 +325,12 @@ impl App {
         if self.lsp.actions.anchor != self.actions_anchor() {
             return;
         }
-        let Some((wake, action)) = (self.lsp.actions.found.as_ref())
-            .and_then(|items| items.get(index))
+        let Some(found) = &self.lsp.actions.found else {
+            return;
+        };
+        let Some((wake, action)) = found
+            .items
+            .get(index)
             .filter(|(_, action)| action.disabled.is_none())
             .cloned()
         else {
@@ -309,6 +342,7 @@ impl App {
             }
             return;
         }
+        let revisions = found.revisions.clone();
         let key = self
             .lsp_hub()
             .borrow()
@@ -318,22 +352,27 @@ impl App {
             && let Some(key) = key
             && let Some(doc) = self.editor.active().map(|doc| doc.id)
         {
-            self.request_lsp_to(doc, key, Feature::ResolveAction, move |_, caps| {
-                caps.interactive.resolve_action.then(|| {
-                    Request::Interactive(InteractiveRequest::ResolveAction(Box::new(
-                        action.clone(),
-                    )))
-                })
-            });
+            self.request_lsp_to(
+                doc,
+                key,
+                Feature::ResolveAction(revisions),
+                move |_, caps| {
+                    caps.interactive.resolve_action.then(|| {
+                        Request::Interactive(InteractiveRequest::ResolveAction(Box::new(
+                            action.clone(),
+                        )))
+                    })
+                },
+            );
         } else {
-            self.apply_lsp_action(wake, action);
+            self.apply_lsp_action(wake, action, revisions);
         }
     }
 
     /// 先应用操作内的文本修改，再执行其命令。
-    pub(super) fn apply_lsp_action(&mut self, wake: u64, action: CodeAction) {
+    pub(super) fn apply_lsp_action(&mut self, wake: u64, action: CodeAction, revisions: Revisions) {
         if let Some(edit) = action.edit {
-            self.apply_lsp_workspace(wake, edit, AfterEdit::Action(action.command));
+            self.apply_lsp_workspace(wake, edit, AfterEdit::Action(action.command, revisions));
         } else if let Some(command) = action.command {
             self.execute_lsp_action(wake, command);
         }
@@ -453,7 +492,9 @@ fn lights_gutter(action: &CodeAction) -> bool {
 
 /// 按分组排列操作，组内优先操作在前，其余保持服务器给出的顺序。
 pub(super) fn sort_actions(actions: &mut Found) {
-    actions.sort_by_key(|(_, action)| (ActionGroup::of(action), !action.preferred));
+    actions
+        .items
+        .sort_by_key(|(_, action)| (ActionGroup::of(action), !action.preferred));
 }
 
 /// 为已按 [`sort_actions`] 排列的操作生成菜单项；只有一组时不加组名。

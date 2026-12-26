@@ -870,6 +870,7 @@ impl Screen<'_> {
                     nth,
                     part: index,
                 };
+                let rect = rect.intersect(clip);
                 hits.push(InlayHit { rect, spot });
                 at = end;
             }
@@ -1059,7 +1060,8 @@ impl Screen<'_> {
                 let show = t!("editor-line-show-whole");
                 let (from, clip) = (x + 8.0, text_rect);
                 let to = frame.text(Font::ui(size), (from, tail_baseline), show, color, clip);
-                long_hits.push((Rect::new(from, tail_y, to - from, self.lh), row.line));
+                let hit = Rect::new(from, tail_y, to - from, self.lh).intersect(clip);
+                long_hits.push((hit, row.line));
             }
         }
 
@@ -1100,7 +1102,7 @@ impl Screen<'_> {
                 let dot = Rect::new(chip.x + 6.0 + i as f32 * 4.0, cy, 2.0, 2.0);
                 frame.rect_clipped(dot, 1.0, p.text_muted, text_rect);
             }
-            folded_hits.push((chip, row.line));
+            folded_hits.push((chip.intersect(text_rect), row.line));
         }
     }
 

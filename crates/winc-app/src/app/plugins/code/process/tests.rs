@@ -451,7 +451,7 @@ fn detached_page_edits_survive_exit_and_pending_discard() {
     app.code_fake_start(other, "test");
     let live = file_page(&mut app, other, "live.py");
     app.page_dirty(other, "list", live, true, (None, None), None);
-    app.request_close(CloseRequest::CloseFolder);
+    app.request_close(CloseRequest::CloseFolder(None));
     app.answer_save_prompt(SaveChoice::Discard);
     assert!(app.page_request_pending(live));
     app.activate_tab(app.editor.index_of(tab).unwrap());
@@ -648,6 +648,24 @@ fn finish_page_save(app: &mut App, tab: DocumentId, file: &Path) -> String {
 }
 
 #[test]
+fn edits_during_save_as_follow_the_new_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = winc_config::files::canonicalize(dir.path()).unwrap();
+    let copy = root.join("copy.py");
+    let mut app = running();
+    let tab = file_page(&mut app, ID, "original.py");
+    app.page_dirty(ID, "list", tab, true, (None, None), None);
+    app.save_page(tab, Some(copy.clone()), None);
+    let reply = finish_page_save(&mut app, tab, &copy);
+    app.page_dirty(ID, "list", tab, true, (None, None), None);
+    app.code_message(ID, &reply);
+    assert!(app.editor.document(tab).unwrap().is_dirty());
+    app.save_active();
+    let save = &app.plugins.as_ref().unwrap().code.saving[0];
+    assert_eq!(save.destination(), Some(copy.as_path()));
+}
+
+#[test]
 fn close_batch_with_saving_pages() {
     use crate::app::{CloseRequest, SaveChoice};
 
@@ -753,7 +771,7 @@ fn discarded_text_is_not_autosaved_while_another_page_is_saving() {
     app.open_path(&text_path);
     let text = app.editor.active().unwrap().id;
     app.run(winc_editor::Command::Insert("explicitly discarded ".into()));
-    app.request_close(CloseRequest::CloseFolder);
+    app.request_close(CloseRequest::CloseFolder(None));
     assert!(app.closing.prompt.is_some());
     app.answer_save_prompt(SaveChoice::Discard);
     assert!(app.page_request_pending(a));

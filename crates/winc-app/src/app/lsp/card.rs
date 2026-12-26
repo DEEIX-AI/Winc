@@ -314,7 +314,7 @@ impl App {
             || self
                 .card_actions(card.doc, card.revision, card.at)
                 .is_some_and(|actions| {
-                    actions.iter().any(|(_, action)| {
+                    actions.items.iter().any(|(_, action)| {
                         action.disabled.is_none()
                             && ActionGroup::of(action) == ActionGroup::QuickFix
                     })
@@ -364,10 +364,13 @@ impl App {
         self.lsp.card.probe = wanted;
         self.lsp.card.found = None;
         if let Some((_, _, at)) = wanted
-            && !self.request_lsp(Feature::CardActions(at), move |doc, caps| {
-                caps.interactive.code_actions.then_some(())?;
-                super::actions::actions_request(doc, caps, at..at, None, true)
-            })
+            && !self.request_lsp(
+                Feature::CardActions(at, self.action_revisions()),
+                move |doc, caps| {
+                    caps.interactive.code_actions.then_some(())?;
+                    super::actions::actions_request(doc, caps, at..at, None, true)
+                },
+            )
         {
             self.lsp.card.probe = None;
         }

@@ -16,8 +16,10 @@ pub enum Variable {
 
 /// 展开后的文本及制表位。
 pub struct Expansion {
-    /// 完整的插入文本。
+    /// 展开后的文本。
     pub text: String,
+    /// 展开或调整缩进时是否因达到上限而截断。
+    pub truncated: bool,
     /// 制表位的各次出现，按文本中的出现顺序排列。
     pub stops: Vec<Stop>,
 }
@@ -93,6 +95,7 @@ struct Mirror {
 
 struct Builder<'a, F> {
     text: String,
+    truncated: bool,
     stops: Vec<Stop>,
     chars: usize,
     choice_bytes: usize,
@@ -106,12 +109,10 @@ struct Builder<'a, F> {
 impl<'a, F: FnMut(&str) -> Variable> Builder<'a, F> {
     fn push(&mut self, text: &str) {
         let budget = MAX_TEXT.saturating_sub(self.text.len());
-        if budget == 0 {
-            return;
-        }
         let clipped = if text.len() <= budget {
             text
         } else {
+            self.truncated = true;
             let mut end = budget;
             while end > 0 && !text.is_char_boundary(end) {
                 end -= 1;
@@ -125,6 +126,7 @@ impl<'a, F: FnMut(&str) -> Variable> Builder<'a, F> {
     fn render(&mut self, parts: &'a [Part]) {
         for part in parts {
             if self.text.len() >= MAX_TEXT || self.stops.len() >= MAX_STOPS {
+                self.truncated = true;
                 return;
             }
             let start = self.chars;
@@ -228,7 +230,11 @@ impl<'a, F: FnMut(&str) -> Variable> Builder<'a, F> {
                     }
                     if let Some(transform) = transform {
                         let budget = MAX_TEXT.saturating_sub(byte);
-                        let replacement = transform.apply_bounded(&self.text[byte..], budget);
+                        let Some(replacement) = transform.apply_checked(&self.text[byte..], budget)
+                        else {
+                            self.truncated = true;
+                            return;
+                        };
                         self.text.truncate(byte);
                         self.stops.truncate(index);
                         self.chars = start;
@@ -247,6 +253,7 @@ pub(super) fn expand(
 ) -> Expansion {
     let mut builder = Builder {
         text: String::new(),
+        truncated: false,
         stops: Vec::new(),
         chars: 0,
         choice_bytes: 0,
@@ -258,19 +265,24 @@ pub(super) fn expand(
     };
     builder.markers.collect(parts);
     builder.render(parts);
-    let (text, offsets) = indent_text(&builder.text, layout);
+    let (text, offsets, full) = indent_text(&builder.text, layout);
     let mut stops = builder.stops;
     for stop in &mut stops {
         stop.range = offsets[stop.range.start]..offsets[stop.range.end];
     }
-    Expansion { text, stops }
+    Expansion {
+        text,
+        stops,
+        truncated: builder.truncated || full,
+    }
 }
 
-/// 为各行加上缩进，把行首的制表符换成 `unit`，换行统一为 `line_ending`，并返回原文各字符的新位置。
+/// 为各行加上缩进，把行首的制表符换成 `unit`，换行统一为 `line_ending`，并返回原文各字符的新位置，
+/// 以及结果是否因达到上限而截断。
 fn indent_text(
     source: &str,
     (indent, unit, line_ending): (&str, &str, &str),
-) -> (String, Vec<usize>) {
+) -> (String, Vec<usize>, bool) {
     let mut result = String::new();
     let mut offsets = Vec::with_capacity(source.chars().count() + 1);
     let indent_chars = indent.chars().count();
@@ -317,5 +329,5 @@ fn indent_text(
         at += push(indent, indent_chars);
     }
     offsets.push(at);
-    (result, offsets)
+    (result, offsets, full)
 }

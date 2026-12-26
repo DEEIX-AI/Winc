@@ -107,9 +107,10 @@ impl DirListing {
 }
 
 impl Workspace {
-    /// 返回 `paths` 在磁盘上发生变化（被其他程序新建、删除或改名）以后要重读的目录：已缓存且
-    /// 受影响的目录（路径所在的目录，以及路径本身是目录时的该目录）；按修改时间排序时还会包含
-    /// 所在目录的父目录（子项变动会更新所在目录自身的修改时间，其排序位置记录在父目录缓存中）。
+    /// 返回 `paths` 在磁盘上发生变化（被其他程序新建、删除或改名）以后要重读的目录：已缓存或
+    /// 正在读取，且受影响的目录（路径所在的目录，以及路径本身是目录时的该目录）。按修改时间排序时
+    /// 还包含所在目录的父目录（子项变动会更新所在目录自身的修改时间，其排序位置记录在父目录缓存
+    /// 中）。
     ///
     /// `paths` 为 `None`（整个重新扫描）时是全部已缓存和正在读取的目录。
     pub fn scan(&self, paths: Option<&[PathBuf]>) -> DirScan {
@@ -126,9 +127,13 @@ impl Workspace {
             }
             dirs.insert(path);
         }
+        self.scan_dirs(dirs.into_iter())
+    }
+
+    /// 重读已选出的各个目录，跳过不再缓存或读取的目录。
+    pub fn scan_dirs<'a>(&self, dirs: impl Iterator<Item = &'a Path>) -> DirScan {
         let mut dirs: Vec<PathBuf> = dirs
-            .into_iter()
-            .filter(|d| self.children.contains_key(*d))
+            .filter(|d| self.children.contains_key(*d) || self.missing.requested.contains(*d))
             .map(Path::to_path_buf)
             .collect();
         dirs.sort();

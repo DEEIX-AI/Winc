@@ -5,6 +5,7 @@ use winc_config::plugin::{
 };
 use winc_i18n::t;
 
+use super::validate::path_value;
 use super::{PluginInputDialog, PluginInputField, PluginInputMode, validate_raw};
 use crate::app::plugins::contributions::command_references;
 use crate::app::plugins::program_platform;
@@ -69,19 +70,23 @@ impl PluginCommand {
 }
 
 impl PluginInputDialog {
-    /// 返回字段 `key` 及按其当前值校验的结果。
+    /// 返回字段 `key` 及按其当前值校验的结果。预览随每次绘制生成，路径只检查形式，不访问文件系统。
     fn current(&self, key: &str) -> Option<(&PluginInputField, Result<ResolvedInput, String>)> {
         let field = self.fields.iter().find(|field| field.spec.key == key)?;
         let (text, checked) = (field.text.text(), field.checked);
         let base = self.base_dir.as_deref();
-        let resolved = validate_raw(
-            &field.spec,
-            text,
-            checked,
-            &field.choice,
-            &field.picked,
-            base,
-        );
+        let resolved = if field.spec.is_path() {
+            path_value(&field.spec, text, base, false)
+        } else {
+            validate_raw(
+                &field.spec,
+                text,
+                checked,
+                &field.choice,
+                &field.picked,
+                base,
+            )
+        };
         Some((field, resolved))
     }
 

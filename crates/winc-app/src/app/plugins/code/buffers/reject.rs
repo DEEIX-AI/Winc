@@ -43,6 +43,10 @@ impl App {
                 .iter()
                 .find(|doc| doc.path.as_ref() == Some(key));
             self.check_target(open)?;
+            // 新建的文件换成符号链接后，路径指向另一个文件，不能删除。
+            if resolved.version.is_some() && self.editor.document_path(&resolved.path) != *key {
+                return Err(changed());
+            }
             resolved.check(key, Some(saved), open)?;
             self.remove_created(key, open.map(|doc| doc.id), &resolved)?;
         }

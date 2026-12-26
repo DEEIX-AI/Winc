@@ -74,16 +74,16 @@ impl App {
             return None;
         };
         let list = self.lsp.completion.list.as_ref()?;
-        let Source::Server(key, from) = list.sources.get(index)?.clone() else {
+        let Source::Server(key, from) = list.sources.get(index)? else {
             return None;
         };
         // 只取说明，范围按服务器自己的编码发回；无法换算时同样请求，说明不依赖范围。
         let item = list.items.get(index)?.clone();
-        let item = converted(item.clone(), &list.text, list.encoding, from).unwrap_or(item);
+        let item = converted(item.clone(), &list.text, list.encoding, *from).unwrap_or(item);
         let (doc, feature) = (list.cursor.doc, Feature::CompletionDoc { serial, index });
         let make =
             move |_: &Document, _: &Capabilities| Some(Request::Resolve(Box::new(item.clone())));
-        if !self.request_lsp_to(doc, key, feature, make) {
+        if !self.request_lsp_to(doc, key.as_ref().clone(), feature, make) {
             self.lsp_completion_doc_result(serial, index, None);
         }
         None

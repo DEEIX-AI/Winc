@@ -93,17 +93,18 @@ impl Cx<'_, '_> {
         use winc_preview::markdown::cells;
         let raw = self.raw.as_ref()?;
         let text = raw.block.get(raw.leaf.clone())?;
-        let table_cols = text
+        let delimiter = text
             .split('\n')
-            .find(|line| cells::is_delimiter(line))
-            .map(cells::raw_count)?;
+            .nth(1)
+            .filter(|line| cells::is_delimiter(line))?;
+        let table_cols = cells::raw_count(delimiter);
         let mut start = raw.leaf.start;
         let mut row = 0;
         let mut found = None;
-        for line in text.split('\n') {
+        for (i, line) in text.split('\n').enumerate() {
             let end = start + line.len();
             let here = (start..=end).contains(&raw.caret);
-            if cells::is_delimiter(line) {
+            if i == 1 {
                 if here {
                     return None;
                 }

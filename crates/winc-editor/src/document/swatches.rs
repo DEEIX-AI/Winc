@@ -229,15 +229,15 @@ impl Document {
         fresh.sort_unstable_by_key(|swatch| swatch.at);
         (scan.revision, scan.language) = (self.revision, Some(language));
 
-        let old = self.inlays.swatches();
-        let changed = changed_lines(rope, old, &fresh);
-        if let Some(lines) = changed.clone() {
+        let lines = changed_lines(rope, self.inlays.swatches(), &fresh);
+        let changed = !lines.is_empty();
+        if changed {
             self.inlays.swap_swatches(rope, &mut fresh);
             self.inlays_changed(lines);
         }
         fresh.clear();
         self.swatch_scan.fresh = fresh;
-        changed.is_some()
+        changed
     }
 
     /// 按位置依次返回第 `line` 行的色块：（行内列，红、绿、蓝分量与不透明度）。
@@ -261,17 +261,13 @@ impl Document {
     /// 移除全部色块并忘记已扫描的行，返回是否移除了色块。
     fn clear_swatches(&mut self) -> bool {
         self.swatch_scan = SwatchScan::default();
-        let (Some(first), Some(last)) = (
-            self.inlays.swatches().first(),
-            self.inlays.swatches().last(),
-        ) else {
+        if self.inlays.swatches().is_empty() {
             return false;
-        };
+        }
         let Some(rope) = self.text.rope() else {
             return false;
         };
-        let line = |at: usize| rope.char_to_line(at.min(rope.len_chars()));
-        let lines = line(first.at)..line(last.at) + 1;
+        let lines = changed_lines(rope, self.inlays.swatches(), &[]);
         self.inlays.swap_swatches(rope, &mut Vec::new());
         self.inlays_changed(lines);
         true
@@ -606,17 +602,16 @@ fn insert(ranges: &mut Vec<Range<usize>>, range: Range<usize>) {
     ranges.splice(from..to, [merged]);
 }
 
-/// 比较新旧两份色块列表（都按位置排列），返回两者不同的部分所在的行的范围。相同时为 `None`。
-fn changed_lines(rope: &Rope, old: &[Swatch], new: &[Swatch]) -> Option<Range<usize>> {
+/// 比较按位置排列的新旧两份色块列表，返回两者不同的部分所在的行号。
+fn changed_lines(rope: &Rope, old: &[Swatch], new: &[Swatch]) -> Vec<usize> {
     let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     let (old, new) = (&old[head..], &new[head..]);
     let tail = (old.iter().rev().zip(new.iter().rev()))
         .take_while(|(a, b)| a == b)
         .count();
     let (old, new) = (&old[..old.len() - tail], &new[..new.len() - tail]);
-    let ats = old.iter().chain(new).map(|swatch| swatch.at);
-    let first = ats.clone().min()?;
-    let last = ats.max()?;
-    let line = |at: usize| rope.char_to_line(at.min(rope.len_chars()));
-    Some(line(first)..line(last) + 1)
+    old.iter()
+        .chain(new)
+        .map(|swatch| rope.char_to_line(swatch.at.min(rope.len_chars())))
+        .collect()
 }

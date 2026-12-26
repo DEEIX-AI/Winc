@@ -203,6 +203,9 @@ impl Connection {
 
     /// 把远端文件 `path` 的权限位设为 `mode`。
     pub(crate) fn set_mode(&self, path: &[u8], mode: u32) -> io::Result<()> {
+        if self.host.is_windows() {
+            return Ok(());
+        }
         let payload = Writer::default().bytes(path).u32(mode).finish();
         self.command(kind::SET_MODE, payload)
     }
@@ -230,14 +233,13 @@ impl Connection {
     pub(crate) fn save(
         &self,
         path: &[u8],
-        bom: bool,
-        in_memory: bool,
+        options: &crate::fs::SaveOptions<'_>,
         write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     ) -> Result<(Metadata, Option<Vec<u8>>), SaveError> {
         let begin = Writer::default()
             .bytes(path)
-            .flag(bom)
-            .flag(in_memory)
+            .flag(options.bom)
+            .flag(options.in_memory)
             .finish();
         let (id, replies) = self.link.send(kind::SAVE_BEGIN, &begin)?;
         let mut upload = Upload {
@@ -253,8 +255,14 @@ impl Connection {
             self.link.cancel(id);
             return Err(error.into());
         }
-        let end = Writer::default().u8(kind::SAVE_RESOLVED).finish();
-        self.link.write(kind::SAVE_END, id, &end)?;
+        let mut end = Writer::default().u8(kind::SAVE_RESOLVED);
+        if let Some(expected) = options.expected {
+            end = end.flag(expected.is_some());
+            if let Some(metadata) = expected {
+                end = wire::write_metadata(end, metadata);
+            }
+        }
+        self.link.write(kind::SAVE_END, id, &end.finish())?;
         let reply = match replies.recv_timeout(STALL) {
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let waiting = || (self.link.waiting.lock()).unwrap_or_else(PoisonError::into_inner);

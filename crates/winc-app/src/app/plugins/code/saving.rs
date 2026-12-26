@@ -937,7 +937,6 @@ impl App {
         let current = self.confirm_output(&pending, published) && current;
         drop(pending.written);
         if confirmed
-            && (current || staged)
             && let Some(path) = pending.to
             && let Some(doc) = self.editor.document_mut(tab)
             && let Some(plugins) = &mut self.plugins
@@ -947,6 +946,7 @@ impl App {
             page.file = Some(path);
             page.disk = Some(pending.disk);
             plugins.pages.index_files();
+            self.request_redraw();
         }
         let mut retries: Vec<SavePrompt> = pending
             .deferred

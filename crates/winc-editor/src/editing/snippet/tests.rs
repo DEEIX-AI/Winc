@@ -40,3 +40,15 @@ fn snippet_expansion_stops_growing_at_its_limits() {
         .sum();
     assert!(choice_bytes <= 64 * 1024, "{choice_bytes}");
 }
+
+#[test]
+fn snippet_reports_variables_that_exceed_the_text_limit() {
+    let value = "x".repeat(1 << 20);
+    for source in ["$NAME", "${NAME/x/y/}"] {
+        let expand = |value: &str| {
+            Snippet::parse(source).expand("", "    ", "\n", |_| Variable::Value(value.to_owned()))
+        };
+        assert!(!expand(&value).truncated, "{source}");
+        assert!(expand(&format!("{value}x")).truncated, "{source}");
+    }
+}

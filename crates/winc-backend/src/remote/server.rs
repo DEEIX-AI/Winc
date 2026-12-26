@@ -688,10 +688,11 @@ fn read(payload: &[u8]) -> io::Result<(Vec<u8>, bool)> {
     }
     // `fs::open` 先拒绝命名管道、设备和目录，不占住执行请求的线程。
     let handle = crate::fs::open(path, 0)?.into_handle();
-    let mut data = vec![0; len as usize];
+    let len = len as usize;
+    let mut data = vec![0; len + 1];
     let read = handle.read_full(offset, &mut data)?;
-    data.truncate(read);
-    Ok((data, read < len as usize))
+    data.truncate(read.min(len));
+    Ok((data, read <= len))
 }
 
 /// 读取请求的长度超过多少字节时分段应答（字节，256 KiB，与保存时一段的大小相同）。

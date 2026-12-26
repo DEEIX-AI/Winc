@@ -37,8 +37,8 @@ pub enum FileDrag {
     Hovered,
     /// 文件拖出了窗口。
     Cancelled,
-    /// 文件在窗口上放下。
-    Dropped(Vec<PathBuf>),
+    /// 放下的文件和松手时的客户区坐标（逻辑像素）。
+    Dropped(Vec<PathBuf>, (f32, f32)),
 }
 
 /// 窗口线程的 OLE 初始化由拖入和拖出共用。拖入登记失败时仍可拖出。
@@ -59,6 +59,7 @@ impl FileDrop {
         unsafe { OleInitialize(None) }.ok()?;
         let mut guard = Self { registered: None };
         let target: IDropTarget = Target {
+            hwnd,
             proxy,
             files: Cell::new(false),
         }
@@ -85,6 +86,7 @@ impl Drop for FileDrop {
 /// 放下目标：只接受文件，并且只按复制处理，不让来源删除它的文件。
 #[implement(IDropTarget)]
 struct Target {
+    hwnd: HWND,
     proxy: WindowProxy,
     /// 这次拖动携带的是否为文件。
     files: Cell<bool>,
@@ -151,16 +153,22 @@ impl IDropTarget_Impl for Target_Impl {
         &self,
         data: Ref<'_, IDataObject>,
         _keys: MODIFIERKEYS_FLAGS,
-        _point: &POINTL,
+        point: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
+        let Some(at) = super::pointer::client_location(self.hwnd.0, point.x, point.y) else {
+            self.files.set(false);
+            self.set_effect(effect);
+            self.send(FileDrag::Cancelled);
+            return Ok(());
+        };
         self.set_effect(effect);
         // SAFETY: 系统传入的 `effect` 指向可读的 `DROPEFFECT`。
         let accepted = unsafe { *effect } != DROPEFFECT_NONE;
         self.files.set(false);
         let files = data.as_ref().filter(|_| accepted).map(files_of);
         match files {
-            Some(files) if !files.is_empty() => self.send(FileDrag::Dropped(files)),
+            Some(files) if !files.is_empty() => self.send(FileDrag::Dropped(files, at)),
             _ => self.send(FileDrag::Cancelled),
         }
         Ok(())

@@ -418,7 +418,7 @@ fn draw_header(
         t!("git-log-loading-target", count = count)
     } else if view.stale && !quiet {
         t!("git-log-refreshing").to_owned()
-    } else if app.git.log.loading(view) && count == 0 {
+    } else if view.is_loading() && count == 0 {
         if quiet {
             String::new()
         } else {
@@ -801,8 +801,8 @@ fn draw_list(
         let (title, detail) = match &view.error {
             Some(e) => (t!("git-log-error"), Some(e.as_str())),
             // 开始读取时保持空白，超过 `LOADING_DELAY`（300 ms）仍未返回才显示提示。
-            None if app.git.log.loading(view) && app.log_list_quiet() => return,
-            None if app.git.log.loading(view) => (t!("git-log-loading-commits"), None),
+            None if view.is_loading() && app.log_list_quiet() => return,
+            None if view.is_loading() => (t!("git-log-loading-commits"), None),
             None if view.query.filtered() => (
                 t!("git-log-no-matches"),
                 Some(t!("git-log-no-matches-detail")),

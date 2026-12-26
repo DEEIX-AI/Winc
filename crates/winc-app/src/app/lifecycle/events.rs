@@ -835,7 +835,7 @@ impl App {
             }
             UserEvent::GitUndoCommit => self.undo_last_commit(),
             UserEvent::ReplaceAllConfirmed(total) => self.replace_all_confirmed(total),
-            UserEvent::RunApproved(config) => self.approved_run(*config),
+            UserEvent::RunApproved(plan) => self.approved_run(plan.0, plan.1),
             UserEvent::Debug => self.poll_debug(),
             UserEvent::DebugApproved(entry) => self.approved_debug(*entry),
             UserEvent::DebugDrafted(drafted) => self.debug_drafted(&drafted),
@@ -900,11 +900,7 @@ impl App {
             UserEvent::FileDrag(drag) => match drag {
                 crate::windows::FileDrag::Hovered => self.hover_file(),
                 crate::windows::FileDrag::Cancelled => self.end_file_hover(),
-                crate::windows::FileDrag::Dropped(paths) => {
-                    for path in &paths {
-                        self.drop_file(path);
-                    }
-                }
+                crate::windows::FileDrag::Dropped(paths, at) => self.drop_files(&paths, at),
             },
             #[cfg(windows)]
             UserEvent::TitleBarNewFile => {
@@ -1331,7 +1327,7 @@ impl App {
         // 同意退出后不再定时写备份，但其他窗口仍在询问期间本窗口的文档可能再被修改，因此按当前
         // 内容再写一次备份，使下次启动恢复最新内容。未经询问直接退出时（未保存的内容均已有
         // 备份，或系统注销、关机）同样按当前内容写一次，不丢失最近的修改。
-        if self.backup_pending() {
+        if self.backup.job.is_some() || self.backup_pending() {
             self.back_up_for_quit();
         }
         self.remember_window();

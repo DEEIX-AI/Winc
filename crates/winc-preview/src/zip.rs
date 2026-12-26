@@ -231,19 +231,20 @@ impl<'a> Archive<'a> {
                 kept_payload = kept_payload.saturating_add(
                     e.compressed
                         .saturating_add(e.name.len().saturating_mul(2))
-                        .saturating_add(80),
+                        .saturating_add(30 + 46),
                 );
                 kept_count += 1;
             } else {
                 dropped = dropped.saturating_add(e.compressed);
             }
         }
-        if dropped < min_savings || kept_count > 0xfffe {
+        let size = kept_payload.saturating_add(END_LEN);
+        if dropped < min_savings || kept_count > 0xfffe || size >= self.bytes.len() {
             return None;
         }
-        // 裁剪后的 zip 不可能大于原包；预分配以上限钳制，防止畸形中央目录伪造超大 `compressed` 触发 OOM。
+        // 多个目录项可能指向同一段数据，复制前按每项的头部和数据长度核对总大小。
         let bytes = self.bytes;
-        let mut out = Vec::with_capacity(bytes.len().min(kept_payload.saturating_add(END_LEN)));
+        let mut out = Vec::with_capacity(size);
         let mut central = Vec::with_capacity(bytes.len().min(kept_count.saturating_mul(64)));
         for e in &self.entries {
             if !keep(&e.name) {

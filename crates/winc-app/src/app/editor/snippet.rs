@@ -112,6 +112,10 @@ impl App {
                     shared.resolve_preview(doc, selection, root, name)
                 }
             });
+            if expansion.truncated {
+                self.flash(winc_i18n::t!("editor-vim-too-large"));
+                return None;
+            }
             let len = expansion.text.chars().count();
             if !expansion
                 .stops

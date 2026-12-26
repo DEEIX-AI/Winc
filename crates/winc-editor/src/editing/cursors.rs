@@ -499,6 +499,9 @@ impl Document {
         if self.selection.is_empty() {
             return Ok(self.select_word_at_cursors());
         }
+        if self.is_large() {
+            return Err(t!("editor-large-no-multi-cursor"));
+        }
         let needle = self
             .text
             .substring(self.selection.from(), self.selection.to());
@@ -545,6 +548,9 @@ impl Document {
     ///
     /// 大文件（文本不在内存中）不支持，返回说明原因的文字。
     pub fn select_all_occurrences(&mut self) -> Result<usize, &'static str> {
+        if self.is_large() {
+            return Err(t!("editor-large-no-multi-cursor"));
+        }
         let (needle, whole_word, around) = if self.selection.is_empty() {
             let Some((a, b)) = self.word_around(self.selection.head) else {
                 return Ok(0);

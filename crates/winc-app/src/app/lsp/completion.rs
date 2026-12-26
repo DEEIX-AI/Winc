@@ -577,7 +577,7 @@ impl App {
         let mut items = Vec::new();
         for (key, from, completion) in lists {
             incomplete |= completion.incomplete;
-            let source = Source::Server(key, from);
+            let source = Source::Server(Rc::new(key), from);
             let usable = completion
                 .items
                 .into_iter()
@@ -774,12 +774,10 @@ impl App {
             self.apply_completion_snippet(cursor, snippet);
             return;
         }
-        let Some(source) = list.sources.get(index).cloned() else {
-            return;
-        };
-        let server = match source {
-            Source::Server(key, from) => Some((key, from)),
-            Source::Plugin(_) => None,
+        let server = match list.sources.get(index) {
+            Some(Source::Server(key, from)) => Some((key.as_ref().clone(), *from)),
+            Some(Source::Plugin(_)) => None,
+            None => return,
         };
         let Some(item) = list.items.into_iter().nth(index) else {
             return;
@@ -1063,6 +1061,8 @@ impl App {
         let doc = self.editor.document_mut(resolving.doc).filter(|doc| {
             doc.lsp_attached()
                 && doc.readonly_reason().is_none()
+                // 撤销后追加编辑会清空重做记录。
+                && (doc.revision == resolving.revision || doc.history.redo_origin().is_none())
                 && (mirrored || doc.extra_selections().is_empty())
         })?;
         let rope = doc.text().rope()?;

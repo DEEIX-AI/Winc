@@ -69,7 +69,7 @@ pub(super) fn parse_create_table(sql: &str) -> ParsedTable {
     let mut headers = Vec::new();
     let mut integer_cols: Vec<bool> = Vec::new();
     let mut inline_pk: Option<(usize, bool)> = None;
-    let mut table_pk: Vec<(String, bool)> = Vec::new();
+    let mut table_pk = Vec::new();
 
     for item in items {
         let Some(first) = item.first() else {
@@ -105,7 +105,7 @@ pub(super) fn parse_create_table(sql: &str) -> ParsedTable {
     }
 
     // 表级 PRIMARY KEY (col1, col2, ...) 同步标记主键列。
-    for (pk_name, _) in &table_pk {
+    for pk_name in &table_pk {
         if let Some(col) = headers
             .iter_mut()
             .find(|c| c.name.eq_ignore_ascii_case(pk_name))
@@ -119,11 +119,10 @@ pub(super) fn parse_create_table(sql: &str) -> ParsedTable {
     } else if let Some((idx, desc)) = inline_pk {
         (!desc && integer_cols.get(idx).copied().unwrap_or(false)).then_some(idx)
     } else if table_pk.len() == 1 {
-        let (ref pk_name, desc) = table_pk[0];
         let idx = headers
             .iter()
-            .position(|c| c.name.eq_ignore_ascii_case(pk_name));
-        idx.filter(|&i| !desc && integer_cols.get(i).copied().unwrap_or(false))
+            .position(|c| c.name.eq_ignore_ascii_case(&table_pk[0]));
+        idx.filter(|&i| integer_cols.get(i).copied().unwrap_or(false))
     } else {
         None
     };
@@ -133,7 +132,7 @@ pub(super) fn parse_create_table(sql: &str) -> ParsedTable {
         if let Some((idx, _)) = inline_pk {
             pk_indices.push(idx);
         } else {
-            for (pk_name, _) in &table_pk {
+            for pk_name in &table_pk {
                 if let Some(idx) = headers
                     .iter()
                     .position(|c| c.name.eq_ignore_ascii_case(pk_name))
@@ -199,6 +198,11 @@ fn extract_type_name(sql: &str, rest: &[SqlToken]) -> String {
     }
     if end == 0 {
         return String::new();
+    }
+    if end == 1
+        && let TokenKind::Quoted(name) = &rest[0].kind
+    {
+        return name.clone();
     }
     let slice = &sql[rest[0].start..rest[end - 1].end];
     let mut out = String::with_capacity(slice.len());
@@ -290,7 +294,7 @@ fn find_inline_pk(item: &[SqlToken]) -> Option<bool> {
 }
 
 /// 在表级约束中解析 `[CONSTRAINT name] PRIMARY KEY (col1 [ASC|DESC], ...)`。
-fn parse_table_pk(item: &[SqlToken]) -> Option<Vec<(String, bool)>> {
+fn parse_table_pk(item: &[SqlToken]) -> Option<Vec<String>> {
     let mut i = 0;
     if item.get(i)?.is_kw("CONSTRAINT") {
         i += 2;
@@ -306,29 +310,23 @@ fn parse_table_pk(item: &[SqlToken]) -> Option<Vec<(String, bool)>> {
     let mut cols = Vec::new();
     let mut paren = 0usize;
     let mut cur_name: Option<String> = None;
-    let mut cur_desc = false;
     while let Some(tok) = item.get(i) {
         match tok.kind {
             TokenKind::LParen => paren += 1,
             TokenKind::RParen if paren > 0 => paren -= 1,
             TokenKind::RParen => {
                 if let Some(name) = cur_name.take() {
-                    cols.push((name, cur_desc));
+                    cols.push(name);
                 }
                 break;
             }
             TokenKind::Comma if paren == 0 => {
                 if let Some(name) = cur_name.take() {
-                    cols.push((name, cur_desc));
+                    cols.push(name);
                 }
-                cur_desc = false;
             }
-            _ if paren == 0 => {
-                if cur_name.is_none() {
-                    cur_name = tok.ident().map(ToOwned::to_owned);
-                } else if tok.is_kw("DESC") {
-                    cur_desc = true;
-                }
+            _ if paren == 0 && cur_name.is_none() => {
+                cur_name = tok.ident().map(ToOwned::to_owned);
             }
             _ => {}
         }
@@ -433,13 +431,8 @@ fn tokenize_sql(sql: &str) -> Vec<SqlToken> {
                         i += ch.len_utf8();
                     }
                 }
-                let kind = if quote == b'\'' {
-                    TokenKind::Other
-                } else {
-                    TokenKind::Quoted(text)
-                };
                 out.push(SqlToken {
-                    kind,
+                    kind: TokenKind::Quoted(text),
                     start,
                     end: i,
                 });
@@ -487,12 +480,12 @@ fn is_ident_start(sql: &str, i: usize) -> bool {
     sql[i..]
         .chars()
         .next()
-        .is_some_and(|c| c == '_' || c.is_alphabetic())
+        .is_some_and(|c| !c.is_ascii() || c == '_' || c.is_ascii_alphabetic())
 }
 
 fn is_ident_continue(sql: &str, i: usize) -> bool {
     sql[i..]
         .chars()
         .next()
-        .is_some_and(|c| c == '_' || c == '$' || c.is_alphanumeric())
+        .is_some_and(|c| !c.is_ascii() || c == '_' || c == '$' || c.is_ascii_alphanumeric())
 }

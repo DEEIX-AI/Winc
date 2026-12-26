@@ -234,8 +234,8 @@ fn server_uris_are_rewritten_to_the_sent_form() {
         ("file:///x/bad%2", false, "file:///x/bad%2"),
         ("untitled:Untitled-1", false, "untitled:Untitled-1"),
     ] {
-        assert_eq!(canonical(uri, windows), expected, "{uri:?}");
+        assert_eq!(canonical_uri(uri, windows), expected, "{uri:?}");
     }
     let sent = file_uri(&std::env::current_dir().unwrap().join("a b@中.rs")).unwrap();
-    assert_eq!(canonical_uri(&sent), sent);
+    assert_eq!(canonical_uri(&sent, cfg!(windows)), sent);
 }

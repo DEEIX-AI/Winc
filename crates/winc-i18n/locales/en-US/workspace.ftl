@@ -561,7 +561,10 @@ workspace-status-words =
         [one] { $count } word
        *[other] { $count } words
     }
-workspace-status-words-selected = { $selected } / { $count } words
+workspace-status-words-selected = { $selected } / { $count ->
+        [one] { $count } word
+       *[other] { $count } words
+    }
 workspace-status-selections = { $count ->
         [one] { $count } selection
        *[other] { $count } selections

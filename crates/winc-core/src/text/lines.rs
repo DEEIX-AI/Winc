@@ -63,7 +63,7 @@ impl LineEnding {
         for line in text.lines().take(1000) {
             match ending_of(line) {
                 2 => crlf += 1,
-                1 if line.char(line.len_chars() - 1) == '\r' => cr += 1,
+                1 if line.byte(line.len_bytes() - 1) == b'\r' => cr += 1,
                 1 => lf += 1,
                 _ => {}
             }
@@ -113,15 +113,15 @@ fn pick_ending(lf: usize, crlf: usize, cr: usize) -> LineEnding {
 
 /// 返回 `line` 末尾换行符占用的字符数（0、1 或 2）。
 fn ending_of(line: RopeSlice<'_>) -> usize {
-    let len = line.len_chars();
+    let len = line.len_bytes();
 
     if len == 0 {
         return 0;
     }
 
-    match line.char(len - 1) {
-        '\n' if len >= 2 && line.char(len - 2) == '\r' => 2,
-        '\n' | '\r' => 1,
+    match line.byte(len - 1) {
+        b'\n' if len >= 2 && line.byte(len - 2) == b'\r' => 2,
+        b'\n' | b'\r' => 1,
         _ => 0,
     }
 }
@@ -240,6 +240,21 @@ pub trait Lines {
         }
 
         None
+    }
+
+    /// 同 [`Lines::visit_lines`]，但在按块顺序读取的大文件上允许按完整行块提前跳过。
+    ///
+    /// `skip_chunk` 收到当前块的起始行号、行首字符偏移以及若干以 `\n` 结尾的完整行文本；
+    /// 返回 `Continue(true)` 时跳过整块，返回 `Continue(false)` 时逐行交出，返回 `Break(())` 时停止。
+    fn visit_lines_filtered(
+        &self,
+        from: usize,
+        max_bytes: usize,
+        mut skip_chunk: impl FnMut(usize, usize, &str) -> ControlFlow<(), bool>,
+        f: impl FnMut(usize, usize, &str) -> ControlFlow<()>,
+    ) -> Option<usize> {
+        let _ = &mut skip_chunk;
+        self.visit_lines(from, max_bytes, f)
     }
 
     /// 同 [`Lines::visit_lines`]，但超过 `max_bytes` 字节的行不交出内容，以 `None` 表示。
@@ -382,14 +397,14 @@ impl Lines for Rope {
         let mut start = self.line_start(from);
 
         for (index, line) in self.lines_at(from).enumerate() {
-            let content = line.slice(..line.len_chars() - ending_of(line));
-            let content = if let Some(short) = content.as_str().filter(|s| s.len() <= max_bytes) {
-                short
+            let content = if let Some(s) = line.as_str() {
+                &s[..s.floor_char_boundary(max_bytes)]
             } else {
                 text.clear();
-                push_prefix(&mut text, content, max_bytes);
+                push_prefix(&mut text, line, max_bytes);
                 &text
             };
+            let content = content.trim_end_matches(['\r', '\n']);
 
             if f(from + index, start, content).is_break() {
                 return Some(from + index);

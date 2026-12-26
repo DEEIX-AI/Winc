@@ -580,6 +580,7 @@ impl App {
 
     /// 在只读标签中显示 Git 的输出记录；标签开着时内容实时更新（[`App::refresh_git_output`]）。
     pub(in crate::app) fn show_git_output(&mut self) {
+        self.git.output_ready.store(true, Ordering::Relaxed);
         let (text, written) = winc_editor::git::output_snapshot();
         let shown = if text.is_empty() {
             t!("git-output-empty").to_owned()
@@ -597,13 +598,25 @@ impl App {
         self.request_redraw();
     }
 
-    /// 让 Git 输出的新内容送到本窗口：记录每写入一次就向事件循环发一个事件，窗口关闭后不再发。
+    /// 只通知打开了输出标签的窗口，界面读取记录前的多次写入共用一个事件。
     ///
     /// 测试中没有事件循环，不登记；测试直接调用 [`App::refresh_git_output`]。
     pub(crate) fn watch_git_output(&self) {
         if let Some(proxy) = self.link.proxy.clone() {
-            winc_editor::git::on_output(move || proxy.send_event(UserEvent::GitOutput).is_ok());
+            let ready = std::sync::Arc::downgrade(&self.git.output_ready);
+            winc_editor::git::on_output(move || {
+                ready.upgrade().is_some_and(|ready| {
+                    !ready.swap(false, Ordering::Relaxed)
+                        || proxy.send_event(UserEvent::GitOutput).is_ok()
+                })
+            });
         }
+    }
+
+    /// 输出标签关闭或转为普通文档后停止接收通知。
+    pub(super) fn stop_git_output(&mut self) {
+        self.git.output_ready.store(false, Ordering::Relaxed);
+        self.git.output_shown = None;
     }
 
     /// Git 输出的标签开着时，把新写入的内容接在末尾：命令一开始、输出每到一行都看得到，不用关掉
@@ -614,6 +627,7 @@ impl App {
         let Some((id, previous)) = self.git.output_shown else {
             return;
         };
+        self.git.output_ready.store(true, Ordering::Relaxed);
         let title = t!("git-output-title");
         // 标签里是「暂无输出」的说明，或者接不上（最早的内容已被丢弃）：整篇换掉。
         let (more, text, written) = match winc_editor::git::output_since(previous) {
@@ -630,7 +644,7 @@ impl App {
             .editor
             .refresh_output_at(id, title, more.as_deref(), &text)
         {
-            self.git.output_shown = None;
+            self.stop_git_output();
             return;
         }
         self.git.output_shown = Some((id, written));

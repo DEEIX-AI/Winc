@@ -166,6 +166,22 @@ fn ex(app: &mut App, line: &str) {
 }
 
 #[test]
+fn switching_buffers_does_not_undo_a_multiline_substitution_in_the_old_tab() {
+    let mut editor = Editor::default();
+    editor.open_untitled_with("other", "other\n");
+    let old = editor.open_untitled_with("draft", "a\r\nbc\r\n");
+    let mut app = App::for_test(editor, Config::default());
+    app.focus = Focus::Editor;
+    app.config.vim_enabled = Some(true);
+    app.vim_apply_config();
+    ex(&mut app, r"s/a\nb/X/");
+    assert_eq!(text(&app), "Xc\r\n");
+    ex(&mut app, "bn | u");
+    assert_eq!(text(&app), "other\n");
+    assert_eq!(app.editor.documents[old].text().rope().unwrap(), "Xc\r\n");
+}
+
+#[test]
 fn visual_line_keeps_fold_at_eof_closed() {
     let dir = sample_folder("vim-fold-eof");
     let path = dir.join("fold.py");

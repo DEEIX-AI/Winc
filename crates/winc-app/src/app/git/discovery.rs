@@ -23,6 +23,7 @@ impl App {
     /// 仓库由后台查找（[`App::git_scan_repositories`]）加入。
     pub(in crate::app) fn git_folder_changed(&mut self) {
         self.git.scan_again = None;
+        self.git.summaries_due = None;
         self.git.repositories.clear();
         self.load_repository_edits();
         self.git.followed = None;
@@ -462,6 +463,7 @@ impl App {
     /// 提交视图可见时不切换，以免列表突然换成另一个仓库的改动而提交到错误的仓库；正在提交、
     /// 拉取或推送，或提交信息已有内容时同样不切换，以免丢失这些内容。以上情况只加入列表。
     pub(in crate::app) fn git_follow_active(&mut self) {
+        self.flush_dirty_log();
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -639,9 +641,10 @@ impl App {
         }
         // 保存即将离开的仓库的状态，切换回来时可立即显示。
         if let Some(old) = self.git.root.clone() {
-            // 分支和储藏随后清空，直接移走；工作树列表仍用于判断是否为同一仓库。
+            // 分支、标签和储藏随后清空，直接移走；工作树列表仍用于判断是否为同一仓库。
             let kept = location_picker::KeptRefs {
                 branches: std::mem::take(&mut self.git.branches),
+                tags: std::mem::take(&mut self.git.tags),
                 stashes: std::mem::take(&mut self.git.stashes),
                 worktrees: self.git.worktrees.clone(),
                 last: self.git.commit.last.clone(),

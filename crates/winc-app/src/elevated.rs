@@ -199,8 +199,9 @@ fn write_in_place(copy: &Path, target: &Path) -> io::Result<()> {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
-            .truncate(true)
+            .truncate(false)
             .open(target)?;
+        winc_backend::local::truncate_for_overwrite(&file)?;
         file.write_all(bytes)?;
         file.sync_all()
     };

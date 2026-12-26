@@ -804,7 +804,7 @@ impl App {
     pub(in crate::app) fn search_dialog_accept(&mut self) {
         let d = &self.search_dialog;
         // 列出的还是上一次的结果，不打开。
-        if d.stale {
+        if d.stale || d.due.is_some() {
             return;
         }
         let Some(place) = d.places.as_ref().and_then(|p| p.items.get(d.selected)) else {

@@ -113,6 +113,48 @@ fn expired_file_frame_cannot_replace_the_target() {
     std::fs::remove_file(path).unwrap();
 }
 
+#[test]
+fn a_unix_name_stays_in_the_destination_folder_on_a_windows_host() {
+    let target = Target::new("windows-copy").unwrap();
+    let (input, _writer) = io::pipe().unwrap();
+    let mut connection = Connection::attach(input, io::sink(), None);
+    connection.host = Host::Windows(Shell::Cmd);
+    register(target.clone(), connection);
+    let from = crate::virtual_path(&Target::new("source").unwrap(), br"/src/..\notes.txt");
+    let dir = crate::virtual_path(&target, b"/C:/project");
+    let name = crate::carry_name(from.file_name().unwrap(), &from, &dir);
+    let dest = crate::locate(&dir.join(name)).unwrap();
+    disconnect(&target);
+    assert_eq!(dest.path, b"/C:/project/..%5Cnotes.txt");
+}
+
+#[test]
+fn remote_save_preserves_a_write_during_upload() {
+    let (target, _session) = connected_session("save-during-upload");
+    let (path, file) =
+        crate::local::create_temporary(&std::env::temp_dir(), "upload", false).unwrap();
+    drop(file);
+    let remote = crate::virtual_path(&target, &crate::host_path::wire(&path));
+    for version in [Some(crate::fs::metadata(&remote).unwrap()), None] {
+        let options = crate::fs::SaveOptions {
+            in_memory: true,
+            expected: Some(&version),
+            ..Default::default()
+        };
+        let result = crate::fs::save(&remote, &options, |out| {
+            out.write_all(b"mine")?;
+            out.flush()?;
+            std::fs::write(&path, b"external edit")
+        });
+        assert!(
+            matches!(result, Err(SaveError::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"external edit");
+        std::fs::remove_file(&path).unwrap();
+    }
+    disconnect(&target);
+}
+
 /// 分段保存不能发布缺失的内容，也不能覆盖受保护或已被替换的文件。
 #[cfg(unix)]
 #[test]

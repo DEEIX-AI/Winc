@@ -2,7 +2,7 @@
 
 ## Preview mode
 
-preview-mode-unsupported = Only SVG, Markdown, CSV, and TSV files can be previewed
+preview-mode-unsupported = Only SVG, Markdown, LaTeX, Mermaid, CSV, and TSV files can be previewed
 preview-mode-source = Source
 preview-mode-split = Split
 preview-mode-preview = Preview
@@ -99,7 +99,10 @@ preview-table-filter-reset = Reset
 preview-table-filter-blanks = (Blanks)
 preview-table-filter-empty = No matching values
 preview-table-filter-truncated = Showing first { $limit } unique values
-preview-table-filter-summary = { $shown } / { $total } rows
+preview-table-filter-summary = { $shown } / { $total ->
+        [one] { $total } row
+       *[other] { $total } rows
+    }
 preview-table-filter-clear-all = Clear Filters
 
 ## Open in browser

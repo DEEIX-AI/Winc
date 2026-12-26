@@ -20,15 +20,15 @@ impl App {
         match (key, cmd, modifiers.shift_key(), modifiers.alt_key()) {
             (NamedKey::Enter, true, false, false) => self.live_table_tool("row"),
             (NamedKey::Backspace, true, true, false) => self.live_table_tool("delete-row"),
-            (NamedKey::Enter, false, true, false) => self.live_break_cell(live.at),
+            (NamedKey::Enter, false, true, false) => self.live_break_cell(live.at, live.leaf.start),
             (NamedKey::Enter, false, false, true) => self.live_leave_table(live.leaf),
             _ => false,
         }
     }
 
-    /// 在单元格中的 `caret`（字节偏移）处插入 `<br>`。光标在同一行的单元格之外或表头下面那一行时
-    /// 不作修改，在表格之后的空行上时返回 `false`。
-    fn live_break_cell(&mut self, caret: usize) -> bool {
+    /// 在从 `table` 开始的表格的单元格中 `caret` 处（均为字节偏移）插入 `<br>`。光标在同一行的
+    /// 单元格之外或表头下面那一行时不作修改，在表格之后的空行上时返回 `false`。
+    fn live_break_cell(&mut self, caret: usize, table: usize) -> bool {
         let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
             return false;
         };
@@ -39,7 +39,8 @@ impl App {
             return false;
         }
         let inside = |cell: &cells::Cell| (cell.segment.start..=cell.segment.end).contains(&at);
-        if !cells::is_delimiter(&text) && cells::cells(&text).iter().any(inside) {
+        let delimiter = line == rope.byte_to_line(table) + 1;
+        if !delimiter && cells::cells(&text).iter().any(inside) {
             self.run(winc_editor::Command::Insert("<br>".to_owned()));
         }
         true

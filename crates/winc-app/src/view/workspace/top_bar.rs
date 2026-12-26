@@ -586,6 +586,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         );
     }
     app.hits.tabs = hits;
+    crate::view::bar_buttons::draw_toolbar(app, frame);
     draw_preview_button(app, frame);
     crate::view::bar_buttons::draw_placed_buttons(
         app,

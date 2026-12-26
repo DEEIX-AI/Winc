@@ -236,11 +236,6 @@ fn builtin(action: Action) -> Option<&'static BuiltinButton> {
 }
 
 impl App {
-    /// 工具栏上是否有内置按钮显示。
-    pub(in crate::app) fn toolbar_has_builtin(&self) -> bool {
-        (PLACED.iter()).any(|b| b.bar == ButtonLocation::Toolbar && b.present(self))
-    }
-
     /// 依次返回标签栏和工具栏上响应点击的内置按钮及其区域。
     fn placed_builtins(&self) -> impl Iterator<Item = (Rect, BarButtonId)> {
         (self.layout.bar_buttons.iter().zip(&PLACED))
@@ -256,10 +251,15 @@ impl App {
             .map(|&(rect, action)| (rect, BarButtonId::Builtin(action)))
     }
 
-    /// 返回标签栏上的按钮和工具栏上的内置按钮的区域。
+    /// 返回标签栏上的按钮区域（工具栏胶囊由 `Layout::plugin_toolbar` 整块覆盖）。
     pub(in crate::app) fn bar_button_rects(&self) -> impl Iterator<Item = Rect> {
+        let builtins = (self.layout.bar_buttons.iter().zip(&PLACED))
+            .filter(|(rect, button)| {
+                button.bar == ButtonLocation::TabBar && rect.w > 0.0 && button.present(self)
+            })
+            .map(|(&rect, _)| rect);
         let plugins = self.plugin_button_rects(ButtonLocation::TabBar).iter();
-        (self.placed_builtins().map(|(rect, _)| rect)).chain(plugins.map(|&(rect, _)| rect))
+        builtins.chain(plugins.map(|&(rect, _)| rect))
     }
 
     /// 返回 (`x`, `y`) 处的按钮。

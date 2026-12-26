@@ -5,6 +5,7 @@
 //! 只取每个单元格显示的文字，不读公式、样式和图表；数字按单元格的格式写成日期、时间或百分比，
 //! 其余按常规格式。行数、列数超过 `MAX_ROWS`、`MAX_COLUMNS` 的部分不读，工作表记下被截断。
 
+use std::borrow::Cow;
 use std::path::Path;
 
 mod filter;
@@ -226,7 +227,10 @@ impl Sheet {
     }
 
     /// 返回把 `rows` 中各行（键为行号）换成给出的内容后的工作表；合并区域不保留。
-    pub(crate) fn with_rows(&self, rows: &std::collections::BTreeMap<usize, Vec<String>>) -> Sheet {
+    pub(crate) fn with_rows(
+        &self,
+        rows: &std::collections::BTreeMap<usize, Vec<Cow<'_, str>>>,
+    ) -> Sheet {
         let last = rows.keys().next_back().map_or(0, |&row| row + 1);
         let mut out = Rows::default();
         for row in 0..self.row_count().max(last) {
@@ -614,7 +618,8 @@ impl Delimited {
                 return false;
             }
         }
-        true
+        // 没有结束的字段同样计入，缺少右引号的字段不会一直读到文件末尾。
+        self.rows.sheet.text.len() + self.field.len() <= MAX_TEXT
     }
 
     /// 结束读入，返回工作表。

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use super::Metadata;
 use crate::local::{
     create_temporary, is_desktop, is_held_open, is_sharing_violation, remove_held,
-    replace_file_within, restore_permissions, sync_dir, sync_file,
+    replace_file_within, restore_permissions, sync_dir, sync_file, truncate_for_overwrite,
 };
 use crate::{locate, remote};
 
@@ -43,7 +43,7 @@ pub struct SaveOptions<'a> {
     pub prefer_in_place: bool,
     /// 替换已有文件之前调用，用于把目标文件的属性复制到临时文件；返回错误时放弃保存。
     pub before_replace: Option<BeforeReplace<'a>>,
-    /// 本机保存要求的磁盘版本。引用的值为空时只可新建文件。指定版本时禁止原地写入。
+    /// 保存要求的磁盘版本。引用的值为空时只可新建文件。本机指定版本时禁止原地写入。
     pub expected: Option<&'a Option<Metadata>>,
 }
 
@@ -122,9 +122,6 @@ pub fn save_resolved(
     let private = cfg!(unix) && options.private;
     // 远端由服务进程保存；本机专用的私有保存不能降级成普通远端保存。
     if let Some(at) = locate(path) {
-        if options.expected.is_some() {
-            return Err(io::Error::from(io::ErrorKind::Unsupported).into());
-        }
         if private {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -133,24 +130,26 @@ pub fn save_resolved(
             .into());
         }
         let connection = remote::connection(&at.target)?;
-        let (metadata, resolved) =
-            connection.save(&at.path, options.bom, options.in_memory, write)?;
+        let (metadata, resolved) = connection.save(&at.path, options, write)?;
         let real = resolved.as_deref().unwrap_or(&at.path);
         return Ok((metadata, Some(crate::virtual_path(&at.target, real))));
     }
-    // 符号链接写入其指向的文件，不替换链接本身。调用方已把能解析的路径换成了真实路径；到这里
-    // 仍是符号链接的，指向的文件尚不存在，在它指向的位置新建。
-    let linked = link_target(path);
-    let path = linked.as_deref().unwrap_or(path);
-    save_local(path, options, write).map(|metadata| (metadata, None))
+    // 本机受版本约束的内容尚未写出，不能先截断目标。远端收齐内容后才调用本机保存。
+    let mut local = *options;
+    local.in_memory &= local.expected.is_none();
+    save_local(path, &local, write).map(|metadata| (metadata, None))
 }
 
 /// 保存到已解析的本机路径。
-pub(super) fn save_local(
+pub(crate) fn save_local(
     path: &Path,
     options: &SaveOptions<'_>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> Result<Metadata, SaveError> {
+    // 符号链接写入其指向的文件，不替换链接本身。调用方已把能解析的路径换成了真实路径。到这里
+    // 仍是符号链接的，指向的文件尚不存在，在它指向的位置新建。
+    let linked = link_target(path);
+    let path = linked.as_deref().unwrap_or(path);
     save_local_with(path, options, write, |tmp, dest| {
         if options.expected == Some(&None) {
             return crate::local::publish_new_file(tmp, dest);
@@ -168,7 +167,7 @@ pub(super) fn save_local(
 /// 选项是否允许直接改写已有文件的内容。这样会先截断文件，无法在发布前再次核对版本，也不能换成
 /// 私有权限。
 fn can_overwrite(options: &SaveOptions<'_>) -> bool {
-    options.in_memory && options.expected.is_none() && !(cfg!(unix) && options.private)
+    options.in_memory && options.expected != Some(&None) && !(cfg!(unix) && options.private)
 }
 
 /// 保存到已解析的本机路径，由调用方决定如何发布写好的临时文件。
@@ -319,10 +318,13 @@ fn write_local(
         // 重新创建后再保存。
         std::fs::create_dir_all(dir)?;
     }
-    let existing = if bounded {
-        std::fs::symlink_metadata(path).ok()
-    } else {
-        std::fs::metadata(path).ok()
+    let existing = match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            super::open::check_regular(meta.file_type().into())?;
+            Some(meta)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
     };
     check_version(path, options.expected)?;
     // `rename` 只检查目录的写权限，不检查目标文件的权限；目标文件只读时必须在此拒绝，
@@ -416,9 +418,9 @@ fn write_local(
 /// 沿符号链接最多经过的层数（层）：与 Linux 解析路径时的上限（40）相同，超过时视为循环。
 const MAX_LINKS: usize = 40;
 
-/// `path` 是符号链接时，返回沿链接走到的第一个不是符号链接的路径（可以尚不存在）；`path`
-/// 不是符号链接、读不到链接或链接成环时返回 `None`。
-fn link_target(path: &Path) -> Option<std::path::PathBuf> {
+/// 沿本机符号链接 `path` 找到第一个不是符号链接的路径，目标可以尚不存在。
+/// `path` 不是符号链接、读不到链接或链接成环时返回 `None`。
+pub fn link_target(path: &Path) -> Option<std::path::PathBuf> {
     let is_link = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
     if !is_link(path) {
         return None;
@@ -460,10 +462,8 @@ fn write_in_place(
     bom: bool,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<Metadata> {
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .open(path)?;
+    let file = std::fs::OpenOptions::new().write(true).open(path)?;
+    truncate_for_overwrite(&file)?;
     // 关闭之后再取文件信息，原因见 [`save`] 中的说明。
     drop(write_content(file, bom, write)?);
     Ok(Metadata::from(&std::fs::metadata(path)?))
@@ -492,19 +492,9 @@ fn overwrite_from(tmp: &Path, path: &Path, keep: &mut bool) -> io::Result<Metada
             result => break result?,
         }
     };
-    // Windows 上其他程序锁住的内容不能写入，却会被截断，因此先确认能锁住整个文件。锁随即放开，
-    // 其他程序在写入期间仍可读取。文件系统不支持锁时照常写入。
-    if cfg!(windows) {
-        if let Err(std::fs::TryLockError::WouldBlock) = target.try_lock() {
-            /// 其他程序锁住了文件的一部分（`ERROR_LOCK_VIOLATION`）。
-            const LOCK_VIOLATION: i32 = 33;
-            return Err(io::Error::from_raw_os_error(LOCK_VIOLATION));
-        }
-        let _ = target.unlock();
-    }
     // 截断之前先让临时文件的目录项落盘，断电后仍能找到它。
     sync_dir(tmp.parent().unwrap_or(Path::new(".")));
-    target.set_len(0)?;
+    truncate_for_overwrite(&target)?;
     *keep = true;
     let written = write_content(target, false, |out| io::copy(&mut source, out).map(drop))
         .and_then(|target| {

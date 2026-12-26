@@ -130,8 +130,14 @@ fn forward(
     target: &Target,
     (host, port, wanted, origin): (&str, u16, Option<u16>, Origin),
 ) -> io::Result<u16> {
-    let conn = connection(target)?;
+    if !super::may_block() {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
     let _establishing = ESTABLISHING.lock().unwrap_or_else(PoisonError::into_inner);
+    let conn = connection(target)?;
+    if conn.link.closed() {
+        return Err(super::unavailable(super::Unavailable::Lost));
+    }
     let remote = (host.to_owned(), port);
     let replaced = {
         let mut forwards = lock();
@@ -160,8 +166,18 @@ fn forward(
         }),
     };
     let (local, listeners) = bind_listeners(wanted, port)?;
+    // 查询和绑定期间连接可能已被替换。按登记连接时的顺序加锁，核对后再发布转发。
+    let connections = super::CONNECTIONS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let current = connections.as_ref().and_then(|all| all.get(target));
+    if conn.link.closed() || !current.is_some_and(|now| Arc::ptr_eq(now, &conn)) {
+        return Err(super::unavailable(super::Unavailable::Lost));
+    }
+    let mut forwards = lock();
+    drop(connections);
     let (addrs, stopped, active) = spawn_listeners(listeners, &conn, &address, port);
-    lock().push(Forward {
+    forwards.push(Forward {
         target: target.clone(),
         remote,
         local,

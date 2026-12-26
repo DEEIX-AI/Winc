@@ -229,6 +229,8 @@ impl LargeText {
             return Ok((self, decoded_file.encoding));
         };
         let mut decoded = Self::open_with(copy.into(), self.line_cap, progress)?;
+        // 有损解码的副本含替换字符，不能格式化后写回。
+        decoded.original.utf8 &= decoded_file.encoding.writable();
         // 远端文档的外部修改由文档的磁盘同步发现；界面线程只访问本机文件。
         if source.mirror.is_none() {
             decoded.decoded_from = Some(Arc::new(EncodedOriginal {

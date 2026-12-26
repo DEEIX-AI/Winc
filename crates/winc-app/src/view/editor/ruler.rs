@@ -71,10 +71,9 @@ pub(super) fn draw_editor_scrollbar(app: &mut App, frame: &mut Frame<'_>, index:
         );
     }
 
-    // 按行号换算为显示行并直接绘制，不另行收集：查找结果的数量可能很大。
+    // 查找结果的数量可能很大，同一像素内的中间标记不换算。
     let mut marks = |lines: &[usize], color: Color| {
-        let rows = lines.iter().map(|&line| doc.row_of(line));
-        ruler.runs(frame, MARK_LANE, rows, color);
+        ruler.runs(frame, MARK_LANE, sampled_rows(doc, lines, step), color);
     };
     if show_matches {
         marks(app.bars.search.lines(), p.search_ruler);
@@ -117,10 +116,9 @@ pub(super) fn draw_editor_scrollbar(app: &mut App, frame: &mut Frame<'_>, index:
     }
 }
 
-/// 返回 `lines`（升序的行号）所在的显示行，相隔不足 `step` 个显示行的行只取第一行。
+/// 返回 `lines`（升序的行号）所在的显示行，跨度不足 `step` 的一组只保留首尾两行。
 ///
-/// `step` 为标尺上 1 逻辑像素对应的显示行数，因此每帧换算的行数不超过标尺的像素高度，
-/// 与诊断的数量无关。
+/// `step` 为标尺上 1 逻辑像素对应的显示行数，组内标记必然相连，保留两端即可确定合并后的范围。
 pub(in crate::view) fn sampled_rows<'a>(
     doc: &'a winc_editor::Document,
     lines: &'a [usize],
@@ -130,8 +128,11 @@ pub(in crate::view) fn sampled_rows<'a>(
     std::iter::from_fn(move || {
         let &line = lines.get(i)?;
         let row = doc.row_of(line);
-        let next = doc.line_of_row(row + step.max(1));
-        i += 1 + lines[i + 1..].partition_point(|&l| l < next);
+        let mut next = doc.line_of_row(row + step.max(1));
+        if next <= line {
+            next = doc.folds().visible_from(line + 1);
+        }
+        i += lines[i + 1..].partition_point(|&l| l < next).max(1);
         Some(row)
     })
 }
@@ -215,11 +216,11 @@ pub(super) fn screen_occurrences(
     let doc = &app.editor.documents[index];
     let text = doc.text();
     let occurrences = Occurrences::of(doc)?;
-    if occurrences.count(text, segments) >= 2 {
+    // 绘制时跳过选区本身，选区滚出屏幕后仍需标出屏幕上唯一的另一处。
+    if occurrences.skip.is_some() || occurrences.count(text, segments) >= 2 {
         return Some(occurrences);
     }
-    // 选区本身不标注，屏幕上没有其他出现时无需再找。
-    if occurrences.skip.is_some() || text.rope()?.len_bytes() > RULER_SCAN_MAX {
+    if text.rope()?.len_bytes() > RULER_SCAN_MAX {
         return None;
     }
     let pane = app.editor.panes.focused;
@@ -281,12 +282,10 @@ impl Occurrences {
         let line = text.line_of(head);
         let line_start = text.line_start(line);
         let limit = OCCURRENCE_MAX + 1;
-        let (window, col, after_limit) = if text.rope().is_some() {
+        let (window, col) = if text.rope().is_some() {
             let content = text.line_content(line);
-            let col = (head - line_start)
-                .min(content.slice().len_chars())
-                .min(MAX_LINE_CHARS);
-            (content, col, (MAX_LINE_CHARS - col).min(limit))
+            let col = (head - line_start).min(content.slice().len_chars());
+            (content, col)
         } else {
             // 大文件不能调用 `line_content`（单行可达数 MB），只取光标前后至多 `limit` 个字符。
             let line_end = if line + 1 < text.line_count() {
@@ -298,7 +297,7 @@ impl Occurrences {
             let to = head.saturating_add(limit).min(line_end);
             let content = winc_core::Line::Owned(text.substring(from, to));
             let col = head.saturating_sub(from).min(content.slice().len_chars());
-            (content, col, limit)
+            (content, col)
         };
         let slice = window.slice();
         // 与选中文字相同，最多取 `OCCURRENCE_MAX` 个字符：光标位于数 MB 长、无分隔的字符串中时，
@@ -308,11 +307,7 @@ impl Occurrences {
             .take(limit)
             .take_while(word)
             .count();
-        let after = slice
-            .chars_at(col)
-            .take(after_limit)
-            .take_while(word)
-            .count();
+        let after = slice.chars_at(col).take(limit).take_while(word).count();
         if before + after > OCCURRENCE_MAX {
             return None;
         }

@@ -33,12 +33,22 @@ pub(super) fn strip_bom(text: &mut String) -> bool {
     bom
 }
 
+/// Git 记录符号链接的目标路径，比较时不读取所指文件的内容。
+pub(super) fn worktree_bytes(path: &Path, link: bool) -> std::io::Result<Vec<u8>> {
+    if link {
+        winc_backend::fs::read_link(path).map(|target| target.into_os_string().into_encoded_bytes())
+    } else {
+        winc_backend::fs::read(path)
+    }
+}
+
 /// 读取工作区中的文件 `path` 的文字；文件不存在时为 `None`。
 pub(super) fn optional_worktree_text(
     path: &Path,
     name: &str,
+    link: bool,
 ) -> Result<Option<(String, Encoding)>, String> {
-    match winc_backend::fs::read(path) {
+    match worktree_bytes(path, link) {
         Ok(bytes) => checked_text(&bytes, name, None).map(Some),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(t!(
@@ -168,7 +178,8 @@ pub(super) fn prepare(
     if submodule {
         return prepare_submodule(git, root, path, oid, kind);
     }
-    if entry.is_some_and(|entry| entry.is_dir) || winc_backend::fs::is_dir(path) {
+    let metadata = winc_backend::fs::symlink_metadata(path);
+    if entry.is_some_and(|entry| entry.is_dir) || metadata.as_ref().is_ok_and(|m| m.is_dir()) {
         return Err(t!("git-diff-directory", name = name));
     }
     // 改名的文件左侧取改名前的路径。
@@ -180,7 +191,8 @@ pub(super) fn prepare(
         }
     });
     let old_path = from.map_or(path, PathBuf::as_path);
-    if winc_preview::image::is_image(path) || winc_preview::image::is_image(old_path) {
+    let link = kind != DiffKind::Staged && metadata.is_ok_and(|m| m.is_symlink());
+    if !link && (winc_preview::image::is_image(path) || winc_preview::image::is_image(old_path)) {
         return Ok(prepare_image(git, root, (path, old_path), oid, kind));
     }
     let staged = |target: &Path| {
@@ -196,6 +208,7 @@ pub(super) fn prepare(
 
     // 右侧：文件已在编辑器中打开时使用编辑器中的内容（含未保存的修改），否则读取磁盘；「暂存的
     // 更改」取暂存区中的版本。左侧按右侧的编码解码；右侧不存在（文件已删除）时左侧自行识别编码。
+    let snapshot = snapshot.filter(|_| !link);
     let revision = snapshot.as_ref().map(|s| s.revision);
     let (new, encoding, title, language) = match (kind, snapshot) {
         (DiffKind::Staged, snapshot) => {
@@ -216,7 +229,7 @@ pub(super) fn prepare(
             s.language,
         ),
         (_, None) => {
-            let (text, encoding) = optional_worktree_text(path, &name)?.unzip();
+            let (text, encoding) = optional_worktree_text(path, &name, link)?.unzip();
             let title = if text.is_some() {
                 worktree_title(false)
             } else {
@@ -230,7 +243,7 @@ pub(super) fn prepare(
         .transpose()?;
     let old_title = left_title(kind, oid, old.is_some());
     // 右侧是工作区且文件存在时才可编辑。路径换成文档路径的写法，以便与已打开的标签匹配。
-    let worktree = kind != DiffKind::Staged;
+    let worktree = kind != DiffKind::Staged && !link;
     let editable = (worktree && new.is_some()).then(|| links.document_path(path));
     // 暂存区中的内容没有对应的提交，这一侧不提供逐行追溯。
     let mut left = DiffSide::new(old_title, old.as_deref().unwrap_or(""), None, language)

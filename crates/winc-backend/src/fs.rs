@@ -24,7 +24,10 @@ pub use change::{
 };
 pub use dir::{Entry, ReadDir, read_dir};
 pub use open::{Handle, Opened, open};
-pub use save::{BeforeReplace, SaveError, SaveOptions, StagedSave, save, save_resolved};
+pub(crate) use save::save_local;
+pub use save::{
+    BeforeReplace, SaveError, SaveOptions, StagedSave, link_target, save, save_resolved,
+};
 
 /// 远端文件一次读取最多返回的字节数（1 MiB）；分块读取远端文件时每块取这一长度，往返次数最少。
 pub const MAX_READ: u32 = remote::MAX_READ;
@@ -212,6 +215,20 @@ pub fn metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
         None => std::fs::metadata(path).map(|m| Metadata::from(&m)),
         Some(at) => remote::connection(&at.target)?.metadata(&at.path, true),
     }
+}
+
+/// 在远端主机上解析目录路径中的符号链接，返回对应的虚拟路径。
+///
+/// # Errors
+///
+/// 路径不在远端，连接失败或目录无法访问时返回错误。
+pub fn remote_directory(path: &Path) -> io::Result<PathBuf> {
+    let at = locate(path).ok_or(io::ErrorKind::InvalidInput)?;
+    let (meta, real, _) = remote::connection(&at.target)?.open(&at.path, 0)?;
+    if !meta.is_dir() {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    Ok(crate::virtual_path(&at.target, &real))
 }
 
 /// 返回 `path` 的文件信息，不跟随符号链接。

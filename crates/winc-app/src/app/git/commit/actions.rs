@@ -972,7 +972,19 @@ impl App {
         let sort = |status: &Status| {
             let (mut restore, mut submodules, mut added, mut trash) =
                 (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            // 工作区中已删除的文件，以及其中删除已经暂存、磁盘上可能仍有文件的路径。
+            let (mut deleted, mut untracked) = (HashSet::new(), Vec::new());
             for entry in status.entries.iter().filter(|e| wanted.contains(&e.path)) {
+                if to == RollbackTo::Index && entry.unstaged.is_none() {
+                    continue;
+                }
+                let gone = entry.unstaged == Some(Change::Deleted);
+                if (gone || entry.staged_deletion()) && !entry.is_submodule {
+                    deleted.insert(&entry.path);
+                    if !gone {
+                        untracked.push(entry.path.clone());
+                    }
+                }
                 if entry.untracked() {
                     trash.push(entry.path.clone());
                 } else if entry.staged.is_none()
@@ -992,7 +1004,10 @@ impl App {
                     }
                 } else if entry.staged == Some(Change::Added) {
                     added.push(entry.path.clone());
-                    trash.push(entry.path.clone());
+                    // 已删除的文件原处可能是一个目录，其中的文件没有选中。
+                    if !gone {
+                        trash.push(entry.path.clone());
+                    }
                 } else {
                     restore.push(entry.path.clone());
                     restore.extend(entry.from.clone());
@@ -1001,11 +1016,21 @@ impl App {
                     }
                 }
             }
-            (restore, submodules, added, trash)
+            // 改名前的路径不在 `wanted` 中，与已删除的文件一样可能被其他文件占用。
+            let targets = (restore.iter()).filter(|p| deleted.contains(p) || !wanted.contains(p));
+            let occupied = occupied_by(status, &wanted, targets.map(PathBuf::as_path).collect());
+            (restore, submodules, added, trash, untracked, occupied)
         };
-        let Some((restore, submodules, added, trash)) = self.status_in(&root, sort) else {
+        let Some((mut restore, submodules, added, trash, untracked, occupied)) =
+            self.status_in(&root, sort)
+        else {
             return;
         };
+        if let Some(path) = occupied {
+            let name = winc_editor::display_name(&path);
+            self.notify(NoticeKind::Error, t!("git-rollback-occupied", name = name));
+            return;
+        }
         // 先等待正在进行的后台保存完成，避免回滚或移入废纸篓期间旧的保存晚一步把文件重新写出。
         // 远端的保存在按顺序改动远端文件的线程上，回滚经过这个线程之后才开始。
         let remote = winc_backend::is_remote(&root);
@@ -1020,11 +1045,18 @@ impl App {
         self.git.commit.busy |= current && !only_trash;
         // 未跟踪和新加入的文件在后台移到废纸篓（和文件树的删除同一个入口），远端主机上的直接删除。
         // git 在删完之后执行：工作区里仍有文件时 `git rm --cached` 可能拒绝移除新加入的文件。
-        if remote || !trash.is_empty() {
-            let (changes, mut trash) = (Some(trash.clone()), trash);
-            let to_trash = self.trash;
+        if remote || !trash.is_empty() || !untracked.is_empty() {
+            let changes = Some([trash.as_slice(), &untracked].concat());
+            let (mut trash, to_trash) = (trash, self.trash);
             let remove = move || {
                 trash.retain(|path| !crate::system::is_gone(path));
+                // 只取消了跟踪的文件仍在磁盘上，恢复时会被覆盖，先一并移走。
+                let found = winc_backend::fs::symlink_metadata_many(&untracked);
+                let files = (untracked.into_iter().zip(found))
+                    .filter(|(_, found)| found.as_ref().is_ok_and(|m| !m.is_dir()));
+                trash.extend(files.map(|(path, _)| path));
+                trash.sort();
+                trash.dedup();
                 crate::system::trash_many(trash, to_trash)
             };
             self.file_work_in_background(changes, remove, move |app, results| {
@@ -1035,6 +1067,11 @@ impl App {
                     t!("git-rollback-file-failed", name = name, error = error)
                 });
                 whole.retain(|path| failed.iter().all(|(kept, _)| kept != path));
+                // 没能移走的文件留在原处，不恢复会覆盖它们的文件。
+                restore.retain(|path| {
+                    (failed.iter())
+                        .all(|(kept, _)| !kept.starts_with(path) && !path.starts_with(kept))
+                });
                 app.rollback_in_git(root, to, restore, submodules, added, partial, count, whole);
             });
         } else {
@@ -1109,11 +1146,15 @@ impl App {
                     self.peek_diff_arrived(request, title, view);
                 }
                 Outcome::History(outcome) => self.history_arrived(outcome),
-                Outcome::LastMessage(message) => {
-                    // 等结果的时候用户已经关闭了「修改上一次提交」，就不填。
-                    if self.git.commit.amend {
-                        self.git.commit.message.set_text(&message);
-                        self.git.commit.message.set_caret(message.len(), false);
+                Outcome::LastMessage(message, root) => {
+                    // 等结果的时候用户已经关闭了「修改上一次提交」、换了仓库或改过输入框，就不填。
+                    let commit = &mut self.git.commit;
+                    if commit.amend
+                        && self.git.root.as_deref() == Some(root.as_path())
+                        && commit.draft.as_deref() == Some(commit.message.text())
+                    {
+                        commit.message.set_text(&message);
+                        commit.message.set_caret(message.len(), false);
                     }
                 }
                 Outcome::Committed(result, message, root, pushes) => {
@@ -1561,7 +1602,7 @@ impl App {
                 t!("git-op-accept-incoming", count = paths.len())
             }
         };
-        let resolved = paths.clone();
+        let resolved = self.conflict_documents(&paths);
         self.git_operate_in(root.clone(), what, move |git, dir| {
             let summary = git.resolve_conflicts(dir, &paths, side)?;
             Ok((
@@ -1571,9 +1612,23 @@ impl App {
         });
     }
 
-    /// 冲突文件解决完成后，仅同步这些路径在编辑器中打开的标签（收起冲突三栏、用磁盘新版本替换
+    /// 返回冲突文件 `paths` 中已打开的文档：标识、当前版本和路径。
+    fn conflict_documents(&self, paths: &[PathBuf]) -> Vec<(DocumentId, u64, PathBuf)> {
+        (paths.iter())
+            .filter_map(|path| {
+                let doc = self.open_doc_at(path)?;
+                Some((doc.id, doc.revision, doc.path.clone()?))
+            })
+            .collect()
+    }
+
+    /// 冲突文件解决完成后，仅同步操作开始时已打开的标签 `docs`（收起冲突三栏、用磁盘新版本替换
     /// 已确认覆盖的未保存缓冲，或关闭/标记因采用删除侧而移除的文件），不触碰任何其他打开的文档。
-    pub(in crate::app::git) fn sync_resolved_conflict_docs(&mut self, paths: &[PathBuf]) {
+    /// 操作期间编辑过的文档保留其内容。
+    pub(in crate::app::git) fn sync_resolved_conflict_docs(
+        &mut self,
+        docs: &[(DocumentId, u64, PathBuf)],
+    ) {
         let active_panes_doc = self
             .git
             .merge
@@ -1585,17 +1640,20 @@ impl App {
         let mut to_take = Vec::new();
         let mut to_close = Vec::new();
         let mut to_mark_deleted = Vec::new();
-        for path in paths {
-            let Some(doc) = self.open_doc_at(path) else {
+        for (id, revision, path) in docs {
+            let Some(doc) = self.editor.document(*id) else {
                 continue;
             };
+            if doc.path.as_ref() != Some(path) {
+                continue;
+            }
             if active_panes_doc == Some(doc.id) {
                 close_panes = true;
             }
-            let gone = doc
-                .path
-                .as_deref()
-                .is_some_and(|p| !winc_backend::is_remote(p) && crate::system::is_gone(p));
+            if doc.revision != *revision {
+                continue;
+            }
+            let gone = !winc_backend::is_remote(path) && crate::system::is_gone(path);
             if gone {
                 if doc.is_dirty() {
                     to_mark_deleted.push(doc.id);
@@ -1646,7 +1704,7 @@ impl App {
             ),
             many => t!("git-op-mark-resolved-many", count = many.len()),
         };
-        let resolved = paths.clone();
+        let resolved = self.conflict_documents(&paths);
         self.git_operate_in(root.clone(), what, move |git, dir| {
             super::picks::stage_resolved(git, dir, &paths)?;
             Ok((
@@ -1655,6 +1713,31 @@ impl App {
             ))
         });
     }
+}
+
+/// 返回回滚会删除的一个未选中的文件：git 恢复 `targets` 中的文件时，直接删除占用这些路径或其上级
+/// 目录的未跟踪文件。`wanted` 是选中的路径。
+fn occupied_by(
+    status: &Status,
+    wanted: &HashSet<&PathBuf>,
+    targets: HashSet<&Path>,
+) -> Option<PathBuf> {
+    if targets.is_empty() {
+        return None;
+    }
+    let parents: HashSet<&Path> = (targets.iter())
+        .flat_map(|path| path.ancestors().skip(1))
+        .collect();
+    let untracked = (status.entries.iter().filter(|e| e.untracked())).map(|e| (&e.path, !e.is_dir));
+    // 被忽略的路径可能是目录，恢复其中的文件不影响其余内容。
+    let others = (status.ignored.iter().chain(&status.nested)).map(|path| (path, false));
+    (untracked.chain(others))
+        .filter(|(path, _)| !wanted.contains(path))
+        .find(|(path, file)| {
+            path.ancestors().any(|at| targets.contains(at))
+                || (*file && parents.contains(path.as_path()))
+        })
+        .map(|(path, _)| path.clone())
 }
 
 /// 回滚确认框的标题：只有一个文件时写出文件名，否则写出个数。

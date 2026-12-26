@@ -273,6 +273,11 @@ impl App {
             return;
         }
         current.retain(|p| !replaced(p));
+        self.add_config_problems(problems);
+    }
+
+    fn add_config_problems(&mut self, problems: &[ConfigProblem]) {
+        let current = &mut self.store.problems;
         current.extend_from_slice(problems);
         current.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
         let languages = self.store.languages.as_deref();

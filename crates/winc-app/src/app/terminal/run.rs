@@ -73,6 +73,11 @@ pub(crate) struct RunEntry {
 impl RunEntry {
     /// 展开配置后使用的工作目录。
     pub(in crate::app) fn working_directory(&self) -> PathBuf {
+        if self.plugin.is_none()
+            && let Some(dir) = remote::working_directory(&self.config, &self.folder)
+        {
+            return dir;
+        }
         run_working_directory(&self.config, &self.folder)
     }
 
@@ -88,7 +93,7 @@ impl RunEntry {
 
     /// 是否与 `entry` 是同一个项目配置，或同一个由调试模块启动的命令。
     fn matches(&self, entry: &Self) -> bool {
-        if self.code || entry.code {
+        if self.code || entry.code || entry.install.is_some() || entry.plugin.is_some() {
             return false;
         }
         if self.debug && entry.debug {
@@ -351,7 +356,7 @@ fn powershell_native(arg: &str) -> String {
 
 /// 返回 PowerShell 单引号内表示 `text` 的写法：PowerShell 把 `'` 与 U+2018 至 U+201B 都当作
 /// 单引号，各自重复一次。
-fn powershell_single(text: &str) -> String {
+pub(super) fn powershell_single(text: &str) -> String {
     let mut literal = String::with_capacity(text.len());
     for c in text.chars() {
         if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
@@ -862,16 +867,15 @@ impl App {
             AlertButton::new(t!("terminal-run-confirm-action")),
             AlertButton::cancel(t!("common-cancel")),
         ];
+        // 运行确认框列出的内容：等待确认期间配置文件可能已修改。
+        let plan = Box::new((entry, stages));
         self.show_alert(&message, &detail, buttons, None, move |index, _| {
-            (index == 0).then(|| UserEvent::RunApproved(Box::new(entry.clone())))
+            (index == 0).then(|| UserEvent::RunApproved(plan.clone()))
         });
     }
 
-    /// 确认框上同意运行 `entry`：记下来，内容不变时不再询问。
-    pub(crate) fn approved_run(&mut self, entry: RunEntry) {
-        let Ok(stages) = self.resolve_entry_stages(&entry) else {
-            return;
-        };
+    /// 确认框上同意按 `stages` 运行 `entry`：记下来，内容不变时不再询问。
+    pub(crate) fn approved_run(&mut self, entry: RunEntry, stages: Vec<Vec<RunEntry>>) {
         let approvals = plan_approvals(&entry, &stages);
         self.update_state(move |state| {
             for (key, approval) in approvals {
@@ -901,7 +905,7 @@ impl App {
             failed: false,
         });
         for sub in first {
-            self.start_run(sub);
+            self.start_run_as(sub, true);
         }
     }
 
@@ -914,15 +918,20 @@ impl App {
         else {
             return;
         };
+        self.finish_compound_step(&run, code != 0 || stopped);
+    }
+
+    /// 复合任务的当前阶段中 `run` 已结束，`failed` 为真时不再启动后面的阶段。
+    fn finish_compound_step(&mut self, run: &RunEntry, failed: bool) {
         let next_stage = {
             let Some(compound) = self.run.compound.as_mut() else {
                 return;
             };
-            let Some(pos) = compound.active.iter().position(|item| item.matches(&run)) else {
+            let Some(pos) = compound.active.iter().position(|item| item.matches(run)) else {
                 return;
             };
             compound.active.remove(pos);
-            if code != 0 || stopped {
+            if failed {
                 compound.failed = true;
                 compound.pending_stages.clear();
             }
@@ -950,6 +959,10 @@ impl App {
 
     /// 按用户的操作启动 `entry`，见 [`App::start_run_as`]。
     pub(in crate::app) fn start_run(&mut self, entry: RunEntry) {
+        // 复合任务等待的终端已经关闭时，单独启动的同一配置退出后不推进该任务。
+        if self.running_config(&entry).is_none() {
+            self.finish_compound_step(&entry, true);
+        }
         self.start_run_as(entry, true);
     }
 

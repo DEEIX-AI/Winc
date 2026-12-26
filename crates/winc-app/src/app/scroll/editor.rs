@@ -294,20 +294,27 @@ impl App {
         doc.reveal(caret);
         let (line, col) = doc.text().pos_to_line_col(caret);
         let row = doc.row_at(caret) as f64;
-        let visible = self.visible_lines() as f64;
-        let top = (self.sticky_depth(line) as f64).max(1.0);
+        let mut scroll = doc.scroll_line;
+        let visible = self.visible_lines();
+        let centered = self.markdown_typewriter() && self.scroll.keyed;
+        let top = if !centered && visible >= 3 && row < scroll + sticky_limit(visible) as f64 {
+            (self.sticky_depth(line) as f64).max(1.0)
+        } else {
+            1.0
+        };
+        let visible = visible as f64;
         let width = self.layout.text.w;
         let pad = self.text_pad();
         let cell = self.metrics.cell;
         let tab_width = self.editor.active_tab_width();
         let max_scroll = self.max_scroll_line();
-        let centered = self.markdown_typewriter() && self.scroll.keyed;
 
         let doc = self.editor.active_mut()?;
 
-        let mut scroll = doc.scroll_line;
         if centered {
             scroll = (row + 0.5 - visible / 2.0).max(0.0);
+        } else if visible < 3.0 {
+            scroll = scroll.clamp((row + 1.0 - visible).max(0.0), row);
         } else if row < scroll + top {
             scroll = (row - top).max(0.0);
         } else if row > scroll + visible - 2.0 {
@@ -328,8 +335,9 @@ impl App {
             .metrics
             .text_x(0.0)
             .x(doc.col_to_x(line, col, tab_width));
-        let margin = cell * 4.0;
-        let right = width - pad - margin - SCROLLBAR_HIT;
+        let room = (width - pad - SCROLLBAR_HIT).max(0.0);
+        let margin = (cell * 4.0).min(room / 2.0);
+        let right = room - margin;
 
         // 单行非空选区放得进视口时，同时保证起止两端可见，避免跳转匹配时左侧开头被裁切。
         let span = if position.is_none() && doc.selection.anchor != doc.selection.head {

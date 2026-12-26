@@ -117,9 +117,16 @@ impl<'a, 'input> Parser<'a, 'input> {
                 self.miss(winc_i18n::t!("preview-svg-missing-remote-images"));
                 return None;
             }
-            let path = Path::new(path);
-            let full = if path.is_absolute() {
-                path.to_path_buf()
+            let full = if let Some(base) =
+                self.base.as_deref().filter(|p| winc_backend::is_remote(p))
+            {
+                winc_backend::resolve(base, path)?
+            } else if cfg!(windows)
+                && matches!(path.as_bytes(), [b'/', drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
+            {
+                PathBuf::from(&path[1..])
+            } else if Path::new(path).is_absolute() {
+                PathBuf::from(path)
             } else {
                 self.base.as_ref()?.join(path)
             };

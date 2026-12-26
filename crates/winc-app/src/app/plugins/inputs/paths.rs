@@ -55,7 +55,9 @@ pub(crate) fn display_picked_path(picked: &Path, project: Option<&Path>) -> Stri
                 std::str::from_utf8(&r_at.path),
             )
         {
-            return strip_posix_prefix(p_str, r_str).unwrap_or_else(|| p_str.to_owned());
+            return strip_posix_prefix(p_str, r_str)
+                .or_else(|| native_path(picked))
+                .unwrap_or_else(|| p_str.to_owned());
         }
         if let Ok(rel) = picked.strip_prefix(root) {
             return relative_slash(rel);
@@ -239,7 +241,7 @@ fn strip_posix_prefix(path: &str, root: &str) -> Option<String> {
 }
 
 fn relative_slash(rel: &Path) -> String {
-    let text = rel.to_string_lossy().replace('\\', "/");
+    let text = (rel.to_string_lossy()).replace(std::path::MAIN_SEPARATOR, "/");
     if text.is_empty() {
         ".".to_owned()
     } else {

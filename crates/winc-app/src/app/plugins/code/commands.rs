@@ -328,7 +328,7 @@ impl App {
     }
 
     /// 插件输入的按键是否不能让 Vim 层执行 `command`：禁止文件保存/打开/重载/新建、跨文件
-    /// 跳转、面板焦点切换、列表弹窗、关闭窗口，以及不在 [`ALLOWED`] 白名单内的命令。
+    /// 跳转和重命名、面板焦点切换、列表弹窗、关闭窗口，以及不在 [`ALLOWED`] 白名单内的命令。
     pub(in crate::app) fn code_refuses_vim(&self, command: &AppCommand) -> bool {
         if !self.plugins.as_ref().is_some_and(|p| p.code.sending) {
             return false;
@@ -348,6 +348,7 @@ impl App {
             | AppCommand::BufferName(_)
             | AppCommand::Alternate
             | AppCommand::Definition
+            | AppCommand::Rename
             | AppCommand::GlobalMark { .. }
             | AppCommand::Focus(_)
             | AppCommand::List(_)

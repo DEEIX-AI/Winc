@@ -190,12 +190,10 @@ impl Emulator {
         for (c, &on) in old_tabs.iter().enumerate().take(cols) {
             self.tabs[c] = on;
         }
-        self.damage.clear(rows);
+        self.damage.rows.resize(rows, false);
         // 只改行数时回滚缓冲的行与行号都不变，主程序的缓存不必丢弃：拖高面板时上方露出的历史
         // 行无需重新请求，不会先显示空白。
-        if cols != old_cols {
-            self.damage.reset = true;
-        }
+        self.damage.reset |= cols != old_cols;
         self.damage.all();
     }
 

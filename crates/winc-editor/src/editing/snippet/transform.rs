@@ -69,6 +69,13 @@ impl Transform {
         self.apply_bounded(value, MAX_OUTPUT_BYTES)
     }
 
+    /// 对 `value` 执行替换，结果超过 `limit` 字节时返回 `None`。
+    pub(super) fn apply_checked(&self, value: &str, limit: usize) -> Option<String> {
+        // 多留一个 UTF-8 字符的空间，以区分刚好达到上限和超出上限。
+        let result = self.apply_bounded(value, limit + 4);
+        (result.len() <= limit).then_some(result)
+    }
+
     /// 对 `value` 执行有界替换，输出达到 `max_bytes` 时立即截断并返回。
     pub(super) fn apply_bounded(&self, value: &str, max_bytes: usize) -> String {
         let Replacement {

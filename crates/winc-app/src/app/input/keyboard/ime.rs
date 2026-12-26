@@ -14,6 +14,7 @@ const EMPTY_PREEDIT_GRACE: Duration = Duration::from_millis(100);
 /// 空组字事件可能先于提交到达，保留接收位置直至提交或下一次组字。
 #[derive(Clone, PartialEq, Eq)]
 enum Recipient {
+    Popup,
     Editor(Option<winc_editor::DocumentId>),
     Diff(winc_editor::DocumentId, Option<std::path::PathBuf>),
     Combined(winc_editor::DocumentId, Option<u32>),
@@ -63,6 +64,9 @@ impl App {
     }
 
     fn ime_recipient(&self) -> Recipient {
+        if self.popup().is_some() {
+            return Recipient::Popup;
+        }
         match self.focus {
             Focus::Editor if self.combined_active() => {
                 let Some(tab) = self.combined_tab() else {
@@ -135,6 +139,15 @@ impl App {
         }
     }
 
+    /// 是否由不接收文字的浮层接管按键：提示框、图标选择弹窗、标签页切换列表，或键盘焦点不在
+    /// 输入框上的表单对话框。这时输入法的文字不交给它下面的编辑区和输入框。
+    fn ime_blocked(&self) -> bool {
+        self.overlays.alert.is_some()
+            || self.overlays.project_icon_dialog.is_some()
+            || self.tab_switch.list.is_some()
+            || (self.focus == Focus::Dialog && !self.dialog_text_focused())
+    }
+
     /// 处理输入法事件 `ime`。
     ///
     /// 组字文字和光标暂存用于显示，提交时核对接收位置。
@@ -147,8 +160,7 @@ impl App {
         if matches!(ime, Ime::Disabled) {
             self.ime.reset_session();
         }
-        // 窗口内的提示框或图标选择弹窗拦截按键时，输入法的文字同样不交给它下面的编辑区和输入框。
-        if self.overlays.alert.is_some() || self.overlays.project_icon_dialog.is_some() {
+        if self.ime_blocked() {
             return;
         }
         if self.focus == Focus::Editor
@@ -207,6 +219,8 @@ impl App {
             self.dismiss_lsp_hover();
         }
         match ime {
+            // 菜单只接收提交的文字，用于筛选。
+            Ime::Preedit(..) if self.popup().is_some() => self.ime.clear_preedit(),
             // 组字文字只属于焦点所在的一处，另一处的清空。
             Ime::Preedit(text, cursor) => {
                 self.ime.preedit_cursor = cursor.map(|(_, end)| end);
@@ -245,11 +259,7 @@ impl App {
     /// 原生字符检视器输入不属于任何组字，不能消费迟到提交的接收者。
     #[cfg(target_os = "macos")]
     pub(in crate::app) fn insert_native_text(&mut self, text: String) {
-        if self.overlays.alert.is_some()
-            || self.overlays.project_icon_dialog.is_some()
-            || (self.focus == Focus::Editor && self.preview_has_focus())
-            || !self.takes_text()
-        {
+        if !self.takes_text() || (self.focus == Focus::Editor && self.preview_has_focus()) {
             return;
         }
         if self.plugins.is_some() {
@@ -262,8 +272,12 @@ impl App {
     }
 
     fn commit_text(&mut self, text: String) {
+        if self.popup().is_some() {
+            self.popup_logical_key(&Key::Character(text.into()));
+            return;
+        }
         self.scroll.keyed = true;
-        if !self.settings.open && !self.overlays.has_dialog() && self.table_filter_commit(&text) {
+        if self.table_filter_takes_input() && self.table_filter_commit(&text) {
             return;
         }
         let focus = self.focus;
@@ -342,11 +356,10 @@ impl App {
     /// Vim 模式下只有插入模式可以输入文字：其余模式停用输入法，按键以字符送达。查找对话框处于
     /// 普通模式时同样如此。
     pub(in crate::app) fn takes_text(&self) -> bool {
-        // 提示框或图标选择弹窗接管按键，底下的输入位置保留到关闭后再恢复。
-        if self.overlays.alert.is_some() || self.overlays.project_icon_dialog.is_some() {
+        if self.ime_blocked() {
             return false;
         }
-        if !self.settings.open && !self.overlays.has_dialog() && self.table_filter_open() {
+        if self.table_filter_takes_input() && self.table_filter_open() {
             return true;
         }
         match self.focus {
@@ -392,6 +405,7 @@ impl App {
             && !self.window.hidden
             && self.focus == Focus::Editor
             && !self.settings.open
+            && self.popup().is_none()
             && !self.overlays.has_dialog()
             && self.input.pending_chord.is_none()
             && self.takes_text()
@@ -568,6 +582,27 @@ impl ImeState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_composition_leaves_the_document_selection_intact() {
+        use crate::app::input::context_menu::MenuTarget;
+
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        app.new_file_with_text("keep".into(), None);
+        app.run(Command::SelectAll);
+        let id = app.editor.active().unwrap().id;
+        app.open_context_menu(MenuTarget::Language(id), (0.0, 0.0));
+        app.on_ime(Ime::Preedit("zh".into(), None));
+        assert!(app.preedit_at(Focus::Editor).is_empty());
+        app.on_ime(Ime::Commit("中".into()));
+        assert_eq!(app.popup().unwrap().query, "中");
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.text().rope().unwrap().to_string(), "keep");
+        assert!(!doc.selection.is_empty());
+    }
 
     #[test]
     fn clear_empty_wait_resets_same_recipient_and_lets_cross_recipient_expire() {

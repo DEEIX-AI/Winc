@@ -215,8 +215,11 @@ impl Document {
         }
         let ranges = self.fold_ranges(tab_width);
         let found = |&(start, end): &(usize, usize)| {
-            (ranges.iter())
-                .filter(|range| range.start == start && range.end.abs_diff(end) <= 1)
+            let first = ranges.partition_point(|range| range.start < start);
+            ranges[first..]
+                .iter()
+                .take_while(|range| range.start == start)
+                .filter(|range| range.end.abs_diff(end) <= 1)
                 .min_by_key(|range| range.end.abs_diff(end))
         };
         let folds: Vec<Fold> = (saved.iter().filter_map(found))
@@ -311,6 +314,8 @@ impl Document {
         let last = self.text.line_count() - 1;
         let inlays = Some(&self.inlays);
         (self.folds).edit_wrap(&self.text, (first, first, last), (&self.whole, inlays));
+        self.parked
+            .edit_wraps(&self.text, (first, first, last), (&self.whole, inlays));
         self.refresh_folds();
     }
 
@@ -326,7 +331,7 @@ impl Document {
     /// `searched` 是已搜索到的行号（从 0 起），其后尚未搜索的行仍然显示。按匹配行直接构造
     /// 隐藏区间（`O(|shown|)`），大文件同样可用；非文本文档（图片等）不能筛选，返回 `false`。
     pub fn filter_lines(&mut self, shown: Option<&[usize]>, searched: usize) -> bool {
-        if !self.shows_text() {
+        if !self.shows_text() && (shown.is_some() || !self.folds.is_filtered()) {
             return false;
         }
         let line_count = self.text.line_count();

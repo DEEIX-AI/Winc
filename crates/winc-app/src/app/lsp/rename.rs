@@ -10,6 +10,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use winc_core::{Lines, Selection};
+use winc_editor::MAX_CURSORS;
 use winc_lsp::{InteractiveRequest, PositionEncoding, RenameTarget, Request};
 
 use super::features::{Feature, Lane};
@@ -233,8 +234,13 @@ impl App {
                 ranges.push(range);
             }
         }
-        let primary = ranges.partition_point(|r| r.start < span.start);
+        let mut primary = ranges.partition_point(|r| r.start < span.start);
         ranges.insert(primary, span);
+        // 名称长度按编辑的处数推算，只保留多光标实际编辑的范围，其中包含主选区。
+        let skip = primary.saturating_sub(MAX_CURSORS - 1);
+        ranges.drain(..skip);
+        ranges.truncate(MAX_CURSORS);
+        primary -= skip;
         let text = doc.text();
         let mut lines: Vec<usize> = ranges.iter().map(|r| text.line_of(r.start)).collect();
         lines.dedup();

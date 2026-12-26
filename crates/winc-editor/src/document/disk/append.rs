@@ -137,6 +137,10 @@ fn read_rope(path: &Path, mut rope: Rope, disk_len: u64, bom: u64) -> Option<App
     let mut added = vec![0; (new - old) as usize];
     let read = file.read_full(old, &mut added).ok()?;
     added.truncate(read);
+    // 空文件写入了带 BOM 的内容：编码随之改变，整个重读。
+    if old == 0 && added.starts_with(&UTF8_BOM) {
+        return None;
+    }
     // 其他程序可能正在写入，最后一个字符只写入了部分字节：只追加前面完整的部分，其余留到下次。
     let complete = match std::str::from_utf8(&added) {
         Ok(_) => added.len(),
@@ -160,7 +164,9 @@ fn read_rope(path: &Path, mut rope: Rope, disk_len: u64, bom: u64) -> Option<App
 impl Document {
     /// 能只读追加部分时返回所需的内容副本：编码是 UTF-8，大文件还要能复制文件句柄。
     pub(super) fn append_source(&self) -> Option<Append> {
+        // 整体替换保存的文本不含追加的内容，撤销时会丢掉它们，有这样的记录时整个重读。
         if self.unsupported.is_some()
+            || !self.replaced.is_empty()
             || !matches!(self.encoding, Encoding::Utf8 | Encoding::Utf8Bom)
         {
             return None;
@@ -194,6 +200,10 @@ impl Document {
                 source,
             } => {
                 self.text = Content::Rope(rope);
+                // 原来没有换行，换行风格取自追加的内容。
+                if line == 0 {
+                    self.redetect_line_ending();
+                }
                 (self.disk_len, self.disk_mtime) = (len, mtime);
                 // 文件可能被重命名替换，来源须与读到追加内容的那次打开一致。
                 self.source = Some(source);

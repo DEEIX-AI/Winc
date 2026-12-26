@@ -163,6 +163,9 @@ impl App {
                 .iter()
                 .map(|h| h.tab.intersect(self.tabs.view)),
         );
+        if l.plugin_toolbar.w > 0.0 {
+            controls.push(l.plugin_toolbar);
+        }
         if self.can_show_preview() {
             controls.push(l.preview);
         }

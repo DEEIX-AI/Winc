@@ -135,18 +135,11 @@ impl App {
             if server.caps.is_none() || server.stopping || !hub.uses(key, owner) {
                 continue;
             }
-            let documents = self.lsp.sessions.get(key).map(|s| &s.documents);
             for diagnostics in server.diagnostics.values() {
                 if hub
                     .owner(key, &diagnostics.uri)
-                    .is_some_and(|(o, _)| o != owner)
+                    .is_some_and(|(o, id)| o != owner || open_docs.contains(&id))
                 {
-                    continue;
-                }
-                let is_open = (documents.into_iter().flatten())
-                    .find(|(_, sent)| sent.uri == diagnostics.uri)
-                    .is_some_and(|(&id, _)| open_docs.contains(&id));
-                if is_open {
                     continue;
                 }
                 let Some(path) = winc_editor::shell::lsp_path(&key.root, &diagnostics.uri) else {

@@ -349,7 +349,7 @@ pub enum UserEvent {
     /// 提示框中回答了是否允许运行项目自带的格式化工具。
     ToolChoice(Box<ToolAnswer>),
     /// 确认框中同意运行参数所指的运行配置。
-    RunApproved(Box<terminal::run::RunEntry>),
+    RunApproved(Box<(terminal::run::RunEntry, Vec<Vec<terminal::run::RunEntry>>)>),
     /// 调试适配器有消息等待处理。
     Debug,
     /// 确认框中同意按参数所指的调试配置开始调试。

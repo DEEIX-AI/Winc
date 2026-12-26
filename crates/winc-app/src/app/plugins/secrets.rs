@@ -71,6 +71,8 @@ pub(in crate::app) enum AppSecretChange {
     Saved,
     /// 写入失败，原来保存的值不变。
     Failed,
+    /// 删除后仍在凭据存储中。
+    ClearFailed,
 }
 
 /// 一项 [`AppSecret`] 是否已保存的缓存。
@@ -88,6 +90,11 @@ static REVISION: AtomicU64 = AtomicU64::new(0);
 /// 记下一次机密设置或 [`AppSecret`] 的写入或删除。在凭据线程中写入或删除之后调用。
 fn note_secret_change() {
     REVISION.fetch_add(1, Ordering::AcqRel);
+}
+
+/// 返回 `title`（插件标识或密钥标题）的凭据没有删除成功时的提示。
+fn clear_failed(title: &str) -> String {
+    t!("settings-plugin-secret-clear-failed", title = title)
 }
 
 /// 各插件的机密设置是否已保存的缓存，在本窗口的读写完成后改变。其他窗口改过之后，本窗口获得
@@ -185,7 +192,7 @@ enum Done {
         available: bool,
         keys: BTreeSet<String>,
     },
-    /// 写入或删除了机密设置：各标识此后是否已保存，以及写入失败的设置标题。
+    /// 写入或删除了机密设置：各标识此后是否已保存，以及失败时的提示。
     Changed {
         plugin: String,
         keys: Vec<(String, bool)>,
@@ -255,6 +262,7 @@ impl std::fmt::Debug for SecretsDone {
 
 /// 等待读取机密设置的一次命令运行。
 pub(in crate::app) struct SecretRun {
+    root: Option<PathBuf>,
     entry: RunEntry,
     background: Option<BackgroundCommand>,
     plugin: String,
@@ -535,7 +543,8 @@ impl App {
             SecretsDone(Done::Changed {
                 plugin,
                 keys: vec![(key, stored)],
-                failed: (!saved).then_some(title),
+                failed: (!saved)
+                    .then(|| t!("settings-plugin-secret-save-failed", title = title.as_str())),
             })
         });
         self.plugin_secrets_changed();
@@ -555,10 +564,18 @@ impl App {
                 credentials::forget_plugin_secret(&plugin, key);
             }
             note_secret_change();
+            let left = credentials::plugin_secret_keys(&plugin);
+            let keys: Vec<_> = (keys.into_iter())
+                .map(|key| {
+                    let stored = left.contains(&key);
+                    (key, stored)
+                })
+                .collect();
+            let failed = keys.iter().any(|(_, stored)| *stored);
             SecretsDone(Done::Changed {
+                failed: failed.then(|| clear_failed(&plugin)),
                 plugin,
-                keys: keys.into_iter().map(|key| (key, false)).collect(),
-                failed: None,
+                keys,
             })
         });
         self.plugin_secrets_changed();
@@ -569,12 +586,13 @@ impl App {
         self.plugin_runtime.secrets.stored.remove(plugin);
         let plugin = plugin.to_owned();
         self.credential_task(move || {
-            credentials::forget_plugin_secrets(&plugin);
+            let failed = credentials::forget_plugin_secrets(&plugin) > 0
+                && !credentials::plugin_secret_keys(&plugin).is_empty();
             note_secret_change();
             SecretsDone(Done::Changed {
+                failed: failed.then(|| clear_failed(&plugin)),
                 plugin,
                 keys: Vec::new(),
-                failed: None,
             })
         });
     }
@@ -623,8 +641,13 @@ impl App {
         self.credential_task(move || {
             credentials::forget_app_secret(secret);
             secret.written();
-            let available = credentials::available();
-            SecretsDone::app(secret, available, false, AppSecretChange::None)
+            let stored = credentials::has_app_secret(secret);
+            let change = if stored {
+                AppSecretChange::ClearFailed
+            } else {
+                AppSecretChange::None
+            };
+            SecretsDone::app(secret, credentials::available(), stored, change)
         });
         self.app_secret_changed();
     }
@@ -677,6 +700,7 @@ impl App {
             return false;
         };
         let mut run = Box::new(SecretRun {
+            root: self.editor.root().map(Path::to_path_buf),
             entry,
             background,
             plugin,
@@ -715,8 +739,7 @@ impl App {
                 for (key, set) in &keys {
                     self.plugin_runtime.secrets.mark(&plugin, key, *set);
                 }
-                if let Some(title) = failed {
-                    let message = t!("settings-plugin-secret-save-failed", title = title.as_str());
+                if let Some(message) = failed {
                     self.notify(NoticeKind::Error, message);
                 }
                 if !keys.is_empty() {
@@ -725,9 +748,20 @@ impl App {
             }
             Done::Run(run) => {
                 let SecretRun {
-                    entry, background, ..
+                    root,
+                    entry,
+                    background,
+                    ..
                 } = *run;
-                self.dispatch_plugin_run(entry, background);
+                // 读取期间换了文件夹，或命令已停用、改变时不再运行。
+                if root.as_deref() == self.editor.root()
+                    && entry
+                        .plugin
+                        .as_ref()
+                        .is_some_and(|plugin| self.plugin_commands().contains(plugin))
+                {
+                    self.dispatch_plugin_run(entry, background);
+                }
             }
             Done::Read(read) => self.code_secret_read(read),
             Done::App {
@@ -749,6 +783,9 @@ impl App {
                     let title = secret.title();
                     let message = t!("settings-plugin-secret-save-failed", title = title);
                     self.notify(NoticeKind::Error, message);
+                }
+                if change == AppSecretChange::ClearFailed {
+                    self.notify(NoticeKind::Error, clear_failed(secret.title()));
                 }
                 self.app_secret_changed();
             }

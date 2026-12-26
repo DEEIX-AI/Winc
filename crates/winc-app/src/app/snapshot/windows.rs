@@ -135,6 +135,27 @@ fn a_window_edited_after_agreeing_to_quit_is_asked_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 退出询问期间新开的窗口也要询问，其中未保存的内容不随退出丢失。
+#[test]
+fn a_window_opened_while_quitting_is_asked_too() {
+    let (mut winc, a, b, dir) = two_windows("windows-quit-opened");
+    winc.app(b).config.hot_exit = Some(false);
+    winc.app(b).new_file();
+    winc.app(b).run(Command::Insert("x".into()));
+    winc.app(a).request_quit();
+    winc.settle_for_test();
+    assert!(winc.app(b).closing.prompt.is_some());
+
+    let c = winc.add_detached(blank_app(false));
+    winc.app(c).config.hot_exit = Some(false);
+    winc.app(c).new_file();
+    winc.app(c).run(Command::Insert("后来写的".into()));
+    winc.app(b).answer_save_prompt(SaveChoice::Discard);
+    let (_, exit) = winc.settle_for_test();
+    assert!(!exit && winc.app(c).closing.prompt.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn settings_written_back_keep_what_was_edited_in_the_file_meanwhile() {
     let (mut winc, a, b, dir) = two_windows("windows-config-edits");
