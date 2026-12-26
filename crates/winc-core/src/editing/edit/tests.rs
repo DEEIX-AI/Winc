@@ -498,6 +498,24 @@ fn block_comment_wraps_and_unwraps_the_selection() {
     }
 }
 
+/// 制表符和空格混用时，注释前缀按显示列对齐，不插进缩进中间。
+#[test]
+fn line_comments_align_by_display_column() {
+    let options = EditOptions {
+        line_comment: Some("// "),
+        ..OPTIONS
+    };
+    let toggle = |text: &str| {
+        let end = Rope::from_str(text).len_chars();
+        run(text, Selection::new(0, end), |t, s| {
+            toggle_comment(t, s, &options)
+        })
+        .0
+    };
+    assert_eq!(toggle("\tfoo\n    bar"), "\t// foo\n    // bar");
+    assert_eq!(toggle("\t\tfoo\n    bar"), "\t// \tfoo\n    // bar");
+}
+
 #[test]
 fn consecutive_deletes_undo_as_one_unit() {
     let mut rope = Rope::from_str("abcdefghij\nxyz");

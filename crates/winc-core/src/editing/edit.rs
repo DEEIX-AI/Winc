@@ -836,8 +836,9 @@ pub fn outdent(
 /// 返回切换行注释的事务，语言没有注释时返回 `None`。
 ///
 /// 所有非空行都已注释时取消注释，否则在这些行的最小缩进处加上注释前缀，空行不参与判断，也不加
-/// 注释。覆盖的行都是空行时，在这些行的最小长度处加上注释前缀。语言没有行注释、只有块注释（CSS、
-/// HTML）时改为切换块注释：选中的各行整体包进块注释，已经整体包着时去掉。
+/// 注释。缩进按显示列比较，最小缩进落在某行的制表符中间时取较近的一侧。覆盖的行都是空行时，在
+/// 这些行的最小宽度处加上注释前缀。语言没有行注释、只有块注释（CSS、HTML）时改为切换块注释：选中
+/// 的各行整体包进块注释，已经整体包着时去掉。
 pub fn toggle_comment(
     text: &impl Lines,
     selection: Selection,
@@ -887,13 +888,15 @@ pub fn toggle_comment(
             delta -= count as isize;
         }
     } else {
-        let column = lines
+        let tab_width = options.tab_width.max(1);
+        let cells = lines
             .iter()
-            .map(|&l| text::leading_whitespace(text.line_content(l).slice()))
+            .map(|&l| text::indent_cells(text.line_content(l).slice(), tab_width))
             .min()
             .unwrap_or(0);
 
         for &line in &lines {
+            let column = text::cell_to_col(text.line_content(line).slice(), cells, tab_width);
             let start = (text.line_start(line) as isize + column as isize + delta) as usize;
             changes.push(Change {
                 start,
