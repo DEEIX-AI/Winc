@@ -234,28 +234,18 @@ impl Screen<'_> {
             .then(|| self.caret_col.checked_sub(first_col))
             .flatten()
             .filter(|&col| col <= chars.len());
-        // 幽灵文本的首行占用虚拟宽度，光标后的同行文字右移；只绘制当前文档的这一行。
-        let ghost = (!self.app.panes.drawing_background
-            && self
-                .app
-                .editor
-                .active()
-                .is_some_and(|doc| doc.id == self.doc.id)
-            && window.is_none()
-            && span.is_none()
-            && !truncated
-            && preedit.is_empty()
-            && aligned.is_none())
-        .then(|| {
-            self.doc.ghost().and_then(|ghost| {
-                (self.doc.text().line_of(ghost.at) == line)
-                    .then(|| ghost.at.checked_sub(start))
-                    .flatten()
-                    .filter(|&col| col <= chars.len())
-                    .map(|col| (col, ghost))
-            })
-        })
-        .flatten();
+        // 幽灵文本的首行占用虚拟宽度，光标后的同行文字右移。同一文档的各窗格共用显示行，后台窗格
+        // 同样绘制，不留空行。
+        let ghost = match self.app.panes.drawing_background {
+            true => self.doc.stored_ghost(),
+            false => self.doc.ghost(),
+        };
+        let ghost = ghost.and_then(|ghost| {
+            let shown = window.is_none() && span.is_none() && !truncated && aligned.is_none();
+            let col = (ghost.at.checked_sub(start))
+                .filter(|&col| shown && preedit.is_empty() && col <= chars.len());
+            Some((col?, ghost))
+        });
         let ghost_cells = ghost.map(|(col, ghost)| {
             (
                 col,
@@ -868,10 +858,23 @@ impl Screen<'_> {
             .rows_of(row.line)
             .saturating_sub(ghost.extra_rows());
         let (part, x) = self.place(row, row.line_start + col);
+        let spaced = |line: &str| {
+            line.chars().fold(String::new(), |mut out, c| {
+                match c {
+                    '\t' => {
+                        let cells = text::text_cells(out.chars(), 0, self.tab_width);
+                        let width = text::char_cells('\t', cells, self.tab_width);
+                        out.extend(std::iter::repeat_n(' ', width));
+                    }
+                    c => out.push(c),
+                }
+                out
+            })
+        };
         let mut lines = ghost.lines();
         if let Some(first) = lines.next() {
             let baseline = row.baseline + part as f32 * self.lh;
-            frame.text(font, (x, baseline), first, color, clip);
+            frame.text(font, (x, baseline), &spaced(first), color, clip);
         }
         let y0 = row.y + real_rows as f32 * self.lh;
         for (i, line) in lines.enumerate() {
@@ -883,7 +886,7 @@ impl Screen<'_> {
                 continue;
             }
             let baseline = row.baseline + (real_rows + i) as f32 * self.lh;
-            frame.text(font, (row.x0, baseline), line, color, clip);
+            frame.text(font, (row.x0, baseline), &spaced(line), color, clip);
         }
     }
 

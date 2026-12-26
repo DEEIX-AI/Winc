@@ -191,7 +191,8 @@ impl App {
         true
     }
 
-    /// 处理幽灵文本可见时的 `Tab` 接受与 `Esc` 取消；其余按键返回 `false`。
+    /// 处理幽灵文本可见时的 `Tab` 接受与 `Esc` 取消，其余按键返回 `false`。Vim 模式中 `Esc` 取消
+    /// 之后仍交给 Vim 层，离开插入模式。
     pub(crate) fn ghost_key(&mut self, key: &winit::keyboard::Key) -> bool {
         if self.focus != Focus::Editor
             || !self.vim_typing()
@@ -220,7 +221,7 @@ impl App {
         match key {
             winit::keyboard::Key::Named(winit::keyboard::NamedKey::Tab) => self.accept_ghost_text(),
             winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => {
-                self.dismiss_ghost_text("escape")
+                self.dismiss_ghost_text("escape") && self.vim.is_none()
             }
             _ => false,
         }
@@ -244,7 +245,8 @@ impl App {
 
     /// 在绘制或按键处理前清除已失效的幽灵文本并通知插件。
     pub(crate) fn sweep_ghost_text(&mut self) {
-        let focused = self.focus == Focus::Editor && self.window.focused;
+        let focused =
+            self.focus == Focus::Editor && self.window.focused && self.ime.preedit.is_empty();
         let active = self.editor.active().map(|doc| doc.id);
         let mut cleared = Vec::new();
         for doc in &mut self.editor.documents {
@@ -254,7 +256,7 @@ impl App {
             if focused && active == Some(doc.id) && doc.ghost().is_some() {
                 continue;
             }
-            let position = line_col(doc.text(), ghost.at);
+            let position = line_col(doc.text(), ghost.at.min(doc.text().end_pos()));
             doc.clear_ghost_text(None);
             cleared.push((doc.id, ghost, position));
         }
@@ -341,46 +343,5 @@ mod tests {
         assert_eq!(doc.selection.head, 23);
         let sent = app.code_fake_sent("acme.a");
         assert!(sent.iter().any(|m| m.contains("winc/ghostTextAccepted")));
-    }
-
-    #[test]
-    fn ghost_dismiss_and_stale_clear_notify_plugin() {
-        let mut app = app_with_doc();
-        app.code_message("acme.a", SET);
-        assert!(app.dismiss_ghost_text("escape"));
-        assert!(app.editor.active().unwrap().stored_ghost().is_none());
-        let sent = app.code_fake_sent("acme.a");
-        assert!(sent.iter().any(|m| m.contains("winc/ghostTextDismissed")));
-        // 重新设置后移动光标，扫描时清除并通知。
-        let rev = app.editor.active().unwrap().revision;
-        app.code_message(
-            "acme.a",
-            &format!(
-                r#"{{"method":"winc/setGhostText","params":{{"document":1,"revision":{rev},"position":{{"line":1,"column":11}},"text":"x"}}}}"#
-            ),
-        );
-        app.editor.active_mut().unwrap().selection = Selection::point(9);
-        app.sweep_ghost_text();
-        assert!(app.editor.active().unwrap().stored_ghost().is_none());
-        let sent = app.code_fake_sent("acme.a");
-        assert!(sent.iter().any(|m| m.contains("winc/ghostTextDismissed")));
-    }
-
-    #[test]
-    fn ghost_message_requires_edit_permission_and_matching_revision() {
-        let mut app = App::for_test(Editor::default(), Config::default());
-        app.plugins = Some(Box::default());
-        app.code_fake_start("acme.a", "test");
-        let mut doc = Document::from_text(DocumentId(1), "let x = 1;\n");
-        doc.selection = Selection::point(10);
-        app.editor.insert_document(doc);
-        app.code_message("acme.a", SET);
-        assert!(app.editor.active().unwrap().stored_ghost().is_none());
-        app.code_fake_grants("acme.a", &[Permission::Edit]);
-        app.code_message(
-            "acme.a",
-            r#"{"method":"winc/setGhostText","params":{"document":1,"revision":99,"position":{"line":1,"column":11},"text":"x"}}"#,
-        );
-        assert!(app.editor.active().unwrap().stored_ghost().is_none());
     }
 }

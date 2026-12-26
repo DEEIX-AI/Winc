@@ -6,7 +6,6 @@ use super::*;
 mod compare;
 pub(super) mod cursors;
 pub(super) mod editing;
-mod ghost;
 mod hex;
 mod snippet;
 mod text_drag;

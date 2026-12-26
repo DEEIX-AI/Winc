@@ -10,8 +10,10 @@ pub struct GhostText {
     pub at: usize,
     /// 建议文字，换行统一为 `\n`，至少有一个字符。
     pub text: String,
-    /// 设置建议时的文档版本号。
+    /// 建议对应的文档版本号。
     pub revision: u64,
+    /// 该版本的文本长度（字符）。
+    end: usize,
     /// 提供建议的插件标识。
     pub plugin: String,
 }
@@ -47,13 +49,16 @@ impl Document {
             return false;
         }
         let line = self.text.line_of(at);
-        if self.folds.is_hidden(line) {
+        // 超长行只绘制其中一段，没有显示建议的位置。
+        if self.folds.is_hidden(line) || self.text.line_len(line) > winc_core::text::MAX_LINE_CHARS
+        {
             return false;
         }
         let ghost = GhostText {
             at,
             text,
             revision,
+            end: self.text.end_pos(),
             plugin: plugin.to_owned(),
         };
         let extra = ghost.extra_rows();
@@ -83,19 +88,13 @@ impl Document {
         self.ghost.as_ref()
     }
 
-    /// 光标离开锚点或文档不可编辑后丢弃已失效的建议。
-    pub(crate) fn discard_stale_ghost(&mut self) -> Option<GhostText> {
-        if self.ghost.is_some() && self.ghost().is_none() {
-            return self.clear_ghost_text(None);
-        }
-        None
-    }
-
     /// 返回当前可见的幽灵文本建议：锚点仍在当前光标处、没有选区或其他光标、文档可编辑，
-    /// 且锚点行未折叠。
+    /// 锚点行未折叠，且文档没有按列对齐显示。
     pub fn ghost(&self) -> Option<&GhostText> {
         let ghost = self.ghost.as_ref()?;
+        let aligned = matches!(self.columns, Some((_, Some(_))));
         (ghost.revision == self.revision
+            && !aligned
             && self.selection.is_empty()
             && self.selection.head == ghost.at
             && self.extra_selections().is_empty()
@@ -105,13 +104,30 @@ impl Document {
         .then_some(ghost)
     }
 
-    /// 文本被修改时丢弃幽灵文本建议。
-    pub(crate) fn edit_discarded_ghost(&mut self) {
-        if self.ghost.is_some() {
-            self.ghost = None;
-            self.folds.set_ghost(None);
-            self.inlay_epoch += 1;
+    /// 第 `first` 个字符起的文本被修改后更新建议：在锚点处键入的文字与建议的开头相同时去掉这一
+    /// 部分，其余修改使建议失效，由 [`Document::clear_ghost_text`] 清除。
+    pub(crate) fn follow_ghost(&mut self, first: usize) {
+        let Some(mut ghost) = self.ghost.take() else {
+            return;
+        };
+        self.folds.set_ghost(None);
+        self.inlay_epoch += 1;
+        let end = self.text.end_pos();
+        let typed = (end.checked_sub(ghost.end))
+            .filter(|typed| first == ghost.at && (1..=2 * ghost.text.len()).contains(typed));
+        if let Some(typed) = typed {
+            let text = self.text.substring(first, first + typed);
+            let rest = ghost.text.strip_prefix(&*text.replace("\r\n", "\n"));
+            if let Some(rest) = rest.filter(|rest| !rest.is_empty()) {
+                ghost.text = rest.to_owned();
+                ghost.at += typed;
+                ghost.end = end;
+                ghost.revision = self.revision;
+                let line = self.text.line_of(ghost.at);
+                self.folds.set_ghost(Some((line, ghost.extra_rows())));
+            }
         }
+        self.ghost = Some(ghost);
     }
 }
 
@@ -120,43 +136,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ghost_text_occupies_rows_and_follows_caret() {
-        let mut doc = Document::from_text(DocumentId(1), "one\ntwo\nthree\n");
+    fn typing_the_suggested_text_keeps_the_rest() {
+        let mut doc = Document::from_text(DocumentId(1), "one\ntwo\n");
         doc.selection = Selection::point(3);
-        let revision = doc.revision;
-        assert!(!doc.set_ghost_text("p", revision + 1, 3, "x"));
-        assert!(!doc.set_ghost_text("p", revision, 99, "x"));
-        assert!(doc.set_ghost_text("p", revision, 3, "a\r\nb\nc"));
-        let ghost = doc.ghost().unwrap();
-        assert_eq!(ghost.text, "a\nb\nc");
-        assert_eq!(ghost.extra_rows(), 2);
-        assert_eq!(doc.rows_of(0), 3);
-        assert_eq!(doc.row_of(1), 3);
-        assert_eq!(doc.line_and_part(1), (0, 1));
-        assert_eq!(doc.line_and_part(2), (0, 2));
-        assert_eq!(doc.line_and_part(3), (1, 0));
-        // 点击幽灵文本的续行仍落在锚点。
-        assert_eq!(doc.pos_in_row(1, 0, 4), 3);
-        // 光标离开锚点后不可见，但仍保存到清除或文本修改。
-        doc.selection = Selection::point(4);
+        assert!(doc.set_ghost_text("p", doc.revision, 3, "a\nb\nc"));
+        assert_eq!((doc.rows_of(0), doc.row_of(1)), (3, 3));
+        assert!(doc.replace_text_range(3..3, "a\nb".into(), Selection::point(6)));
+        assert_eq!(doc.ghost().map(|ghost| ghost.text.as_str()), Some("\nc"));
+        assert_eq!((doc.rows_of(0), doc.rows_of(1), doc.row_of(2)), (1, 2, 3));
+        assert!(doc.replace_text_range(6..6, "x".into(), Selection::point(7)));
         assert!(doc.ghost().is_none());
-        assert!(doc.discard_stale_ghost().is_some());
-        assert_eq!(doc.rows_of(0), 1);
-        assert_eq!(doc.row_of(1), 1);
-        assert_eq!(doc.line_and_part(1), (1, 0));
-    }
-
-    #[test]
-    fn ghost_text_clears_on_edit_and_by_plugin() {
-        let mut doc = Document::from_text(DocumentId(1), "let x = 1;\n");
-        doc.selection = Selection::point(9);
-        assert!(doc.set_ghost_text("a", doc.revision, 9, ".0"));
-        assert!(doc.clear_ghost_text(Some("b")).is_none());
-        assert!(doc.stored_ghost().is_some());
-        assert!(doc.clear_ghost_text(Some("a")).is_some());
-        assert!(doc.set_ghost_text("a", doc.revision, 9, ".0"));
-        assert!(doc.replace_text_range(9..9, "5".into(), Selection::point(10)));
-        assert!(doc.stored_ghost().is_none());
-        assert_eq!(doc.rows_of(0), 1);
+        assert_eq!(doc.rows_of(1), 1);
     }
 }

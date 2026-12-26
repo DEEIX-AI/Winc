@@ -1468,12 +1468,12 @@ impl Document {
     }
 
     fn finish_change(&mut self, first_offset: usize, line: usize) {
-        self.edit_discarded_ghost();
         self.plugin_changed();
         self.sticky_memo.edited(self.revision, line);
         self.revision += 1;
         self.note_edit(line, first_offset);
         self.refresh_folds();
+        self.follow_ghost(first_offset);
         // 正在预览的 SVG 内容变化（例如文件被外部修改后重新读取）时，按新内容重新绘制。
         if self.picture.is_some() {
             self.picture = Some(PictureState::Loading);
