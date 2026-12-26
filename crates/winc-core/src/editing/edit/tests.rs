@@ -498,6 +498,30 @@ fn block_comment_wraps_and_unwraps_the_selection() {
     }
 }
 
+/// 混合制表符和空格时，注释前缀按显示列的最小缩进插入，不能按字符数把空格缩进拆开。
+#[test]
+fn toggle_comment_uses_display_indent_for_mixed_tabs_and_spaces() {
+    let options = EditOptions {
+        line_comment: Some("// "),
+        ..OPTIONS
+    };
+    let toggle = |text: &str| {
+        let end = Rope::from_str(text).len_chars();
+        run(text, Selection::new(0, end), |t, s| {
+            toggle_comment(t, s, &options)
+        })
+        .0
+    };
+
+    // 一个制表符与 4 个空格显示宽度相同，注释符都应紧挨正文。
+    assert_eq!(toggle("\tfoo\n    bar\n"), "\t// foo\n    // bar\n");
+    // 取消注释按各自行首空白查找前缀，混合缩进下也应还原。
+    assert_eq!(toggle("\t// foo\n    // bar\n"), "\tfoo\n    bar\n");
+    // 全空格、全制表符的对照行为保持不变。
+    assert_eq!(toggle("    foo\n    bar\n"), "    // foo\n    // bar\n");
+    assert_eq!(toggle("\tfoo\n\tbar\n"), "\t// foo\n\t// bar\n");
+}
+
 #[test]
 fn consecutive_deletes_undo_as_one_unit() {
     let mut rope = Rope::from_str("abcdefghij\nxyz");

@@ -836,7 +836,8 @@ pub fn outdent(
 /// 返回切换行注释的事务，语言没有注释时返回 `None`。
 ///
 /// 所有非空行都已注释时取消注释，否则在这些行的最小缩进处加上注释前缀，空行不参与判断，也不加
-/// 注释。覆盖的行都是空行时，在这些行的最小长度处加上注释前缀。语言没有行注释、只有块注释（CSS、
+/// 注释。最小缩进按显示列计算，制表符按 `tab_width` 展开，避免把另一行的空格缩进从中间切开。
+/// 覆盖的行都是空行时，同样按这些行的最小显示列加上注释前缀。语言没有行注释、只有块注释（CSS、
 /// HTML）时改为切换块注释：选中的各行整体包进块注释，已经整体包着时去掉。
 pub fn toggle_comment(
     text: &impl Lines,
@@ -887,13 +888,21 @@ pub fn toggle_comment(
             delta -= count as isize;
         }
     } else {
-        let column = lines
+        // 制表符只占 1 个字符、却占多个显示列。若按字符数取最小缩进，较短的字符偏移会落到
+        // 空格缩进行的空白中间。先取各行缩进的最小显示列，再映射回该行的字符位置。
+        let tab_width = options.tab_width.max(1);
+        let min_cells = lines
             .iter()
-            .map(|&l| text::leading_whitespace(text.line_content(l).slice()))
+            .map(|&l| text::indent_cells(text.line_content(l).slice(), tab_width))
             .min()
             .unwrap_or(0);
 
         for &line in &lines {
+            let content = text.line_content(line);
+            let slice = content.slice();
+            let indent = text::leading_whitespace(slice);
+            // 只在行首空白内换算。显示列落在制表符中间时取最近的字符边界，注释符仍停在正文之前。
+            let column = text::cell_to_col(slice.slice(..indent), min_cells, tab_width);
             let start = (text.line_start(line) as isize + column as isize + delta) as usize;
             changes.push(Change {
                 start,
