@@ -197,10 +197,7 @@ enum RowAction {
 type Listed = (Option<Target>, String, Result<Entries, String>);
 
 /// 后台读好的容器列表：所属主机（本机为 `None`），以及容器列表或失败的原因。
-type ListedContainers = (
-    Option<Target>,
-    Result<Vec<winc_backend::remote::Container>, String>,
-);
+type ListedContainers = (Option<Target>, std::io::Result<Vec<remote::Container>>);
 
 /// 后台读取目录与容器列表的结果，由 [`App::poll_remote_listings`] 取走。
 #[derive(Default)]
@@ -1234,15 +1231,19 @@ impl App {
             winc_backend::remote::set_identity(host, self.state.remote_key(host.as_str()));
         }
         let results = Arc::clone(&self.remote.listed.containers);
+        let shell = self.format.formatter.shell().clone();
         self.spawn_blocking_then(UserEvent::RemoteListed, move || {
             let options = match &key {
-                Some(ssh_host) => winc_backend::remote::Ssh {
+                Some(ssh_host) => remote::Ssh {
                     batch: true,
-                    ..winc_backend::remote::Ssh::filling(ssh_host)
+                    ..remote::Ssh::filling(ssh_host)
                 },
-                None => winc_backend::remote::Ssh::default(),
+                None => {
+                    shell.resolve();
+                    remote::Ssh::default()
+                }
             };
-            let listed = winc_backend::remote::list_containers(key.as_ref(), options);
+            let listed = remote::list_containers(key.as_ref(), options);
             let mut results = results.lock().unwrap_or_else(PoisonError::into_inner);
             results.push((key, listed));
         });
@@ -1331,7 +1332,7 @@ impl App {
             }
             let listing = match found {
                 Ok(found) => ContainerListing::Ready(found),
-                Err(error) => ContainerListing::Failed(error),
+                Err(error) => ContainerListing::Failed(error.to_string()),
             };
             list.containers.insert(host, listing);
         }
