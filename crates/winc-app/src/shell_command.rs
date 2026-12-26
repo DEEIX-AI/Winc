@@ -300,9 +300,15 @@ pub(crate) fn enter_real_path() {
 
 /// 把读不了的目标从 `args` 中移除并报告到标准错误，返回是否有这样的目标。
 ///
-/// 不存在的文件不算错误：打开时新建。临时打开（`--wait`、`-`）留在前台，由后续流程报告。
+/// 不存在的文件不算错误：打开时新建。`--wait` 与从终端读取的 `-` 留在前台，由后续流程报告；
+/// 经管道读取的 `-` 会转到后台，因此提前报告。
 pub(crate) fn report_unreadable(args: &mut Args) -> bool {
-    if args.one_off() {
+    use std::io::IsTerminal;
+    report_unreadable_with(args, std::io::stdin().is_terminal())
+}
+
+fn report_unreadable_with(args: &mut Args, stdin_is_terminal: bool) -> bool {
+    if stays_in_foreground(args, stdin_is_terminal) {
         return false;
     }
     let count = args.targets.len();
@@ -409,8 +415,7 @@ pub(crate) fn detach(args: &Args, tokens: &crate::instance::LaunchTokens) -> boo
         // 返回；只有经过启动脚本时才转移。
         if cfg!(debug_assertions)
             || !args.launcher
-            || args.wait
-            || (args.stdin && std::io::stdin().is_terminal())
+            || stays_in_foreground(args, std::io::stdin().is_terminal())
         {
             return false;
         }
@@ -505,6 +510,11 @@ fn has_display(x11: Option<&std::ffi::OsStr>, wayland: Option<&std::ffi::OsStr>)
     [x11, wayland]
         .iter()
         .any(|value| value.is_some_and(|value| !value.is_empty()))
+}
+
+/// 这次启动是否必须留在前台（`--wait`，或从终端交互读取 `-`）。
+fn stays_in_foreground(args: &Args, stdin_is_terminal: bool) -> bool {
+    args.wait || (args.stdin && stdin_is_terminal)
 }
 
 /// 返回后台启动的程序。
