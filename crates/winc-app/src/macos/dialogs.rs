@@ -669,8 +669,10 @@ pub(super) unsafe fn pop_up(
                     let frame: CGRect = msg_send![screen, frame];
                     let visible: CGRect = msg_send![screen, visibleFrame];
                     // 窗口跨屏时该点可能不在 `screen` 上，此时位置由系统决定。
-                    if (frame.origin.y..=frame.origin.y + frame.size.height)
-                        .contains(&screen_point.y)
+                    if (frame.origin.x..=frame.origin.x + frame.size.width)
+                        .contains(&screen_point.x)
+                        && (frame.origin.y..=frame.origin.y + frame.size.height)
+                            .contains(&screen_point.y)
                     {
                         let size: CGSize = msg_send![&*menu, size];
                         screen_point.y = menu_top(screen_point.y, size.height, visible);

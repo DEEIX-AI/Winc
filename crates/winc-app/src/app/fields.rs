@@ -132,12 +132,7 @@ impl App {
                 Focus::LogFilter => self.log_filter_changed(),
                 Focus::TreeFilter => self.tree_filter_changed(),
                 Focus::LogBranchSearch => self.log_branch_search_changed(),
-                Focus::TerminalFind => {
-                    if let Some(find) = &mut self.terminal.find {
-                        find.near = None;
-                    }
-                    self.terminal_find_changed();
-                }
+                Focus::TerminalFind => self.terminal_find_changed(),
                 Focus::SettingsSearch => self.settings_search_changed(),
                 Focus::PluginSearch => self.plugin_search_changed(),
                 Focus::Dialog => {

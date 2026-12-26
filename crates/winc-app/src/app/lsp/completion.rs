@@ -755,7 +755,9 @@ impl App {
     /// 连续按键可能在同一帧内到达。处理选择前按最新的输入筛选，避免沿用旧前缀的选中项。
     pub(in crate::app) fn refresh_completion_before_key(&mut self) {
         if self.editor.active().is_none_or(|doc| {
-            !doc.selection.is_empty() || self.lsp.completion.seen != Some(completion_position(doc))
+            !doc.selection.is_empty()
+                || doc.extra_selections().iter().any(|s| !s.is_empty())
+                || self.lsp.completion.seen != Some(completion_position(doc))
         }) {
             self.lsp_completion_tick(Instant::now());
         }
@@ -922,6 +924,7 @@ impl App {
             doc.id == cursor.doc
                 && doc.revision == cursor.revision
                 && doc.selection.head == cursor.head
+                && doc.extra_selections().len() == cursor.extras
                 && doc.readonly_reason().is_none()
         })?;
         let rope = doc.text().rope()?.clone();
@@ -979,9 +982,10 @@ impl App {
         let mut spans: Vec<_> = (doc.extra_selections().iter())
             .map(|peer| peer_span(&rope, cursor.head, &span, peer.head))
             .collect();
-        spans.insert(cursor.before.min(spans.len()), span.clone());
+        let primary = cursor.before.min(spans.len());
+        spans.insert(primary, span.clone());
         let mut extra_after = cursors::carets(&spans, &other, inserted.chars().count(), caret);
-        let after = extra_after.remove(cursor.before);
+        let after = extra_after.remove(primary);
         for at in spans {
             combined.push(protocol_edit(&rope, encoding, at, inserted.clone())?);
         }

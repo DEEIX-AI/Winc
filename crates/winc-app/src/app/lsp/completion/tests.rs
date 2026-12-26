@@ -402,6 +402,22 @@ fn completion_is_applied_at_every_cursor() {
             .to_string()
     };
 
+    let seed_list = |app: &mut App, item: CompletionItem| {
+        let carets = [2, 5, 7].map(Selection::point).to_vec();
+        app.editor.active_mut().unwrap().set_selections(carets, 1);
+        let cursor = app.completion_cursor().unwrap();
+        let rope = app.editor.active().unwrap().text().rope().unwrap().clone();
+        let mut list = List::empty(cursor, rope, 1, false);
+        list.items = vec![item];
+        list.sources = vec![Source::Plugin("acme.a".into())];
+        list.filters = vec!["food".into()];
+        list.resolved = vec![false];
+        index_filter_starts(&mut list);
+        app.lsp.completion.list = Some(list);
+        app.lsp.completion.seen = Some(cursor.position());
+        cursor
+    };
+
     for (snippet, inserted, expected, heads) in [
         (
             false,
@@ -416,23 +432,12 @@ fn completion_is_applied_at_every_cursor() {
             [12, 19, 28],
         ),
     ] {
-        let carets = [2, 5, 7].map(Selection::point).to_vec();
-        app.editor.active_mut().unwrap().set_selections(carets, 1);
         let mut item = CompletionItem::new("food".into());
         item.text_edit = Some(CompletionEdit::Replace(edit((1, 0), (1, 2), inserted)));
         item.insert_text_format = snippet.then_some(2);
         item.additional_text_edits = vec![edit((0, 0), (0, 0), "use a;\n")];
-        let cursor = app.completion_cursor().unwrap();
-        let rope = app.editor.active().unwrap().text().rope().unwrap().clone();
+        let cursor = seed_list(&mut app, item);
         app.ask_completion_plugins(cursor, &CompletionTrigger::Invoked, false);
-        let mut list = List::empty(cursor, rope, 1, false);
-        list.items = vec![item];
-        list.sources = vec![Source::Plugin("acme.a".into())];
-        list.filters = vec!["food".into()];
-        list.resolved = vec![false];
-        index_filter_starts(&mut list);
-        app.lsp.completion.list = Some(list);
-        app.lsp.completion.seen = Some(cursor.position());
 
         app.run(Command::Insert("o".into()));
         let typed = text(&app);
@@ -448,4 +453,17 @@ fn completion_is_applied_at_every_cursor() {
         app.run(Command::Undo);
         assert_eq!(text(&app), "fo\nfo\nx");
     }
+
+    // 主光标保持空选区、副光标出现非空选区时，按键前应刷新并收起补全列表。
+    seed_list(&mut app, CompletionItem::new("food".into()));
+    app.editor.active_mut().unwrap().set_selections(
+        vec![
+            Selection::new(0, 2),
+            Selection::point(5),
+            Selection::point(7),
+        ],
+        1,
+    );
+    app.refresh_completion_before_key();
+    assert!(app.lsp.completion.list.is_none());
 }

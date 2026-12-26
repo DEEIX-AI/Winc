@@ -602,8 +602,9 @@ fn read_registry_env_string(
         return None;
     }
     // 注册表中的值可以带有多个结尾的 NUL，`bytes` 把它们都计入。
-    let len = buf.iter().position(|&unit| unit == 0);
-    Some(String::from_utf16_lossy(&buf[..len.unwrap_or(buf.len())]))
+    let text = &buf[..(bytes as usize / 2).min(buf.len())];
+    let len = text.iter().position(|&unit| unit == 0);
+    Some(String::from_utf16_lossy(&text[..len.unwrap_or(text.len())]))
 }
 
 /// 运行配置可能在登录环境就绪前就已排队，向辅助进程发送时才补上套接字。

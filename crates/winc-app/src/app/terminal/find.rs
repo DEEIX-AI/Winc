@@ -86,7 +86,7 @@ pub(crate) struct TermFind {
     /// 当前的那一处。
     pub current: Option<usize>,
     /// 打开查找条时选区的起点：从这里开始的匹配优先作为当前匹配，修改查找词后不再使用。
-    pub near: Option<Point>,
+    near: Option<Point>,
     /// 还没找完时，下一个时间片从这一行的上一行往上找。
     scan: Option<u64>,
     /// 有新输出尚未重新查找。
@@ -175,7 +175,8 @@ impl App {
             .filter(|text| {
                 !text.trim().is_empty() && text.chars().count() < 200 && !text.contains('\n')
             });
-        if t.find.as_ref().is_none_or(|f| f.tab != id) {
+        let opened = t.find.as_ref().is_none_or(|f| f.tab != id);
+        if opened {
             t.find = Some(TermFind {
                 tab: id,
                 ..TermFind::default()
@@ -186,15 +187,23 @@ impl App {
                 find.loaded = history.0 >= history.1;
             }
         }
+        let has_seed = seed.is_some();
         if let Some(find) = &mut t.find {
-            find.near = selected.map(|(from, _)| from);
             match seed {
-                Some(seed) => find.field.set_text(&seed),
-                None => find.field.select_all(),
+                Some(seed) => {
+                    find.near = selected.map(|(from, _)| from);
+                    find.field.set_text(&seed);
+                }
+                None => {
+                    find.near = None;
+                    find.field.select_all();
+                }
             }
         }
         self.set_focus(Focus::TerminalFind);
-        self.terminal_find_changed();
+        if opened || has_seed {
+            self.rescan_terminal_find();
+        }
         self.request_redraw();
     }
 
@@ -229,7 +238,7 @@ impl App {
                     find.stale = true;
                     find.refreshed = None;
                 }
-                (true, false) => self.terminal_find_changed(),
+                (true, false) => self.rescan_terminal_find(),
                 (false, _) => {}
             }
         }
@@ -260,10 +269,18 @@ impl App {
         }
     }
 
-    /// 查找的词变了（或者文字刚取回来）：清掉旧的匹配，从最下面一行往上重新找。
+    /// 查找条件改变时清空选区起点偏好并从最下面一行往上重新找。
+    pub(in crate::app) fn terminal_find_changed(&mut self) {
+        if let Some(find) = &mut self.terminal.find {
+            find.near = None;
+        }
+        self.rescan_terminal_find();
+    }
+
+    /// 保留 [`TermFind::near`]，清掉旧的匹配并从最下面一行往上重新找。
     ///
     /// 这里先找一个时间片，没找完的部分在之后的帧里由 [`App::continue_terminal_find`] 继续。
-    pub(in crate::app) fn terminal_find_changed(&mut self) {
+    fn rescan_terminal_find(&mut self) {
         self.restart_terminal_find();
         self.continue_terminal_find(FIRST_SEARCH_SLICE);
     }
@@ -482,6 +499,9 @@ impl App {
             None if find.near.is_some() && find.scan.is_some() => None,
             None => find.matches.len().checked_sub(1),
         };
+        if near.is_some() || (find.scan.is_none() && find.loaded) {
+            find.near = None;
+        }
         let first = first && find.current.is_some();
         if first {
             self.reveal_terminal_match();
@@ -493,6 +513,7 @@ impl App {
         let Some(find) = &mut self.terminal.find else {
             return;
         };
+        find.near = None;
         let n = find.matches.len();
         if n == 0 {
             return;
