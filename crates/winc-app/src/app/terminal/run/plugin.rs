@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use winc_config::plugin::{ContextVariable, Platform, Reference, relative_path, substitute};
+use winc_config::plugin::{
+    CommandStdin, ContextVariable, Platform, Reference, relative_path, substitute,
+};
 use winc_core::Lines;
 use winc_editor::shell::Feed;
 
@@ -57,6 +59,16 @@ impl App {
     ) -> bool {
         let Some(command) = self.plugin_command(index).cloned() else {
             return false;
+        };
+        // 等待运行时输入或确认期间即使切换了标签，也只读取触发命令的文档。
+        let target = match (target, command.command.stdin) {
+            (PluginTarget::Active, CommandStdin::CodeBlockJson | CommandStdin::SelectionJson) => {
+                let Some(doc) = self.editor.active() else {
+                    return false;
+                };
+                PluginTarget::Tab(doc.id)
+            }
+            _ => target,
         };
         if !self.plugin_command_context_at(target).available(&command) {
             return false;
@@ -286,7 +298,9 @@ impl App {
         }
         let background = (!terminal).then(|| -> Result<_, &'static str> {
             Ok(BackgroundCommand {
-                input: command_input(command.command.stdin, at.io_document)?,
+                input: command_input(command.command.stdin, at.io_document, || {
+                    at.value(ContextVariable::FilePath)
+                })?,
                 destination: Destination::from_command(
                     &command.command.output,
                     (at.io_document, at.app.editor.active().map(|doc| doc.id)),
@@ -538,13 +552,13 @@ impl<'a> PluginCommandContext<'a> {
 
     /// 返回命令 `command` 在此处不能运行的第一个原因，可以运行时为 `None`。
     pub(in crate::app) fn unavailable(&self, command: &PluginCommand) -> Option<Need> {
-        use winc_config::plugin::{CommandOutput, CommandStdin};
+        use winc_config::plugin::CommandOutput;
         let selected = || {
             self.io_document
                 .is_some_and(|doc| !doc.selection.is_empty())
         };
         let document = || self.io_document.is_some();
-        let checks: [(Need, &dyn Fn() -> bool); 15] = [
+        let checks: [(Need, &dyn Fn() -> bool); 16] = [
             (Need::Git, &|| {
                 (command.git_variables.iter()).all(|&variable| self.value(variable).is_some())
             }),
@@ -558,7 +572,14 @@ impl<'a> PluginCommandContext<'a> {
                         }))
             }),
             (Need::Selection, &|| {
-                command.command.stdin != CommandStdin::Selection || selected()
+                !command.command.stdin.needs_selection() || selected()
+            }),
+            // 这里只检查文档类型，实际运行时才解析 Markdown。
+            (Need::Markdown, &|| {
+                command.command.stdin != CommandStdin::CodeBlockJson
+                    || self
+                        .io_document
+                        .is_some_and(|doc| doc.highlighter.language().id == "markdown")
             }),
             (Need::Document, &|| {
                 command.command.stdin != CommandStdin::Document || document()

@@ -204,7 +204,13 @@ pub const COMMAND_FIELDS: &[&str] = &[
 pub const COMMAND_LOCATIONS: &[&str] = &["terminal", "background"];
 
 /// 命令 `stdin` 的取值。
-pub const COMMAND_STDIN: &[&str] = &["none", "selection", "document"];
+pub const COMMAND_STDIN: &[&str] = &[
+    "none",
+    "selection",
+    "document",
+    "selectionJson",
+    "codeBlockJson",
+];
 
 /// 命令 `save` 的取值。
 pub const COMMAND_SAVE: &[&str] = &["none", "file", "all"];

@@ -59,6 +59,7 @@ use super::*;
 
 pub(crate) use annotations::{Note, NoteKey, NoteMenu, ShownNote, ShownNotes};
 pub(crate) use asks::{FilesAsk, PluginPick};
+pub(super) use editor::point;
 pub(crate) use marks::FileMark;
 pub(in crate::app::plugins) use page_size::SentSize;
 pub(crate) use process::{CodeStarted, launching_plugins, wait_plugin_launches};

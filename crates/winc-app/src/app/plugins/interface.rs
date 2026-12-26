@@ -470,7 +470,7 @@ fn union(a: Platforms, b: Platforms) -> Platforms {
 /// 命令是否随选区改变可用状态：引用了选中的文本，或从选区读取输入、用输出替换选区。
 fn uses_selection(command: &PluginCommand) -> bool {
     command.needs_selection
-        || command.command.stdin == winc_config::plugin::CommandStdin::Selection
+        || command.command.stdin.needs_selection()
         || command.command.output.replaces_selection()
 }
 
