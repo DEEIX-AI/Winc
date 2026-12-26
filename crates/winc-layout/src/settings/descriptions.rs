@@ -157,6 +157,7 @@ impl Setting {
             Setting::RemoteServerDir => Some(t!("settings-remote-server-dir-desc")),
             Setting::HostShell => Some(t!("settings-host-shell-desc")),
             Setting::HostServerDir => Some(t!("settings-host-server-dir-desc")),
+            Setting::PluginOwnSettings(_) => Some(t!("settings-plugin-own-desc")),
             Setting::PluginCheckUpdates => Some(t!("settings-plugin-check-updates-desc")),
             Setting::GithubToken => Some(t!("settings-plugin-github-token-desc")),
             Setting::Plugin(_) => Some(""),

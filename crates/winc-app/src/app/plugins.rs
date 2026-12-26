@@ -885,6 +885,7 @@ impl App {
             .plugins
             .as_ref()
             .and_then(|_| program_platform(self.plugin_folder()));
+        let config = settings::project::config(&self.config, &self.state, self.editor.root());
         if let Some(plugins) = &mut self.plugins {
             plugins.on.clear();
             if let Some(catalog) = &plugins.catalog {
@@ -898,7 +899,7 @@ impl App {
                 }));
             }
             let (mut active, notes, syntax) =
-                Contributions::collect(plugins, &self.config, &self.state, platform);
+                Contributions::collect(plugins, &config, &self.state, platform);
             syntax::WindowSyntax::apply(
                 &mut plugins.syntax,
                 syntax,
@@ -1098,14 +1099,8 @@ impl App {
                     page.problems.push(notice);
                 }
                 if plugin.owns_values() {
-                    let saved = self.config.plugins_settings.get(&manifest.id);
-                    page.changed = manifest.settings.iter().any(|setting| {
-                        if setting.is_secret() {
-                            let state = self.plugin_secret_state(&manifest.id, &setting.key);
-                            return state == secrets::SecretState::Set;
-                        }
-                        setting.value(saved) != &setting.default
-                    });
+                    page.own = self.own_plugin_values(&manifest.id).is_some();
+                    page.changed = self.plugin_settings_changed(manifest);
                 }
                 page.description.clone_from(&manifest.description);
                 if !manifest.description.is_empty() {

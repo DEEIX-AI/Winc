@@ -409,12 +409,22 @@ impl TerminalPanel {
         })
     }
 
+    /// 在正在用的一栏的标签 `tabs` 和其余各栏 `groups` 中查找编号为 `id` 的终端（含拆分出的）。
+    fn find_in_groups<'a>(
+        tabs: &'a mut [TermTab],
+        groups: &'a mut [groups::TermGroup],
+        id: u16,
+    ) -> Option<&'a mut TermTab> {
+        let others = groups.iter_mut().map(|group| group.tabs.as_mut_slice());
+        (std::iter::once(tabs).chain(others)).find_map(|tabs| Self::find_tab(tabs, id))
+    }
+
     /// 向编号为 `id` 且仍在运行的终端写出 `bytes`，并按需补发帧额度；已写出时返回 `true`。
     pub(super) fn write_input(&mut self, id: u16, bytes: &[u8]) -> bool {
         let Some(client) = &self.client else {
             return false;
         };
-        let Some(tab) = Self::find_tab(&mut self.tabs, id) else {
+        let Some(tab) = Self::find_in_groups(&mut self.tabs, &mut self.groups, id) else {
             return false;
         };
         if tab.ended.is_some() || bytes.is_empty() {

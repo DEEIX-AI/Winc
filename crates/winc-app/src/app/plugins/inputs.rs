@@ -335,17 +335,7 @@ impl App {
         if inputs.is_empty() {
             return None;
         }
-        let saved = self.config.plugins_settings.get(&manifest.id);
-        let settings = manifest
-            .settings
-            .iter()
-            .map(|setting| {
-                (
-                    setting.key.clone(),
-                    plugin::setting_text(setting.value(saved)),
-                )
-            })
-            .collect();
+        let settings = self.plugin_setting_texts(manifest);
         Some((manifest.name.clone(), inputs, settings))
     }
 

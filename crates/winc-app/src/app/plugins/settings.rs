@@ -1,6 +1,7 @@
 //! 设置页中的插件开关、设置项和选项。
 
 mod page;
+pub(super) mod project;
 mod shown;
 
 use std::borrow::Cow;
@@ -36,15 +37,25 @@ impl App {
                         plugin
                             .settings
                             .iter()
-                            .map(|setting| PluginValueRow {
-                                kind: setting.kind,
-                                title: setting.title.clone(),
-                                description: setting.description.clone(),
-                                checks: match setting.kind {
-                                    plugin::SettingType::Flags => setting.options.len(),
-                                    _ => 0,
-                                },
-                                lsp: serves_lsp && setting.lsp_page,
+                            .map(|setting| {
+                                let visible = setting.when.settings_hold(|key| {
+                                    plugin
+                                        .settings
+                                        .iter()
+                                        .find(|other| other.key == key)
+                                        .map(|other| self.plugin_value_in(installed, other))
+                                });
+                                PluginValueRow {
+                                    kind: setting.kind,
+                                    title: setting.title.clone(),
+                                    description: setting.description.clone(),
+                                    checks: match setting.kind {
+                                        plugin::SettingType::Flags => setting.options.len(),
+                                        _ => 0,
+                                    },
+                                    lsp: serves_lsp && setting.lsp_page,
+                                    visible,
+                                }
                             })
                             .collect()
                     })
@@ -228,12 +239,8 @@ impl App {
     }
 
     pub(in crate::app) fn plugin_value(&self, setting: Setting) -> Option<&Json> {
-        let (installed, id, setting) = self.plugin_setting_definition(setting)?;
-        let saved = installed
-            .owns_values()
-            .then(|| self.config.plugins_settings.get(id))
-            .flatten();
-        Some(setting.value(saved))
+        let (installed, _, setting) = self.plugin_setting_definition(setting)?;
+        Some(self.plugin_value_in(installed, setting))
     }
 
     pub(in crate::app) fn plugin_value_changed(&self, row: Setting) -> bool {
@@ -241,12 +248,9 @@ impl App {
             if setting.is_secret() {
                 return self.plugin_secret_state(id, &setting.key) == SecretState::Set;
             }
-            let value = setting.value(self.config.plugins_settings.get(id));
-            // 多选的值中已不是选项的项不起作用，按实际代入的选项与默认值比较。
-            if setting.kind == plugin::SettingType::Flags {
-                return setting.arguments(value) != setting.arguments(&setting.default);
-            }
-            value != &setting.default
+            let value = setting.value(self.saved_plugin_values(id, &setting.key));
+            let default = self.plugin_value_default(id, setting);
+            project::setting_differs(setting, value, default)
         })
     }
 
@@ -263,20 +267,12 @@ impl App {
             self.clear_plugin_secrets(&id, vec![key]);
             return;
         }
-        let values = &mut self.config.plugins_settings;
-        let Some(saved) = values.get_mut(&id) else {
+        if !self.write_plugin_values(&id, vec![(key, None)]) {
             return;
-        };
-        if saved.remove(&key).is_none() {
-            return;
-        }
-        if saved.is_empty() {
-            values.remove(&id);
         }
         if matches!(self.settings.selected, Setting::PluginReset(..)) {
             self.settings.selected = row;
         }
-        self.save_plugin_values();
     }
 
     pub(in crate::app) fn reset_plugin_settings(&mut self, index: usize) {
@@ -291,17 +287,19 @@ impl App {
             return;
         };
         let id = manifest.id.clone();
+        let keys = (manifest.settings.iter()).map(|setting| (setting.key.clone(), None));
+        let keys = keys.collect();
+        let own = self.own_plugin_values(&id).is_some();
         let secrets: Vec<String> = (manifest.settings.iter())
-            .filter(|setting| setting.is_secret())
+            .filter(|setting| setting.is_secret() && !own)
             .map(|setting| setting.key.clone())
             .collect();
         if !secrets.is_empty() {
             self.settings.selected = Setting::PluginHeader(index);
             self.clear_plugin_secrets(&id, secrets);
         }
-        if self.config.plugins_settings.remove(&id).is_some() {
+        if self.write_plugin_values(&id, keys) {
             self.settings.selected = Setting::PluginHeader(index);
-            self.save_plugin_values();
         }
     }
 
@@ -315,11 +313,7 @@ impl App {
             let set = self.plugin_secret_state(id, &spec.key) == SecretState::Set;
             return Some(if set { DOTS } else { "" }.to_owned());
         }
-        let saved = installed
-            .owns_values()
-            .then(|| self.config.plugins_settings.get(id))
-            .flatten();
-        let value = spec.value(saved);
+        let value = self.plugin_value_in(installed, spec);
         if spec.kind == plugin::SettingType::Choice
             && let Some(text) = value.as_str()
         {
@@ -342,17 +336,14 @@ impl App {
         };
         if setting.is_secret()
             || !setting.accepts(&value)
-            || setting.value(self.config.plugins_settings.get(id)) == &value
+            || setting.value(self.saved_plugin_values(id, &setting.key)) == &value
         {
             return;
         }
         let (id, key) = (id.to_owned(), setting.key.clone());
-        self.config
-            .plugins_settings
-            .entry(id)
-            .or_default()
-            .insert(key, value);
-        self.save_plugin_values();
+        let unchanged =
+            !project::setting_differs(setting, &value, self.plugin_value_default(&id, setting));
+        self.write_plugin_values(&id, vec![(key, (!unchanged).then_some(value))]);
     }
 
     /// 返回多选设置行 `row` 各选项的标签与是否勾选，按 `options` 的顺序排列。
@@ -449,37 +440,18 @@ impl App {
         plugin_id: &str,
         updates: &[(String, Json, Option<Json>)],
     ) {
-        let mut changed = false;
-        for (key, value, default) in updates {
-            let is_default = default.as_ref() == Some(value);
-            if is_default {
-                if let Some(saved) = self.config.plugins_settings.get_mut(plugin_id)
-                    && saved.remove(key).is_some()
-                {
-                    if saved.is_empty() {
-                        self.config.plugins_settings.remove(plugin_id);
-                    }
-                    changed = true;
-                }
-            } else {
-                let current = self
-                    .config
-                    .plugins_settings
-                    .get(plugin_id)
+        let own = self.own_plugin_values(plugin_id).is_some();
+        let updates = (updates.iter())
+            .map(|(key, value, default)| {
+                // 使用单独的设置时，与全局设置相同的值也不保存。
+                let global = (self.config.plugins_settings.get(plugin_id))
+                    .filter(|_| own)
                     .and_then(|saved| saved.get(key));
-                if current != Some(value) {
-                    self.config
-                        .plugins_settings
-                        .entry(plugin_id.to_owned())
-                        .or_default()
-                        .insert(key.clone(), value.clone());
-                    changed = true;
-                }
-            }
-        }
-        if changed {
-            self.save_plugin_values();
-        }
+                let unchanged = global.or(default.as_ref()) == Some(value);
+                (key.clone(), (!unchanged).then(|| value.clone()))
+            })
+            .collect();
+        self.write_plugin_values(plugin_id, updates);
     }
 
     pub(super) fn save_plugin_values(&mut self) {

@@ -51,6 +51,8 @@ pub(crate) mod disk;
 pub mod editorconfig;
 mod edits;
 pub mod encoding;
+mod ghost;
+pub use ghost::GhostText;
 mod indentation;
 mod language;
 pub(crate) use language::make_highlighter;
@@ -614,6 +616,8 @@ pub struct Document {
     pub(crate) plugin_watch: Option<Box<crate::plugin_events::Watch>>,
     /// 语言服务器的内联提示与颜色色块，随修改移动。
     pub(crate) inlays: lsp::Inlays,
+    /// 插件给出的幽灵文本建议。没有时为 `None`。
+    ghost: Option<GhostText>,
     /// 颜色色块已扫描的行及当时的版本号。
     pub(crate) swatch_scan: swatches::SwatchScan,
     /// 运行命令得到的诊断，与语言服务器的状态分开保存。没有时为 `None`。
@@ -824,6 +828,7 @@ impl Document {
             lsp: None,
             plugin_watch: None,
             inlays: Default::default(),
+            ghost: None,
             swatch_scan: Default::default(),
             run: None,
             inlay_epoch: 0,
@@ -1459,15 +1464,21 @@ impl Document {
     pub(crate) fn after_change(&mut self, first_offset: usize) {
         let line = self.text.line_of(first_offset);
         self.highlighter.invalidate_from(line);
-        self.finish_change(first_offset, line);
+        self.finish_change(first_offset, line, None);
     }
 
-    fn finish_change(&mut self, first_offset: usize, line: usize) {
+    fn finish_change(
+        &mut self,
+        first_offset: usize,
+        line: usize,
+        inserted: Option<std::ops::Range<usize>>,
+    ) {
         self.plugin_changed();
         self.sticky_memo.edited(self.revision, line);
         self.revision += 1;
         self.note_edit(line, first_offset);
         self.refresh_folds();
+        self.follow_ghost(inserted);
         // 正在预览的 SVG 内容变化（例如文件被外部修改后重新读取）时，按新内容重新绘制。
         if self.picture.is_some() {
             self.picture = Some(PictureState::Loading);

@@ -5,6 +5,7 @@ pub(crate) mod expect;
 mod flags;
 mod formats;
 mod manifest;
+mod settings_when;
 
 #[test]
 fn manifest_validation() {

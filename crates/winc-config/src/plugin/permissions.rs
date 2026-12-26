@@ -125,6 +125,8 @@ pub enum Permission {
     Commands,
     /// 读取最近的项目和各窗口开着的项目，并打开它们。
     Projects,
+    /// 读取各终端标签的标题和正在运行的程序，并向其中粘贴文字。
+    Terminals,
     /// 可以启动任意程序。
     Process,
     /// 只允许启动指定名称、按 `PATH` 查找的程序。
@@ -164,6 +166,7 @@ impl Permission {
                 Some("keys") => Self::Keys,
                 Some("commands") => Self::Commands,
                 Some("projects") => Self::Projects,
+                Some("terminals") => Self::Terminals,
                 _ => Self::Process,
             });
         }
@@ -256,6 +259,7 @@ impl Permission {
             Self::Keys => Json::String("keys".into()),
             Self::Commands => Json::String("commands".into()),
             Self::Projects => Json::String("projects".into()),
+            Self::Terminals => Json::String("terminals".into()),
             Self::Process => Json::String("process".into()),
             Self::Program(command) => Json::object([
                 ("kind", Json::String("process".into())),
@@ -282,6 +286,7 @@ impl Permission {
             Self::Keys => t!("settings-plugin-permission-keys").to_owned(),
             Self::Commands => t!("settings-plugin-permission-commands").to_owned(),
             Self::Projects => t!("settings-plugin-permission-projects").to_owned(),
+            Self::Terminals => t!("settings-plugin-permission-terminals").to_owned(),
             Self::Process => t!("settings-plugin-permission-process").to_owned(),
             Self::Program(name) => t!("settings-plugin-permission-program", name = name.as_str()),
             Self::Invocation { .. } => {
@@ -301,6 +306,7 @@ impl Permission {
             | Self::Keys
             | Self::Commands
             | Self::Projects
+            | Self::Terminals
             | Self::CodeActivation(_) => self.label(),
             Self::Process => t!("settings-plugin-permission-any-program").to_owned(),
             Self::Program(name) => name.clone(),

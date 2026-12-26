@@ -111,6 +111,8 @@ pub struct PluginValueRow {
     pub checks: usize,
     /// 是否同时列在语言服务器页中。
     pub lsp: bool,
+    /// 当前设置值是否满足显示条件。
+    pub visible: bool,
 }
 
 /// 单个插件在当前项目中记住的运行时输入展示数据。
@@ -167,6 +169,8 @@ pub struct PluginPageRow {
     pub problems: Vec<String>,
     /// 开关或配置较上次保存是否已变动。
     pub changed: bool,
+    /// 当前项目是否使用单独的设置。
+    pub own: bool,
     /// 插件的开关是否开启。
     pub on: bool,
     /// 从 Git 安装的插件是否有可用更新。
@@ -236,9 +240,19 @@ impl Listed {
     }
 
     fn plugin_global_section(&self, plugin: usize) -> Option<Section> {
-        self.plugin_values
-            .get(plugin)
-            .filter(|values| !values.is_empty())?;
+        let visible = self
+            .plugin_values
+            .get(plugin)?
+            .iter()
+            .any(|row| row.visible);
+        if !visible
+            && !self
+                .plugin_details_page
+                .get(plugin)
+                .is_some_and(|row| row.changed)
+        {
+            return None;
+        }
         let mut items = Vec::new();
         if self
             .plugin_details_page
@@ -247,10 +261,19 @@ impl Listed {
         {
             items.push(Setting::PluginResetAll(plugin));
         }
-        items.push(Setting::PluginGlobalScope);
+        let own = (self.plugin_details_page.get(plugin)).is_some_and(|row| row.own);
+        if self.plugin_project.is_some() {
+            items.push(Setting::PluginOwnSettings(plugin));
+        }
+        if !own {
+            items.push(Setting::PluginGlobalScope);
+        }
         items.extend(self.plugin_value_rows(plugin));
         Some(Section {
-            title: Some(t!("settings-plugin-global")),
+            title: Some(match own {
+                true => t!("settings-plugin-own-title"),
+                false => t!("settings-plugin-global"),
+            }),
             items,
         })
     }
@@ -569,7 +592,7 @@ impl Listed {
         let names = self.plugin_details_page.iter().map(|page| &page.name);
         (self.plugin_values.iter().zip(names).enumerate()).filter_map(|(plugin, (rows, name))| {
             let items: Vec<_> = (rows.iter().enumerate())
-                .filter(|(_, row)| row.lsp)
+                .filter(|(_, row)| row.lsp && row.visible)
                 .map(|(index, row)| {
                     Setting::PluginValue(plugin, index, row.kind, SettingsPage::LanguageServices)
                 })
@@ -588,6 +611,7 @@ impl Listed {
             .into_iter()
             .flatten()
             .enumerate()
+            .filter(|(_, row)| row.visible)
             .map(move |(index, row)| {
                 Setting::PluginValue(plugin, index, row.kind, SettingsPage::Plugins)
             })

@@ -422,7 +422,7 @@ pub(super) fn plugin_sources_json(
 }
 
 impl State {
-    /// 从另一份运行状态同步插件批准、来源与默认视图记录（用于窗口间立即生效）。
+    /// 从另一份运行状态同步插件批准、来源、按项目的设置与默认视图记录（用于窗口间立即生效）。
     pub fn adopt_plugin_approvals(&mut self, other: &State) {
         self.approved_plugins = other.approved_plugins.clone();
         self.plugin_sources = other.plugin_sources.clone();
@@ -431,6 +431,7 @@ impl State {
         self.preview_defaults = other.preview_defaults.clone();
         self.file_pages_off = other.file_pages_off.clone();
         self.language_plugins = other.language_plugins.clone();
+        self.plugin_settings = other.plugin_settings.clone();
     }
 
     /// 返回此版本和权限声明已获批准的权限子集。
@@ -609,7 +610,7 @@ impl State {
         }
     }
 
-    /// 比较插件批准、项目启用决定、来源、更新检查记录与关掉的文件页面。
+    /// 比较插件批准、项目启用决定、来源、更新检查记录、按项目的设置与关掉的文件页面。
     pub fn plugin_approvals_changed(&self, other: &Self) -> bool {
         self.approved_plugins != other.approved_plugins
             || !project_plugin_choices(self).eq(project_plugin_choices(other))
@@ -618,6 +619,7 @@ impl State {
             || self.plugin_trees != other.plugin_trees
             || self.plugin_updates != other.plugin_updates
             || self.language_plugins != other.language_plugins
+            || self.plugin_settings != other.plugin_settings
     }
 }
 

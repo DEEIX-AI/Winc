@@ -1263,6 +1263,10 @@
           "const": "projects"
         },
         {
+          "description": "See the titles and running programs of all terminal tabs in the window, and paste text into them after the user used the plugin. Needs winc/listTerminals and winc/pasteTerminalText. Terminals the plugin opened itself need a process permission instead.",
+          "const": "terminals"
+        },
+        {
           "description": "Start any program.",
           "const": "process"
         },
@@ -1569,7 +1573,7 @@
           "$ref": "#/$defs/platforms"
         },
         "documents": {
-          "description": "Languages of the text documents the process follows, by language id, or \"*\" for every language. documentPatterns limits them to certain file names. The languages in formatting.languages are followed as well. Winc starts the process for matching in-memory text documents of up to 16 MiB and keeps it running while it follows them. It sends winc/documentOpened with the fields winc/getEditor returns without selections, path and remote included, and the whole text, winc/documentChanged with baseRevision and the changes since the last message (each change has a start and an end, 1-based lines and columns counted in characters in the text before that change, and the new text, applied in order) or with the whole text again, and winc/documentClosed. A change of language or path closes the old subscription and opens a new one if it still matches. The process may answer with winc/setColors to color ranges of the document, with winc/setLineMarks to mark changed lines in its gutter and with winc/setDecorations to show text and icons beside its lines.",
+          "description": "Languages of the text documents the process follows, by language id, or \"*\" for every language. documentPatterns limits them to certain file names. The languages in formatting.languages are followed as well. Winc starts the process for matching in-memory text documents of up to 16 MiB and keeps it running while it follows them. It sends winc/documentOpened with the fields winc/getEditor returns without selections, path and remote included, and the whole text, winc/documentChanged with baseRevision and the changes since the last message (each change has a start and an end, 1-based lines and columns counted in characters in the text before that change, and the new text, applied in order) or with the whole text again, and winc/documentClosed. A change of language or path closes the old subscription and opens a new one if it still matches. The process may answer with winc/setColors to color ranges of the document, with winc/setLineMarks to mark changed lines in its gutter, with winc/setDecorations to show text and icons beside its lines and with winc/setGhostText to show an inline completion suggestion at a caret position (requires the edit permission). Winc sends winc/ghostTextAccepted or winc/ghostTextDismissed (with a reason) after the suggestion is accepted, dismissed or invalidated.",
           "type": "array",
           "maxItems": 64,
           "uniqueItems": true,
@@ -2015,12 +2019,7 @@
           ]
         },
         "stdin": {
-          "description": "Text sent on standard input. Background commands only.",
-          "enum": [
-            "none",
-            "selection",
-            "document"
-          ]
+          "$ref": "#/$defs/commandStdin"
         },
         "output": {
           "description": "Where standard output goes after success. Background commands only. Use replaceSelectionAndKeep to keep the replacement text selected.",
@@ -3201,12 +3200,7 @@
           ]
         },
         "stdin": {
-          "description": "Text sent on standard input. Background commands only.",
-          "enum": [
-            "none",
-            "selection",
-            "document"
-          ]
+          "$ref": "#/$defs/commandStdin"
         },
         "output": {
           "description": "Where standard output goes after success. Background commands only. Use replaceSelectionAndKeep to keep the replacement text selected.",
@@ -3619,6 +3613,16 @@
             "winc:python"
           ]
         }
+      ]
+    },
+    "commandStdin": {
+      "description": "Standard input for background commands. selection and document send plain text. selectionJson sends the primary selection. codeBlockJson sends the body of the closed Markdown fence at the primary caret, without fence lines or container prefixes. Both JSON modes require manual invocation and send {kind, file, language, range, text}. kind is selection or codeBlock. file is the host path or null. language is the document language or the fence language (null if omitted). range.start and range.end give one-based line and Unicode scalar column in the source. The end is exclusive.",
+      "enum": [
+        "none",
+        "selection",
+        "document",
+        "selectionJson",
+        "codeBlockJson"
       ]
     },
     "commandOutput": {
@@ -4112,6 +4116,16 @@
           "enum": [
             "languageServers"
           ]
+        },
+        "when": {
+          "description": "Condition on this plugin's settings for showing the setting. Only settings is read.",
+          "type": "object",
+          "properties": {
+            "settings": {
+              "description": "Plugin setting keys and the values that satisfy the condition.",
+              "$ref": "#/$defs/valueMap"
+            }
+          }
         }
       },
       "oneOf": [

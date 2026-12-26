@@ -80,6 +80,9 @@ pub struct Folds {
     /// 多数按键只修改一行内的文字，该行的段数不变，`wrapped` 仍然可用。自动换行的大文件中被断开的
     /// 行可达数十万行，每次按键都重新计算会占用输入处理的大部分时间。
     wrapped_stale: bool,
+    /// 幽灵文本（行内补全建议）占据的额外显示行：锚点所在的文档行与额外行数（不含锚点行本身
+    /// 的显示行）。锚点行不显示时不计入。
+    ghost: Option<(usize, usize)>,
 }
 
 /// 自动换行的设置：断行宽度，以及被断成多段的行各自额外占用的显示行数。
@@ -256,6 +259,7 @@ impl Default for Folds {
             wrap: None,
             wrapped: Vec::new(),
             wrapped_stale: false,
+            ghost: None,
         }
     }
 }
@@ -307,11 +311,90 @@ impl Folds {
         line - self.before[self.hidden.partition_point(|&(a, _)| a < line)]
     }
 
+    /// 设置或清除幽灵文本占据的额外显示行：`(锚点行, 额外行数)`。
+    pub(crate) fn set_ghost(&mut self, ghost: Option<(usize, usize)>) {
+        self.ghost = ghost.filter(|&(_, extra)| extra > 0);
+    }
+
+    /// 返回幽灵文本续行占据的显示行范围（左闭右开）；没有时返回 `None`。
+    pub fn ghost_rows(&self) -> Option<std::ops::Range<usize>> {
+        let (anchor, extra) = self.ghost?;
+        if extra == 0 || self.is_hidden(anchor) {
+            return None;
+        }
+        let start = self.base_row_of(anchor) + self.base_rows_of(anchor);
+        Some(start..start + extra)
+    }
+
+    /// `row` 落在幽灵文本续行内时沿移动方向 `delta` 跳过这些虚拟行。
+    pub(crate) fn skip_ghost_row(&self, row: isize, delta: isize) -> isize {
+        let Some(range) = self.ghost_rows() else {
+            return row;
+        };
+        if (range.start as isize..range.end as isize).contains(&row) {
+            if delta > 0 {
+                range.end as isize
+            } else {
+                range.start as isize - 1
+            }
+        } else {
+            row
+        }
+    }
+
     /// 返回第 `line` 行之前处于显示状态、被断开的行共额外占用的显示行数。
     fn extra_before_line(&self, line: usize) -> usize {
         let i = self.wrapped.partition_point(|w| w.line < line);
         i.checked_sub(1)
             .map_or(0, |j| self.wrapped[j].before + self.wrapped[j].extra)
+    }
+
+    /// 幽灵文本在第 `line` 行之前计入的额外显示行数。
+    fn ghost_before_line(&self, line: usize) -> usize {
+        self.ghost
+            .filter(|&(anchor, _)| anchor < line && !self.is_hidden(anchor))
+            .map_or(0, |(_, extra)| extra)
+    }
+
+    /// 幽灵文本在第 `line` 行自身额外占用的显示行数。
+    fn ghost_rows_of(&self, line: usize) -> usize {
+        self.ghost
+            .filter(|&(anchor, _)| anchor == line && !self.is_hidden(anchor))
+            .map_or(0, |(_, extra)| extra)
+    }
+
+    /// 返回第 `line` 行的第一段所在的显示行号（从 0 起），不计幽灵文本。
+    fn base_row_of(&self, line: usize) -> usize {
+        let shown = match self.hidden_span(line) {
+            Some((0, _)) => return 0,
+            Some((a, _)) => a - 1,
+            None => line,
+        };
+        self.visible_index(shown) + self.extra_before_line(shown)
+    }
+
+    /// 返回第 `line` 行（应为处于显示状态的行）占用的显示行数，不计幽灵文本。
+    fn base_rows_of(&self, line: usize) -> usize {
+        let i = self.wrapped.partition_point(|w| w.line < line);
+        1 + self
+            .wrapped
+            .get(i)
+            .filter(|w| w.line == line)
+            .map_or(0, |w| w.extra)
+    }
+
+    /// 返回第 `row` 个显示行对应的（行号，段号），均从 0 起，不计幽灵文本。
+    fn base_line_and_part(&self, row: usize) -> (usize, usize) {
+        // 最后一处起点不晚于 `row` 的被断开的行。
+        let i = self.wrapped.partition_point(|w| w.vis + w.before <= row);
+        if let Some(w) = i.checked_sub(1).map(|j| self.wrapped[j]) {
+            let start = w.vis + w.before;
+            if row <= start + w.extra {
+                return (w.line, row - start);
+            }
+            return (self.line_of_visible(row - w.before - w.extra), 0);
+        }
+        (self.line_of_visible(row), 0)
     }
 
     /// 返回第 `line` 行的第一段所在的显示行号（从 0 起）。
@@ -323,31 +406,29 @@ impl Folds {
             Some((a, _)) => a - 1,
             None => line,
         };
-        self.visible_index(shown) + self.extra_before_line(shown)
+        self.visible_index(shown) + self.extra_before_line(shown) + self.ghost_before_line(shown)
     }
 
     /// 返回第 `line` 行（应为处于显示状态的行）占用的显示行数。
     pub fn rows_of(&self, line: usize) -> usize {
-        let i = self.wrapped.partition_point(|w| w.line < line);
-        1 + self
-            .wrapped
-            .get(i)
-            .filter(|w| w.line == line)
-            .map_or(0, |w| w.extra)
+        self.base_rows_of(line) + self.ghost_rows_of(line)
     }
 
-    /// 返回第 `row` 个显示行对应的（行号，段号），均从 0 起。
+    /// 返回第 `row` 个显示行对应的（行号，段号），均从 0 起。幽灵文本的续行以锚点行号和不低于
+    /// 该行实际段数的段号表示。
     pub fn line_and_part(&self, row: usize) -> (usize, usize) {
-        // 最后一处起点不晚于 `row` 的被断开的行。
-        let i = self.wrapped.partition_point(|w| w.vis + w.before <= row);
-        if let Some(w) = i.checked_sub(1).map(|j| self.wrapped[j]) {
-            let start = w.vis + w.before;
-            if row <= start + w.extra {
-                return (w.line, row - start);
-            }
-            return (self.line_of_visible(row - w.before - w.extra), 0);
+        let Some((anchor, extra)) = self.ghost.filter(|&(anchor, _)| !self.is_hidden(anchor))
+        else {
+            return self.base_line_and_part(row);
+        };
+        let start = self.base_row_of(anchor) + self.base_rows_of(anchor);
+        if row >= start && row < start + extra {
+            return (anchor, self.base_rows_of(anchor) + (row - start));
         }
-        (self.line_of_visible(row), 0)
+        if row >= start + extra {
+            return self.base_line_and_part(row - extra);
+        }
+        self.base_line_and_part(row)
     }
 
     /// 返回第 `row` 个显示行对应的行号（从 0 起）。
@@ -374,7 +455,11 @@ impl Folds {
     pub fn row_count(&self, line_count: usize) -> usize {
         let hidden = self.before.last().copied().unwrap_or(0);
         let extra = self.wrapped.last().map_or(0, |w| w.before + w.extra);
-        line_count.saturating_sub(hidden).max(1) + extra
+        let ghost = self
+            .ghost
+            .filter(|&(anchor, _)| anchor < line_count && !self.is_hidden(anchor))
+            .map_or(0, |(_, extra)| extra);
+        line_count.saturating_sub(hidden).max(1) + extra + ghost
     }
 
     /// 是否已开启自动换行。
@@ -390,7 +475,10 @@ impl Folds {
     /// 返回从第 `first_row` 个显示行起向下 `rows` 个显示行对应的行：若干段连续的行（左闭右开，
     /// 行号从 0 起）；第一行可以只显示其后部的若干段。
     pub fn segments(&self, first_row: usize, rows: usize, line_count: usize) -> Vec<Range<usize>> {
-        if self.wrapped.is_empty() {
+        let ghost = self
+            .ghost
+            .is_some_and(|(anchor, extra)| extra > 0 && !self.is_hidden(anchor));
+        if self.wrapped.is_empty() && !ghost {
             return self.visible_segments(first_row, rows, line_count);
         }
         // 换算成不计换行的显示行：从第一行到最后一行（含）。

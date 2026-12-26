@@ -878,6 +878,7 @@ impl Setting {
             | S::PluginReset(..)
             | S::PluginResetAll(_)
             | S::PluginGlobalScope
+            | S::PluginOwnSettings(_)
             | S::PluginProject
             | S::PluginProblem(..)
             | S::PluginRequired(..)

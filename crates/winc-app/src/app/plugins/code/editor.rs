@@ -139,7 +139,7 @@ fn number(n: usize) -> Json {
 }
 
 /// 返回文本 `text` 中字符位置 `pos` 对应的 JSON 位置，行号和列号从 1 起。
-pub(super) fn point(text: &impl Lines, pos: usize) -> Json {
+pub(in crate::app::plugins) fn point(text: &impl Lines, pos: usize) -> Json {
     let line = text.line_of(pos);
     Json::object([
         ("line", number(line + 1)),

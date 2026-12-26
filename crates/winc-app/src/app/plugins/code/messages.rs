@@ -131,6 +131,7 @@ const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/setLineMarks", marks::set_line_marks),
     ("winc/setDecorations", annotations::set_decorations),
     ("winc/setDiagnostics", diagnostics::set_diagnostics),
+    ("winc/setGhostText", super::ghost::set_ghost_text),
 ];
 
 /// 读取一条插件发来的请求的参数的函数。
@@ -151,6 +152,8 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/releaseTerminal", terminals::release),
     ("winc/showTerminal", terminals::show),
     ("winc/closeTerminal", terminals::close),
+    ("winc/listTerminals", |_| Ok(terminals::list())),
+    ("winc/pasteTerminalText", terminals::paste),
     ("winc/readFile", host::read_file),
     ("winc/writeFile", host::write_file),
     ("winc/getBaseline", super::buffers::get_baseline),
@@ -222,6 +225,10 @@ pub(super) enum Reason {
     SelectionOutside(&'static str),
     /// `winc/putImage` 的图片超过上限，值为图片的字节数和上限。
     ImageTooLarge { length: usize, limit: usize },
+    /// `winc/setGhostText` 的建议文字超过上限，值为字节数和上限。
+    GhostTooLarge { length: usize, limit: usize },
+    /// `winc/setGhostText` 的建议行数超过上限，值为行数和上限。
+    GhostTooManyLines { lines: usize, limit: usize },
 }
 
 impl Reason {
@@ -269,6 +276,20 @@ impl Reason {
                 t!(
                     "plugin-log-code-image-too-large",
                     length = *length,
+                    limit = *limit
+                )
+            }
+            Self::GhostTooLarge { length, limit } => {
+                t!(
+                    "plugin-log-code-ghost-too-large",
+                    length = *length,
+                    limit = *limit
+                )
+            }
+            Self::GhostTooManyLines { lines, limit } => {
+                t!(
+                    "plugin-log-code-ghost-too-many-lines",
+                    lines = *lines,
                     limit = *limit
                 )
             }
@@ -406,6 +427,8 @@ pub(super) enum Inbound {
     SetLineMarks(marks::LineMarksUpdate),
     /// 文档中各行的标注。
     SetDecorations(NotesUpdate),
+    /// 文档的幽灵文本建议。
+    SetGhostText(super::ghost::GhostUpdate),
     /// 各文件的问题。
     SetDiagnostics(DiagnosticsUpdate),
     /// 方法不在 [`REQUESTS`] 中的请求。
