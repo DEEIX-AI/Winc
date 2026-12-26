@@ -861,6 +861,7 @@ impl App {
             },
             UserEvent::CloseConfirmed(ok) => self.close_confirmed(ok),
             UserEvent::ClearRecent => self.clear_recent(),
+            UserEvent::RecentChecked(change) => self.change_recent(change),
             UserEvent::StateStored(request, state, lsp_ticket) => {
                 self.state_stored(request, *state, lsp_ticket);
             }
