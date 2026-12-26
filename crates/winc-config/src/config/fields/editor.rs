@@ -268,6 +268,16 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("highlightActiveBracketPair", highlight_active_bracket_pair),
     bool_field!("smoothScrolling", smooth_scrolling),
     Field {
+        key: "mouseWheelScrollSensitivity",
+        hint: Hint::Number,
+        read: |config, value, name, problems| {
+            let label = t!("settings-mouse-wheel-speed");
+            config.mouse_wheel_scroll_sensitivity =
+                read_number(value, name, Config::WHEEL_SPEED_RANGE, label, problems)
+        },
+        write: |config| config.mouse_wheel_scroll_sensitivity.map(number),
+    },
+    Field {
         key: "smoothCaretMovement",
         hint: Hint::String,
         read: |config, value, name, problems| {

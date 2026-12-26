@@ -148,7 +148,40 @@ impl Default for TreeScans {
     }
 }
 
+/// 同一工作区的目录属于同一主机，递归监视和快速打开的文件索引共用该主机的开关。
+pub(super) fn watch_enabled(config: &Config, folder: &Path) -> bool {
+    winc_backend::locate(folder)
+        .and_then(|at| config.host(at.target.as_str()))
+        .and_then(|host| host.watch)
+        .unwrap_or(true)
+}
+
 impl App {
+    /// 只在当前工作区的监视开关发生变化时更新监视和索引。工作区外的文档只监视父目录。
+    pub(in crate::app) fn update_workspace_watch(&mut self, old: &Config) {
+        let Some(root) = self.editor.root() else {
+            return;
+        };
+        let enabled = watch_enabled(&self.config, root);
+        if enabled == watch_enabled(old, root) {
+            return;
+        }
+        if enabled {
+            self.start_watcher(root.to_path_buf(), false);
+            self.watch_extra_folders();
+            self.reveal_filtered();
+        } else {
+            self.disk.watcher = None;
+            self.disk.extra_watchers.clear();
+            self.overlays.picker.index.cancel();
+            self.overlays.picker.index = FileIndex::default();
+            self.forget_checked_links();
+        }
+        if self.overlays.picker.open {
+            self.picker_refresh();
+        }
+    }
+
     /// 开始监视已打开的目录；目录改变时改为监视新目录。
     ///
     /// 没有事件循环（测试中）时不监视，测试直接把变化传给 [`App::apply_changes`]。
@@ -211,6 +244,9 @@ impl App {
         let Some(proxy) = self.link.proxy.clone() else {
             return;
         };
+        if !shallow && !watch_enabled(&self.config, &folder) {
+            return;
+        }
         let key = (folder.clone(), shallow);
         if self.disk.starting.contains(&key) {
             return;
@@ -252,6 +288,10 @@ impl App {
             let Some(watcher) = watcher else {
                 continue;
             };
+            // 后台启动期间可能已在配置中关闭递归监视。
+            if !shallow && !watch_enabled(&self.config, &folder) {
+                continue;
+            }
             let watched = |w: &Watcher| w.root() == folder;
             if shallow {
                 if doc_dirs.contains(&folder) && !self.disk.doc_watchers.iter().any(watched) {

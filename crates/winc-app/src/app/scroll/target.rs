@@ -322,7 +322,7 @@ impl App {
                     self.alert_wheel(dy);
                 } else if self.overlays.plugin_input.is_some() {
                     self.wheel_plugin_input(dy);
-                } else {
+                } else if !self.scroll_branch_suggestions(origin, dy) {
                     self.rebase_wheel(dy);
                     self.scroll_push_list(-dy);
                 }

@@ -64,6 +64,10 @@ impl App {
                 self.config.editor_line_height.unwrap_or(LINE_HEIGHT_RATIO),
                 Config::LINE_HEIGHT_RANGE,
             ),
+            Setting::MouseWheelSpeed => (
+                self.config.mouse_wheel_scroll_sensitivity.unwrap_or(1.0),
+                Config::WHEEL_SPEED_RANGE,
+            ),
             Setting::UiSize => (
                 self.config.ui_size.unwrap_or(UI_FONT),
                 Config::UI_SIZE_RANGE,
@@ -131,6 +135,7 @@ impl App {
 
         let text = match setting {
             Setting::EditorLineHeight | Setting::TerminalLineHeight => line_height_text(value),
+            Setting::MouseWheelSpeed => value.to_string(),
             Setting::MaxTabs if value == 0.0 => t!("settings-max-tabs-unlimited").to_owned(),
             _ => format!("{value:.0}"),
         };
@@ -167,6 +172,13 @@ impl App {
                 let current = self.config.editor_line_height.unwrap_or(LINE_HEIGHT_RATIO);
                 self.config.editor_line_height = Some(step_line_height(current, up));
                 self.apply_font_sizes();
+            }
+            Setting::MouseWheelSpeed => {
+                let current = self.config.mouse_wheel_scroll_sensitivity.unwrap_or(1.0);
+                let range = Config::WHEEL_SPEED_RANGE;
+                let next = ((current * 4.0).round() + if up { 1.0 } else { -1.0 }) / 4.0;
+                self.config.mouse_wheel_scroll_sensitivity =
+                    Some(next.clamp(*range.start(), *range.end()));
             }
             Setting::UiSize => {
                 let current = self.config.ui_size.unwrap_or(UI_FONT);

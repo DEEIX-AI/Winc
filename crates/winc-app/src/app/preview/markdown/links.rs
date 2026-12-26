@@ -252,8 +252,10 @@ impl App {
         if let Some(name) = url.strip_prefix(WIKI) {
             if self.index_deferred() {
                 self.prepare_index();
-                self.flash(t!("workspace-picker-indexing"));
-                return;
+                if self.picker_indexing() {
+                    self.flash(t!("workspace-picker-indexing"));
+                    return;
+                }
             }
             match self.wiki_target(name) {
                 Some(path) => self.open_markdown_file(&path, name, None),

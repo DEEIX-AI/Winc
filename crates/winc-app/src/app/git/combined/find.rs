@@ -46,7 +46,7 @@ impl App {
             tab.find = Some(find_text(&tab.sections, tab.generation));
             tab.found = None;
             if edited {
-                let caret = self.combined_find_caret();
+                let caret = self.combined_find_caret(None);
                 self.git.combined.as_mut()?.found = caret;
             }
         }
@@ -67,7 +67,11 @@ impl App {
     }
 
     /// 返回当前段的光标或选区在查找快照中的范围，光标不在查找的一侧时返回 `None`。
-    fn combined_find_caret(&self) -> Option<(usize, usize)> {
+    /// 预填查找词时，起点改用该词在当前段内的起点。
+    pub(in crate::app) fn combined_find_caret(
+        &self,
+        start: Option<usize>,
+    ) -> Option<(usize, usize)> {
         let tab = self.git.combined.as_ref()?;
         let section = tab.current?;
         let parts = &tab.find.as_ref()?.parts;
@@ -85,7 +89,7 @@ impl App {
             _ => return None,
         };
         let len = view.side(side).text.len_chars();
-        Some((base + from.min(len), base + to.min(len)))
+        Some((base + start.unwrap_or(from).min(len), base + to.min(len)))
     }
 
     /// 返回该段查找的一侧及文字在快照中的起点。

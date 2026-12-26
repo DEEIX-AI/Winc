@@ -18,6 +18,7 @@ use winc_pty::protocol::Line;
 
 use super::tab::{Point, Selection, Unit, col_at, logical_text};
 use super::{App, Focus, Request, header_height};
+use crate::app::editor::find::{MAX_SEED_CHARS, single_line_seed};
 use crate::field::TextField;
 use winc_theme::TAB_HEIGHT;
 
@@ -30,9 +31,6 @@ pub(crate) const FIND_OPTIONS_MIN: f32 = 340.0;
 const FIND_REFRESH: Duration = Duration::from_millis(250);
 /// 查找条与面板右边的距离（逻辑像素），为滚动条留出位置。
 const FIND_MARGIN: f32 = 12.0;
-
-/// 用选区预填查找词时选区最多跨过的行数：一行文字软换行后可占多行，更长的选区不读取文字。
-const SEED_ROWS: u64 = 200;
 
 /// 查找条上可点击的部分。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,11 +168,21 @@ impl App {
             .and_then(|f| f.matches.get(f.current?).copied());
         let seed = selected
             .filter(|&range| matched != Some(range))
-            .filter(|(from, to)| to.line - from.line < SEED_ROWS)
+            .filter(|(from, to)| to.line - from.line < MAX_SEED_CHARS as u64)
+            // 软换行之间的完整行若已超过字节上限，不再拼接整段选区。
+            .filter(|(from, to)| {
+                let mut bytes = 0;
+                (from.line..to.line).all(|row| {
+                    tab.line(row).is_some_and(|line| {
+                        if row != from.line {
+                            bytes += logical_text(line).len();
+                        }
+                        line.wrapped && bytes <= MAX_SEED_CHARS * 4
+                    })
+                })
+            })
             .and_then(|_| tab.selected_text_lossy())
-            .filter(|text| {
-                !text.trim().is_empty() && text.chars().count() < 200 && !text.contains('\n')
-            });
+            .filter(|text| single_line_seed(text) && !text.trim().is_empty());
         let opened = t.find.as_ref().is_none_or(|f| f.tab != id);
         if opened {
             t.find = Some(TermFind {

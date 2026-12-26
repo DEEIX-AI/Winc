@@ -141,6 +141,8 @@ pub struct Palette {
     pub search_match: Color,
     /// 查找结果中当前匹配的底色，比 `search_match` 更醒目。
     pub search_current: Color,
+    /// 直接叠在页面图块上的普通匹配和当前匹配的不透明度。
+    search_overlay_alpha: [f32; 2],
     /// 滚动条标尺上查找结果的颜色。
     pub search_ruler: Color,
     /// 配对括号的底色。
@@ -222,6 +224,20 @@ pub struct Palette {
     /// 字符串转义序列与字符实体。
     pub syntax_escape: Color,
 
+    /// 终端默认文字颜色。
+    pub terminal_fg: Color,
+    /// 终端输入法组字的文字颜色，未指定终端前景色时沿用界面文字颜色。
+    pub terminal_preedit: Color,
+    /// 终端内容区的底色。
+    pub terminal_bg: Color,
+    /// 终端光标颜色。
+    pub terminal_cursor: Color,
+    /// 终端块状光标覆盖的文字颜色。
+    pub terminal_cursor_text: Color,
+    /// 终端选区底色。
+    pub terminal_selection: Color,
+    /// 终端失去焦点时的选区底色，未指定终端选区颜色时沿用列表失焦底色。
+    pub terminal_selection_inactive: Color,
     /// 终端的 16 色（黑、红、绿、黄、蓝、品红、青、白，再是各自的亮色）。
     pub ansi: [Color; 16],
 }
@@ -373,6 +389,8 @@ struct Tokens {
     git: [Color; 5],
     /// 差异视图的自定义基准色：修改、新增、删除；为 `None` 时沿用默认推导。
     diff: [Option<Color>; 3],
+    /// 在内置主题的调整之后应用的可选颜色。
+    overrides: custom::Overrides,
     /// 当前标签是否带强调色；为 `false` 时是凸起的一块灰。
     tinted_tab: bool,
     /// 文件树、搜索结果和 Git 列表的选中行是否带强调色；为 `false` 时使用中性灰。
@@ -401,6 +419,16 @@ const fn mix(fg: Color, bg: Color, t: f32) -> Color {
         b: bg.b + (fg.b - bg.b) * t,
         a: 1.0,
     }
+}
+
+/// 将半透明颜色叠在底色上并取整到八位通道，使预览与保存后的颜色一致。
+fn opaque(color: Color, background: Color) -> Color {
+    if color.a == 1.0 {
+        return color;
+    }
+    let c = mix(color, background, color.a);
+    let byte = |v: f32| (v * 255.0).round() as u8;
+    Color::hex(u32::from_be_bytes([0, byte(c.r), byte(c.g), byte(c.b)]))
 }
 
 /// 差异里一种改动的颜色：改动色 `mark` 按四档比例叠在卡片底色上。
@@ -496,6 +524,8 @@ impl Palette {
         let syn = t.resolved_syntax();
         let dark = t.dark;
         let ink = if dark { WHITE } else { BLACK };
+        let selected_inactive = mix(ink, t.card, if dark { 0.12 } else { 0.07 });
+        let caret = if dark { mix(WHITE, t.text, 0.4) } else { BLACK };
         // 当前标签：叠在卡片上的颜色和底、边各叠多少。
         let (tab, fill, edge) = match (t.tinted_tab, dark) {
             (true, true) => (t.accent_fill, 0.24, 0.6),
@@ -535,7 +565,7 @@ impl Palette {
                 (false, true) => mix(ink, t.card, 0.18),
                 (false, false) => mix(ink, t.card, 0.15),
             },
-            selected_inactive: mix(ink, t.card, if dark { 0.12 } else { 0.07 }),
+            selected_inactive,
             selected_unfocused: match (t.tinted_rows, dark) {
                 (true, true) => mix(t.accent_fill, t.card, 0.16),
                 (true, false) => mix(t.accent_fill, t.card, 0.08),
@@ -556,7 +586,7 @@ impl Palette {
                 mix(ink, t.card, if dark { 0.12 } else { 0.08 }),
                 0.3,
             ),
-            caret: if dark { mix(WHITE, t.text, 0.4) } else { BLACK },
+            caret,
             indent_guide: ink.alpha(if dark { 0.07 } else { 0.08 }),
             indent_guide_active: ink.alpha(if dark { 0.2 } else { 0.24 }),
             // 查找结果采用「淡黄（其余）+ 亮橙琥珀（当前）」双层对比：与蓝色选区/相同词、
@@ -571,6 +601,7 @@ impl Palette {
             } else {
                 Color::hex(0xFF9F1C).alpha(0.62)
             },
+            search_overlay_alpha: [0.4; 2],
             search_ruler: if dark {
                 Color::hex(0xFFA726).alpha(0.88)
             } else {
@@ -639,6 +670,13 @@ impl Palette {
             syntax_attribute: syn[17],
             syntax_escape: syn[18],
             syntax_macro: syn[19],
+            terminal_fg: syn[0],
+            terminal_preedit: t.text,
+            terminal_bg: t.card,
+            terminal_cursor: caret,
+            terminal_cursor_text: t.card,
+            terminal_selection: t.selection,
+            terminal_selection_inactive: selected_inactive,
             ansi: t.ansi,
         }
     }
@@ -689,6 +727,16 @@ impl Palette {
             background,
             text,
         }
+    }
+
+    /// 图块已包含文字，不透明的查找底色需要降低不透明度才能看清字形。
+    pub fn search_overlay(&self, current: bool) -> Color {
+        let color = if current {
+            self.search_current
+        } else {
+            self.search_match
+        };
+        color.alpha(self.search_overlay_alpha[usize::from(current)])
     }
 
     /// 返回语法标记 `kind` 对应的颜色。

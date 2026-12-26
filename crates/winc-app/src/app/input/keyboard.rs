@@ -1018,6 +1018,9 @@ impl App {
 
     /// 处理对话框自身响应的按键（见 [`App::on_key_dialog`]）；按键须交给名称输入框时返回 `false`。
     pub(in crate::app) fn dialog_key(&mut self, key: &Key, base: &str, cmd: bool) -> bool {
+        if self.branch_suggestion_key(key) {
+            return true;
+        }
         let on_name = self.dialog_text_focused();
         // 交互式变基的信息框是多行的：回车换行，⌘回车开始变基。
         let multiline = on_name

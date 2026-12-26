@@ -667,10 +667,17 @@ impl App {
     }
 
     /// 按滚轮位移滚动已命中且内容超出视口的卡片。
-    pub(in crate::app) fn lsp_tip_wheel(&mut self, index: usize, delta: MouseScrollDelta) {
+    pub(in crate::app) fn lsp_tip_wheel(
+        &mut self,
+        index: usize,
+        delta: MouseScrollDelta,
+        continuous: bool,
+    ) {
         let hit = &self.hits.lsp_tips[index];
         let dy = match delta {
-            MouseScrollDelta::LineDelta(_, lines) => lines * WHEEL_STEP,
+            MouseScrollDelta::LineDelta(_, lines) => {
+                lines * WHEEL_STEP * self.wheel_sensitivity(continuous)
+            }
             MouseScrollDelta::PixelDelta(p) => {
                 let scale = (self.frame.renderer.as_ref()).map_or(1.0, |renderer| renderer.scale());
                 p.y as f32 / scale

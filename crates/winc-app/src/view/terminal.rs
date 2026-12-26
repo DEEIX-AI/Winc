@@ -139,17 +139,14 @@ fn with_terminal_palette<R>(app: &mut App, f: impl FnOnce(&mut App) -> R) -> R {
 ///
 /// 分栏时各栏依次换进来绘制，正在用的一栏最后画，它的按钮留在 `hits.terminal` 里。
 fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
-    let palette = std::sync::Arc::clone(&app.palette);
     let term_palette = app.terminal_palette();
-    let p = &*palette;
+    let editor_bg = app.palette.editor_bg;
     for dock in Dock::ALL {
         let card = app.terminal_dock_card(dock);
         if card.w > 0.0 && card.h > 0.0 {
-            let target_bg = if app.shown_aux_tab_in(dock).is_some() {
-                p.editor_bg
-            } else {
-                term_palette.editor_bg
-            };
+            let target_bg = app
+                .shown_aux_tab_in(dock)
+                .map_or(term_palette.terminal_bg, |_| editor_bg);
             if let Some(bg) = app.terminal_dock_bg(dock, Some(target_bg)) {
                 frame.surface(card, bg);
             }
@@ -269,7 +266,7 @@ pub(in crate::view) fn draw_editor_terminal(app: &mut App, frame: &mut Frame<'_>
     let previous = std::mem::take(&mut app.hits.terminal);
     app.with_terminal_group(at, |app| {
         with_terminal_palette(app, |app| {
-            frame.surface(app.layout.editor, app.palette.editor_bg);
+            frame.surface(app.layout.editor, app.palette.terminal_bg);
             draw_editor_rename(app, frame);
             draw_panes(app, frame);
             draw_find(app, frame);
@@ -439,9 +436,9 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
         }
         if let Some((start, end)) = tab.selected_cols(number) {
             let selection = if focused {
-                p.selection
+                p.terminal_selection
             } else {
-                p.selected_inactive
+                p.terminal_selection_inactive
             };
             marks.push((start, end.min(usize::from(tab.size.cols)), selection));
         }
@@ -749,6 +746,9 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let header = Rect::new(card.x, card.y, card.w, header_height(card));
+    if p.terminal_bg != p.editor_bg {
+        frame.surface(header.intersect(card), p.editor_bg);
+    }
     let y = card.y + (header.h - TAB_H) / 2.0;
     // 标签栏与窗口顶栏控件在纵向重叠时才让位：右侧让给窗口按钮，左侧让给侧栏开关。
     let overlaps_header = |rect: Rect| rect.y < header.bottom() && rect.bottom() > header.y;
@@ -1370,7 +1370,7 @@ fn draw_end_notice(app: &mut App, frame: &mut Frame<'_>, row: Rect, clip: Rect) 
         return;
     };
     // 屏幕写满时写在最后一行上，遮住那一行。
-    frame.surface_clipped(row, 0.0, p.editor_bg, clip);
+    frame.surface_clipped(row, 0.0, p.terminal_bg, clip);
     ui_text(frame, app, row.x, row, &note, color, clip);
     // 运行配置的标签再次运行的是配置，不是打开 shell。代码插件打开的程序没有按钮。
     let label = match app.terminal.tab() {

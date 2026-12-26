@@ -140,7 +140,7 @@ impl App {
     }
 
     /// 当前标签是否处于备用屏；备用屏没有回滚缓冲，屏幕内容由程序管理。
-    fn terminal_alternate_screen(&self) -> bool {
+    pub(in crate::app) fn terminal_alternate_screen(&self) -> bool {
         self.terminal
             .tab()
             .is_some_and(|tab| tab.modes.has(Modes::ALT_SCREEN))
