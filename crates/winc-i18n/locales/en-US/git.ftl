@@ -1125,6 +1125,12 @@ git-generate-prompt-failed = Cannot access the commit message prompt: { $error }
 
 git-log-repositories-all = All repositories
 git-log-repositories-count = { $count } repositories
+git-commit-graph-slow = Loading Git log for “{ $name }” was slow
+git-commit-graph-slow-detail = Building Git’s commit-graph index speeds up commit graph loading.
+git-commit-graph-build = Build Index
+git-commit-graph-building = Building commit-graph index for “{ $name }”…
+git-commit-graph-done = Built commit-graph index for “{ $name }”
+git-commit-graph-failed = Couldn’t build commit-graph index for “{ $name }”: { $error }
 
 git-conflict-use-current = Accept Current
 git-conflict-use-current-target = Accept Current ({ $target })
