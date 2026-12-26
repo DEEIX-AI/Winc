@@ -147,7 +147,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    let parts = PickerParts::new(rect);
+    let parts = crate::app::workspace::picker::picker_parts(app, rect);
     let (bar, list) = (parts.bar, parts.list);
 
     let hint_x = {
@@ -561,18 +561,17 @@ fn draw_remote_rows(
         }
     }
     if let Some(message) = app.remote_picker_message() {
-        let y = list.y + count as f32 * PICKER_ROW - scroll;
-        let row = Rect::new(list.x, y, list.w, PICKER_ROW);
-        if row.intersect(list).h > 0.0 {
-            ui_text(
-                frame,
-                app,
-                list.x + PICKER_TEXT_X,
-                row,
-                &message,
-                p.text_dim,
-                list,
-            );
+        let row = Rect::new(list.x, list.bottom(), list.w, PICKER_ROW);
+        let x = list.x + PICKER_TEXT_X;
+        let room = (row.right() - 14.0 - x).max(0.0);
+        if room > 0.0 {
+            let line = if message.contains(['\r', '\n']) {
+                Cow::Owned(message.split_whitespace().collect::<Vec<_>>().join(" "))
+            } else {
+                Cow::Borrowed(message.as_str())
+            };
+            let text = truncate_end(frame, &line, app.fonts.ui, room);
+            ui_text(frame, app, x, row, &text, p.text_dim, row);
         }
     }
     hits

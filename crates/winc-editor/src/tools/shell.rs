@@ -120,6 +120,7 @@ impl Shell {
         // 远端连接所用的 `ssh` 也要用登录 shell 环境中的代理套接字，与格式化共用这一次查询。
         let socket = vars.iter().find(|(name, _)| name == "SSH_AUTH_SOCK");
         winc_backend::remote::set_agent_socket(socket.map(|(_, value)| value.clone()));
+        winc_backend::remote::set_docker_environment(Arc::clone(&vars));
         let listing = Listing::read(path_value(&vars, cfg!(windows)));
         *self.listing() = Some(Arc::new(listing));
         *self.0.vars.write().unwrap_or_else(PoisonError::into_inner) = Some(vars.clone());

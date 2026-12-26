@@ -1061,7 +1061,12 @@ pub(crate) fn picker_parts(app: &App, card: Rect) -> PickerParts {
         };
         PickerParts::menu(card, actions, app.git_picker_footer())
     } else {
-        PickerParts::new(card)
+        let mut parts = PickerParts::new(card);
+        // 远端面板的说明固定占列表下方的一行，各行滚动时仍然可见。
+        if app.remote_picker_message().is_some() {
+            parts.list.h = (parts.list.h - PICKER_ROW).max(0.0);
+        }
+        parts
     }
 }
 

@@ -120,8 +120,9 @@ impl App {
             let top = TOP_BAR_END;
             let room = (h - status_height - top - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
             let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
-            self.layout
-                .place_picker(self.overlays.picker.hits.len().clamp(1, most), top);
+            let message = usize::from(self.remote_picker_message().is_some());
+            let rows = self.overlays.picker.hits.len() + message;
+            self.layout.place_picker(rows.clamp(1, most), top);
         }
         self.place_editor_parts();
         if let Some(y) = self.document_search_top() {

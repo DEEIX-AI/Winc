@@ -9,7 +9,7 @@ pub(super) use launch::{
     Integration, Launch, bytes_path, default_shell_applies, environment, launch, os_bytes,
     posix_dir, remote_command_launch,
 };
-use launch::{apply_agent, helper_path, integration_dir, local_cwd};
+use launch::{apply_agent, apply_docker, helper_path, integration_dir, local_cwd};
 #[cfg(all(test, unix))]
 use launch::{remote_launch, windows_launch};
 pub(in crate::app) use launch::{reported_path, terminal_path};
@@ -634,6 +634,8 @@ impl App {
         let outputs_dir = self.terminal_outputs_dir();
         let open_host = self.open_folder_host();
         let right = self.terminal_right();
+        let docker_vars = self.format.formatter.shell().vars_now();
+        let docker_env = docker_vars.as_deref().map(Vec::as_slice);
         let t = &mut self.terminal;
         // 先拿出来：建标签时要改各栏，最后放回去。
         let Some(owned) = t.client.take() else {
@@ -715,6 +717,7 @@ impl App {
                 });
                 let mut env = environment(base.clone(), prompt, &python, git_editor);
                 apply_agent(&mut env);
+                apply_docker(&mut env, host.as_ref(), docker_env);
                 let spawn = ToHelper::Spawn {
                     tab: id,
                     program: launch.program,
@@ -819,6 +822,9 @@ impl App {
                 {
                     apply_agent(&mut start.env);
                 }
+                let dir = start.entry.working_directory();
+                let host = winc_backend::locate(&dir).map(|at| at.target);
+                apply_docker(&mut start.env, host.as_ref(), docker_env);
                 let id = start.reserved.unwrap_or_else(|| t.reserve_id());
                 let instance = start.instance.unwrap_or_else(|| t.reserve_instance());
                 let spawn = ToHelper::Spawn {
@@ -840,8 +846,6 @@ impl App {
                 tab.instance = instance;
                 tab.slack = slack;
                 tab.name = start.label;
-                let dir = start.entry.working_directory();
-                let host = winc_backend::locate(&dir).map(|at| at.target);
                 tab.set_host_shown(host.is_some() && host != open_host);
                 tab.set_remote_target(host);
                 tab.cwd = os_bytes(dir.as_os_str());
