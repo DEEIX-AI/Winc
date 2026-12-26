@@ -63,6 +63,16 @@ pub fn stage(
     line: Option<StageLine>,
 ) -> String {
     let unstaged = line_hunks_with(index, work, indent_heuristic);
+    if line.is_none()
+        && let Some(next) = isolated_replacement(
+            [head, index, work],
+            (&hunk.old, &hunk.new),
+            unstaged.iter().map(|h| (&h.old, &h.new)),
+            indent_heuristic,
+        )
+    {
+        return next;
+    }
     // 上次提交一侧的行在暂存区中的位置，已不在暂存区中时无需处理。
     let old_at = match line {
         Some(StageLine::Old(at)) => {
@@ -111,6 +121,16 @@ pub fn unstage(
     line: Option<StageLine>,
 ) -> String {
     let staged = line_hunks_with(head, index, indent_heuristic);
+    if line.is_none()
+        && let Some(next) = isolated_replacement(
+            [work, index, head],
+            (&hunk.new, &hunk.old),
+            staged.iter().map(|h| (&h.new, &h.old)),
+            indent_heuristic,
+        )
+    {
+        return next;
+    }
     // 工作区一侧的行在暂存区中的位置，尚未进入暂存区时无需处理。
     let new_at = match line {
         Some(StageLine::New(at)) => {
@@ -137,6 +157,48 @@ pub fn unstage(
     pick_changes(head, index, indent_heuristic, |_, old| {
         (staged.iter().find(|h| h.old == old)).map_or(Pick::Apply, pick)
     })
+}
+
+/// 暂存区与目标文本的差异可能把选中的替换和旁边的改动合成一段。若源文本中选中的行
+/// 在暂存区仍然连续且没有改动，只替换这些行。取消暂存时交换源文本和目标文本。
+fn isolated_replacement<'a>(
+    [base, index, target]: [&str; 3],
+    (from, to): (&Range<usize>, &Range<usize>),
+    mut changes: impl Iterator<Item = (&'a Range<usize>, &'a Range<usize>)>,
+    indent_heuristic: bool,
+) -> Option<String> {
+    if from.is_empty() || to.is_empty() {
+        return None;
+    }
+    // 仅在一段差异可能包含选区外的行时，才需要再比较源文本和暂存区。
+    let (merged, _) = changes.find(|(indexed, dest)| {
+        dest.start <= to.start && to.end <= dest.end && (*dest != to || indexed.len() > from.len())
+    })?;
+
+    // 区间内部的插入会打断连续性，两端的插入则保留。
+    let mapping = line_hunks_with(base, index, indent_heuristic);
+    if mapping
+        .iter()
+        .any(|h| h.old.start < from.end && from.start < h.old.end)
+    {
+        return None;
+    }
+    let start = carried(&mapping, from.start, true)?;
+    let end = start + from.len();
+    if start < merged.start || end > merged.end {
+        return None;
+    }
+    let (current, wanted) = (lines(index), lines(target));
+    let replacement = wanted.get(to.clone())?;
+    // 目标文件末行没有换行符时，直接拼接会与暂存区的下一行连在一起。
+    if end < current.len() && !replacement.last()?.ends_with(['\n', '\r']) {
+        return None;
+    }
+    let mut out = String::with_capacity(index.len().max(target.len()));
+    out.extend(current[..start].iter().copied());
+    out.extend(replacement.iter().copied());
+    out.extend(current[end..].iter().copied());
+    Some(out)
 }
 
 /// 返回在 `old` 上采纳 `old` 到 `new` 的一段改动 `hunk` 之后的文本，其余改动都不采纳；`line`
@@ -356,6 +418,24 @@ mod tests {
         );
         assert_eq!(stage(HEAD, index, work, true, &hunks[0], None), work);
         assert_eq!(unstage(HEAD, index, work, true, &hunks[0], None), HEAD);
+    }
+
+    #[test]
+    fn toggling_a_replacement_preserves_adjacent_index_changes() {
+        let head = "a\nb\nc\n";
+        // 只勾选第二行的改动。相邻行在暂存区中可能不同于上次提交和工作区。
+        for (work, before, after) in [
+            ("a\nB\nc\n", "A\nb\nc\n", "A\nB\nc\n"),
+            ("a\nB\nc\n", "a\nb\nC\n", "a\nB\nC\n"),
+            ("a\nB\nc\n", "a\nX\nb\nc\n", "a\nX\nB\nc\n"),
+            ("a\nB\nB2\nc\n", "A\nb\nC\n", "A\nB\nB2\nC\n"),
+        ] {
+            for indent in [false, true] {
+                let hunk = &line_hunks_with(head, work, indent)[0];
+                assert_eq!(stage(head, before, work, indent, hunk, None), after);
+                assert_eq!(unstage(head, after, work, indent, hunk, None), before);
+            }
+        }
     }
 
     #[test]
