@@ -44,7 +44,15 @@ pub const REQUIREMENT_FIELDS: &[&str] = &["program", "fallback", "message", "url
 pub const PERMISSION_FIELDS: &[&str] = &["kind", "command", "args", "scope"];
 
 /// 权限的种类及其简写。
-pub const PERMISSION_KINDS: &[&str] = &["process", "file", "edit", "keys", "commands", "projects"];
+pub const PERMISSION_KINDS: &[&str] = &[
+    "process",
+    "file",
+    "edit",
+    "keys",
+    "commands",
+    "projects",
+    "terminals",
+];
 
 /// 文件权限的访问范围。
 pub const FILE_SCOPES: &[&str] = &["workspace", "all"];

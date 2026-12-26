@@ -12,8 +12,13 @@ impl App {
         let Some(id) = self.terminal.tabs.get(self.terminal.active).map(|t| t.id) else {
             return;
         };
+        self.terminal_input_to(id, &bytes);
+    }
+
+    /// 把字节写给编号为 `id` 的终端里的程序，该终端回到最新的输出。返回是否已写出。
+    pub(in crate::app) fn terminal_input_to(&mut self, id: u16, bytes: &[u8]) -> bool {
         if bytes.is_empty() {
-            return;
+            return false;
         }
         if self
             .terminal
@@ -23,16 +28,18 @@ impl App {
         {
             self.flush_held_terminal_input();
         }
-        if !self.terminal.write_input(id, &bytes) {
-            return;
+        if !self.terminal.write_input(id, bytes) {
+            return false;
         }
-        if let Some(tab) = self.terminal.tabs.get_mut(self.terminal.active) {
+        let t = &mut self.terminal;
+        if let Some(tab) = TerminalPanel::find_in_groups(&mut t.tabs, &mut t.groups, id) {
             tab.typed = true;
             tab.scroll = 0;
             tab.scroll_frac = 0.0;
             tab.jump = None;
         }
         self.request_redraw();
+        true
     }
 
     /// 粘贴到终端（括号粘贴见 [`input::paste`]）。

@@ -152,6 +152,8 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/releaseTerminal", terminals::release),
     ("winc/showTerminal", terminals::show),
     ("winc/closeTerminal", terminals::close),
+    ("winc/listTerminals", |_| Ok(terminals::list())),
+    ("winc/pasteTerminalText", terminals::paste),
     ("winc/readFile", host::read_file),
     ("winc/writeFile", host::write_file),
     ("winc/getBaseline", super::buffers::get_baseline),

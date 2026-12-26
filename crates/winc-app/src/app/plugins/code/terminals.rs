@@ -1,6 +1,7 @@
 //! 插件打开和控制的终端：`winc/openTerminal`、`winc/terminalOutput`、`winc/waitTerminal`、
 //! `winc/killTerminal`、`winc/releaseTerminal`、`winc/showTerminal`、`winc/closeTerminal` 与通知
-//! `winc/terminalExited`。
+//! `winc/terminalExited`，以及对窗口中全部终端的 `winc/listTerminals` 和
+//! `winc/pasteTerminalText`。
 //!
 //! 终端标签由终端模块建立，这里只登记哪个标签属于哪个进程。标识在进程内从 1 起编号，不重复
 //! 使用，别的进程给出的标识一律按不存在处理。进程停止时仍在运行的程序被结束，标签留给用户
@@ -30,7 +31,11 @@ const MAX_ENV_VALUE: usize = 32 << 10;
 /// `winc/terminalOutput` 返回的字节数上限，也是没有给出 `limit` 时的值（1 MiB）。
 pub(super) const MAX_OUTPUT: usize = 1 << 20;
 
+/// `winc/pasteTerminalText` 的文字的字节数上限（64 KiB）。
+pub(super) const MAX_PASTE: usize = 64 << 10;
+
 const OPEN: &str = "winc/openTerminal";
+const PASTE: &str = "winc/pasteTerminalText";
 const SHOW: &str = "winc/showTerminal";
 
 /// 请求失败的错误码和说明。
@@ -96,6 +101,10 @@ pub(super) enum TerminalRequest {
     Show(u64),
     /// `winc/closeTerminal`。
     Close(u64),
+    /// `winc/listTerminals`。
+    List,
+    /// `winc/pasteTerminalText`：终端标签的实例号、文字，以及粘贴后是否切到该标签。
+    Paste(u64, String, bool),
 }
 
 /// 终端中程序的结束状态。被用户关掉标签或辅助进程中止时没有退出码。
@@ -406,6 +415,32 @@ pub(super) fn close(params: &Json) -> Result<Request, Reason> {
     Ok(Request::Terminal(TerminalRequest::Close(id)))
 }
 
+/// `winc/listTerminals` 的请求，没有参数。
+pub(super) fn list() -> Request {
+    Request::Terminal(TerminalRequest::List)
+}
+
+/// 读取 `winc/pasteTerminalText` 的参数。除换行和制表符以外的控制字符会被程序当作按键，结尾的
+/// 换行可能被当作回车，都去掉。
+pub(super) fn paste(params: &Json) -> Result<Request, Reason> {
+    let method = PASTE;
+    let bad = |field| Reason::BadParams { method, field };
+    let tab = messages::integer(params.get("tab"), 1.0, MAX_INTEGER).ok_or_else(|| bad("tab"))?;
+    let text: String = (params.get("text").and_then(Json::as_str))
+        .filter(|text| text.len() <= MAX_PASTE)
+        .ok_or_else(|| bad("text"))?
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+        .collect();
+    let text = text.trim_end_matches(['\n', '\r']);
+    if text.is_empty() {
+        return Err(bad("text"));
+    }
+    let show = messages::optional_bool(params, method, "show")?.unwrap_or(false);
+    let paste = TerminalRequest::Paste(tab, text.to_owned(), show);
+    Ok(Request::Terminal(paste))
+}
+
 impl App {
     /// 处理插件 `plugin` 的终端请求 `request`：能立即得出结果的当场应答，等待程序结束或终端内容
     /// 的稍后应答。
@@ -433,6 +468,10 @@ impl App {
             TerminalRequest::Release(n) => self.terminal_release(plugin, n),
             TerminalRequest::Show(n) => self.terminal_show(plugin, n, received),
             TerminalRequest::Close(n) => self.terminal_close(plugin, n),
+            TerminalRequest::List => self.terminal_list(plugin),
+            TerminalRequest::Paste(tab, text, show) => {
+                self.terminal_paste_text(plugin, tab, &text, show, received)
+            }
         };
         self.code_answer(plugin, id, method, result);
     }
@@ -751,6 +790,73 @@ impl App {
             && self.plugin_terminal_spawned(handle)
         {
             self.confirmed_terminal_close(handle.0, false);
+        }
+        Ok(super::buffers::empty())
+    }
+
+    /// 列出窗口中程序仍在运行的终端，含用户打开的和拆分出的。`active` 标出正在看的一个，插件
+    /// 自己打开的终端带有它的标识 `id`。
+    fn terminal_list(&mut self, plugin: &str) -> Result<Json, Failed> {
+        if !self.code_has_permission(plugin, &Permission::Terminals) {
+            return Err(host::denied());
+        }
+        let owned: Vec<_> = (self
+            .terminals_of(plugin)
+            .ok_or_else(host::lost)?
+            .list
+            .iter())
+        .filter_map(|entry| Some((entry.tab?, entry.id)))
+        .collect();
+        let active = self.terminal.tab().map(|tab| tab.instance);
+        let panes = (self.terminal.all_tabs()).flat_map(|tab| tab.split_order());
+        let list = panes.filter(|pane| pane.ended.is_none()).map(|pane| {
+            let mut fields = vec![
+                ("tab", Json::Number(pane.instance as f64)),
+                ("title", Json::String(tab_title(pane.label()))),
+                ("active", Json::Bool(active == Some(pane.instance))),
+            ];
+            if !pane.process.is_empty() {
+                fields.push(("process", Json::String(tab_title(&pane.process))));
+            }
+            let handle = (pane.id, pane.instance);
+            if let Some((_, id)) = owned.iter().find(|(tab, _)| *tab == handle) {
+                fields.push(("id", Json::Number(*id as f64)));
+            }
+            Json::object(fields)
+        });
+        Ok(Json::object([("terminals", Json::Array(list.collect()))]))
+    }
+
+    /// 把 `text` 粘贴到实例号为 `tab` 的终端，不附加回车，只在用户操作插件之后的短时间内有效。
+    /// 程序未开启括号粘贴时每个换行都相当于按一次回车，多行文字不粘贴。
+    fn terminal_paste_text(
+        &mut self,
+        plugin: &str,
+        tab: u64,
+        text: &str,
+        show: bool,
+        received: Instant,
+    ) -> Result<Json, Failed> {
+        if !self.code_has_permission(plugin, &Permission::Terminals) {
+            return Err(host::denied());
+        }
+        let (id, modes) = (self.terminal.all_tabs())
+            .flat_map(|found| found.panes())
+            .find(|pane| pane.instance == tab && pane.ended.is_none())
+            .map(|pane| (pane.id, pane.modes))
+            .ok_or_else(closed)?;
+        self.code_require_interaction(plugin, PASTE, received)?;
+        if winc_pty::input::paste_needs_confirm(text, modes) {
+            let text = t!("plugin-log-code-terminal-one-line").to_owned();
+            return Err((host::FAILED, text));
+        }
+        let mut bytes = Vec::new();
+        winc_pty::input::paste(text, modes, &mut bytes);
+        if !self.terminal_input_to(id, &bytes) {
+            return Err(closed());
+        }
+        if show {
+            self.show_plugin_terminal((id, tab));
         }
         Ok(super::buffers::empty())
     }

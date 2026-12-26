@@ -181,6 +181,7 @@ fn limits() -> Json {
         ("terminalReads", number(terminals::MAX_READS)),
         ("terminalEnv", number(terminals::MAX_ENV)),
         ("terminalOutput", number(terminals::MAX_OUTPUT)),
+        ("terminalPaste", number(terminals::MAX_PASTE)),
         ("lspRequestMs", number(language::TIMEOUT_MS)),
         ("lspRequests", number(language::MAX_CALLS)),
         ("lspResultBytes", number(language::MAX_RESULT)),
@@ -525,6 +526,11 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/killTerminal", "id"),
                 ("winc/releaseTerminal", "id"),
                 ("winc/terminalExited", "id code signal"),
+                (
+                    "winc/listTerminals",
+                    "terminals terminals.tab terminals.title terminals.process terminals.active terminals.id",
+                ),
+                ("winc/pasteTerminalText", "tab text show"),
                 ("winc/setDirty", "page tab dirty version edits checkpoint"),
                 ("winc/setFileMarks", "replace"),
                 (

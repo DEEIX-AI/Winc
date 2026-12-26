@@ -28,7 +28,7 @@ fn file_permission(permission: &Permission) -> bool {
 fn program_permission(permission: &Permission) -> bool {
     !file_permission(permission)
         && !editor_permission(permission)
-        && *permission != Permission::Projects
+        && !matches!(permission, Permission::Projects | Permission::Terminals)
 }
 
 fn editor_permission(permission: &Permission) -> bool {
@@ -406,6 +406,13 @@ pub(in crate::app) fn provides(
         .filter(|p| **p == Permission::Projects)
         .map(Permission::label);
     push(t!("settings-plugin-provides-projects"), projects.collect());
+    let terminals = (plugin.permissions.iter())
+        .filter(|p| **p == Permission::Terminals)
+        .map(Permission::label);
+    push(
+        t!("settings-plugin-provides-terminals"),
+        terminals.collect(),
+    );
     lines
 }
 

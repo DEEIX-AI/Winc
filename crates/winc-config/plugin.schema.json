@@ -1263,6 +1263,10 @@
           "const": "projects"
         },
         {
+          "description": "See the titles and running programs of all terminal tabs in the window, and paste text into them after the user used the plugin. Needs winc/listTerminals and winc/pasteTerminalText. Terminals the plugin opened itself need a process permission instead.",
+          "const": "terminals"
+        },
+        {
           "description": "Start any program.",
           "const": "process"
         },

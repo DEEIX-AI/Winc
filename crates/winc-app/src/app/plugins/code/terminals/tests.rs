@@ -67,3 +67,26 @@ fn terminals_are_reachable_only_by_their_owner() {
             .is_none()
     );
 }
+
+/// 没有 `terminals` 权限的插件不能列出终端，有权限时在用户操作插件之前也不能粘贴。
+#[test]
+fn pasting_needs_the_permission_and_a_recent_interaction() {
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.plugins = Some(Box::default());
+    app.code_fake_start("acme.a", "test");
+    let size = app.terminal_size();
+    let mut tab = crate::app::terminal::TermTab::new(1, size);
+    tab.instance = 5;
+    app.terminal.tabs.push(tab);
+    let list = r#"{"jsonrpc":"2.0","id":1,"method":"winc/listTerminals"}"#;
+    app.code_message("acme.a", list);
+    assert!(app.code_fake_sent("acme.a")[0].contains("-32010"));
+    app.code_fake_grants("acme.a", &[Permission::Terminals]);
+    app.code_message("acme.a", list);
+    let sent = app.code_fake_sent("acme.a");
+    assert!(sent[0].contains(r#""tab":5"#) && sent[0].contains(r#""active":true"#));
+    let paste = r#"{"jsonrpc":"2.0","id":2,"method":"winc/pasteTerminalText","params":{"tab":5,"text":"x"}}"#;
+    app.code_message("acme.a", paste);
+    let refused = super::editor::no_interaction(PASTE).0.to_string();
+    assert!(app.code_fake_sent("acme.a")[0].contains(&refused));
+}
