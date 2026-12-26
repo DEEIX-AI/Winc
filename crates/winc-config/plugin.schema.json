@@ -1860,11 +1860,11 @@
           "$ref": "#/$defs/localized"
         },
         "trigger": {
-          "description": "Prefix that selects this source while typing in Quick Open, such as \"= \" or \"npm \". It contains a symbol other than - and _ or ends with a space, doesn't start with >, @, #, : or ~ and doesn't contain a dot or slash. The longest matching prefix wins. When two plugins use the same prefix, the first keeps it and the other source stays available in the command palette.",
+          "description": "Prefix that selects this source while typing in Quick Open, such as \"= \" or \"npm \". It contains a symbol other than - and _ or ends with a space, doesn't start with >, @, #, %, : or ~ and doesn't contain a dot or slash. The longest matching prefix wins. When two plugins use the same prefix, the first keeps it and the other source stays available in the command palette.",
           "type": "string",
           "minLength": 1,
           "maxLength": 16,
-          "pattern": "^(?![>@#:~])(?:[^\\s./\\\\]+ |[^\\s./\\\\]*[^\\s./\\\\\\p{Alphabetic}\\p{N}_-][^\\s./\\\\]*)$"
+          "pattern": "^(?![>@#%:~])(?:[^\\s./\\\\]+ |[^\\s./\\\\]*[^\\s./\\\\\\p{Alphabetic}\\p{N}_-][^\\s./\\\\]*)$"
         },
         "mode": {
           "description": "load, the default, runs command once when the source opens, and Winc filters and ranks the items by label and detail. query runs command again after the user stops typing for 150 ms and lists the items in the order the command prints them.",

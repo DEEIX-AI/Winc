@@ -131,7 +131,7 @@ fn valid_trigger(text: &str) -> bool {
     let body = text.strip_suffix(' ').unwrap_or(text);
     !body.is_empty()
         && text.chars().count() <= MAX_TRIGGER_CHARS
-        && !body.starts_with(['>', '@', '#', ':', '~'])
+        && !body.starts_with(['>', '@', '#', '%', ':', '~'])
         && !body
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '.' | '/' | '\\'))
