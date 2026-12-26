@@ -351,6 +351,7 @@ impl SettingsPage {
                         S::TabActionCloseVisibility,
                         S::MaxTabs,
                         S::HttpResponseBeside,
+                        S::OpenReferencesBeside,
                     ],
                 ),
                 group(
@@ -754,7 +755,8 @@ impl Setting {
             | S::RenameOnTabClick
             | S::NewFileOnDoubleClick
             | S::MaxTabs
-            | S::HttpResponseBeside => SettingsPage::Files,
+            | S::HttpResponseBeside
+            | S::OpenReferencesBeside => SettingsPage::Files,
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
                 SettingsPage::Editor
             }

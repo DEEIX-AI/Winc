@@ -170,6 +170,7 @@ impl Setting {
             | Setting::ItalicComments
             | Setting::WheelZoom
             | Setting::HttpResponseBeside
+            | Setting::OpenReferencesBeside
             | Setting::Outline
             | Setting::LineNumbers
             | Setting::DiffInline

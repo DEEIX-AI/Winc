@@ -81,6 +81,7 @@ impl Setting {
             Setting::ItalicComments => Some(t!("settings-italic-comments-desc")),
             Setting::WheelZoom => Some(t!("settings-wheel-zoom-desc")),
             Setting::HttpResponseBeside => Some(t!("settings-http-response-beside-desc")),
+            Setting::OpenReferencesBeside => Some(t!("settings-open-references-beside-desc")),
             Setting::MaxTabs => Some(t!("settings-max-tabs-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
