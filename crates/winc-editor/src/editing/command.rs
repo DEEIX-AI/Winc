@@ -325,7 +325,9 @@ impl Document {
                 if self.grown.last().map(|&(_, to)| to) != Some(self.selection) {
                     self.grown.clear();
                 }
-                if let Some(next) = transform::expand_selection(&self.text, self.selection) {
+                let quoted = self.highlighter.quoted_brackets(&self.text);
+                let next = transform::expand_selection(&self.text, self.selection, quoted);
+                if let Some(next) = next {
                     self.grown.push((self.selection, next));
                     self.selection = next;
                 }
