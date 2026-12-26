@@ -782,8 +782,8 @@ pub(crate) fn quote(arg: &str) -> String {
 
 /// 返回 `CREATE_UNICODE_ENVIRONMENT` 要的环境块。
 ///
-/// `名=值` 各以 NUL 结尾，按名字（不分大小写）排序，最后再一个 NUL。值只取到第一个 NUL：其后的
-/// 文字会成为没有 `=` 的一项，环境块因此无效，进程无法启动。
+/// `名=值` 各以 NUL 结尾，按名字（不分大小写）排序，最后再一个 NUL。值只取到第一个 NUL：多出的
+/// NUL 使环境块提前结束，或留下没有 `=` 的一项，进程因此缺少 `SystemRoot` 等变量或无法启动。
 fn environment_block(env: &[(Vec<u8>, Vec<u8>)]) -> Vec<u16> {
     let mut pairs: Vec<(String, String)> = env
         .iter()
