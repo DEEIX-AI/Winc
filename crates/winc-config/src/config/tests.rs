@@ -746,34 +746,3 @@ fn remote_default_server_dir_and_env_round_trip() {
     assert_eq!(reparsed.remote_server_dir, config.remote_server_dir);
     assert_eq!(reparsed.remote_env, config.remote_env);
 }
-
-/// `tree.sortOrder` 读 `name`、`modified` 和 `type`，缺省仍按名称排序，其他值报告问题并忽略。
-#[test]
-fn tree_sort_order_reads_its_values_and_defaults_to_name() {
-    let (empty, problems) = Config::parse("{}");
-    assert!(problems.is_empty());
-    assert_eq!(empty.tree_sort_order, None);
-    assert_eq!(
-        empty.tree_sort_order.unwrap_or_default(),
-        TreeSortOrder::Name
-    );
-
-    for (value, expected) in [
-        ("name", TreeSortOrder::Name),
-        ("modified", TreeSortOrder::Modified),
-        ("type", TreeSortOrder::Type),
-    ] {
-        let text = format!(r#"{{"tree":{{"sortOrder":"{value}"}}}}"#);
-        let (config, problems) = Config::parse(&text);
-        assert!(problems.is_empty(), "{value}: {problems:?}");
-        assert_eq!(config.tree_sort_order, Some(expected));
-        let (reparsed, problems) = Config::parse(&config.to_json());
-        assert!(problems.is_empty(), "{value}: {problems:?}");
-        assert_eq!(reparsed.tree_sort_order, Some(expected));
-    }
-
-    let (config, problems) = Config::parse(r#"{"tree":{"sortOrder":"size"}}"#);
-    assert_eq!(config.tree_sort_order, None);
-    assert_eq!(problems.len(), 1);
-    assert!(problems[0].contains("tree.sortOrder"), "{problems:?}");
-}

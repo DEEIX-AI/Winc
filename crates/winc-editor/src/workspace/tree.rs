@@ -1372,8 +1372,8 @@ fn same_entry(a: &Path, b: &Path) -> bool {
 /// - [`TreeSortOrder::Name`]：同类按名称自然排序（[`natural_cmp`]）。
 /// - [`TreeSortOrder::Modified`]：同类按修改时间倒序（最近修改的在前），缺少修改时间的排在后面，
 ///   时间相同时按名称自然排序。
-/// - [`TreeSortOrder::Type`]：目录按名称排列在前；文件按扩展名（不区分大小写）分组，空扩展名
-///   （无扩展名）组排在有扩展名的文件之前，同组按完整名称排列。
+/// - [`TreeSortOrder::Type`]：目录按名称自然排序，文件按扩展名（不区分大小写）分组，没有扩展名的
+///   一组排在最前，同组按名称自然排序。
 pub fn sort_entries(entries: &mut [DirEntry], order: TreeSortOrder) {
     entries.sort_by(|a, b| {
         (a.kind != EntryKind::Dir)

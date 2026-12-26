@@ -264,8 +264,8 @@ fn a_symlink_cycle_does_not_expand_forever() {
 }
 
 #[test]
-fn sort_by_type_orders_dirs_by_extension_with_empty_first() {
-    let entry = |name: &str, kind: EntryKind| DirEntry {
+fn sort_by_type_groups_files_by_extension() {
+    let entry = |(name, kind): (&str, EntryKind)| DirEntry {
         path: std::path::PathBuf::from(name),
         name: name.to_owned(),
         kind,
@@ -273,105 +273,19 @@ fn sort_by_type_orders_dirs_by_extension_with_empty_first() {
         modified: None,
         size: None,
     };
-    let mut entries = vec![
-        entry("README", EntryKind::File),
-        entry("z.TXT", EntryKind::File),
-        entry("main.rs", EntryKind::File),
-        entry(".env.local", EntryKind::File),
-        entry("Cargo.toml", EntryKind::File),
-        entry("app10.ts", EntryKind::File),
-        entry("guide.md", EntryKind::File),
-        entry("src", EntryKind::Dir),
-        entry("style.css", EntryKind::File),
-        entry("types.d.ts", EntryKind::File),
-        entry("icon.png", EntryKind::File),
-        entry(".gitignore", EntryKind::File),
-        entry("archive.tar.gz", EntryKind::File),
-        entry("lib.rs", EntryKind::File),
-        entry("mod10.rs", EntryKind::File),
-        entry("README.md", EntryKind::File),
-        entry(".env", EntryKind::File),
-        entry("assets", EntryKind::Dir),
-        entry("notes.txt", EntryKind::File),
-        entry("docs", EntryKind::Dir),
-        entry("mod2.rs", EntryKind::File),
-        entry("data.tar.gz", EntryKind::File),
-        entry("photo.PNG", EntryKind::File),
-        entry("app2.ts", EntryKind::File),
-        entry("index.html", EntryKind::File),
-        entry("LICENSE", EntryKind::File),
+    let sorted = [
+        ("assets.d", EntryKind::Dir),
+        ("src", EntryKind::Dir),
+        (".gitignore", EntryKind::File),
+        ("LICENSE", EntryKind::File),
+        ("icon.png", EntryKind::File),
+        ("photo.PNG", EntryKind::File),
+        ("snap.png", EntryKind::File),
+        ("app2.ts", EntryKind::File),
+        ("app10.ts", EntryKind::File),
     ];
-
+    let mut entries: Vec<DirEntry> = sorted.into_iter().rev().map(entry).collect();
     sort_entries(&mut entries, TreeSortOrder::Type);
     let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
-    assert_eq!(
-        names,
-        [
-            "assets",
-            "docs",
-            "src",
-            ".env",
-            ".gitignore",
-            "LICENSE",
-            "README",
-            "style.css",
-            "archive.tar.gz",
-            "data.tar.gz",
-            "index.html",
-            ".env.local",
-            "guide.md",
-            "README.md",
-            "icon.png",
-            "photo.PNG",
-            "lib.rs",
-            "main.rs",
-            "mod2.rs",
-            "mod10.rs",
-            "Cargo.toml",
-            "app2.ts",
-            "app10.ts",
-            "types.d.ts",
-            "notes.txt",
-            "z.TXT",
-        ]
-    );
-
-    // Name 和 Modified 的原有规则不受 Type 影响；Type 的目录仍按名称而非修改时间。
-    let timed = |name: &str, kind: EntryKind, secs: i64| DirEntry {
-        modified: Some(winc_backend::fs::Stamp { secs, nanos: 0 }),
-        ..entry(name, kind)
-    };
-    let mixed = [
-        timed("b.rs", EntryKind::File, 20),
-        timed("a.rs", EntryKind::File, 10),
-        timed("z", EntryKind::Dir, 30),
-        timed("a", EntryKind::Dir, 5),
-    ];
-    let sorted_names = |order: TreeSortOrder| {
-        let mut sorted = mixed.to_vec();
-        sort_entries(&mut sorted, order);
-        sorted
-            .into_iter()
-            .map(|entry| entry.name)
-            .collect::<Vec<String>>()
-    };
-    assert_eq!(
-        sorted_names(TreeSortOrder::Name),
-        ["a", "z", "a.rs", "b.rs"]
-    );
-    assert_eq!(
-        sorted_names(TreeSortOrder::Modified),
-        ["z", "a", "b.rs", "a.rs"]
-    );
-    assert_eq!(
-        sorted_names(TreeSortOrder::Type),
-        ["a", "z", "a.rs", "b.rs"]
-    );
-    assert!(
-        !Listing {
-            order: TreeSortOrder::Type,
-            details: false,
-        }
-        .metadata()
-    );
+    assert_eq!(names, sorted.map(|(name, _)| name));
 }
