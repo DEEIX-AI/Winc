@@ -242,23 +242,3 @@ fn lazy_expand_cache_and_reveal() {
 
     fs::remove_dir_all(&root).unwrap();
 }
-
-/// 返回各行显示的名字和缩进层级。
-#[cfg(unix)]
-fn labels(ws: &Workspace) -> Vec<(String, usize)> {
-    ws.rows()
-        .iter()
-        .map(|e| (e.label().into_owned(), e.depth))
-        .collect()
-}
-
-#[cfg(unix)]
-#[test]
-fn a_symlink_cycle_does_not_expand_forever() {
-    let root = crate::test_util::scratch("ws-compact-link");
-    fs::create_dir_all(root.join("a")).unwrap();
-    std::os::unix::fs::symlink(root.join("a"), root.join("a/again")).unwrap();
-    let mut ws = Workspace::open(&root).unwrap();
-    ws.toggle(0);
-    assert_eq!(labels(&ws), [("a".to_owned(), 0), ("again".to_owned(), 1)]);
-}

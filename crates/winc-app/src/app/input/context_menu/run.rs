@@ -958,6 +958,11 @@ impl App {
                 self.start_new_entry(command == MenuCommand::NewFolder);
             }
             MenuCommand::TreeFilter => self.open_tree_filter(),
+            MenuCommand::TreeSortOrder(i) => {
+                if let Some(&choice) = winc_config::TreeSortOrder::ALL.get(i) {
+                    self.set_tree_sort_order(choice);
+                }
+            }
             MenuCommand::AddFolder => self.ask_add_folder(),
             MenuCommand::RemoveFolder => self.remove_folder(&target),
             MenuCommand::OpenWithDefaultApp => self.open_with_default_app(&target),

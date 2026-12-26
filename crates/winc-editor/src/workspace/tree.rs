@@ -1384,6 +1384,8 @@ fn same_entry(a: &Path, b: &Path) -> bool {
 /// - [`TreeSortOrder::Name`]：同类按名称自然排序（[`natural_cmp`]）。
 /// - [`TreeSortOrder::Modified`]：同类按修改时间倒序（最近修改的在前），缺少修改时间的排在后面，
 ///   时间相同时按名称自然排序。
+/// - [`TreeSortOrder::Type`]：目录按名称自然排序，文件按扩展名（不区分大小写）分组，没有扩展名的
+///   一组排在最前，同组按名称自然排序。
 pub fn sort_entries(entries: &mut [DirEntry], order: TreeSortOrder) {
     entries.sort_by(|a, b| {
         (a.kind != EntryKind::Dir)
@@ -1394,8 +1396,32 @@ pub fn sort_entries(entries: &mut [DirEntry], order: TreeSortOrder) {
                     .modified
                     .cmp(&a.modified)
                     .then_with(|| natural_cmp(&a.name, &b.name)),
+                TreeSortOrder::Type if a.kind == EntryKind::Dir => natural_cmp(&a.name, &b.name),
+                TreeSortOrder::Type => extension_cmp(extension(&a.name), extension(&b.name))
+                    .then_with(|| natural_cmp(&a.name, &b.name)),
             })
     });
+}
+
+/// 返回文件名 `name` 的扩展名：最后一个 `.` 之后的部分。没有 `.`，或以 `.` 开头且没有其他
+/// `.` 的名字（如 `.gitignore`）没有扩展名，返回空串。
+fn extension(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => ext,
+        _ => "",
+    }
+}
+
+/// 比较两个扩展名：按自然顺序（空扩展名排在最前），只有大小写不同时视为相同，由文件名决定顺序。
+fn extension_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.chars()
+        .flat_map(char::to_lowercase)
+        .eq(b.chars().flat_map(char::to_lowercase))
+    {
+        std::cmp::Ordering::Equal
+    } else {
+        natural_cmp(a, b)
+    }
 }
 
 /// 读取目录的直接子项：跳过排除的条目（[`winc_search::rules_for`]），目录在前，同类按名字

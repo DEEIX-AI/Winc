@@ -127,6 +127,7 @@ menu-reveal-in-tree = 在文件树中显示
 menu-tree-collapse-all = 折叠所有目录
 menu-tree-locate = 定位当前文件
 menu-tree-filter = 按名称筛选
+menu-tree-sort-order = 排序方式
 menu-reveal-source = 在源代码中显示
 menu-filter-no-match = 无匹配项
 menu-text-width = 正文宽度

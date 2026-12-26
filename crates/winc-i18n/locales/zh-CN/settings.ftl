@@ -216,6 +216,7 @@ settings-path-separator-backslash = 反斜杠 \
 settings-tree-sort-order = 排序方式
 settings-tree-sort-order-name = 名称
 settings-tree-sort-order-modified = 修改时间
+settings-tree-sort-order-type = 类型
 settings-tree-details = 显示文件详情
 settings-tree-sticky-scroll = 粘滞目录
 settings-tree-indent-guides = 显示缩进引导线

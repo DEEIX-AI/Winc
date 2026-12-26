@@ -795,11 +795,14 @@ pub enum TreeSortOrder {
     Name,
     /// 目录在前，同类按修改时间倒序（最近修改的在前），时间相同时按名称自然排序。
     Modified,
+    /// 目录在前（按名称自然排序），随后文件按扩展名自然排序（不区分大小写，无扩展名的空扩展名
+    /// 组在前），同组按名称自然排序。
+    Type,
 }
 
 impl TreeSortOrder {
     /// 全部取值，按设置菜单中的顺序排列。
-    pub const ALL: [Self; 2] = [Self::Name, Self::Modified];
+    pub const ALL: [Self; 3] = [Self::Name, Self::Modified, Self::Type];
 }
 
 /// 复制路径时用的分隔符。

@@ -325,6 +325,12 @@ pub fn tree_menu(
     // 空白处的菜单针对整棵树。
     if kind.is_none() {
         menu.push(Item(TreeFilter, true));
+        menu.push(MenuEntry::Submenu(
+            t!("menu-tree-sort-order").to_owned(),
+            (0..winc_config::TreeSortOrder::ALL.len())
+                .map(|i| Item(TreeSortOrder(i), true))
+                .collect(),
+        ));
     }
     menu.push(Separator);
     if kind.is_some() {
