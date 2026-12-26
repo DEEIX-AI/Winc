@@ -219,6 +219,12 @@ impl App {
         {
             return;
         }
+        if event.logical_key == Key::Named(NamedKey::Escape)
+            && self.pointer.modifiers.is_empty()
+            && self.terminal_find_bar().is_some()
+        {
+            return self.close_terminal_find();
+        }
         let Some(tab) = self.terminal.tab() else {
             return;
         };
