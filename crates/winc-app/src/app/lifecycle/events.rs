@@ -1066,6 +1066,9 @@ impl App {
             UserEvent::ImageReady => self.poll_images(),
             // 帧由定时处理统一接收，暂停期间无需重绘。
             UserEvent::GifReady => {}
+            // 输入法的消息由定时处理统一接收。
+            #[cfg(all(unix, not(target_os = "macos")))]
+            UserEvent::InputMethod => {}
             UserEvent::Terminal => self.poll_terminal(),
         }
     }

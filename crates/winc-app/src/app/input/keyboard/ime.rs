@@ -448,7 +448,7 @@ impl App {
             let area = allowed.then_some(self.ime.cursor).flatten().map(|area| {
                 cpui_render::Rect::new(area.x * zoom, area.y * zoom, area.w * zoom, area.h * zoom)
             });
-            crate::x11::xim::sync(window, allowed, area, switched)
+            crate::x11::xim::sync(window, self.link.proxy.as_ref(), allowed, area, switched)
         } else {
             false
         };

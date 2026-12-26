@@ -7,7 +7,10 @@
 //! directly through the XIM protocol, and keeps using preedit callbacks so composition stays
 //! inline. Displays without an XIM server, and Wayland, leave the input method to winit.
 
+mod watch;
+
 use std::collections::{HashMap, VecDeque};
+use std::os::fd::AsFd;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -28,6 +31,10 @@ use zed_xim::{
 
 use winit::event::{ElementState, Ime, KeyEvent};
 use winit::keyboard::ModifiersState;
+
+use self::watch::Watch;
+use crate::app::UserEvent;
+use crate::winc::WindowProxy;
 
 /// Event produced by the XIM server for a window, in protocol arrival order.
 pub(crate) enum XimEvent {
@@ -50,16 +57,14 @@ const RAW_KEY_TIMEOUT: Duration = Duration::from_millis(50);
 /// silently (for example, an IME toggle hotkey that emits neither `ForwardEvent` nor preedit).
 /// Long enough for a server that is still starting or under load to return the key.
 const PENDING_KEY_TTL: Duration = Duration::from_secs(5);
-/// 按键转发后预期得到答复的时长：其间以 [`FAST_POLL`] 查询，之后按平常的间隔等待迟到的答复。
+/// 按键转发后预期得到答复的时长，其间答复的时间不一致时仍可只按键码匹配。
 const PROMPT_REPLY: Duration = Duration::from_millis(200);
 /// How often a failed connection to an input method is tried again.
 const RETRY: Duration = Duration::from_secs(5);
-/// Fast polling interval while recently forwarded key presses are awaiting an asynchronous reply
-/// from the input method server.
+/// 已收到的事件属于尚未处理它的窗口时，到下一次处理的间隔。
 const FAST_POLL: Duration = Duration::from_millis(2);
-/// How often the event loop checks the input method while a text field is focused, so that
-/// commits and preedit changes that arrive without a window event (such as picking a candidate
-/// with the pointer) are shown.
+/// 有输入框获得焦点时的查询间隔。输入法的消息到达时由 [`Watch`] 唤醒事件循环，定时查询用于清理
+/// 过期的按键。
 const POLL: Duration = Duration::from_millis(50);
 /// 超过 [`IDLE_AFTER`] 没有活动且没有组字时的查询间隔，使空闲的窗口较少唤醒程序。
 const IDLE_POLL: Duration = Duration::from_millis(250);
@@ -93,6 +98,7 @@ fn lock() -> MutexGuard<'static, State> {
 /// winit.
 pub(crate) fn sync(
     window: &WinitWindow,
+    proxy: Option<&WindowProxy>,
     enabled: bool,
     area: Option<Rect>,
     switched: bool,
@@ -110,7 +116,7 @@ pub(crate) fn sync(
         if state.retry_at.is_some_and(|at| Instant::now() < at) {
             return false;
         }
-        match Xim::open(id) {
+        match proxy.and_then(|proxy| Xim::open(id, proxy.clone())) {
             Some(xim) => {
                 state.xim = Some(xim);
                 state.retry_at = None;
@@ -185,14 +191,14 @@ pub(crate) fn close(window: &WinitWindow) {
     }
 }
 
-/// Next polling interval for the XIM connection: fast while recent key presses are awaiting a
-/// reply, normal while a text field is focused or an older key press may still be returned, slow
+/// Next polling interval for the XIM connection: fast while another window has events to take,
+/// normal while a text field is focused or an older key press may still be returned, slow
 /// after a while without activity, or `None` when inactive.
 pub(crate) fn poll_interval() -> Option<Duration> {
     let state = lock();
     let xim = state.xim.as_ref()?;
     let now = Instant::now();
-    if xim.handler.expects_reply(now) {
+    if !xim.handler.events.is_empty() {
         return Some(FAST_POLL);
     }
     let active = !xim.handler.pending_keys.is_empty()
@@ -306,6 +312,7 @@ struct Xim {
     protocol: Atom,
     /// 上一次活动的时刻，见 [`IDLE_AFTER`]。
     last_activity: Instant,
+    watch: Watch,
 }
 
 #[derive(Default)]
@@ -323,8 +330,9 @@ struct WindowState {
 }
 
 impl Xim {
-    /// Connects to the XIM server and opens the first input context for `window`.
-    fn open(window: Window) -> Option<Self> {
+    /// Connects to the XIM server and opens the first input context for `window`. Messages that
+    /// arrive later wake the event loop through `proxy`.
+    fn open(window: Window, proxy: WindowProxy) -> Option<Self> {
         let (conn, screen) = RustConnection::connect(None).ok()?;
         let name = server_name(&conn, screen)?;
         let client = X11rbClient::init(conn, screen, Some(&name)).ok()?;
@@ -335,6 +343,10 @@ impl Xim {
             .reply()
             .ok()?
             .atom;
+        let watch = Watch::start(client.conn().stream().as_fd(), move || {
+            let _ = proxy.send_event(UserEvent::InputMethod);
+        })
+        .ok()?;
         let mut xim = Xim {
             client,
             handler: Handler::new(window),
@@ -342,6 +354,7 @@ impl Xim {
             active: None,
             protocol,
             last_activity: Instant::now(),
+            watch,
         };
         let deadline = Instant::now() + OPEN_TIMEOUT;
         let ready = xim
@@ -549,7 +562,7 @@ impl Xim {
             if now >= deadline {
                 return Ok(None);
             }
-            std::thread::sleep((deadline - now).min(Duration::from_millis(1)));
+            self.wait(deadline - now);
         }
     }
 
@@ -595,12 +608,18 @@ impl Xim {
                 Ok(Some(event)) => event,
                 Ok(None) => {
                     self.handler.expire_pending_keys(Instant::now());
+                    self.watch.drained();
                     return Ok(());
                 }
                 Err(_) => return Err(()),
             };
             self.handle_event(event)?;
         }
+    }
+
+    /// 等待连接的数据，最多等待 `timeout`。
+    fn wait(&self, timeout: Duration) {
+        watch::readable(self.client.conn().stream().as_fd(), Some(timeout));
     }
 
     fn pump_until(
@@ -617,7 +636,7 @@ impl Xim {
             if now >= deadline {
                 return Ok(false);
             }
-            std::thread::sleep((deadline - now).min(Duration::from_millis(1)));
+            self.wait(deadline - now);
         }
     }
 
@@ -880,13 +899,6 @@ impl Handler {
         if let Some(&window) = self.windows_by_ic.get(&ic) {
             self.events.push((window, event));
         }
-    }
-
-    /// 在时刻 `now` 是否有转发不久、尚未得到答复的按键，见 [`PROMPT_REPLY`]。
-    fn expects_reply(&self, now: Instant) -> bool {
-        self.pending_keys
-            .values()
-            .any(|keys| keys.back().is_some_and(|key| key.is_recent(now)))
     }
 
     fn expire_pending_keys(&mut self, now: Instant) {
