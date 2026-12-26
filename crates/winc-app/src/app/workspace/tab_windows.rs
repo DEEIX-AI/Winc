@@ -211,13 +211,18 @@ impl App {
     /// 窗格的最后，最后一个成为当前标签，恢复编辑区可见后焦点回到编辑区。
     ///
     /// 尚未读取的文档在原窗口的读取结果按原来的标识交回、不再使用，当前标签在本窗口重新读取。
+    /// 本窗口只有启动时新建的空白文件时，移入的文档替换它。
     pub(crate) fn adopt_documents(&mut self, documents: Vec<MovedTab>) {
         if documents.is_empty() {
             return;
         }
+        let startup = self.startup_file_index().and(self.startup_file);
         for MovedTab { document, wait } in documents {
             let index = self.editor.adopt_document(document);
             self.resume_wait(self.editor.documents[index].id, wait);
+        }
+        if let Some(startup) = startup {
+            self.discard_tab(startup);
         }
         self.make_room_for_editor();
         if self.git.panel.full {
