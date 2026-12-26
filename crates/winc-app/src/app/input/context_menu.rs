@@ -124,8 +124,10 @@ pub enum MenuButton {
     RunConfigs,
     /// 调试面板工具栏上的调试配置名。
     DebugConfigs,
-    /// 终端面板标签栏上「+」右边选 shell 的按钮。
-    TerminalShells,
+    /// 辅助栏右上角的「⋯」更多菜单按钮。
+    TerminalMore,
+    /// 右侧窄栏竖向模式下，顶栏左侧展开终端会话列表的下拉胶囊。
+    TerminalPicker,
     /// 状态栏路径中的第几段（从 0 起）。
     Crumb(usize),
     /// 状态栏右侧的缩进、行尾等项。
@@ -890,6 +892,8 @@ pub enum MenuCommand {
     CloseTerminal,
     /// 终端标签：关闭其他终端标签。
     CloseOtherTerminals,
+    /// 右侧窄栏下拉终端列表：切到第 `0` 个标签（若拆分则切到第 `1` 个窗格）。
+    PickTerminal(usize, Option<usize>),
     /// 终端：右键点着的命令块的命令行。
     CopyCommand,
     /// 终端：右键点着的命令块的整段输出。

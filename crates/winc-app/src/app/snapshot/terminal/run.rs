@@ -255,10 +255,10 @@ fn vertical_terminal_run_buttons_do_not_overlap_aux_tabs() {
         |h| {
             matches!(
                 h,
-                HeaderHit::Split
-                    | HeaderHit::Editor
+                HeaderHit::New
+                    | HeaderHit::Split
                     | HeaderHit::Maximize
-                    | HeaderHit::Position
+                    | HeaderHit::More
                     | HeaderHit::Hide
             )
         },
@@ -268,6 +268,90 @@ fn vertical_terminal_run_buttons_do_not_overlap_aux_tabs() {
     assert!(
         run_left >= aux_right && run_right <= tools_left,
         "run controls ({run_left}..{run_right}) overlap aux ({aux_right}) or tools ({tools_left})"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 右侧窄栏竖向模式下自动折叠列表为顶栏单行下拉胶囊；拉宽后自动恢复竖向列表。
+#[test]
+fn narrow_right_vertical_collapses_list_to_picker() {
+    use crate::app::terminal::HeaderHit;
+
+    let (mut app, dir) = app_with_configs("narrow-right-vertical-picker");
+    app.config.terminal_right = Some(true);
+    app.config.terminal_vertical_tabs = Some(true);
+    app.terminal.width = 360.0;
+    let _term = show_terminal(&mut app, "$ ");
+    app.relayout();
+    paint(&mut app);
+
+    assert!(
+        app.terminal_tab_list().is_none(),
+        "narrow right dock should collapse vertical list"
+    );
+    let picker = app
+        .hits
+        .terminal
+        .iter()
+        .find(|(_, h)| *h == HeaderHit::TerminalPicker)
+        .map(|(r, _)| *r)
+        .expect("narrow right dock should render TerminalPicker");
+    let more = app
+        .hits
+        .terminal
+        .iter()
+        .find(|(_, h)| *h == HeaderHit::More)
+        .map(|(r, _)| *r)
+        .expect("header should render More button");
+    assert!(
+        picker.right() <= more.x,
+        "picker ({picker:?}) overlaps More ({more:?})"
+    );
+    assert!(
+        !app.hits
+            .terminal
+            .iter()
+            .any(|(_, h)| *h == HeaderHit::Maximize),
+        "narrow right dock (<380px) should fold Maximize into More"
+    );
+
+    app.terminal.width = 520.0;
+    app.relayout();
+    paint(&mut app);
+    assert!(
+        app.terminal_tab_list().is_some(),
+        "wide right dock should expand vertical list"
+    );
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 竖向模式下切到按需辅助页时，顶栏保持一级「终端」标签且不蹦出横向终端标签。
+#[test]
+fn vertical_aux_tab_keeps_terminal_tab_without_horizontal_tabs() {
+    use crate::app::terminal::HeaderHit;
+
+    let (mut app, dir) = app_with_configs("vertical-aux-no-horizontal-tabs");
+    app.config.terminal_vertical_tabs = Some(true);
+    app.config.debug_enabled = Some(true);
+    let _term = show_terminal(&mut app, "$ ");
+    app.show_debug_tab();
+    app.relayout();
+    paint(&mut app);
+
+    assert!(
+        app.hits
+            .terminal
+            .iter()
+            .any(|(_, h)| *h == HeaderHit::TerminalTab),
+        "vertical aux view should keep a top-level TerminalTab"
+    );
+    assert!(
+        !app.hits
+            .terminal
+            .iter()
+            .any(|(_, h)| matches!(h, HeaderHit::Tab(_))),
+        "vertical aux view must not pop horizontal terminal tabs into the header"
     );
     std::fs::remove_dir_all(dir).unwrap();
 }

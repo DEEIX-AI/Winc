@@ -439,14 +439,38 @@ impl App {
         self.terminal_menu_shells().len() > 1 || self.remote_enabled()
     }
 
-    /// 打开「+」右边的 shell 菜单。
-    pub(in crate::app) fn open_terminal_shell_menu(&mut self) {
-        let menu = (self.hits.terminal.iter()).find(|(_, hit)| *hit == HeaderHit::ShellMenu);
-        let Some(&(menu, _)) = menu else {
+    /// 打开辅助栏右上角的「⋯」更多菜单。
+    pub(in crate::app) fn open_terminal_more_menu(&mut self) {
+        let more = (self.hits.terminal.iter()).find(|(_, hit)| *hit == HeaderHit::More);
+        let Some(&(more, _)) = more else {
             return;
         };
-        let at = menu_below(menu);
-        self.open_button_menu(MenuButton::TerminalShells, MenuTarget::TerminalShells, at);
+        let dock = self.terminal.group_dock(self.terminal.group_at);
+        let aux = self
+            .shown_aux_tab_in(dock)
+            .filter(|_| self.aux_tab_shown_in_group(self.terminal.group_at));
+        let (_, y) = menu_below(more);
+        self.open_button_menu(
+            MenuButton::TerminalMore,
+            MenuTarget::TerminalMore(dock, aux),
+            (more.right(), y),
+        );
+    }
+
+    /// 打开右侧窄栏竖向模式的下拉终端会话列表。
+    pub(in crate::app) fn open_terminal_picker_menu(&mut self) {
+        if self.terminal.tabs.is_empty() {
+            return;
+        }
+        let picker = (self.hits.terminal.iter()).find(|(_, hit)| *hit == HeaderHit::TerminalPicker);
+        let Some(&(picker, _)) = picker else {
+            return;
+        };
+        self.open_button_menu(
+            MenuButton::TerminalPicker,
+            MenuTarget::TerminalPicker,
+            menu_below(picker),
+        );
     }
 
     /// 用菜单里第 `index` 个 shell 新建一个终端标签。菜单列的是别的主机的 shell 时，新终端在

@@ -153,7 +153,25 @@ impl App {
             return Some(self.config.outline != Some(false));
         }
         if command == MenuCommand::TerminalMaximize {
-            return Some(self.terminal.dock(self.terminal_action_dock()).maximized);
+            let dock = match &self.overlays.context_menu {
+                Some(ContextMenu {
+                    target: MenuTarget::TerminalMore(dock, _),
+                    ..
+                }) => *dock,
+                _ => self.terminal_action_dock(),
+            };
+            return Some(self.terminal.dock(dock).maximized);
+        }
+        if let MenuCommand::PickTerminal(index, pane) = command {
+            let active = !self.aux_tab_shown_in_group(self.terminal.group_at)
+                && self.terminal.active == index
+                && pane.is_none_or(|at| {
+                    self.terminal
+                        .tabs
+                        .get(index)
+                        .is_some_and(|tab| tab.pane_at() == at)
+                });
+            return Some(active);
         }
         if command == MenuCommand::MarkdownLineNumbers {
             return Some(self.markdown_line_numbers_on());
