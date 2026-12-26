@@ -111,6 +111,8 @@ pub struct PluginValueRow {
     pub checks: usize,
     /// 是否同时列在语言服务器页中。
     pub lsp: bool,
+    /// 当前设置值是否满足显示条件。
+    pub visible: bool,
 }
 
 /// 单个插件在当前项目中记住的运行时输入展示数据。
@@ -236,9 +238,19 @@ impl Listed {
     }
 
     fn plugin_global_section(&self, plugin: usize) -> Option<Section> {
-        self.plugin_values
-            .get(plugin)
-            .filter(|values| !values.is_empty())?;
+        let visible = self
+            .plugin_values
+            .get(plugin)?
+            .iter()
+            .any(|row| row.visible);
+        if !visible
+            && !self
+                .plugin_details_page
+                .get(plugin)
+                .is_some_and(|row| row.changed)
+        {
+            return None;
+        }
         let mut items = Vec::new();
         if self
             .plugin_details_page
@@ -569,7 +581,7 @@ impl Listed {
         let names = self.plugin_details_page.iter().map(|page| &page.name);
         (self.plugin_values.iter().zip(names).enumerate()).filter_map(|(plugin, (rows, name))| {
             let items: Vec<_> = (rows.iter().enumerate())
-                .filter(|(_, row)| row.lsp)
+                .filter(|(_, row)| row.lsp && row.visible)
                 .map(|(index, row)| {
                     Setting::PluginValue(plugin, index, row.kind, SettingsPage::LanguageServices)
                 })
@@ -588,6 +600,7 @@ impl Listed {
             .into_iter()
             .flatten()
             .enumerate()
+            .filter(|(_, row)| row.visible)
             .map(move |(index, row)| {
                 Setting::PluginValue(plugin, index, row.kind, SettingsPage::Plugins)
             })

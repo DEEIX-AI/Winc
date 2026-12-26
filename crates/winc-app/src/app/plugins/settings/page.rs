@@ -16,7 +16,11 @@ impl App {
                     .iter()
                     .any(|section| section.items.contains(&selected))
             }
-            Setting::PluginValue(..) => self.settings.listed.plugin_value(selected).is_none(),
+            Setting::PluginValue(..) => !self
+                .settings
+                .listed
+                .plugin_value(selected)
+                .is_some_and(|row| row.visible),
             Setting::LspCommand(id, slot) => !self.settings.listed.lsp.contains(&(id, slot)),
             Setting::DebugAdapter(name) => !self.settings.listed.debug_adapters.contains(&name),
             Setting::PluginRememberedEmpty(index)

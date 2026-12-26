@@ -313,6 +313,7 @@ pub const SETTING_FIELDS: &[&str] = &[
     "offFlag",
     "discover",
     "page",
+    "when",
 ];
 
 /// 设置的 `page` 可取的值。

@@ -97,8 +97,8 @@ impl When {
         Self::parse_with(when, false, field, notes)
     }
 
-    /// 读取工具条目的 `when` 字段，只接受 `settings`，其他键作为未知键报告并忽略。问题的位置
-    /// 相对于条目。
+    /// 读取只依据插件设置取值的条目（工具条目和设置项）的 `when` 字段，只接受 `settings`，
+    /// 其他键作为未知键报告并忽略。问题的位置相对于条目。
     pub(super) fn parse_settings(item: &Json, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
         let Some(when) = item.get("when") else {
             return Ok(Self::default());

@@ -4112,6 +4112,16 @@
           "enum": [
             "languageServers"
           ]
+        },
+        "when": {
+          "description": "Condition on this plugin's settings for showing the setting. Only settings is read.",
+          "type": "object",
+          "properties": {
+            "settings": {
+              "description": "Plugin setting keys and the values that satisfy the condition.",
+              "$ref": "#/$defs/valueMap"
+            }
+          }
         }
       },
       "oneOf": [
