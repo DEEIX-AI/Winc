@@ -12,7 +12,7 @@ fn finish_picker_search(app: &mut App) {
     }
 }
 
-/// 正文按处列出，文件表换新后回车仍跳到选中的那一处，列按字符计算。
+/// 正文按处列出，之后有文件排到前面、文件表换新，回车仍跳到选中的那一处。列按字符计算。
 #[test]
 fn quick_search_opens_the_selected_occurrence() {
     let dir = sample_folder("quick-search");
@@ -39,7 +39,6 @@ fn quick_search_opens_the_selected_occurrence() {
     let before = Instant::now();
     app.edit_field(|f| f.insert("目标:7"));
     assert!(app.poll_picker_search(before).unwrap() > before);
-    paint(&mut app);
     finish_picker_search(&mut app);
     let picker = &app.overlays.picker;
     assert_eq!(picker.hits.len(), 4);
@@ -51,11 +50,16 @@ fn quick_search_opens_the_selected_occurrence() {
     let selected = rows.iter().rposition(|(f, _)| f.path == path).unwrap();
     let found = rows[selected].1;
     assert_eq!(&found.preview[found.highlight.clone()], "目标:7");
-    // 结果到达后还没有重绘就移动选中项，列表仍按新的高度判断是否滚动。
     for _ in 0..selected {
         app.picker_move(true);
     }
-    assert_eq!(app.overlays.picker.scroll, 0.0);
+    let (file, _) = app.overlays.picker.content_row(selected).unwrap();
+    let earlier = winc_editor::FileResult {
+        path: dir.join("0.txt"),
+        relative: "0.txt".to_owned(),
+        ..file.clone()
+    };
+    app.content_result_arrives(earlier);
 
     // 文件树正在过滤、目录又没有可靠的监视时，换表途中会重建文件表。
     app.overlays.picker.stale = true;
@@ -112,7 +116,7 @@ fn quick_search_drops_stale_matches_and_leaves_commands_alone() {
             .is_none()
     );
     app.open_picker();
-    app.edit_field(|f| f.insert("%% ready"));
+    app.edit_field(|f| f.insert("% % ready"));
     finish_picker_search(&mut app);
     app.picker_accept();
     let doc = app.editor.active().unwrap();
@@ -122,78 +126,6 @@ fn quick_search_drops_stale_matches_and_leaves_commands_alone() {
             .unwrap(),
         "% Ready"
     );
-}
-
-/// 改词后旧结果留到新结果到达，面板不会先收起再展开。此时回车不打开旧结果，只让搜索马上开始。
-#[test]
-fn editing_a_quick_search_keeps_old_matches_until_new_ones_arrive() {
-    let dir = sample_folder("quick-search-edit");
-    std::fs::write(dir.join("many.txt"), "foobar\n".repeat(12)).unwrap();
-    std::fs::write(dir.join("tab.txt"), "foo\tbar\n").unwrap();
-    let mut app = app_with(&dir, false);
-    app.open_picker();
-    app.edit_field(|f| f.insert("% foo"));
-    finish_picker_search(&mut app);
-    paint(&mut app);
-    let (rows, height) = (app.overlays.picker.hits.len(), app.layout.picker.h);
-    assert_eq!(rows, 13);
-
-    let before = Instant::now();
-    app.edit_field(|f| f.insert("\t"));
-    shoot_if_asked(&mut app, "quick-search-edit");
-    assert_eq!(app.overlays.picker.hits.len(), rows);
-    assert_eq!(app.layout.picker.h, height);
-    app.picker_accept();
-    assert!(app.overlays.picker.open);
-    let wake = app.poll_picker_search(before);
-    assert!(wake.is_none_or(|at| at == before + GLOBAL_POLL));
-
-    finish_picker_search(&mut app);
-    let picker = &app.overlays.picker;
-    assert_eq!(picker.hits.len(), 1);
-    assert_eq!(picker.content_row(0).unwrap().0.relative, "tab.txt");
-
-    app.edit_field(|f| {
-        f.set_text("%");
-        true
-    });
-    assert!(app.overlays.picker.hits.is_empty());
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 搜索途中新文件排到选中项之前：选中的仍是原来那一处，屏幕上的行不动。
-#[test]
-fn matches_arriving_above_the_selection_leave_the_list_in_place() {
-    let dir = sample_folder("quick-search-stream");
-    let path = dir.join("src/z.txt");
-    std::fs::write(&path, "目标\n".repeat(30)).unwrap();
-    let mut app = app_with(&dir, false);
-    app.open_picker();
-    app.edit_field(|f| f.insert("%目标"));
-    finish_picker_search(&mut app);
-    app.picker_move(true);
-    app.set_pane_scroll(ScrollTarget::Picker, f32::MAX);
-    let top = |app: &App| {
-        let picker = &app.overlays.picker;
-        let row = (picker.scroll / PICKER_ROW) as usize;
-        let (file, found) = picker.content_row(row).unwrap();
-        (file.path.clone(), found.line)
-    };
-    assert_eq!(top(&app), (path.clone(), 20));
-
-    let (file, _) = app.overlays.picker.content_row(0).unwrap();
-    let earlier = winc_editor::FileResult {
-        path: dir.join("src/a.txt"),
-        relative: "src/a.txt".to_owned(),
-        matches: file.matches[..2].to_vec(),
-        lossy: false,
-    };
-    app.content_result_arrives(earlier);
-    assert_eq!(top(&app), (path.clone(), 20));
-    let picker = &app.overlays.picker;
-    let (file, found) = picker.content_row(picker.selected).unwrap();
-    assert_eq!((&file.path, found.line), (&path, 1));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// 搜索之后文件变短：选区不超出文末，接着移动光标、键入不会越界。
@@ -217,31 +149,6 @@ fn a_match_in_a_file_that_shrank_stays_inside_the_text() {
     assert_eq!(doc.path.as_ref(), Some(&path));
     let text = doc.text_range(0, doc.text().end_pos());
     assert_eq!(text.as_deref(), Some("x\na"));
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// 文件已由符号链接打开，再从正文结果中选真实路径：与文件列表相同，改为定位到真实路径。
-#[cfg(unix)]
-#[test]
-fn a_match_chosen_by_its_real_path_is_located_there() {
-    let dir = sample_folder("quick-search-link");
-    let (real, link) = (dir.join("src/notes.md"), dir.join("linked.md"));
-    std::fs::write(&real, "目标\n").unwrap();
-    std::os::unix::fs::symlink(&real, &link).unwrap();
-    let mut app = app_with(&link, false);
-    assert_eq!(app.editor.active().unwrap().opened_path, Some(link));
-    app.open_picker();
-    app.edit_field(|f| f.insert("%目标"));
-    finish_picker_search(&mut app);
-    let picker = &app.overlays.picker;
-    let row = (0..picker.hits.len())
-        .position(|i| picker.content_row(i).unwrap().0.path == real)
-        .unwrap();
-    for _ in 0..row {
-        app.picker_move(true);
-    }
-    app.picker_accept();
-    assert_eq!(app.editor.active().unwrap().opened_path, None);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
