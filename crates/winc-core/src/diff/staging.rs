@@ -62,12 +62,10 @@ pub fn stage(
     hunk: &LineHunk,
     line: Option<StageLine>,
 ) -> String {
-    let unstaged = line_hunks_with(index, work, indent_heuristic);
     if line.is_none()
-        && let Some(next) = isolated_replacement(
+        && let Some(next) = replace_untouched(
             [head, index, work],
             (&hunk.old, &hunk.new),
-            unstaged.iter().map(|h| (&h.old, &h.new)),
             indent_heuristic,
         )
     {
@@ -120,12 +118,10 @@ pub fn unstage(
     hunk: &LineHunk,
     line: Option<StageLine>,
 ) -> String {
-    let staged = line_hunks_with(head, index, indent_heuristic);
     if line.is_none()
-        && let Some(next) = isolated_replacement(
+        && let Some(next) = replace_untouched(
             [work, index, head],
             (&hunk.new, &hunk.old),
-            staged.iter().map(|h| (&h.new, &h.old)),
             indent_heuristic,
         )
     {
@@ -159,46 +155,34 @@ pub fn unstage(
     })
 }
 
-/// 暂存区与目标文本的差异可能把选中的替换和旁边的改动合成一段。若源文本中选中的行
-/// 在暂存区仍然连续且没有改动，只替换这些行。取消暂存时交换源文本和目标文本。
-fn isolated_replacement<'a>(
+/// 把暂存区中对应 `from` 的行换成目标文本的 `to`，其余内容保持不变。取消暂存时交换源文本和目标
+/// 文本。
+///
+/// 暂存区与目标文本的差异可能把选中的一段和旁边的改动合成一段，因此按源文本中的位置替换。
+/// `from` 的行在暂存区中有改动时返回 `None`。
+fn replace_untouched(
     [base, index, target]: [&str; 3],
     (from, to): (&Range<usize>, &Range<usize>),
-    mut changes: impl Iterator<Item = (&'a Range<usize>, &'a Range<usize>)>,
     indent_heuristic: bool,
 ) -> Option<String> {
-    if from.is_empty() || to.is_empty() {
-        return None;
-    }
-    // 仅在一段差异可能包含选区外的行时，才需要再比较源文本和暂存区。
-    let (merged, _) = changes.find(|(indexed, dest)| {
-        dest.start <= to.start && to.end <= dest.end && (*dest != to || indexed.len() > from.len())
-    })?;
-
-    // 区间内部的插入会打断连续性，两端的插入则保留。
     let mapping = line_hunks_with(base, index, indent_heuristic);
-    if mapping
+    // 两段都是插入时位置相同即为同一处，其余情况相接不算重叠。
+    if mapping.iter().any(|h| {
+        from.is_empty() && h.old == *from || h.old.start < from.end && from.start < h.old.end
+    }) {
+        return None;
+    }
+    let start = mapping
         .iter()
-        .any(|h| h.old.start < from.end && from.start < h.old.end)
-    {
-        return None;
-    }
-    let start = carried(&mapping, from.start, true)?;
-    let end = start + from.len();
-    if start < merged.start || end > merged.end {
-        return None;
-    }
+        .take_while(|h| h.old.end <= from.start)
+        .fold(from.start, |at, h| at + h.new.len() - h.old.len());
     let (current, wanted) = (lines(index), lines(target));
-    let replacement = wanted.get(to.clone())?;
-    // 目标文件末行没有换行符时，直接拼接会与暂存区的下一行连在一起。
-    if end < current.len() && !replacement.last()?.ends_with(['\n', '\r']) {
-        return None;
-    }
-    let mut out = String::with_capacity(index.len().max(target.len()));
-    out.extend(current[..start].iter().copied());
-    out.extend(replacement.iter().copied());
-    out.extend(current[end..].iter().copied());
-    Some(out)
+    let middle = wanted.get(to.clone())?;
+    let (before, after) = (current.get(..start)?, current.get(start + from.len()..)?);
+    // 只有文件的末行可以没有换行符，拼接后在中间时会与下一行连在一起。
+    let parts = [before, middle, after].concat();
+    let inner = &parts[..parts.len().saturating_sub(1)];
+    (inner.iter().all(|line| line.ends_with(['\n', '\r']))).then(|| parts.concat())
 }
 
 /// 返回在 `old` 上采纳 `old` 到 `new` 的一段改动 `hunk` 之后的文本，其余改动都不采纳；`line`
@@ -420,14 +404,16 @@ mod tests {
     }
 
     #[test]
-    fn toggling_a_replacement_preserves_adjacent_index_changes() {
+    fn toggling_a_hunk_preserves_adjacent_index_changes() {
         let head = "a\nb\nc\n";
-        // 只勾选第二行的改动。相邻行在暂存区中可能不同于上次提交和工作区。
+        // 只勾选一段改动。相邻行在暂存区中可能不同于上次提交和工作区。
         for (work, before, after) in [
             ("a\nB\nc\n", "A\nb\nc\n", "A\nB\nc\n"),
             ("a\nB\nc\n", "a\nb\nC\n", "a\nB\nC\n"),
             ("a\nB\nc\n", "a\nX\nb\nc\n", "a\nX\nB\nc\n"),
             ("a\nB\nB2\nc\n", "A\nb\nC\n", "A\nB\nB2\nC\n"),
+            ("b\nc\n", "a\nB\nc\n", "B\nc\n"),
+            ("a\nb\nB2\nc\n", "a\nB\nc\n", "a\nB\nB2\nc\n"),
         ] {
             for indent in [false, true] {
                 let hunk = &line_hunks_with(head, work, indent)[0];
