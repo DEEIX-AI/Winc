@@ -8,6 +8,7 @@ use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
 use super::code::PageIcon;
+use super::interface::IconPixels;
 use super::pages::{PageEvent, PageState, PluginPage};
 use super::*;
 use winc_layout::SidebarView;
@@ -26,6 +27,26 @@ pub(crate) enum PageTabIcon<'a> {
 /// 非文件页面的标签图标，关闭标签时保留至淡出结束。
 #[derive(Debug, Clone)]
 pub(crate) struct PageTabSymbol(Option<PageIcon>);
+
+/// 以 `center` 为中心绘制图标位图 `pixels`，长边为 [`VIEW_ICON_EDGE`]。
+fn draw_icon_pixels(
+    frame: &mut cpui_render::Frame<'_>,
+    pixels: &winc_preview::image::Pixels,
+    center: (f32, f32),
+    clip: Rect,
+) {
+    let scale = VIEW_ICON_EDGE / pixels.width.max(pixels.height).max(1) as f32;
+    let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
+    let rect = Rect::new(center.0 - w / 2.0, center.1 - h / 2.0, w, h);
+    frame.pixels_scaled(rect, pixels.width, pixels.height, &pixels.rgba, clip);
+}
+
+impl PageTabSymbol {
+    /// 以图标 `icon` 绘制的标记。
+    pub(super) fn of(icon: PageIcon) -> Self {
+        Self(Some(icon))
+    }
+}
 
 impl App {
     /// 插件声明的侧栏视图按贡献变化更新。
@@ -151,7 +172,29 @@ impl App {
         }
     }
 
-    fn draw_page_icon(
+    /// 同 [`App::draw_page_tab_symbol`]，但 SVG 图标立即栅格化。用于 macOS 只绘制一次的系统菜单图片，
+    /// 图标不超过 16 KB。
+    #[cfg(target_os = "macos")]
+    pub(crate) fn draw_menu_symbol(
+        &self,
+        frame: &mut cpui_render::Frame<'_>,
+        symbol: &PageTabSymbol,
+        center: (f32, f32),
+        color: cpui_render::Color,
+        clip: Rect,
+    ) {
+        if let Some(PageIcon::Svg(svg)) = &symbol.0 {
+            let edge = (VIEW_ICON_EDGE * frame.scale()).round().max(1.0) as u32;
+            let pixels = svg.tinted_now(edge, color);
+            draw_icon_pixels(frame, &pixels, center, clip);
+        } else {
+            self.draw_page_tab_symbol(frame, symbol, center, color, clip);
+        }
+    }
+
+    /// 以 `center` 为中心、颜色 `color` 绘制图标 `icon`，裁剪到 `clip`。SVG 图标在后台栅格化
+    /// 完成之前不绘制。
+    pub(super) fn draw_page_icon(
         &self,
         frame: &mut cpui_render::Frame<'_>,
         icon: &PageIcon,
@@ -162,13 +205,10 @@ impl App {
         match icon {
             PageIcon::Svg(svg) => {
                 let edge = (VIEW_ICON_EDGE * frame.scale()).round().max(1.0) as u32;
-                let Some(pixels) = svg.coloured(self, edge, color) else {
+                let IconPixels::Ready(pixels) = svg.coloured(self, edge, color) else {
                     return;
                 };
-                let scale = VIEW_ICON_EDGE / pixels.width.max(pixels.height).max(1) as f32;
-                let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
-                let rect = Rect::new(center.0 - w / 2.0, center.1 - h / 2.0, w, h);
-                frame.pixels_scaled(rect, pixels.width, pixels.height, &pixels.rgba, clip);
+                draw_icon_pixels(frame, &pixels, center, clip);
             }
             PageIcon::Line(line) => crate::icons::stroke(frame, *line, center, color, clip),
         }

@@ -76,6 +76,9 @@ impl App {
         if let MenuCommand::ShowTab(i) = command {
             return Some(self.editor.active == Some(i));
         }
+        if let MenuCommand::ShowTableSheet(i) = command {
+            return Some(self.active_table().is_some_and(|v| v.sheet == i));
+        }
         if let MenuCommand::DebugSelect(i) = command {
             return Some(self.debug_choice(&self.debug_choices()) == Some(i));
         }

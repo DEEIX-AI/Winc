@@ -113,15 +113,44 @@ fn at_start((page, at): Place) -> bool {
     page == 0 && at <= 0.0
 }
 
-/// 在渲染线程上打开 PDF 文件 `path`，目录在另一个线程上读出后传入 `outline`。
+/// 分页渲染的文档：PDF 或 PPTX 演示文稿，共用渲染线程、缩略图栏与缩放浏览。
+enum PagedDocument {
+    Pdf(Document),
+    Pptx(Box<winc_preview::pptx::Deck>),
+}
+
+impl PagedDocument {
+    fn pages(&self) -> &[PageSize] {
+        match self {
+            PagedDocument::Pdf(doc) => doc.pages(),
+            PagedDocument::Pptx(deck) => deck.pages(),
+        }
+    }
+
+    fn render(&self, index: usize, width: u32, height: u32) -> Result<Pixels, String> {
+        match self {
+            PagedDocument::Pdf(doc) => doc.render(index, width, height),
+            PagedDocument::Pptx(deck) => deck.render(index, width, height),
+        }
+    }
+}
+
+/// 在渲染线程上打开 PDF 或 PPTX 文件 `path`，目录读出后传入 `outline`。
 ///
 /// 远端主机上的文件只读一次（[`winc_preview::pdf::read`]），文档和目录共用；读取失败时目录为空。
 /// Windows 上本机的文件同样读进内存再打开：按路径打开时系统占用文件，预览期间 LaTeX、Typst
 /// 无法重新生成它。读不进内存（超过大小上限等）时仍按路径打开，打不开的原因由系统给出。
 fn open_document(
     path: &Path,
+    is_pptx: bool,
+    glyphs: Arc<dyn winc_preview::svg::Glyphs>,
     outline: impl FnOnce(Vec<OutlineItem>) + Send + 'static,
-) -> Result<Document, String> {
+) -> Result<PagedDocument, String> {
+    if is_pptx {
+        let deck = winc_preview::pptx::Deck::open(path, glyphs)?;
+        outline(deck.outline());
+        return Ok(PagedDocument::Pptx(Box::new(deck)));
+    }
     let spawn = |task: Box<dyn FnOnce() + Send>| {
         let _ = (std::thread::Builder::new())
             .name("winc-pdf-outline".to_owned())
@@ -137,7 +166,7 @@ fn open_document(
                 spawn(Box::new(move || {
                     outline(winc_preview::pdf::outline(&shared))
                 }));
-                return Document::from_bytes(&bytes);
+                return Document::from_bytes(&bytes).map(PagedDocument::Pdf);
             }
             Err(reason) if remote => {
                 outline(Vec::new());
@@ -150,7 +179,7 @@ fn open_document(
     spawn(Box::new(move || {
         outline(winc_preview::pdf::read_outline(&file))
     }));
-    Document::open(path)
+    Document::open(path).map(PagedDocument::Pdf)
 }
 
 /// 右下角工具栏上的按钮。
@@ -566,15 +595,28 @@ impl App {
     ///
     /// 每次绘制前调用。
     pub(crate) fn advance_pdf(&mut self) {
-        // 打开的 PDF 文件按文档的版本，LaTeX 编译出的 PDF 按编译的序号重新打开。
+        // 打开的 PDF/PPTX 文件按文档的版本，LaTeX 编译出的 PDF 按编译的序号重新打开。
         let active = self
             .editor
             .active()
-            .filter(|d| d.unsupported == Some(Unsupported::Pdf))
-            .map(|d| (d.id, d.revision, d.path.clone()))
-            .or_else(|| (self.latex_pdf()).map(|(id, path, serial)| (id, serial, Some(path))));
+            .filter(|d| {
+                d.unsupported
+                    .as_ref()
+                    .is_some_and(Unsupported::reads_as_pages)
+            })
+            .map(|d| {
+                (
+                    d.id,
+                    d.revision,
+                    d.path.clone(),
+                    d.unsupported == Some(Unsupported::Pptx),
+                )
+            })
+            .or_else(|| {
+                (self.latex_pdf()).map(|(id, path, serial)| (id, serial, Some(path), false))
+            });
         let pdf = &mut self.preview.pdf;
-        let Some((id, revision, Some(path))) = active else {
+        let Some((id, revision, Some(path), is_pptx)) = active else {
             if pdf.doc.is_some() {
                 pdf.reset();
             }
@@ -628,11 +670,12 @@ impl App {
                 outline_notify();
             }
         };
+        let glyphs = super::images::system_glyphs();
         // 系统的 PDF 对象只能在打开它的线程上使用：文档在线程里打开，请求通道关闭时线程结束。
         let spawned = std::thread::Builder::new()
             .name("winc-pdf".to_owned())
             .spawn(move || {
-                let document = match open_document(&path, outline) {
+                let document = match open_document(&path, is_pptx, glyphs, outline) {
                     Ok(document) => document,
                     Err(reason) => {
                         let _ = sender.send(Done::Opened(generation, Err(reason)));
@@ -808,7 +851,9 @@ impl App {
     pub(in crate::app) fn pdf_key(&mut self, key: &Key) -> bool {
         // 分栏时键盘编辑左侧的源码。
         let whole = (self.editor.active()).is_some_and(|d| {
-            d.unsupported == Some(Unsupported::Pdf)
+            d.unsupported
+                .as_ref()
+                .is_some_and(Unsupported::reads_as_pages)
                 || d.preview_mode() == winc_editor::PreviewMode::Preview
         });
         if self.preview.pdf.doc.is_none() || !whole {

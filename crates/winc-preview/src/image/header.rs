@@ -30,6 +30,7 @@ pub(super) fn size(bytes: &[u8]) -> Result<(u32, u32), String> {
                 image_webp::WebPDecoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
             Ok(reader.dimensions())
         }
+        Some("TIFF") => super::tiff::size(bytes),
         _ => Err(winc_i18n::t!("preview-image-format-unknown").to_owned()),
     }
 }

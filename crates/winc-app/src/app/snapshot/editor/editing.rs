@@ -333,3 +333,30 @@ fn ime_reveals_the_start_of_an_offscreen_selection() {
     let cursor = app.ime.cursor.unwrap();
     assert!(app.layout.text.contains(cursor.x, cursor.y));
 }
+
+#[test]
+fn copy_writes_syntax_highlighted_html_without_breaking_markdown_paste() {
+    let dir = sample_folder("html-copy");
+    let rs = dir.join("code.rs");
+    std::fs::write(&rs, "fn main() {\n\t// <note>\n\tlet x = 1;\n}\n").unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&rs);
+    app.run(Command::SelectAll);
+    app.copy(false);
+
+    let plain = app.clipboard.copied.clone().expect("plain text copied");
+    assert_eq!(plain, "fn main() {\n\t// <note>\n\tlet x = 1;\n}\n");
+    let html = app.clipboard.copied_html.clone().expect("html copied");
+    assert!(html.contains("white-space: pre;"), "{html}");
+    assert!(html.contains("<span style=\"color: #"), "{html}");
+    assert!(html.contains("&lt;note&gt;"), "{html}");
+    assert!(html.contains("font-style: italic;"), "{html}");
+    assert!(!html.contains('\t'), "tabs expanded for Word: {html}");
+
+    // 粘贴回 Winc 的 Markdown 文件时不被当成外部富文本网页改写。
+    let md = dir.join("notes.md");
+    std::fs::write(&md, "").unwrap();
+    app.open_path(&md);
+    assert!(app.markdown_html_paste(&plain).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

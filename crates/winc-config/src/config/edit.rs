@@ -162,7 +162,7 @@ pub fn server_settings_span(text: &str, server: &str, inside: &[&str]) -> Option
 
 /// 移动指定服务器的选项，返回按字节位置倒序排列的修改。目标已存在时保留原项。
 pub fn move_server_options(text: &str, server: &str, project: bool) -> Vec<Edit> {
-    move_options_into(text, server, project, servers::section(server))
+    move_options_into(text, server, project, servers::section(server).as_deref())
 }
 
 pub(super) fn move_options_into(

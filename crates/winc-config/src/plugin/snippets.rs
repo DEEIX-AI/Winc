@@ -63,6 +63,8 @@ pub enum KeybindingTarget {
     Page(String),
     /// 带 `main:` 前缀的主进程动作，后接插件标识、点号与动作标识。
     Main(String),
+    /// 带 `picker:` 前缀的完整快速打开来源标识。
+    Picker(String),
     /// 按顺序执行的编辑器命令与片段，不含嵌套步骤。
     Steps(Vec<KeybindingTarget>),
 }
@@ -76,7 +78,8 @@ impl KeybindingTarget {
             | Self::InlineSnippet(id)
             | Self::Dialog(id)
             | Self::Page(id)
-            | Self::Main(id) => id,
+            | Self::Main(id)
+            | Self::Picker(id) => id,
             Self::Steps(_) => "",
         }
     }
@@ -97,6 +100,8 @@ impl KeybindingTarget {
             split_owned(id).map(|_| Self::Page(command.clone()))
         } else if let Some(id) = command.strip_prefix("main:") {
             split_owned(id).map(|_| Self::Main(command.clone()))
+        } else if let Some(id) = command.strip_prefix("picker:") {
+            split_owned(id).map(|_| Self::Picker(command.clone()))
         } else {
             Some(Self::Command(command.clone()))
         };
@@ -126,7 +131,11 @@ impl KeybindingTarget {
         }
         match (item.get("command"), item.get("snippet")) {
             (Some(_), None) => match Self::parse_command(item)? {
-                Self::Command(id) | Self::Dialog(id) | Self::Page(id) | Self::Main(id)
+                Self::Command(id)
+                | Self::Dialog(id)
+                | Self::Page(id)
+                | Self::Main(id)
+                | Self::Picker(id)
                     if id.contains('.') =>
                 {
                     Err(Issue::from(Reason::StepTarget(id)).at("command"))

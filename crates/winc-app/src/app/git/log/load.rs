@@ -122,7 +122,7 @@ impl App {
 
     /// 打开「转到提交号、分支或标签」对话框。
     pub(in crate::app) fn open_go_to_revision(&mut self) {
-        if self.git.root.is_none() {
+        if self.active_log_root().is_none() && self.git.root.is_none() {
             self.flash(t!("git-not-a-repository"));
             return;
         }

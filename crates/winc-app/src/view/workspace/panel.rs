@@ -979,6 +979,13 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, with_key(tip, Some(action))))
         }
+        Hover::Status(item @ crate::app::StatusItem::Remote) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((
+                rect,
+                with_key(&app.remote_tip(), Some(Action::RemoteConnect)),
+            ))
+        }
         Hover::Status(item @ crate::app::StatusItem::Update) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             Some((rect, crate::view::status::update_tooltip(app)?))
@@ -1205,19 +1212,32 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 return Some((rect, t!("workspace-tip-git-refresh").to_owned()));
             }
             if target == CommitTarget::CollapseAll {
-                return Some((rect, t!("menu-commit-collapse-all").to_owned()));
+                let label = if app.commit_all_collapsed() {
+                    t!("menu-commit-expand-all")
+                } else {
+                    t!("menu-commit-collapse-all")
+                };
+                return Some((rect, label.to_owned()));
             }
             Some((rect, t!("workspace-tip-more-actions").to_owned()))
         }
         Hover::Merge(target) => super::git::merge::tooltip(app, target),
-        // 附属工作树：写明是哪个仓库的工作树、在哪里（项目名写的是工作树自己的目录名）。
+        // 附属工作树或远程项目：工作树写明所属仓库和路径；远程项目写完整项目名与主机标记。
         Hover::ProjectName => {
-            let main = app.git.main_worktree()?;
-            let root = app.git.root.as_deref()?;
-            let name = crate::app::git::worktree::worktree_name(main);
-            let path = winc_editor::display_path(root, None);
-            let tip = t!("workspace-tip-worktree-of", name = name, path = path);
-            Some((app.hits.project, tip))
+            if let Some(main) = app.git.main_worktree()
+                && let Some(root) = app.git.root.as_deref()
+            {
+                let name = crate::app::git::worktree::worktree_name(main);
+                let path = winc_editor::display_path(root, None);
+                let tip = t!("workspace-tip-worktree-of", name = name, path = path);
+                return Some((app.hits.project, tip));
+            }
+            if let Some(ws) = app.editor.workspace.as_ref()
+                && winc_backend::is_remote(&ws.root)
+            {
+                return Some((app.hits.project, ws.name.clone()));
+            }
+            None
         }
         Hover::RulerChange(hunk) => app.ruler_tip(hunk),
         Hover::Blame(line) => app.blame_tip(line),

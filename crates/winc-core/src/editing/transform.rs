@@ -6,7 +6,7 @@
 use crate::editing::edit::{Change, EditKind, Transaction, selected_lines, shift_selection};
 use crate::editing::movement;
 use crate::editing::selection::Selection;
-use crate::text::Lines;
+use crate::text::{Line, Lines};
 
 mod json;
 mod remove_lines;
@@ -508,7 +508,8 @@ pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selec
             candidates.push((start, end));
         }
     }
-    candidates.extend(strings_around(text, from, to));
+    let strings = strings_around(text, from, to);
+    candidates.extend(&strings);
     let inner = candidates.len();
     let (first, mut last) = (text.line_of(from), text.line_of(to));
     // 选区以换行符结束时，结尾位于下一行行首，该行不在选区内。
@@ -523,7 +524,15 @@ pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selec
 
     // 括号对只有不宽于其余候选中最窄的一个时才会选中，更远处不必查找。
     let width = (candidates.iter().filter(|c| wider(c))).map(|&(a, b)| b - a);
-    let pair = brackets_around(text, from, to, width.min()?);
+    let width = width.min()?;
+    // 选区在字符串内时，字符串内的括号对优先，其余的括号对不计字符串内的括号。
+    let quoted = (strings.first()).filter(|&&(a, b)| a <= from && to <= b);
+    let pair = quoted
+        .and_then(|&(a, b)| {
+            brackets_around(text, from, to, width.min(b - a))
+                .filter(|&(open, close)| a <= open && close < b)
+        })
+        .or_else(|| brackets_around(&Unquoted(text), from, to, width));
     let inside = pair.map(|(open, close)| (open + 1, close));
     let whole = pair.map(|(open, close)| (open, close + 1));
     // 宽度相同时排在前面的优先。
@@ -535,6 +544,48 @@ pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selec
         .filter(wider)
         .min_by_key(|&(a, b)| b - a)
         .map(|(a, b)| Selection::new(a, b))
+}
+
+/// 字符串内的括号换成空格的文本，位置与原文相同。字符串的判断同 [`strings_in`]。
+struct Unquoted<'a, L>(&'a L);
+
+impl<L: Lines> Lines for Unquoted<'_, L> {
+    fn line_count(&self) -> usize {
+        self.0.line_count()
+    }
+
+    fn line_start(&self, line: usize) -> usize {
+        self.0.line_start(line)
+    }
+
+    fn line_of(&self, pos: usize) -> usize {
+        self.0.line_of(pos)
+    }
+
+    fn line_content(&self, line: usize) -> Line<'_> {
+        let content = self.0.line_content(line);
+        let slice = content.slice();
+        if !slice.chars().any(|c| matches!(c, '"' | '\'' | '`')) {
+            return content;
+        }
+        let mut chars: Vec<char> = slice.chars().collect();
+        for (open, close) in strings_in(&chars) {
+            for c in &mut chars[open..close] {
+                if matches!(c, '(' | ')' | '[' | ']' | '{' | '}') {
+                    *c = ' ';
+                }
+            }
+        }
+        Line::Owned(chars.into_iter().collect())
+    }
+
+    fn substring(&self, from: usize, to: usize) -> String {
+        self.0.substring(from, to)
+    }
+
+    fn end_pos(&self) -> usize {
+        self.0.end_pos()
+    }
 }
 
 /// 返回包住 `from..to` 的最内层括号对中两个括号的位置，括号之间超过 `width` 个字符的括号对可能
@@ -854,26 +905,74 @@ fn strings_around(text: &impl Lines, from: usize, to: usize) -> Vec<(usize, usiz
     }
     let base = text.line_start(line);
     let chars: Vec<char> = text.line_content(line).slice().chars().collect();
+    (strings_in(&chars).into_iter())
+        .map(|(open, close)| (base + open, base + close + 1))
+        .filter(|&(a, b)| a <= from && to <= b)
+        .flat_map(|(a, b)| [(a + 1, b - 1), (a, b)])
+        .collect()
+}
+
+/// `chars[i]`（单引号）是否开启了一个单字符字面量（如 `'"'`、`'\''`）。
+fn is_char_literal(chars: &[char], i: usize) -> bool {
+    match (chars.get(i + 1), chars.get(i + 2), chars.get(i + 3)) {
+        (Some('\\'), Some(_), Some('\'')) => true,
+        (Some(&ch), Some('\''), _) => ch != '\\' && ch != '\'',
+        _ => false,
+    }
+}
+
+/// 返回一行 `chars` 中各个引号字符串左右引号的下标。没有右引号的不计入。
+fn strings_in(chars: &[char]) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
     let mut open: Option<(usize, char)> = None;
     let mut escaped = false;
-    for (i, &c) in chars.iter().enumerate() {
+    // 未闭合的引号种类（bit 0: `"`，bit 1: `'`，bit 2: `` ` ``），回溯后跳过，确保 O(n)。
+    let mut unclosed = 0u8;
+    let quote_bit = |q: char| match q {
+        '"' => 1u8,
+        '\'' => 2u8,
+        _ => 4u8,
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
         match open {
             Some(_) if escaped => escaped = false,
             Some(_) if c == '\\' => escaped = true,
+            // 后面紧跟字母/下划线的单引号是生命周期（`'a`、`'_`），或空格/运算符后的字符字面量（`'"'`）。
+            Some((_, '\''))
+                if c == '\''
+                    && (chars
+                        .get(i + 1)
+                        .is_some_and(|&n| n.is_alphanumeric() || n == '_')
+                        || (i > 0
+                            && (chars[i - 1].is_whitespace()
+                                || matches!(chars[i - 1], '=' | '(' | '[' | ',' | ':'))
+                            && is_char_literal(chars, i))) =>
+            {
+                open = Some((i, c));
+            }
             Some((start, q)) if c == q => {
-                let (a, b) = (base + start, base + i + 1);
-                if a <= from && to <= b {
-                    found.push((a + 1, b - 1));
-                    found.push((a, b));
-                }
+                found.push((start, i));
                 open = None;
             }
             Some(_) => {}
             // 字母后面的撇号不是引号：`don't`、`it's`。
             None if c == '\'' && i > 0 && chars[i - 1].is_alphanumeric() => {}
-            None if matches!(c, '"' | '\'' | '`') => open = Some((i, c)),
+            None if matches!(c, '"' | '\'' | '`') && (unclosed & quote_bit(c)) == 0 => {
+                open = Some((i, c));
+            }
             None => {}
+        }
+        i += 1;
+        // 遇到行尾仍未闭合的引号（如单独的 Rust 生命周期 `'a`）：记为未闭合后从下一字符继续扫描，
+        // 避免吞掉同行后面的双引号字符串。
+        if i == chars.len()
+            && let Some((start, q)) = open.take()
+        {
+            unclosed |= quote_bit(q);
+            escaped = false;
+            i = start + 1;
         }
     }
     found

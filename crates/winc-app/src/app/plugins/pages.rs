@@ -8,6 +8,9 @@ use winc_editor::DocumentId;
 use super::*;
 
 pub(crate) mod controls;
+mod event;
+pub(crate) use event::PageEvent;
+mod item_tree;
 mod media;
 mod retained;
 pub(crate) use retained::Slot;
@@ -16,18 +19,24 @@ mod tree;
 pub(super) use tree::after_removal;
 mod typeset;
 
-pub(crate) use super::interface::Icon as ButtonImage;
+pub(crate) use super::interface::{Icon as ButtonImage, IconPixels};
 use controls::{Controls, InputKind};
+pub(crate) use item_tree::{
+    ItemIcon, ItemTree, MAX_TREE_DEPTH, MAX_TREE_ITEMS, TreeItem, TreeState,
+};
 
 pub(crate) use media::{
     Anim, Blob, DEFAULT_FRAME_MS, Hotspot, MAX_BOX, MAX_FRAMES, MAX_HOTSPOTS, MAX_IMAGE,
     MAX_PIXELS, MAX_SVG, MIN_FRAME_MS, Media, MediaSource, Repeat,
 };
-pub(crate) use shown::{AnimState, MAX_SPAN_LINKS, PageView, Reveal, link_index, link_key};
+pub(crate) use shown::{
+    AnimState, MAX_SPAN_LINKS, PageView, Reveal, link_index, link_key, tab_title, text_mark,
+    title_mark,
+};
 pub(crate) use tree::{
     MAX_CODE_INPUTS, MAX_CONTROLS, MAX_DEPTH, MAX_INPUTS, MAX_METADATA, MAX_NODES, MAX_PAGE_TEXT,
-    NodeKind, Nodes, PageNode, PageTree, RichText, Span, SpanColor, SpanStyle, TextTarget, Tone,
-    tabs_key,
+    MAX_VIEWS, NodeKind, Nodes, PageNode, PageTree, RichText, Span, SpanColor, SpanStyle,
+    TextTarget, Tone, tabs_key,
 };
 pub(super) use typeset::record_controls;
 pub(crate) use typeset::{
@@ -89,8 +98,12 @@ pub(crate) enum PageAction {
     Tabs,
     /// 由控件处理按键。
     Control,
+    /// 树形列表，由列表处理按键。
+    Tree,
     /// 动画：开始或暂停播放。
     Anim,
+    /// 画布，按键交给插件。
+    Canvas,
 }
 
 /// 页面的状态。
@@ -196,7 +209,7 @@ impl FileBasis {
 }
 
 /// 文档节点协商后的显示参数。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct DocumentSpec {
     /// 按声明顺序保存批注工具。
     pub tools: Option<Arc<[super::code::views::Tool]>>,
@@ -216,6 +229,8 @@ pub(crate) struct DocumentSpec {
     pub raster: bool,
     /// 同时请求的图块数。
     pub parallel: u8,
+    /// 排版编号，与上次不同时预览重新排版同一版本的源文档。
+    pub layout_revision: u64,
 }
 
 /// 窗口中打开的一个插件页面。
@@ -432,6 +447,8 @@ impl PluginPage {
             PageEvent::Activate(id)
             | PageEvent::ViewClick(id, _)
             | PageEvent::Click(id)
+            | PageEvent::ClickItem { id, .. }
+            | PageEvent::Expand { id, .. }
             | PageEvent::Submit { id, .. } => self.editing.persists(id, false),
             PageEvent::Change { id, .. } => self.editing.control(id, self.widget(id)),
             _ => false,
@@ -610,76 +627,15 @@ impl PluginPage {
                     Some(PageAction::Field)
                 }
                 NodeKind::Tabs { .. } if id == key => Some(PageAction::Tabs),
+                NodeKind::Tree(_) if id == key => Some(PageAction::Tree),
                 NodeKind::Anim(_) if id == key => Some(PageAction::Anim),
+                NodeKind::Canvas(_) if id == key => Some(PageAction::Canvas),
                 kind if id == key && kind.activatable() => Some(PageAction::Activate),
                 _ => None,
             };
         }
         self.stops(Some(key)).pop().map(|(_, action)| action)
     }
-}
-
-/// 页面标签发给插件的事件。
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum PageEvent {
-    /// 文档链接的标识、快照和页内位置。
-    ViewClick(String, Json),
-    /// 双击或按回车激活的节点标识。
-    Activate(String),
-    /// 用户改动了控件 `id` 的属性 `property`，`value` 为改动后的值。
-    Change {
-        /// 控件标识。
-        id: String,
-        /// 改动的属性。
-        property: &'static str,
-        /// 改动后的值。
-        value: Json,
-    },
-    /// 点击了标识为该值的按钮。
-    Click(String),
-    /// 点击了 Markdown 中地址为该值的链接，该地址不是网页或邮件地址。
-    ClickUrl(String),
-    /// 用户改动了输入框 `id` 的文字，`value` 为改动后的文字。
-    Input {
-        /// 输入框标识。
-        id: String,
-        /// 输入框的文字。
-        value: crate::field::FieldValue,
-    },
-    /// 用户把文件 `paths` 放到了输入框或容器 `id` 上。
-    Drop {
-        /// 节点标识。
-        id: String,
-        /// 本机的普通文件。
-        paths: Vec<PathBuf>,
-    },
-    /// 用户向输入框 `id` 粘贴了图片。
-    Paste {
-        /// 输入框标识。
-        id: String,
-        /// 图片类型，`image/png` 或 `image/jpeg`。
-        mime: &'static str,
-        /// 图片内容。
-        data: Arc<Vec<u8>>,
-    },
-    /// 用户在输入框 `id` 中按下了它声明的按键 `key`。
-    Key {
-        /// 输入框标识。
-        id: String,
-        /// 按键名，见 [`controls::InputKeys::NAMES`]。
-        key: &'static str,
-    },
-    /// 用户在输入框 `id` 中提交了文字 `value`。
-    Submit {
-        /// 输入框标识。
-        id: String,
-        /// 输入框的文字。
-        value: crate::field::FieldValue,
-    },
-    /// 页面标签已关闭。
-    Closed,
-    /// 用户在插件进程停止后请求重新启动。
-    Restart,
 }
 
 /// 同一进程下的标签和内嵌图片用量，共用同一棵树时只计一次。

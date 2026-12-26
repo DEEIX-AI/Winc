@@ -547,8 +547,11 @@ impl App {
         o.pending = None;
         o.anchor_tops.replace(None);
         o.kind = OutlineKind::Symbols;
-        let pdf = doc.unsupported == Some(winc_editor::Unsupported::Pdf);
-        if pdf {
+        let paged = doc
+            .unsupported
+            .as_ref()
+            .is_some_and(winc_editor::Unsupported::reads_as_pages);
+        if paged {
             let path = doc.path.clone();
             let outline = self.preview.pdf.outline_of(path.as_deref());
             let empty = match outline.as_deref() {

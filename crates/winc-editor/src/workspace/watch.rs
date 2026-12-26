@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use notify::event::EventKind;
 use notify::{ErrorKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 
+pub(crate) use distro::{Helper, Report};
+
 /// 一批变化最多记录的路径数（个）。
 ///
 /// 超过该数量时不再逐个记录，改为重新扫描整个目录（切换分支、`npm install` 等一次改动成千上万个
@@ -158,7 +160,7 @@ enum Inner {
     /// 本机的系统监视器。
     System(RecommendedWatcher),
     /// WSL 发行版内的监视程序。
-    Distro(distro::Helper),
+    Distro(Helper),
 }
 
 /// 目录监视器：后台线程累积变化，界面线程一次取走。
@@ -223,12 +225,6 @@ impl Watcher {
         // 远端主机上的目录由服务进程在那台主机上监视，经连接报告。须在后台线程上调用：
         // 界面线程不发出远端的请求。
         if let Some(at) = winc_backend::locate(root) {
-            let mut exec = winc_backend::remote::Exec::this_server().arg("watch");
-            if shallow {
-                exec = exec.arg("--shallow");
-            }
-            let exec = exec.arg(&at.path).keep_stdin();
-            let running = winc_backend::remote::spawn(root, &exec).map_err(notify::Error::io)?;
             let target = at.target;
             let to_local = move |path: &str| winc_backend::virtual_path(&target, path.as_bytes());
             let pending = initial_pending();
@@ -238,7 +234,7 @@ impl Watcher {
                     wake();
                 }
             };
-            let helper = distro::Helper::remote(running, to_local, record);
+            let helper = watch_remote(root, shallow, false, to_local, record);
             return Ok(Watcher {
                 root: root.to_path_buf(),
                 pending,
@@ -462,6 +458,41 @@ impl Watcher {
             root_entries_changed,
         )
     }
+}
+
+/// 在远端主机上监视虚拟路径 `root` 指向的目录，`shallow` 为真时只监视这一层。报告的路径（连接
+/// 协议的写法）经 `to_local` 转换后在后台线程上交给 `record`，不做过滤。
+///
+/// `join` 为真时优先加入同一目录上已有的监视，避免重复占用那台主机的监视名额，这时也会收到该监视
+/// 另外监视的目录中的变化。
+///
+/// 须在后台线程上调用。
+///
+/// # Errors
+///
+/// `root` 不是虚拟路径，或无法在那台主机上启动监视时返回错误。
+pub(crate) fn watch_remote(
+    root: &Path,
+    shallow: bool,
+    join: bool,
+    to_local: impl Fn(&str) -> PathBuf + Send + 'static,
+    record: impl FnMut(Report) + Send + 'static,
+) -> std::io::Result<Helper> {
+    let mut follower = distro::follower(to_local, record);
+    if join {
+        follower = match Helper::join(root, shallow, follower) {
+            Ok(helper) => return Ok(helper),
+            Err(follower) => follower,
+        };
+    }
+    let at = winc_backend::locate(root).ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut exec = winc_backend::remote::Exec::this_server().arg("watch");
+    if shallow {
+        exec = exec.arg("--shallow");
+    }
+    let exec = exec.arg(&at.path).keep_stdin();
+    let running = winc_backend::remote::spawn(root, &exec)?;
+    Helper::remote(running, root, shallow, follower)
 }
 
 /// 按刷新范围从小到大排列，一批通知取覆盖范围最大的一项。

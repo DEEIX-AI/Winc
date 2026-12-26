@@ -52,9 +52,6 @@ pub(super) fn lay(
 ) -> Vec<LaidBlock> {
     let app = measure.app;
     let p = &*app.palette;
-    let Some(slots) = app.page_image_slots() else {
-        return Vec::new();
-    };
     // 排版引擎按路径索引，只有排版时才转换标识，只提供尺寸。
     let mut images = HashMap::new();
     let mut refs = HashMap::new();
@@ -62,7 +59,8 @@ pub(super) fn lay(
         if let Some(id) = app.page_image_id(measure.doc, &image.source) {
             let path = std::path::PathBuf::from(id.to_string());
             {
-                let size = match slots.get(&id).unwrap_or(&ImageSlot::Loading) {
+                let slot = app.page_image_size_slot(measure.doc, id);
+                let size = match slot.unwrap_or(&ImageSlot::Loading) {
                     ImageSlot::Ready {
                         width,
                         height,

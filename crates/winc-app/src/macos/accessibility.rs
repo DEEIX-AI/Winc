@@ -22,7 +22,7 @@ struct Published {
 }
 
 thread_local! {
-    static BUTTONS: RefCell<HashMap<usize, String>> = RefCell::default();
+    static CONTROLS: RefCell<HashMap<usize, (&'static str, String)>> = RefCell::default();
     static SELECTIONS: RefCell<HashMap<usize, Published>> = RefCell::default();
 }
 
@@ -66,7 +66,7 @@ fn add_methods(class: &AnyClass) {
         );
         for (selector, method) in [
             (sel!(accessibilityRole), role as Object),
-            (sel!(accessibilityLabel), button_label as Object),
+            (sel!(accessibilityLabel), control_label as Object),
             (sel!(accessibilitySelectedText), selected_text as Object),
         ] {
             let implementation = std::mem::transmute::<Object, Imp>(method);
@@ -93,16 +93,16 @@ pub fn publish_selection(window: &Window, selected: Option<((usize, usize), Sele
     notify(view, SELECTED_TEXT_CHANGED);
 }
 
-/// 紧凑按钮获得或失去焦点时更新窗口公开的角色与名称。
-pub(crate) fn publish_page_button(window: &Window, label: Option<&str>) {
+/// 紧凑按钮或画布获得或失去焦点时更新窗口公开的角色与名称。
+pub(crate) fn publish_page_control(window: &Window, control: Option<(&'static str, &str)>) {
     let Some(view) = ns_view(window) else { return };
     let key = std::ptr::from_ref(view) as usize;
-    let changed = BUTTONS.with_borrow_mut(|all| {
-        if all.get(&key).map(String::as_str) == label {
+    let changed = CONTROLS.with_borrow_mut(|all| {
+        if all.get(&key).map(|(role, label)| (*role, label.as_str())) == control {
             return false;
         }
-        if let Some(label) = label {
-            all.insert(key, label.to_owned());
+        if let Some((role, label)) = control {
+            all.insert(key, (role, label.to_owned()));
         } else {
             all.remove(&key);
         }
@@ -140,14 +140,14 @@ extern "C-unwind" fn is_element(_this: *mut AnyObject, _cmd: Sel) -> Bool {
 
 /// 返回当前焦点元素的角色。
 extern "C-unwind" fn role(this: *mut AnyObject, _cmd: Sel) -> *mut AnyObject {
-    let button = BUTTONS.with_borrow(|all| all.contains_key(&(this as usize)));
-    ns_string(if button { "AXButton" } else { TEXT_AREA_ROLE })
+    let control = CONTROLS.with_borrow(|all| all.get(&(this as usize)).map(|(role, _)| *role));
+    ns_string(control.unwrap_or(TEXT_AREA_ROLE))
         .map_or(std::ptr::null_mut(), Retained::autorelease_return)
 }
 
-extern "C-unwind" fn button_label(this: *mut AnyObject, _cmd: Sel) -> *mut AnyObject {
-    BUTTONS
-        .with_borrow(|all| ns_string(all.get(&(this as usize))?))
+extern "C-unwind" fn control_label(this: *mut AnyObject, _cmd: Sel) -> *mut AnyObject {
+    CONTROLS
+        .with_borrow(|all| ns_string(&all.get(&(this as usize))?.1))
         .map_or(std::ptr::null_mut(), Retained::autorelease_return)
 }
 

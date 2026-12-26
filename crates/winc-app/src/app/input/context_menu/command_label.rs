@@ -61,6 +61,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::MoveToSplitRight => t!("cmd-move-to-split-right"),
         MenuCommand::MoveToSplitDown => t!("cmd-move-to-split-down"),
         MenuCommand::MoveToNewWindow => t!("cmd-move-to-new-window"),
+        MenuCommand::CopyToNewWindow => t!("cmd-copy-to-new-window"),
         MenuCommand::MoveToOtherWindow => t!("cmd-move-to-other-window"),
         MenuCommand::CloseRight => t!("menu-close-tabs-right"),
         MenuCommand::CloseLeft => t!("menu-close-tabs-left"),
@@ -116,6 +117,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::LspInfo(_) | MenuCommand::LspLogOf(_) => "",
         MenuCommand::LspProblems => t!("lsp-problems"),
         MenuCommand::LspRevoke => t!("lsp-revoke"),
+        MenuCommand::LspInstallPlugin => t!("lsp-install-plugin"),
         MenuCommand::LspSilence => t!("lsp-silence"),
         MenuCommand::LspProblem(_)
         | MenuCommand::LspProblemFile(_)
@@ -131,6 +133,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         | MenuCommand::OpenRecent(_)
         | MenuCommand::ImportKeymap(_)
         | MenuCommand::ShowTab(_)
+        | MenuCommand::ShowTableSheet(_)
         | MenuCommand::CompareWithTab(_)
         | MenuCommand::LatexProblem(_)
         | MenuCommand::RunSelect(_)
@@ -473,7 +476,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::ToolInstall => t!("format-install-link"),
         MenuCommand::ToolRemove => t!("format-tool-remove"),
         MenuCommand::ToolDisable => t!("format-tool-disable"),
-        MenuCommand::LspServerChoice(i) => winc_lsp::SERVERS.get(i).map_or("", |s| s.name),
+        // 文字由 `App::lsp_server_label` 给出。
+        MenuCommand::LspServerChoice(_) => "",
         MenuCommand::LspDefault => t!("settings-reset"),
         MenuCommand::LspAddServer => t!("settings-lsp-add-server"),
         MenuCommand::LspServerSettings => t!("settings-lsp-server-settings"),

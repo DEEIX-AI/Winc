@@ -2,7 +2,7 @@
 //!
 //! 没有获准插件的进程时，按键路径只检查 [`CodeProcesses`] 中缓存的一个布尔值。
 
-use winit::keyboard::{Key, PhysicalKey};
+use winit::keyboard::{Key, ModifiersState, PhysicalKey};
 
 use super::editor::text_document;
 use super::*;
@@ -14,13 +14,29 @@ fn granted(active: &Contributions, plugin: &str) -> bool {
 }
 
 /// 逻辑键的名称：键入的文字，或 winit 中具名键的名称。
-fn key_name(key: &Key) -> String {
+pub(super) fn key_name(key: &Key) -> String {
     match key {
         Key::Character(text) => text.to_string(),
         Key::Named(named) => format!("{named:?}"),
         Key::Dead(_) => "Dead".to_owned(),
         Key::Unidentified(_) => "Unidentified".to_owned(),
     }
+}
+
+/// 按住的修饰键的名称。
+pub(super) fn modifier_names(m: ModifiersState) -> Json {
+    let held = [
+        (m.control_key(), "ctrl"),
+        (m.alt_key(), "alt"),
+        (m.shift_key(), "shift"),
+        (m.super_key(), "meta"),
+    ];
+    let names = (held.into_iter()).filter(|&(on, _)| on);
+    Json::Array(
+        names
+            .map(|(_, name)| Json::String(name.to_owned()))
+            .collect(),
+    )
 }
 
 /// 物理键的名称，取 winit 中键码的名称。
@@ -54,22 +70,15 @@ impl App {
         let Some(doc) = self.editor.active().filter(|doc| text_document(doc)) else {
             return;
         };
-        let m = self.pointer.modifiers;
-        let held = [
-            (m.control_key() && !altgr, "ctrl"),
-            (m.alt_key() && !altgr, "alt"),
-            (m.shift_key(), "shift"),
-            (m.super_key(), "meta"),
-        ];
-        let modifiers = (held.into_iter())
-            .filter(|&(on, _)| on)
-            .map(|(_, name)| Json::String(name.to_owned()))
-            .collect();
+        let mut modifiers = self.pointer.modifiers;
+        if altgr {
+            modifiers -= ModifiersState::CONTROL | ModifiersState::ALT;
+        }
         let params = Json::object([
             ("document", Json::Number(doc.id.0 as f64)),
             ("key", Json::String(key_name(key))),
             ("code", Json::String(code_name(code))),
-            ("modifiers", Json::Array(modifiers)),
+            ("modifiers", modifier_names(modifiers)),
         ]);
         let Some(plugins) = self.plugins.as_mut() else {
             return;

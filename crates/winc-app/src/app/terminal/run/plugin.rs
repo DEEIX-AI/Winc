@@ -701,6 +701,13 @@ impl<'a> PluginCommandContext<'a> {
                 PluginTarget::Git(git) => git.text(variable).map(str::to_owned),
                 _ => None,
             },
+            ContextVariable::PickerQuery
+            | ContextVariable::PickerValue
+            | ContextVariable::PickerLabel
+            | ContextVariable::PickerDetail => match self.target {
+                PluginTarget::Picked(item) => item.text(variable).map(str::to_owned),
+                _ => None,
+            },
         }
     }
 }
@@ -721,6 +728,7 @@ impl App {
                 doc.path.as_deref() == Some(path) || doc.opened_path.as_deref() == Some(path)
             }),
             PluginTarget::Folder(_) | PluginTarget::Multiple(_) | PluginTarget::Git(_) => None,
+            PluginTarget::Picked(item) => return self.plugin_io_document(item.document()),
         }?;
         (!doc.is_pending()).then_some(doc)
     }
@@ -761,6 +769,12 @@ impl App {
                 false,
             ),
             PluginTarget::Git(git) => (git.file(), false),
+            PluginTarget::Picked(item) => {
+                return PluginCommandContext {
+                    target,
+                    ..self.plugin_command_context_at(item.document())
+                };
+            }
         };
         // Git 菜单的命令以仓库所在的主机和目录为准。
         let place = match target {

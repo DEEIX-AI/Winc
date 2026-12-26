@@ -5,10 +5,13 @@ use std::path::PathBuf;
 use winc_config::Json;
 use winc_config::plugin::{
     ButtonIcon, CompletionSpec, FormattingSpec, KeybindingTarget, MainProcess, Permission,
-    Platform, Plugin, permits_direct,
+    Platform, Plugin, glob_matches, permits_direct,
 };
 
+use winc_editor::Document;
+
 use super::*;
+use crate::app::plugins::file_pages::names_ignore_case;
 
 /// 启动主进程所需的信息，变化时进程重新启动。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,8 +71,10 @@ pub(in crate::app) struct CodePlugin {
     pub(in crate::app) settings: Json,
     /// 清单声明的机密设置的标识。
     pub(super) secrets: Vec<String>,
-    /// 主进程跟踪的文本文档的语言标识，`*` 表示所有语言。包括主进程格式化的语言。
+    /// 主进程跟踪的文本文档的语言标识，`*` 表示所有语言。主进程格式化的语言不在其中，也被跟踪。
     pub(in crate::app) documents: Vec<String>,
+    /// 限定所跟踪文档的文件名模式，为空时不限。`documents` 为空时只按文件名跟踪。
+    pub(super) patterns: Vec<String>,
     /// 主进程参与补全列表的声明。
     pub(in crate::app) completion: Option<CompletionSpec>,
     /// 主进程格式化文档的声明。
@@ -81,20 +86,45 @@ pub(in crate::app) struct CodePlugin {
 }
 
 impl CodePlugin {
-    /// 主进程是否跟踪语言为 `language` 的文本文档。
-    pub(in crate::app) fn follows(&self, language: &str) -> bool {
-        (self.documents.iter()).any(|each| each == "*" || each == language)
+    /// 主进程是否声明了跟踪的文档。
+    pub(super) fn follows_any(&self) -> bool {
+        !self.documents.is_empty() || !self.patterns.is_empty() || self.formatting.is_some()
+    }
+
+    /// 主进程是否跟踪语言为 `language`、路径为 `path` 的文本文档。声明了文件名模式时，没有路径的
+    /// 文档不符合。
+    pub(in crate::app) fn follows(&self, language: &str, path: Option<&Path>) -> bool {
+        if self.formats(language) {
+            return true;
+        }
+        let spoken = match self.documents.as_slice() {
+            [] => !self.patterns.is_empty(),
+            listed => listed.iter().any(|each| each == "*" || each == language),
+        };
+        spoken && (self.patterns.is_empty() || path.is_some_and(|path| self.names(path)))
+    }
+
+    /// 主进程是否跟踪文本文档 `doc`。
+    pub(super) fn follows_document(&self, doc: &Document) -> bool {
+        self.follows(doc.highlighter.language().id, doc.path.as_deref())
+    }
+
+    /// 路径 `path` 的文件名是否符合声明的某个模式。
+    fn names(&self, path: &Path) -> bool {
+        let Some(name) = winc_editor::file_name(path) else {
+            return false;
+        };
+        let ignore_case = names_ignore_case(path);
+        (self.patterns.iter()).any(|pattern| glob_matches(pattern, &name, ignore_case))
     }
 
     /// 返回主进程对语言为 `language` 的文本文档参与补全的声明，进程须同时跟踪这些文档。
     pub(in crate::app) fn completes(&self, language: &str) -> Option<&CompletionSpec> {
-        (self.completion.as_ref())
-            .filter(|spec| {
-                spec.languages
-                    .iter()
-                    .any(|each| each == "*" || each == language)
-            })
-            .filter(|_| self.follows(language))
+        (self.completion.as_ref()).filter(|spec| {
+            spec.languages
+                .iter()
+                .any(|each| each == "*" || each == language)
+        })
     }
 
     /// 主进程是否格式化语言为 `language` 的文本文档。这些文档总由进程跟踪。
@@ -174,23 +204,13 @@ pub(in crate::app) fn resolve(
             .filter(|setting| setting.is_secret())
             .map(|setting| setting.key.clone())
             .collect(),
-        documents: documents(main),
+        documents: main.documents.clone(),
+        patterns: main.document_patterns.clone(),
         completion: main.completion.clone(),
         formatting: main.formatting.clone(),
         worktrees: main.worktrees,
         messages: main.messages,
     })
-}
-
-/// 主进程跟踪的语言：`main.documents` 加上 `main.formatting.languages` 中其余的语言。
-fn documents(main: &MainProcess) -> Vec<String> {
-    let mut documents = main.documents.clone();
-    for language in main.formatting.iter().flat_map(|spec| &spec.languages) {
-        if !documents.contains(language) {
-            documents.push(language.clone());
-        }
-    }
-    documents
 }
 
 /// 清单中第 `row` 个页面的图标 `icon`：内置图标直接使用，SVG 图标取读取插件时读入的结果。

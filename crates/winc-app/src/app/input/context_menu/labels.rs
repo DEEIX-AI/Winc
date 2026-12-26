@@ -33,6 +33,7 @@ impl App {
                     Some(MenuTarget::PageSelect(_, _, options, _)) => {
                         MenuLabel::plain(options.get(i).map_or("", String::as_str))
                     }
+                    Some(MenuTarget::PluginNotes(menu)) => MenuLabel::plain(menu.title(i)),
                     _ => MenuLabel::plain(""),
                 }
             }
@@ -126,6 +127,19 @@ impl App {
             MenuCommand::MarkdownBlock(op) => MenuLabel::plain(op.label()),
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),
             MenuCommand::ShowTab(i) | MenuCommand::CompareWithTab(i) => self.tab_list_label(i),
+            MenuCommand::ShowTableSheet(i) => {
+                let name = self
+                    .active_table()
+                    .and_then(|v| v.table())
+                    .and_then(|t| t.sheets.get(i))
+                    .map(|s| s.name.as_str())
+                    .unwrap_or("");
+                if name.is_empty() {
+                    MenuLabel::plain(&t!("preview-table-sheet", number = i + 1))
+                } else {
+                    MenuLabel::plain(name)
+                }
+            }
             MenuCommand::CompareWithActive => {
                 let name = self.editor.active().map(|doc| doc.name().into_owned());
                 let name = name.unwrap_or_default();

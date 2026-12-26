@@ -68,15 +68,16 @@ pub(super) enum Lane {
     Each(RequestId),
 }
 
-/// 语言服务器格式化或全文修复任务所处的阶段。
+/// 语言服务器格式化、全文修复或整理导入任务所处的阶段。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum LspTaskStep {
     /// 直接格式化全文或选区（`textDocument/formatting`、`textDocument/rangeFormatting`）。
     Format,
-    /// 查询全文自动修复（`textDocument/codeAction`，`only: ["source.fixAll"]`）。
-    FixAll,
-    /// 延迟获取所选自动修复操作的编辑内容（`codeAction/resolve`）。
-    ResolveFixAll,
+    /// 查询作用于全文的一类代码操作（`textDocument/codeAction`），以 `only` 限定为所带的类别，
+    /// 例如 `source.fixAll`。
+    Source(&'static str),
+    /// 延迟获取所选操作的编辑内容（`codeAction/resolve`），带有查询时的类别。
+    ResolveSource(&'static str),
 }
 
 /// 收到应答后要执行的操作。
@@ -213,7 +214,7 @@ impl Feature {
             }
             Self::Hover => Mode::Stream,
             Self::FormatTask {
-                step: LspTaskStep::Format | LspTaskStep::FixAll,
+                step: LspTaskStep::Format | LspTaskStep::Source(_),
                 ..
             }
             | Self::Signature
@@ -758,7 +759,7 @@ impl App {
             return;
         }
         if let Some((rest, make)) = &pending.retry
-            && unanswered(&result)
+            && unanswered(&pending.feature, &result)
             && (self.editor.document(pending.doc))
                 .is_some_and(|doc| doc.revision == pending.revision)
         {
@@ -1100,7 +1101,7 @@ impl App {
 /// 应答是否没有可用的结果，可以改问下一个服务器：服务器出错、不支持，或结果为空。
 ///
 /// 超时不改问：已经等待了一个请求时限，再问下一个会使等待加倍。
-fn unanswered(result: &Result<Response, RequestError>) -> bool {
+fn unanswered(feature: &Feature, result: &Result<Response, RequestError>) -> bool {
     match result {
         Err(RequestError::Timeout) => false,
         Err(_) => true,
@@ -1116,9 +1117,13 @@ fn unanswered(result: &Result<Response, RequestError>) -> bool {
         Ok(Response::Interactive(InteractiveResponse::Signature(signature))) => signature.is_none(),
         Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) => symbols.is_empty(),
         Ok(Response::Interactive(InteractiveResponse::Folding(ranges))) => ranges.is_empty(),
-        Ok(Response::Interactive(InteractiveResponse::Actions(actions))) => {
-            !actions.iter().any(|action| action.is_fix_all(true))
-        }
+        Ok(Response::Interactive(InteractiveResponse::Actions(actions))) => match feature {
+            Feature::FormatTask {
+                step: LspTaskStep::Source(kind),
+                ..
+            } => !(actions.iter()).any(|action| action.edits_within(kind, true)),
+            _ => actions.is_empty(),
+        },
         Ok(_) => false,
     }
 }

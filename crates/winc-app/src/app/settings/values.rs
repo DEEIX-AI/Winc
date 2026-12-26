@@ -257,9 +257,9 @@ impl App {
             git: true,
             terminal: true,
             remote: true,
+            plugins: true,
             lsp: true,
             debug: true,
-            plugins: true,
         };
         let mut changed = Vec::new();
         for setting in Setting::all(&self.settings.listed, modules) {
@@ -295,14 +295,7 @@ impl App {
                 changed.push(setting);
             }
         }
-        if let Some(plugin) = self.active_plugin_detail_index() {
-            changed.extend(
-                self.settings
-                    .listed
-                    .plugin_value_rows(plugin)
-                    .filter(|&setting| self.plugin_value_changed(setting)),
-            );
-        }
+        changed.extend(self.changed_plugin_values());
         self.settings.changed = changed;
     }
 

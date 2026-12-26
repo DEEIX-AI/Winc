@@ -22,7 +22,7 @@ pub use install::{
 };
 pub use place::ToolPlace;
 pub use required::ProgramDirs;
-pub use tools::{Auto, PRESETS, Preset, Survey, presets, presets_for};
+pub use tools::{Auto, PRESETS, Preset, Survey, has_signs, presets, presets_for};
 pub(crate) use tools::{find_in_bins, find_in_project};
 
 /// 把可以任选其一的工具名写成一句话中的并列项：最后两个之间写「或」，其余用顿号（英文逗号）。
@@ -38,6 +38,7 @@ pub fn tool_list(names: &[&str]) -> String {
 
 use std::borrow::Cow;
 use std::ffi::OsString;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -344,6 +345,11 @@ impl Plan {
         !self.guesses.is_empty()
     }
 
+    /// 是否因项目中有使用该工具的迹象而自动选中。
+    pub fn has_sign(&self) -> bool {
+        matches!(self.auto, Some((_, Some(_))))
+    }
+
     /// 返回自动选择需要按 `PATH` 查找的候选程序。
     pub fn guess_programs(&self) -> impl Iterator<Item = &str> {
         self.guesses.iter().map(|preset| preset.program())
@@ -635,6 +641,8 @@ pub struct FormatRange {
     start_offset: usize,
     /// 区段终点的偏移（UTF-16 码元，从 0 起，不含该位置）。
     end_offset: usize,
+    /// 区段在文本中的字符偏移。
+    chars: Range<usize>,
 }
 
 impl FormatRange {
@@ -668,7 +676,13 @@ impl FormatRange {
             end_column: last_len + 1,
             start_offset: utf16(from),
             end_offset: utf16(to),
+            chars: from..to,
         }
+    }
+
+    /// 返回区段在创建时的文本中的字符偏移。
+    pub fn chars(&self) -> Range<usize> {
+        self.chars.clone()
     }
 
     fn expand(&self, arg: &str) -> String {

@@ -69,6 +69,7 @@ pub const CONTRIBUTION_FIELDS: &[&str] = &[
     "buttons",
     "dialogs",
     "pages",
+    "pickerProviders",
 ];
 
 /// 界面语言包条目的键。
@@ -119,16 +120,31 @@ pub const FOLDING_FIELDS: &[&str] = &["imports"];
 pub const DEBUGGER_FIELDS: &[&str] = &[
     "type",
     "language",
+    "languages",
     "command",
+    "commands",
     "args",
     "env",
     "port",
     "arguments",
+    "commonArguments",
+    "envFormat",
     "program",
+    "interpreter",
+    "rootMarkers",
+    "importPathVariable",
+    "nativePrograms",
+    "install",
     "platforms",
     "localBin",
     "when",
 ];
+
+/// 调试适配器条目中 `interpreter` 对象的键。
+pub const INTERPRETER_FIELDS: &[&str] = &["language", "paths", "args", "installArgs"];
+
+/// 调试适配器条目中 `envFormat` 的取值。
+pub const ENV_FORMATS: &[&str] = &["object", "list"];
 
 /// 语言服务器与修复命令条目的键。
 pub const TOOL_FIELDS: &[&str] = &["language", "command", "platforms", "localBin", "when"];
@@ -296,7 +312,11 @@ pub const SETTING_FIELDS: &[&str] = &[
     "flag",
     "offFlag",
     "discover",
+    "page",
 ];
+
+/// 设置的 `page` 可取的值。
+pub const SETTING_PAGES: &[&str] = &["languageServers"];
 
 /// 选项的 `discover` 对象的键，出现其他键时条目无效。
 pub const DISCOVER_FIELDS: &[&str] = &["files", "path", "command", "browse", "auto"];
@@ -304,6 +324,29 @@ pub const DISCOVER_FIELDS: &[&str] = &["files", "path", "command", "browse", "au
 /// `discover` 中 `command` 对象的键，出现其他键时条目无效。
 pub const DISCOVER_COMMAND_FIELDS: &[&str] =
     &["command", "args", "cwd", "env", "shell", "platforms"];
+
+/// 快速打开面板来源条目的键。
+pub const PICKER_FIELDS: &[&str] = &["id", "title", "trigger", "mode", "command", "accept"];
+
+/// 来源条目 `mode` 的取值。
+pub const PICKER_MODES: &[&str] = &["load", "query"];
+
+/// 来源条目中 `accept` 对象的键。
+pub const PICKER_ACCEPT_FIELDS: &[&str] = &[
+    "command",
+    "args",
+    "cwd",
+    "env",
+    "shell",
+    "in",
+    "stdin",
+    "output",
+    "save",
+    "problemPattern",
+    "platforms",
+    "confirm",
+    "requires",
+];
 
 /// `discover` 中 `browse` 的取值。
 pub const DISCOVER_BROWSE: &[&str] = &["file", "folder"];
@@ -398,6 +441,7 @@ pub const MAIN_FIELDS: &[&str] = &[
     "files",
     "platforms",
     "documents",
+    "documentPatterns",
     "binaries",
     "completion",
     "formatting",
@@ -447,10 +491,55 @@ pub(super) fn input_accepts(kind: &str, field: &str) -> bool {
 /// 语言服务器条目接受的字段。
 pub const SERVER_FIELDS: &[&str] = &[
     "language",
+    "languages",
     "command",
     "args",
     "env",
     "platforms",
     "localBin",
     "when",
+    "auto",
+    "versionArgs",
+    "settingsSection",
+    "initializationOptions",
+    "settings",
+    "rootMarkers",
+    "install",
+    "features",
+    "tools",
+    "npmPackage",
+    "companion",
 ];
+
+/// 语言服务器 `features` 的取值。
+pub const SERVER_FEATURES: &[&str] = &["switchSourceHeader"];
+
+/// 语言服务器 `rootMarkers` 一项接受的字段。
+pub const ROOT_MARKER_FIELDS: &[&str] = &["files", "pick"];
+
+/// 语言服务器 `rootMarkers` 中 `pick` 的取值。
+pub const ROOT_PICKS: &[&str] = &["nearest", "outermost", "cargoWorkspace"];
+
+/// 语言服务器 `install` 一项接受的字段。
+pub const SERVER_INSTALL_FIELDS: &[&str] = &["via", "command"];
+
+/// 语言服务器 `npmPackage` 接受的字段。
+pub const NPM_PACKAGE_FIELDS: &[&str] = &["name", "loads", "without"];
+
+/// 语言服务器 `npmPackage.loads` 接受的字段。
+pub const SERVER_LOADS_FIELDS: &[&str] = &["package", "file", "message", "installMessage"];
+
+/// 语言服务器 `companion` 接受的字段。
+pub const COMPANION_FIELDS: &[&str] = &[
+    "language",
+    "server",
+    "initializationOptions",
+    "dependency",
+    "peer",
+    "missing",
+    "unusable",
+    "packageMissing",
+];
+
+/// 语言服务器 `companion.peer` 接受的字段。
+pub const PEER_FIELDS: &[&str] = &["package", "minimum", "since", "unless", "message"];

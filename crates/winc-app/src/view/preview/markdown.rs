@@ -18,7 +18,7 @@ use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
 use crate::view::find_bar::draw_match;
 use crate::view::preview::typeset_items::draw_check;
-use winc_theme::{PROSE_FONT, Palette};
+use winc_theme::{PROSE_FONT, Palette, SCROLLBAR_HIT};
 
 mod code_buttons;
 mod layout;
@@ -728,12 +728,22 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1);
                         let copied = (copied_code.as_ref())
                             .is_some_and(|copied| std::sync::Arc::ptr_eq(copied, text));
+                        // 图可能超出预览区域：按钮排在露出部分的右上角，避开竖向滚动条。
+                        let corner = if *diagram {
+                            let right = (r.right())
+                                .min(area.right())
+                                .min(whole.right() - SCROLLBAR_HIT);
+                            let y = r.y.max(area.y).min((r.bottom() - 40.0).max(r.y));
+                            Rect::new(r.x, y, right - r.x, r.bottom() - y)
+                        } else {
+                            r
+                        };
                         // 刚复制过的代码块，鼠标移开后「已复制」仍留在原处，直到到时收起。
                         if copied && !hovered {
-                            copied_pill(frame, p, copy_button(r), pill_optical, area);
+                            copied_pill(frame, p, copy_button(corner), pill_optical, area);
                         }
                         if hovered {
-                            let button = copy_button(r);
+                            let button = copy_button(corner);
                             // 复制按钮换成「已复制」，右边缘不变，其余按钮从它起向左依次排开。
                             let slot = if copied {
                                 copied_pill(frame, p, button, pill_optical, area)
@@ -868,15 +878,18 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 正文中的组字已排入所在的行：光标绘制在其中输入法的光标处，没有光标时不绘制。
     let inline = laid.blocks.iter().any(|entry| entry.block.preedit);
     let composing = composing.filter(|_| inline);
-    // 光标的绘制位置：找不到时（空文档、光标在第一块之前）位于内容左上角。
-    // 滑动过程中随所在的块移动。
-    let live_point = live_caret.map(|source| {
+    // 光标的绘制位置：找不到时仅在空文档或光标位于第一块之前回退到内容左上角，
+    // 避免落在渲染态公式块等无文字块中时误把光标画到文首。滑动过程中随所在的块移动。
+    let live_point = live_caret.and_then(|source| {
         let in_preedit = composing.and_then(|(k, count)| preedit_point(&laid, source, k, count));
-        let (x, y, h) = (in_preedit.or_else(|| laid.caret_point(source))).unwrap_or((
-            0.0,
-            pad,
-            (key.base * 0.85 * 1.4).round(),
-        ));
+        let (x, y, h) = in_preedit
+            .or_else(|| laid.caret_point(source))
+            .or_else(|| {
+                laid.ranges
+                    .first()
+                    .is_none_or(|r| source < r.start)
+                    .then_some((0.0, pad, (key.base * 0.85 * 1.4).round()))
+            })?;
         let block = laid
             .ranges
             .iter()
@@ -903,7 +916,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             true => Composing::Inline(in_preedit.is_some()),
             false => Composing::Over(font),
         };
-        (source, point, shape)
+        Some((source, point, shape))
     });
     md.layout = Some(laid);
     md.motion = motion;

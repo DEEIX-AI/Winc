@@ -18,7 +18,7 @@ use winc_preview::svg;
 use winc_typeset::ImageSlot;
 
 use crate::app::plugins::code::CodeProcesses;
-use crate::app::plugins::pages::{Blob, MAX_PIXELS, MediaSource, PluginPages};
+use crate::app::plugins::pages::{Blob, MAX_PIXELS, MediaSource, PageTree, PluginPages};
 use crate::app::preview::images::system_glyphs;
 use crate::app::{App, UserEvent};
 use crate::winc::WindowProxy;
@@ -62,6 +62,72 @@ fn image_id(blob: &Blob, c: cpui_render::Color) -> ImageId {
     (u128::from(blob.hash) << 32) | u128::from(colour)
 }
 
+/// 槽位 `path` 是否已有像素。
+fn painted(slots: &HashMap<ImageId, ImageSlot>, path: ImageId) -> bool {
+    matches!(slots.get(&path), Some(ImageSlot::Ready { pixels, .. }) if !pixels.is_empty())
+}
+
+/// 页面中各处的图片，按文档顺序排列，内容变化时据此找到同一处的上一张图片。
+#[derive(Default)]
+struct Places {
+    /// 所在节点的标识和图片的槽位。
+    list: Vec<(Option<Arc<str>>, ImageId)>,
+    /// 尚未画好的图片的槽位，以及画好之前代为显示的上一张图片的槽位。
+    previous: HashMap<ImageId, ImageId>,
+    /// 各动画最近画好的一帧，键为动画的焦点键。
+    frames: HashMap<Arc<str>, ImageId>,
+}
+
+impl Places {
+    /// 换成 `list`。去掉两端未变的部分后，剩余数量相同时逐个对应，标识不同的节点不对应。
+    /// `painted` 返回槽位是否已有像素。
+    fn replace(
+        &mut self,
+        list: Vec<(Option<Arc<str>>, ImageId)>,
+        painted: impl Fn(ImageId) -> bool,
+    ) {
+        let old = std::mem::replace(&mut self.list, list);
+        let kept = std::mem::take(&mut self.previous);
+        self.frames.clear();
+        let new = &self.list;
+        let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+        let room = old.len().min(new.len()) - head;
+        let tail = (old.iter().rev().zip(new.iter().rev()).take(room))
+            .take_while(|(a, b)| a == b)
+            .count();
+        let aligned = old.len() == new.len();
+        // 同一张图片在多处显示时，各处的上一张图片一致才能代为显示。
+        let mut found: HashMap<ImageId, Option<ImageId>> = HashMap::new();
+        for (at, (node, path)) in new.iter().enumerate() {
+            if painted(*path) {
+                continue;
+            }
+            let before = if at < head {
+                old.get(at)
+            } else if at >= new.len() - tail {
+                old.get(at + old.len() - new.len())
+            } else {
+                old.get(at).filter(|(other, _)| aligned && other == node)
+            };
+            let previous = before.and_then(|(_, before)| {
+                if before != path && painted(*before) {
+                    Some(*before)
+                } else {
+                    kept.get(before).copied()
+                }
+            });
+            found
+                .entry(*path)
+                .and_modify(|other| *other = other.filter(|_| *other == previous))
+                .or_insert(previous);
+        }
+        self.previous = (found.into_iter())
+            .filter_map(|(path, previous)| Some((path, previous?)))
+            .filter(|(path, previous)| path != previous)
+            .collect();
+    }
+}
+
 /// 后台任务的结果。
 enum Done {
     Painted,
@@ -69,8 +135,19 @@ enum Done {
     Loaded(ImageId, Result<Arc<Picture>, String>),
     /// 槽位、按显示大小（物理像素）绘制的像素。
     Drawn(ImageId, Arc<Pixels>),
-    /// 槽位、未能绘制的大小：重新解码失败。
-    Undrawn(ImageId, (u32, u32)),
+    /// 重新解码失败的槽位。
+    Undrawn(ImageId),
+}
+
+/// 登记显示尺寸的结果。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Registered {
+    /// 新登记的尺寸。
+    New,
+    /// 本帧已登记，或由已登记的尺寸拉伸。
+    Known,
+    /// 超出本帧的像素额度。
+    Refused,
 }
 
 /// 插件页面中图片的槽位和后台解码。
@@ -82,6 +159,8 @@ pub(crate) struct PageImages {
     /// 当前布局中需要尺寸的图片，按文档登记。
     layouts: HashMap<DocumentId, HashSet<ImageId>>,
     docs: HashSet<DocumentId>,
+    /// 本帧显示的各页面中的图片，没有图片的页面不登记。
+    places: HashMap<DocumentId, Places>,
     shown: HashMap<ImageId, [(u32, u32); SIZES]>,
     remaining: usize,
     /// 上帧显示、刚加载或不再参与排版的图片，只有这些槽位需要核对。
@@ -110,6 +189,7 @@ impl Default for PageImages {
             pending: Vec::new(),
             layouts: HashMap::new(),
             docs: HashSet::new(),
+            places: HashMap::new(),
             shown: HashMap::new(),
             remaining: PIXEL_BYTES,
             release: HashSet::new(),
@@ -181,30 +261,23 @@ impl PageImages {
     }
 
     /// 请求把槽位 `path` 的图片按 `size`（物理像素）绘制：已有这个大小的像素或正在绘制时不提交。
-    /// 解码结果已经释放时先从保留的字节重新解码。
+    /// 解码结果已经释放时先从保留的字节重新解码。超出本帧的像素额度时返回假。
     fn request_pixels(
         &mut self,
         path: &ImageId,
         size: (u32, u32),
         source: &Blob,
         proxy: Option<&WindowProxy>,
-    ) {
-        let bytes = size.0 as usize * size.1 as usize * 4;
-        let Some(left) = self.remaining.checked_sub(bytes) else {
-            return;
-        };
-        let sizes = self.shown.entry(*path).or_default();
-        if sizes.contains(&size) {
-            return;
+    ) -> bool {
+        match self.register(*path, size) {
+            Registered::New => {}
+            Registered::Known => return true,
+            Registered::Refused => return false,
         }
-        let Some(slot) = sizes.iter_mut().find(|s| **s == (0, 0)) else {
-            return;
-        };
-        self.remaining = left;
-        *slot = size;
+        let first = self.shown.get(path).is_some_and(|sizes| sizes[0] == size);
         let slot = self.slots.entry(*path).or_insert(ImageSlot::Loading);
         if matches!(slot, ImageSlot::Loading)
-            && sizes[0] == size
+            && first
             && self.jobs + self.pending.len() < JOBS
             && !self.loading.contains(path)
         {
@@ -217,13 +290,13 @@ impl PageImages {
             ..
         } = slot
         else {
-            return;
+            return true;
         };
         if pixels.iter().any(|p| (p.width, p.height) == size) {
-            return;
+            return true;
         }
         if !drawing.is_empty() || self.jobs >= JOBS {
-            return;
+            return true;
         }
         self.jobs += 1;
         drawing.push(size);
@@ -235,7 +308,7 @@ impl PageImages {
             let picture = picture.map_or_else(|| decode(path, &source).map(Arc::new), Ok);
             let done = match picture {
                 Ok(picture) => Done::Drawn(path, Arc::new(picture.render(size.0, size.1))),
-                Err(_) => Done::Undrawn(path, size),
+                Err(_) => Done::Undrawn(path),
             };
             if sender.send(done).is_ok()
                 && let Some(proxy) = proxy
@@ -243,6 +316,65 @@ impl PageImages {
                 let _ = proxy.send_event(UserEvent::ImageReady);
             }
         });
+        true
+    }
+
+    /// 登记槽位 `path` 本帧用到的尺寸，计入本帧的像素额度。
+    fn register(&mut self, path: ImageId, size: (u32, u32)) -> Registered {
+        let bytes = size.0 as usize * size.1 as usize * 4;
+        let sizes = self.shown.get(&path);
+        if sizes.is_some_and(|sizes| sizes.contains(&size)) {
+            return Registered::Known;
+        }
+        let Some(left) = self.remaining.checked_sub(bytes) else {
+            return Registered::Refused;
+        };
+        let sizes = self.shown.entry(path).or_default();
+        // 尺寸过多时拉伸已登记的尺寸。
+        let Some(slot) = sizes.iter_mut().find(|s| **s == (0, 0)) else {
+            return Registered::Known;
+        };
+        self.remaining = left;
+        *slot = size;
+        Registered::New
+    }
+
+    /// 返回页面 `doc` 中槽位 `path` 可以显示的像素，以及是否为这张图片：先取 `size` 尺寸的，再取
+    /// 最近画好的，都没有时取同一处的上一张图片。代为显示的像素登记到本帧，保留到新的画好。
+    fn pixels(
+        &mut self,
+        doc: DocumentId,
+        path: ImageId,
+        size: (u32, u32),
+        allow_previous: bool,
+    ) -> Option<(Arc<Pixels>, bool)> {
+        let painted = |path: &ImageId| match self.slots.get(path) {
+            Some(ImageSlot::Ready { pixels, .. }) => Some(pixels),
+            _ => None,
+        };
+        let (own, found) = match painted(&path).filter(|pixels| !pixels.is_empty()) {
+            Some(pixels) => (path, pixels),
+            None if !allow_previous || matches!(self.slots.get(&path), Some(ImageSlot::Failed)) => {
+                return None;
+            }
+            None => {
+                let previous = self.places.get(&doc)?.previous.get(&path)?;
+                (*previous, painted(previous)?)
+            }
+        };
+        let exact = found.iter().find(|px| (px.width, px.height) == size);
+        let px = Arc::clone(exact.or_else(|| found.first())?);
+        if own != path || exact.is_none() {
+            self.register(own, (px.width, px.height));
+        }
+        Some((px, own == path))
+    }
+
+    /// 不再为 `path` 显示上一张图片。
+    fn settle(&mut self, path: ImageId) {
+        for places in self.places.values_mut() {
+            places.previous.remove(&path);
+        }
     }
 
     /// 接收后台完成的结果，返回是否有变化。
@@ -282,7 +414,10 @@ impl PageImages {
                             pixels: Vec::new(),
                             drawing: Vec::new(),
                         },
-                        Err(_) => ImageSlot::Failed,
+                        Err(_) => {
+                            self.settle(path);
+                            ImageSlot::Failed
+                        }
                     };
                     layouts.invalidate_image(path);
                     self.release.insert(path);
@@ -302,11 +437,15 @@ impl PageImages {
                         pixels.retain(|p| (p.width, p.height) != size);
                         pixels.insert(0, drawn);
                         pixels.truncate(SIZES);
+                        self.settle(path);
                     }
                 }
-                Done::Undrawn(path, size) => {
-                    if let Some(ImageSlot::Ready { drawing, .. }) = self.slots.get_mut(&path) {
-                        drawing.retain(|&d| d != size);
+                Done::Undrawn(path) => {
+                    if let Some(slot @ ImageSlot::Ready { .. }) = self.slots.get_mut(&path) {
+                        *slot = ImageSlot::Failed;
+                        self.settle(path);
+                        layouts.invalidate_image(path);
+                        self.release.insert(path);
                     }
                 }
             }
@@ -327,6 +466,7 @@ impl PageImages {
             self.release.extend(paths.drain());
             false
         });
+        self.places.retain(|doc, _| self.docs.contains(doc));
         self.docs.clear();
         for path in self.release.drain() {
             let shown = self.shown.contains_key(&path);
@@ -433,20 +573,102 @@ impl App {
         }
     }
 
-    /// 登记本帧用到的显示尺寸，缺少像素时直接从当前页面取图片字节。
+    /// 页面 `doc` 的内容、图片库或配色变化后，记下 `tree` 中各处的图片和它们换掉的图片。
+    pub(crate) fn track_page_images(&mut self, doc: DocumentId, tree: &PageTree) {
+        let mut list = Vec::new();
+        tree.each_image(&mut |node, source| {
+            if let Some(path) = self.page_image_id(doc, source) {
+                list.push((node.cloned(), path));
+            }
+        });
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
+        };
+        let images = &mut plugins.images;
+        if list.is_empty() {
+            images.places.remove(&doc);
+            return;
+        }
+        let slots = &images.slots;
+        (images.places.entry(doc).or_default()).replace(list, |path| painted(slots, path));
+    }
+
+    /// 排版页面 `doc` 时提供图片 `path` 尺寸的槽位，尚未解码时沿用同一处上一张图片的尺寸。
+    pub(crate) fn page_image_size_slot(
+        &self,
+        doc: DocumentId,
+        path: ImageId,
+    ) -> Option<&ImageSlot> {
+        let images = &self.plugins.as_ref()?.images;
+        match images.slots.get(&path) {
+            None | Some(ImageSlot::Loading) => {
+                let previous = images.places.get(&doc)?.previous.get(&path)?;
+                images.slots.get(previous)
+            }
+            slot => slot,
+        }
+    }
+
+    /// 动画 `key` 换到帧 `source`：画好之前代为显示最近画好的一帧。
+    pub(crate) fn track_page_frame(
+        &mut self,
+        doc: DocumentId,
+        key: &Arc<str>,
+        source: &MediaSource,
+    ) {
+        let Some(path) = self.page_image_id(doc, source) else {
+            return;
+        };
+        let Some(images) = self.plugins.as_mut().map(|plugins| &mut plugins.images) else {
+            return;
+        };
+        let painted = painted(&images.slots, path);
+        let Some(places) = images.places.get_mut(&doc) else {
+            return;
+        };
+        if painted {
+            if places.frames.get(key) != Some(&path) {
+                places.frames.insert(Arc::clone(key), path);
+            }
+        } else if let Some(&last) = places.frames.get(key) {
+            places.previous.insert(path, last);
+        }
+    }
+
+    /// 页面 `doc` 是否已有图片位置记录（切走标签释放后需要重新登记）。
+    pub(crate) fn has_page_image_places(&self, doc: DocumentId) -> bool {
+        self.plugins
+            .as_ref()
+            .is_some_and(|p| p.images.places.contains_key(&doc))
+    }
+
+    /// 返回图片 `path` 本帧可以显示的像素，见 `PageImages::pixels`。
+    pub(crate) fn page_pixels(
+        &mut self,
+        doc: DocumentId,
+        path: ImageId,
+        size: (u32, u32),
+        allow_previous: bool,
+    ) -> Option<(Arc<Pixels>, bool)> {
+        self.plugins
+            .as_mut()?
+            .images
+            .pixels(doc, path, size, allow_previous)
+    }
+
+    /// 登记本帧用到的显示尺寸，缺少像素时直接从当前页面取图片字节。返回槽位，以及尺寸是否在本帧的
+    /// 像素额度内。
     pub(crate) fn request_page_pixels(
         &mut self,
         doc: DocumentId,
         media: &MediaSource,
         size: (u32, u32),
-    ) -> Option<ImageId> {
+    ) -> Option<(ImageId, bool)> {
         let plugins = self.plugins.as_mut()?;
         let blob = media.resolve(doc, &plugins.pages, &plugins.code)?;
         let path = image_id(blob, self.palette.text);
-        plugins
-            .images
-            .request_pixels(&path, size, blob, self.link.proxy.as_ref());
-        Some(path)
+        let accepted = (plugins.images).request_pixels(&path, size, blob, self.link.proxy.as_ref());
+        Some((path, accepted))
     }
 
     /// 在全部页面绘制完毕后释放不可见的图片，更新播放中的动画。

@@ -6,6 +6,7 @@
 //! 被后一段的底色遮住；对比度不够时按 `terminal.minimumContrast` 调整文字的颜色，以颜色拼接图形的字
 //! 符（制表符、方块元素、Powerline 分隔符）除外。
 
+mod box_drawing;
 mod debug;
 
 pub(in crate::view) use debug::{STATUS_CHROME, STATUS_DOT, STATUS_GAP, STATUS_PAD};

@@ -76,6 +76,11 @@ impl App {
                     );
                 }
             }
+            MenuTarget::PluginNotes(notes) => {
+                if let MenuCommand::PageOption(index) = command {
+                    self.plugin_note_chosen(&notes, index);
+                }
+            }
             MenuTarget::PageSelect(doc, id, options, _) => {
                 if let MenuCommand::PageOption(index) = command {
                     self.choose_page_option(doc, &id, &options, index);
@@ -657,13 +662,6 @@ impl App {
                 self.settings_choose_tool(tool_setting(task, id), command)
             }
             MenuTarget::LspServer(id, slot) => self.settings_choose_lsp(id, slot, command),
-            MenuTarget::AddLspLanguage => {
-                if let MenuCommand::Language(i) = command
-                    && let Some(&language) = self.editor.languages().get(i)
-                {
-                    self.settings_add_lsp_language(language);
-                }
-            }
             MenuTarget::Keymap => match command {
                 MenuCommand::KeymapPreset(preset) => self.set_keymap_preset(preset),
                 MenuCommand::ImportKeymap(i) => self.import_keymap(i),
@@ -762,6 +760,11 @@ impl App {
             MenuTarget::TabList => {
                 if let MenuCommand::ShowTab(i) = command {
                     self.activate_tab(i);
+                }
+            }
+            MenuTarget::TableSheets => {
+                if let MenuCommand::ShowTableSheet(i) = command {
+                    self.select_table_sheet(i);
                 }
             }
             MenuTarget::Lsp(id) => {
@@ -1179,6 +1182,7 @@ impl App {
             }
             MenuCommand::Close => self.close_tabs(selection()),
             MenuCommand::MoveToNewWindow => self.move_tabs_to_new_window(&selection()),
+            MenuCommand::CopyToNewWindow => self.copy_tabs_to_new_window(&selection()),
             MenuCommand::MoveToOtherWindow => self.move_tabs_to_other_window(&selection()),
             MenuCommand::SplitRight | MenuCommand::SplitDown => {
                 self.activate_tab(index);

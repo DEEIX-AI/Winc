@@ -81,6 +81,8 @@ enum Listed {
     Dialog,
     /// 辅助栏的「搜索」标签中的查找结果。
     Dock,
+    /// 插件页面中的树形列表。
+    PageTree,
     /// 编辑区中不显示文字、Vim 层不处理的视图：只读的预览、PDF、表格、十六进制视图等。只上下
     /// 移动和翻页。
     View,
@@ -100,6 +102,15 @@ impl App {
                 Some(Listed::Dialog)
             }
             Focus::SearchDock => Some(Listed::Dock),
+            Focus::SidebarPage
+            | Focus::SectionPage(_)
+            | Focus::PanelPage
+            | Focus::DockPage
+            | Focus::Editor
+                if self.page_tree_focused() =>
+            {
+                Some(Listed::PageTree)
+            }
             Focus::GitPanel if self.log_active() => Some(Listed::Log),
             Focus::Editor if self.log_active() && !self.git.panel.docked => Some(Listed::Log),
             Focus::Editor
@@ -109,7 +120,8 @@ impl App {
                     .is_some_and(|doc| !doc.shows_text() && !doc.terminal)
                     && !self.vim_applies()
                     && !self.diff_active()
-                    && !self.combined_active() =>
+                    && !self.combined_active()
+                    && !self.canvas_focused() =>
             {
                 Some(Listed::View)
             }
@@ -226,6 +238,9 @@ impl App {
             Listed::Changes => self.commit_list_key(&key),
             Listed::Log => self.log_key(&key),
             Listed::Dialog | Listed::Dock => self.search_list_key(&key),
+            Listed::PageTree => {
+                self.page_key(&key);
+            }
             Listed::View => {
                 let event = crate::app::input::keyboard::EditorKey {
                     key: &key,

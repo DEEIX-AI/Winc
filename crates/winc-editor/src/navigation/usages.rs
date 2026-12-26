@@ -252,6 +252,15 @@ impl Filter {
         self.origin.is_related(self.detect(path, ""))
     }
 
+    /// 返回与发起查找语言相关的文件包含规则（逗号分隔的 glob），供项目搜索跳过无关资产文件。
+    pub fn include_glob(&self) -> String {
+        self.types
+            .as_ref()
+            .unwrap_or(FileAssociations::empty())
+            .related_file_globs(self.origin)
+            .join(",")
+    }
+
     /// 按文件名和首行（`#!`）识别内容为 `text` 的 `path` 文件的语言。
     pub fn language_of(&self, path: &Path, text: &Rope) -> &'static Language {
         let first: String = text

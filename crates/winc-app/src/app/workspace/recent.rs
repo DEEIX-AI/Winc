@@ -122,7 +122,7 @@ pub(crate) enum Recent<'a> {
 /// 对最近列表的一次修改，在做出的窗口执行后转给其他窗口。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecentChange {
-    /// 清空最近目录和最近文件。
+    /// 清空最近目录、最近文件和最近用过的命令。
     Clear,
     /// 移除一个目录。
     Folder(PathBuf),
@@ -153,9 +153,12 @@ pub(super) fn recent_time() -> u64 {
 }
 
 impl App {
-    /// 询问是否清空最近列表；列表已空时不做任何事。
+    /// 询问是否清空最近列表和最近用过的命令，都为空时不做任何事。
     pub(in crate::app) fn ask_clear_recent(&mut self) {
-        if self.state.recent.is_empty() && self.state.recent_files.is_empty() {
+        if self.state.recent.is_empty()
+            && self.state.recent_files.is_empty()
+            && self.state.recent_commands().is_empty()
+        {
             return;
         }
         self.show_confirm(
@@ -166,7 +169,7 @@ impl App {
         );
     }
 
-    /// 清空最近列表（已确认）。
+    /// 清空最近列表和最近用过的命令（已确认）。
     pub(in crate::app) fn clear_recent(&mut self) {
         self.change_recent(RecentChange::Clear);
     }

@@ -376,7 +376,7 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
             (Shell, SHELL)
         }
         "ps1" | "psm1" | "psd1" | "bat" | "cmd" | "vbs" | "vbe" | "wsf" => (Shell, BLUE),
-        "applescript" | "scpt" | "ahk" => (Shell, GREY),
+        "applescript" | "scpt" | "ahk" | "ahk2" | "ah2" => (Shell, GREY),
 
         // 项目文件：Winc 及其他编辑器。
         "winc-project" | "code-workspace" | "sublime-project" | "ipr" => (Project, PROJECT),

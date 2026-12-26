@@ -497,6 +497,105 @@ fn deliver(launch: &Launch, send: impl Fn(&[u8]) -> std::io::Result<String>) -> 
     }
 }
 
+/// 单实例监听端并发处理连接的工作线程数：足以应对批量连续启动，又保持固定开销。
+#[cfg(any(unix, windows))]
+const INSTANCE_WORKERS: usize = 4;
+
+/// 工作线程池共享的待处理队列与关闭标志。
+#[cfg(any(unix, windows))]
+struct PoolQueue<S> {
+    items: std::collections::VecDeque<S>,
+    closed: bool,
+}
+
+/// 固定大小的工作线程池：监听线程只负责接收连接并入队，避免单个慢请求堵住后续转交。
+#[cfg(any(unix, windows))]
+struct StreamPool<S> {
+    shared: std::sync::Arc<(std::sync::Mutex<PoolQueue<S>>, std::sync::Condvar)>,
+}
+
+#[cfg(any(unix, windows))]
+impl<S: Send + 'static> StreamPool<S> {
+    fn start(workers: usize, handle: impl Fn(S) + Send + Sync + 'static) -> Option<Self> {
+        let pool = Self {
+            shared: std::sync::Arc::new((
+                std::sync::Mutex::new(PoolQueue {
+                    items: std::collections::VecDeque::new(),
+                    closed: false,
+                }),
+                std::sync::Condvar::new(),
+            )),
+        };
+        let handle = std::sync::Arc::new(handle);
+        for index in 0..workers {
+            let shared = pool.shared.clone();
+            let handle = handle.clone();
+            std::thread::Builder::new()
+                .name(format!("winc-instance-worker-{index}"))
+                .spawn(move || {
+                    loop {
+                        let stream = {
+                            let (lock, cv) = &*shared;
+                            let Ok(mut state) = lock.lock() else {
+                                break;
+                            };
+                            while state.items.is_empty() && !state.closed {
+                                let Ok(guard) = cv.wait(state) else {
+                                    return;
+                                };
+                                state = guard;
+                            }
+                            match state.items.pop_front() {
+                                Some(stream) => stream,
+                                None => break,
+                            }
+                        };
+                        handle(stream);
+                    }
+                })
+                .ok()?;
+        }
+        Some(pool)
+    }
+
+    fn push(&self, stream: S) {
+        let (lock, cv) = &*self.shared;
+        if let Ok(mut state) = lock.lock()
+            && !state.closed
+        {
+            state.items.push_back(stream);
+            cv.notify_one();
+        }
+    }
+}
+
+/// 将 `launch` 交给 `open` 并等待界面线程在 `timeout` 内答复，返回是否收下与答复接收端。
+#[cfg(any(unix, windows))]
+fn dispatch_launch<F: Fn(Launch, std::sync::mpsc::Sender<bool>)>(
+    open: &std::sync::Mutex<F>,
+    launch: Launch,
+    timeout: std::time::Duration,
+) -> Option<(bool, std::sync::mpsc::Receiver<bool>)> {
+    let (answer, answered) = std::sync::mpsc::channel();
+    {
+        let open = open.lock().ok()?;
+        open(launch, answer);
+    }
+    let accepted = answered.recv_timeout(timeout) == Ok(true);
+    Some((accepted, answered))
+}
+
+#[cfg(any(unix, windows))]
+impl<S> Drop for StreamPool<S> {
+    fn drop(&mut self) {
+        let (lock, cv) = &*self.shared;
+        if let Ok(mut state) = lock.lock() {
+            state.closed = true;
+            cv.notify_all();
+        }
+    }
+}
+
 /// 保持到要求等待的进程的连接 `stream`，直到界面线程丢弃答复通道（相关标签已全部关闭）。
 #[cfg(any(unix, windows))]
 fn hold<T: Send + 'static>(stream: T, answered: std::sync::mpsc::Receiver<bool>) {
@@ -529,7 +628,7 @@ mod imp {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::mpsc::{Sender, channel};
+    use std::sync::mpsc::Sender;
     use std::time::Duration;
 
     use super::{Handoff, Launch, app_socket_path, decode, deliver, own_socket_path};
@@ -625,6 +724,35 @@ mod imp {
             let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
             let stop = Arc::new(AtomicBool::new(false));
             let stopped = stop.clone();
+            let open = Arc::new(std::sync::Mutex::new(open));
+            let pool = super::StreamPool::start(
+                super::INSTANCE_WORKERS,
+                move |mut stream: UnixStream| {
+                    let _ = stream.set_read_timeout(Some(REPLY_TIMEOUT));
+                    let mut bytes = Vec::new();
+                    let read = (&mut stream)
+                        .take(MESSAGE_LIMIT + 1)
+                        .read_to_end(&mut bytes);
+                    if read.is_err() || bytes.len() as u64 > MESSAGE_LIMIT {
+                        return;
+                    }
+                    // 内容不是 winc 发出的或格式不正确时不答复。
+                    let Some(launch) = decode(&bytes) else {
+                        return;
+                    };
+                    let waits = launch.wait;
+                    let Some((accepted, answered)) =
+                        super::dispatch_launch(&open, launch, ANSWER_TIMEOUT)
+                    else {
+                        return;
+                    };
+                    let reply: &[u8] = if accepted { b"ok\n" } else { b"busy\n" };
+                    let _ = stream.write_all(reply);
+                    if accepted && waits {
+                        super::hold(stream, answered);
+                    }
+                },
+            )?;
             std::thread::Builder::new()
                 .name("winc-instance".into())
                 .spawn(move || {
@@ -632,29 +760,8 @@ mod imp {
                         if stopped.load(Ordering::Relaxed) {
                             break;
                         }
-                        let Ok(mut stream) = stream else {
-                            continue;
-                        };
-                        let _ = stream.set_read_timeout(Some(REPLY_TIMEOUT));
-                        let mut bytes = Vec::new();
-                        let read = (&mut stream)
-                            .take(MESSAGE_LIMIT + 1)
-                            .read_to_end(&mut bytes);
-                        if read.is_err() || bytes.len() as u64 > MESSAGE_LIMIT {
-                            continue;
-                        }
-                        // 内容不是 winc 发出的或格式不正确时不答复。
-                        let Some(launch) = decode(&bytes) else {
-                            continue;
-                        };
-                        let waits = launch.wait;
-                        let (answer, answered) = channel();
-                        open(launch, answer);
-                        let accepted = answered.recv_timeout(ANSWER_TIMEOUT) == Ok(true);
-                        let reply: &[u8] = if accepted { b"ok\n" } else { b"busy\n" };
-                        let _ = stream.write_all(reply);
-                        if accepted && waits {
-                            super::hold(stream, answered);
+                        if let Ok(stream) = stream {
+                            pool.push(stream);
                         }
                     }
                 })
@@ -956,6 +1063,30 @@ mod imp {
             let mut next = create(&name, true)?;
             let stop = Arc::new(AtomicBool::new(false));
             let stopped = stop.clone();
+            let open = Arc::new(std::sync::Mutex::new(open));
+            let pool = super::StreamPool::start(super::INSTANCE_WORKERS, move |stream: File| {
+                // 只收本用户的进程交来的；对方连上后迟迟不发时放弃这一个，不耽误后面的。
+                if !peer(&stream, false).is_some_and(same_user) {
+                    return;
+                }
+                let Some(launch) = within(&stream, || read_message(&mut &stream)) else {
+                    return;
+                };
+                let waits = launch.wait;
+                let Some((accepted, answered)) =
+                    super::dispatch_launch(&open, launch, ANSWER_TIMEOUT)
+                else {
+                    return;
+                };
+                let reply: &[u8] = if accepted { b"ok\n" } else { b"busy\n" };
+                within(&stream, || {
+                    let _ = (&stream).write_all(reply);
+                    let _ = (&stream).flush();
+                });
+                if accepted && waits {
+                    super::hold(stream, answered);
+                }
+            })?;
             std::thread::Builder::new()
                 .name("winc-instance".into())
                 .spawn(move || {
@@ -969,27 +1100,8 @@ mod imp {
                             break;
                         };
                         let stream = std::mem::replace(&mut next, waiting);
-                        if !connected {
-                            continue;
-                        }
-                        // 只收本用户的进程交来的；对方连上后迟迟不发时放弃这一个，不耽误后面的。
-                        if !peer(&stream, false).is_some_and(same_user) {
-                            continue;
-                        }
-                        let Some(launch) = within(&stream, || read_message(&mut &stream)) else {
-                            continue;
-                        };
-                        let waits = launch.wait;
-                        let (answer, answered) = channel();
-                        open(launch, answer);
-                        let accepted = answered.recv_timeout(ANSWER_TIMEOUT) == Ok(true);
-                        let reply: &[u8] = if accepted { b"ok\n" } else { b"busy\n" };
-                        within(&stream, || {
-                            let _ = (&stream).write_all(reply);
-                            let _ = (&stream).flush();
-                        });
-                        if accepted && waits {
-                            super::hold(stream, answered);
+                        if connected {
+                            pool.push(stream);
                         }
                     }
                 })

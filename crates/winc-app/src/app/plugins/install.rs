@@ -103,7 +103,7 @@ impl Drop for TempDirGuard {
 /// 已校验的安装来源和需要替换的版本。
 #[derive(Debug, Clone)]
 pub struct InstallPlugin {
-    source: PathBuf,
+    pub(super) source: PathBuf,
     /// 来源为压缩包时插件在包中的目录前缀（以 `/` 结尾，位于根目录时为空串）。
     archive: Option<String>,
     root: PathBuf,
@@ -373,7 +373,10 @@ fn free_folder(root: &Path, id: &str) -> PathBuf {
     path
 }
 
-fn installed(root: &Path, id: &str) -> Result<Option<(PathBuf, Option<String>)>, String> {
+pub(super) fn installed(
+    root: &Path,
+    id: &str,
+) -> Result<Option<(PathBuf, Option<String>)>, String> {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) if fs::is_absent(&error) => return Ok(None),
@@ -450,7 +453,7 @@ fn prepare_plugin_at(
     })
 }
 
-fn prepare_folder(folder: PathBuf, root: &Path) -> Result<InstallPlugin, String> {
+pub(super) fn prepare_folder(folder: PathBuf, root: &Path) -> Result<InstallPlugin, String> {
     let folder = canonicalize(&folder).map_err(path_problem(&folder))?;
     let plugin = read_localized_manifest(&folder)?;
     prepare_plugin_at(folder, root, None, plugin)
@@ -750,7 +753,7 @@ fn place_binary(data: &Path, binary: &Binary, bytes: &[u8]) -> Result<(), String
     fs::create_new(&digest, binary.sha256.as_bytes()).map_err(path_problem(&digest))
 }
 
-fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
+pub(super) fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
     let InstallPlugin {
         source,
         archive,
@@ -1276,15 +1279,30 @@ impl App {
                 if moved && !self.development_plugin_has(&id) {
                     self.forget_all_plugin_secrets(&id);
                 }
+                let official_tools = !replaced_locally
+                    && official::is_official(&id)
+                    && source.as_ref().is_some_and(official::is_ours);
+                if moved && official_tools && self.config.plugins_active.remove(&id).is_some() {
+                    self.save_config();
+                    self.refresh_plugins();
+                }
+                let active_full = self.config.plugins_active.get(&id) == Some(&true);
                 let carry_id = id.clone();
                 let carry_version = version.clone();
                 let carry_permissions = permissions.clone();
                 self.update_state(move |state| {
-                    if moved || replaced_locally {
+                    if moved && official_tools {
+                        // 从官方市场安装的官方语言插件立即可提供工具，首次完整开启时仍须确认。
+                        state.approve_plugin(&carry_id, &carry_version, &carry_permissions);
+                    } else if moved || replaced_locally {
                         state.forget_plugin_approval(&carry_id);
-                    } else {
-                        // 同源更新沿用原有批准，已开启的插件不因此关闭；新声明的权限记为等待允许。
-                        state.carry_plugin_approval(&carry_id, &carry_version, &carry_permissions);
+                    } else if state
+                        .carry_plugin_approval(&carry_id, &carry_version, &carry_permissions)
+                        .is_none()
+                        && official_tools
+                        && !active_full
+                    {
+                        state.approve_plugin(&carry_id, &carry_version, &carry_permissions);
                     }
                     match source {
                         Some(source) => {
@@ -1369,7 +1387,13 @@ impl App {
                         .shared
                         .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
                     self.forget_plugin_update(&id);
-                    self.config.plugins_active.remove(&id);
+                    // 官方插件记为关闭，不再自动安装。
+                    if official::is_official(&id) {
+                        self.forget_used_plugin(&id);
+                        self.config.plugins_active.insert(id.clone(), false);
+                    } else {
+                        self.config.plugins_active.remove(&id);
+                    }
                     self.forget_all_plugin_secrets(&id);
                     self.save_config();
                 }

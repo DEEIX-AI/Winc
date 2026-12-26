@@ -1,4 +1,4 @@
-//! 图片预览：PNG、JPEG、GIF、WebP、BMP、ICO/CUR 解码为 RGBA，按窗口大小缩放显示；SVG 由
+//! 图片预览：PNG、JPEG、GIF、WebP、TIFF、BMP、ICO/CUR 解码为 RGBA，按窗口大小缩放显示；SVG 由
 //! [`crate::svg`] 按显示大小现场绘制。
 //!
 //! 解码在后台线程进行，标签先打开。很大的图先缩到长边不超过 `KEEP_MAX`（2560 像素）再保留：
@@ -20,6 +20,7 @@ pub use animation::Gif;
 #[cfg(target_os = "macos")]
 mod imageio;
 mod resample;
+mod tiff;
 
 /// 解码后保留的图片最大边长（像素）。
 ///
@@ -284,6 +285,7 @@ fn format_of(path: &Path) -> Option<&'static str> {
         "jpg" | "jpeg" | "jpe" | "jfif" => "JPEG",
         "gif" => "GIF",
         "webp" => "WebP",
+        "tif" | "tiff" => "TIFF",
         "bmp" | "dib" => "BMP",
         "ico" => "ICO",
         "cur" => "CUR",
@@ -416,7 +418,7 @@ fn png_dpi(bytes: &[u8]) -> Option<u32> {
 
 /// 同 [`load_bytes`]，但头部标明的像素数（宽 × 高）超过 `max_pixels` 时不解码，直接拒绝。
 ///
-/// 只接受 PNG、JPEG、GIF 和 WebP，不能读取尺寸时拒绝。
+/// 只接受 PNG、JPEG、GIF、WebP 和 TIFF，不能读取尺寸时拒绝。
 ///
 /// # Errors
 ///
@@ -490,6 +492,7 @@ fn decode(format: &str, bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), 
         "JPEG" => return decode_jpeg_fitted(bytes, max),
         "GIF" => return decode_gif(bytes, max),
         "WebP" => return decode_webp(bytes, max),
+        "TIFF" => return tiff::decode(bytes, max),
         "BMP" => decode_bmp(bytes),
         _ => decode_ico(bytes),
     }?;
@@ -507,6 +510,12 @@ fn sniff(bytes: &[u8]) -> Option<&'static str> {
         Some("GIF")
     } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         Some("WebP")
+    } else if bytes.starts_with(b"II\x2a\x00")
+        || bytes.starts_with(b"MM\x00\x2a")
+        || bytes.starts_with(b"II\x2b\x00")
+        || bytes.starts_with(b"MM\x00\x2b")
+    {
+        Some("TIFF")
     } else if bytes.starts_with(b"BM") {
         Some("BMP")
     } else if bytes.starts_with(&[0, 0, 1, 0]) {

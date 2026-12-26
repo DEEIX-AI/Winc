@@ -15,6 +15,7 @@ use crate::app::{
 use winc_layout::PickerParts;
 
 mod notice;
+mod plugin_rows;
 
 use notice::draw_notice;
 
@@ -175,6 +176,8 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
             || app_mut.overlays.picker.tab_windows.is_some()
         {
             String::new()
+        } else if let Some(list) = &app_mut.overlays.picker.source {
+            plugin_rows::source_hint(app_mut, frame, list, bar)
         } else if let Some(pick) = app_mut.overlays.picker.plugin() {
             // 插件的标题和名称最多占输入框一行的 40%，其余留给筛选的文字。
             let size = app_mut.fonts.ui_small;
@@ -242,6 +245,8 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     let plugin_placeholder = (app.overlays.picker.plugin()).map(|p| p.placeholder.clone());
     let placeholder = if let Some(text) = &plugin_placeholder {
         text.as_str()
+    } else if app.overlays.picker.source.is_some() {
+        t!("plugin-pick-placeholder")
     } else if app.overlays.picker.folders() {
         t!("workspace-picker-folders-placeholder")
     } else if app.overlays.picker.recent_files() {
@@ -314,8 +319,11 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         draw_name_rows(app, frame, &parts);
         return;
     }
+    if let Some(list) = &app.overlays.picker.source {
+        return plugin_rows::draw_source_rows(app, frame, &parts, list);
+    }
     if app.overlays.picker.plugin().is_some() {
-        draw_plugin_pick_rows(app, frame, &parts);
+        plugin_rows::draw_plugin_pick_rows(app, frame, &parts);
         return;
     }
     if app.overlays.picker.languages() {
@@ -606,47 +614,6 @@ fn draw_name_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         let clip = row.intersect(list);
         draw_pick_row(app, frame, row, i, clip);
         let x = ui_text(frame, app, row.x + PICKER_TEXT_X, row, label, p.text, clip);
-        let room = (row.right() - 14.0 - x - 12.0).max(0.0);
-        if room > 20.0 && !detail.is_empty() {
-            let text = ellipsize(frame, detail, app.fonts.ui_small, room);
-            ui_text_small(frame, app, x + 12.0, row, &text, p.text_dim, clip);
-        }
-    }
-}
-
-/// 绘制代码插件请用户选择的各项：文字，其后是淡色的说明。
-fn draw_plugin_pick_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
-    let p = &*app.palette;
-    let list = parts.list;
-    let Some(pick) = app.overlays.picker.plugin() else {
-        return;
-    };
-    let hits = &app.overlays.picker.hits;
-    if hits.is_empty() {
-        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
-        let message = t!("plugin-pick-empty");
-        ui_text(
-            frame,
-            app,
-            list.x + PICKER_TEXT_X,
-            row,
-            message,
-            p.text_dim,
-            list,
-        );
-        return;
-    }
-    let scroll = drawn_scroll(app.overlays.picker.scroll);
-    for i in parts.visible(scroll, hits.len()) {
-        let Some((label, detail)) = pick.rows.get(hits[i]) else {
-            continue;
-        };
-        let row = parts.row(i, scroll);
-        let clip = row.intersect(list);
-        draw_pick_row(app, frame, row, i, clip);
-        let room = (row.right() - 14.0 - row.x - PICKER_TEXT_X).max(0.0);
-        let label = ellipsize(frame, label, app.fonts.ui, room);
-        let x = ui_text(frame, app, row.x + PICKER_TEXT_X, row, &label, p.text, clip);
         let room = (row.right() - 14.0 - x - 12.0).max(0.0);
         if room > 20.0 && !detail.is_empty() {
             let text = ellipsize(frame, detail, app.fonts.ui_small, room);

@@ -1004,16 +1004,44 @@ impl DiffView {
     }
 
     /// 返回滚动位置为 `pos`、可见 `visible` 行时，距顶边 `below` 行（可以是小数）处对应的
-    /// 第 `side` 侧显示行。
+    /// 第 `side` 侧显示行。按改动对齐时，位于留空处取上下相邻的一行。
     pub fn row_under(&self, side: usize, pos: f64, visible: f64, below: f64) -> usize {
         let row = if self.unified {
             self.row_at(side, (pos + below).floor())
         } else if self.aligned {
-            self.row_at(side, pos + below)
+            return self.aligned_row_under(side, pos, visible, below);
         } else {
             self.side_scroll(side, pos, visible) + below
         };
         row.floor().max(0.0) as usize
+    }
+
+    /// 两侧按改动对齐时的 [`DiffView::row_under`]。
+    ///
+    /// 位于较短一侧的留空处时，在上下相邻的两行中优先取露出的一行，都露出或都没有露出时取较近
+    /// 的一行。下面是折叠行时取上面的一行。
+    fn aligned_row_under(&self, side: usize, pos: f64, visible: f64, below: f64) -> usize {
+        let at = pos + below;
+        let row = self.aligned_row_at(side, at).floor().max(0.0) as usize;
+        let i = self.knots.partition_point(|k| k.0 <= at);
+        let (start, from) = self.knot(side, i);
+        let Some(&(end, to)) = self.knots.get(i) else {
+            return row;
+        };
+        // 留空从该侧在这一段的最后一行之下开始，到这一段的结尾。
+        let gap = start + to[side] - from;
+        let is_line = |row: usize| matches!(self.rows[side].get(row), Some(SideRow::Line { .. }));
+        if at < gap || row == 0 || !is_line(row - 1) {
+            return row;
+        }
+        let (above_shown, below_shown) = (gap > pos, end < pos + visible);
+        let nearer_above = if above_shown == below_shown {
+            at - gap < end - at
+        } else {
+            above_shown
+        };
+        let folded = matches!(self.rows[side].get(row), Some(SideRow::Fold { .. }));
+        if folded || nearer_above { row - 1 } else { row }
     }
 
     /// 计算滚动位置为 `pos`、可见 `visible` 行时左侧的滚动位置，换算方式同

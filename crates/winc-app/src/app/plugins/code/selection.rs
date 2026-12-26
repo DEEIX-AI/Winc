@@ -1,4 +1,5 @@
-//! 光标、选区与可见行变化的通知 `winc/selectionChanged`，插件用 `winc/watchSelection` 开启。
+//! 设置选区的请求 `winc/setSelection`，以及光标、选区与可见行变化的通知
+//! `winc/selectionChanged`，后者由插件用 `winc/watchSelection` 开启。
 //!
 //! 只有开启了通知的进程才参与比较，没有这样的进程时每轮只多一次遍历。
 
@@ -6,8 +7,8 @@ use std::ops::Range;
 
 use winc_editor::DocumentId;
 
-use super::editor::{selection_fields, text_document};
-use super::messages::{self, Inbound, Reason};
+use super::editor::{Failure, offset, selection_fields, snapshot_bytes, text_document};
+use super::messages::{self, Inbound, Position, Reason, Request};
 use super::*;
 
 /// 两次 `winc/selectionChanged` 之间的最短间隔（50 毫秒）。
@@ -35,6 +36,47 @@ pub(super) struct Watch {
     at: Option<Instant>,
 }
 
+/// `winc/setSelection` 的参数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SelectionRequest {
+    /// 文档在本窗口中的标识。
+    pub(super) document: u64,
+    /// 插件读取文档时的版本号。
+    revision: u64,
+    /// 各选区的起点、终点和光标是否在起点，主选区在前。
+    selections: Vec<(Position, Position, bool)>,
+}
+
+/// 读取 `winc/setSelection` 的参数，选区的形式同 `winc/getEditor` 的应答。位置是否在文本之内
+/// 要对照文档检查。
+pub(super) fn set_selection(params: &Json) -> Result<Request, Reason> {
+    const METHOD: &str = "winc/setSelection";
+    let bad = |field| Reason::BadParams {
+        method: METHOD,
+        field,
+    };
+    let number = |field| {
+        messages::integer(params.get(field), 0.0, messages::MAX_INTEGER).ok_or_else(|| bad(field))
+    };
+    let selections = (params.get("selections").and_then(Json::as_array))
+        .filter(|items| (1..=winc_editor::MAX_CURSORS).contains(&items.len()))
+        .ok_or_else(|| bad("selections"))?
+        .iter()
+        .map(|item| {
+            let start = messages::position(item.get("start")).ok_or_else(|| bad("start"))?;
+            let end = (messages::position(item.get("end")).filter(|end| *end >= start))
+                .ok_or_else(|| bad("end"))?;
+            let reversed = messages::optional_bool(item, METHOD, "reversed")?.unwrap_or(false);
+            Ok((start, end, reversed))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Request::SetSelection(SelectionRequest {
+        document: number("document")?,
+        revision: number("revision")?,
+        selections,
+    }))
+}
+
 /// 读取 `winc/watchSelection` 的参数。
 pub(super) fn watch_selection(params: &Json) -> Result<Inbound, Reason> {
     match params.get("enabled") {
@@ -53,6 +95,89 @@ impl App {
         {
             process.selection = enabled.then(Watch::default);
         }
+    }
+
+    /// 执行插件 `plugin` 的 `winc/setSelection`：重叠的选区合并，光标撤销可以退回之前的选区。
+    ///
+    /// 要求获准的 `commands` 权限，不改变焦点和标签。文档显示着时滚动到主光标。插件的命令现在
+    /// 不能执行，或用户正在组字、拖动文本、逐处确认替换时不改动选区，应答的 `applied` 为假。
+    /// Vim 层作用于该文档时丢弃用户未完成的按键，避免命令作用于新的位置。
+    pub(super) fn code_set_selection(
+        &mut self,
+        plugin: &str,
+        request: &SelectionRequest,
+        receipt: &workspace::Receipt,
+    ) -> Result<Json, Failure> {
+        if !self.code_has_permission(plugin, &Permission::Commands) {
+            return Err(Failure::Denied);
+        }
+        let id = DocumentId(request.document);
+        let doc = (self.editor.document(id))
+            .filter(|doc| text_document(doc))
+            .filter(|doc| doc.revision == request.revision && !doc.in_provisional())
+            .ok_or(Failure::Changed)?;
+        if let Some(path) = self.code_git_document(id) {
+            return Err(Failure::InGitFolder(path));
+        }
+        let content = doc.text();
+        snapshot_bytes(content, false)?;
+        let place =
+            |at, field| offset(content, at).ok_or(Failure::Params(Reason::SelectionOutside(field)));
+        let selections = (request.selections.iter())
+            .map(|&(start, end, reversed)| {
+                let (start, end) = (place(start, "start")?, place(end, "end")?);
+                Ok(match reversed {
+                    true => Selection::new(end, start),
+                    false => Selection::new(start, end),
+                })
+            })
+            .collect::<Result<Vec<_>, Failure>>()?;
+        if !receipt.valid() {
+            return Err(Failure::Changed);
+        }
+        let ready = self.code_command_surface_ready()
+            && self.ime.preedit.is_empty()
+            && !self.pointer.drag.on_text()
+            && !self.vim_confirming();
+        if ready {
+            let select = |app: &mut App| {
+                if let Some(doc) = app.editor.document_mut(id) {
+                    doc.record_cursors();
+                    doc.set_selections(selections.clone(), 0);
+                }
+            };
+            let active = self.editor.active().is_some_and(|doc| doc.id == id);
+            let shown_in: Vec<_> = self
+                .background_panes()
+                .into_iter()
+                .filter(|&pane| {
+                    self.editor
+                        .panes
+                        .other(pane)
+                        .is_some_and(|tabs| tabs.active == Some(id))
+                })
+                .collect();
+            if active || shown_in.is_empty() {
+                select(self);
+                if active {
+                    self.cursors_changed();
+                }
+            }
+            for pane in shown_in {
+                // 各窗格的选区分开保存，更新显示着该文档的背景窗格并滚到主光标。
+                self.with_pane(pane, |app| {
+                    select(app);
+                    app.cursors_changed();
+                });
+            }
+            let target = self.vim_target().map(|at| self.editor.documents[at].id);
+            if target == Some(id) {
+                self.vim_drop_pending();
+                self.vim_sync();
+            }
+            self.request_redraw();
+        }
+        Ok(Json::object([("applied", Json::Bool(ready))]))
     }
 
     /// 当前文本文档的光标状态，当前标签不是文本文档时为 `None`。

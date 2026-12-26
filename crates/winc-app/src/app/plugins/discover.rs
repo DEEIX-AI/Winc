@@ -629,7 +629,12 @@ impl App {
         let (dir, _) = super::inputs::paths::browse_start(kind, &typed, None, None);
         let dir = dir.or(home);
         let field = match target {
-            MenuTarget::PluginChoice(row) => PickField::Setting(Box::new(row)),
+            MenuTarget::PluginChoice(row) => {
+                let Some((id, setting)) = self.plugin_setting(row) else {
+                    return;
+                };
+                PickField::Setting(Box::new((row, id.to_owned(), setting.key.clone())))
+            }
             MenuTarget::PluginInputChoice(index) => PickField::Input(index),
             _ => return,
         };

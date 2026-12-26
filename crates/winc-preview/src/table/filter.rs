@@ -160,31 +160,35 @@ impl SheetFilter {
             .collect()
     }
 
-    /// 计算应用筛选与排序后的可见行号列表；未启用任何筛选和排序（或仅有表头行）时返回 `None`。
+    /// 计算应用筛选与排序后的可见行号列表；未启用任何筛选和排序（或没有数据行）时返回 `None`。
     ///
-    /// 返回的列表始终以第 0 行（表头）开头，其余为满足全部列筛选条件并按排序规则排列的数据行号。
+    /// 无独立列头时返回列表以第 0 行（表头）开头，其余为满足全部列筛选条件并按排序规则排列的数据行号；
+    /// 有独立列头（如 SQLite）时全部行均为数据行。
     pub fn compute_rows(&self, sheet: &Sheet) -> Option<Vec<usize>> {
-        if !self.is_active() || sheet.row_count() <= 1 {
+        let start = sheet.data_start_row();
+        if !self.is_active() || sheet.row_count() <= start {
             return None;
         }
         let active = self.active_columns(None);
         let mut rows = Vec::with_capacity(sheet.row_count());
-        rows.push(0);
-        for r in 1..sheet.row_count() {
+        for r in 0..start {
+            rows.push(r);
+        }
+        for r in start..sheet.row_count() {
             if row_matches(sheet, r, &active) {
                 rows.push(r);
             }
         }
 
         if let Some((sort_col, order)) = self.sort
-            && rows.len() > 2
+            && rows.len() > start + 1
         {
-            let mut keyed: Vec<(SortKey<'_>, usize)> = rows[1..]
+            let mut keyed: Vec<(SortKey<'_>, usize)> = rows[start..]
                 .iter()
                 .map(|&row| (SortKey::new(sheet.cell(row, sort_col)), row))
                 .collect();
             keyed.sort_by(|(a, _), (b, _)| a.compare(b, order));
-            for (slot, (_, row)) in rows[1..].iter_mut().zip(keyed) {
+            for (slot, (_, row)) in rows[start..].iter_mut().zip(keyed) {
                 *slot = row;
             }
         }
@@ -211,14 +215,15 @@ pub struct UniqueValues {
 ///
 /// 遵循其他列的生效筛选（级联筛选），但忽略 `column` 自身的筛选，以便用户随时重新勾选被排除的值。
 pub fn unique_values(sheet: &Sheet, column: usize, filter: &SheetFilter) -> UniqueValues {
-    if sheet.row_count() <= 1 {
+    let start = sheet.data_start_row();
+    if sheet.row_count() <= start {
         return UniqueValues::default();
     }
     let others = filter.active_columns(Some(column));
 
     let mut counts: HashMap<&str, usize> = HashMap::new();
     let mut truncated = false;
-    for r in 1..sheet.row_count() {
+    for r in start..sheet.row_count() {
         if !row_matches(sheet, r, &others) {
             continue;
         }

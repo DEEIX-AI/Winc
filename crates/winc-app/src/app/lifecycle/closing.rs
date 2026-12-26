@@ -1103,6 +1103,7 @@ impl App {
         self.leave_lsp();
         self.hits.plugin_page.clear();
         self.hits.page_images.clear();
+        self.hits.page_items.clear();
         self.hits.page_tables.clear();
         self.hide_window();
     }

@@ -355,8 +355,12 @@ pub enum Unsupported {
     Image,
     /// xlsx 工作簿：编辑区显示表格（见 `Document::table`）。
     Workbook,
+    /// SQLite 数据库：编辑区以只读表格显示各张数据表（见 `Document::table`）。
+    Sqlite,
     /// docx 文字文档：编辑区显示转换成 Markdown 后排版的阅读视图，由界面读取和转换。
     Docx,
+    /// pptx 演示文稿：编辑区逐页渲染为幻灯片视图（与 [`Unsupported::Pdf`] 共用分页浏览）。
+    Pptx,
     /// EPUB 电子书：与 [`Unsupported::Docx`] 相同，显示转换成 Markdown 后排版的阅读视图。
     Epub,
     /// PDF：编辑区逐页显示，由界面读取和渲染。
@@ -373,6 +377,11 @@ impl Unsupported {
     /// 是否显示转换成 Markdown 后排版的阅读视图（docx、EPUB）。
     pub fn reads_as_markdown(&self) -> bool {
         matches!(self, Unsupported::Docx | Unsupported::Epub)
+    }
+
+    /// 是否逐页渲染为分页阅读视图（PDF、pptx）。
+    pub fn reads_as_pages(&self) -> bool {
+        matches!(self, Unsupported::Pdf | Unsupported::Pptx)
     }
 }
 
@@ -395,7 +404,9 @@ impl std::fmt::Display for Unsupported {
         match self {
             Unsupported::Image => f.write_str(t!("editor-unsupported-image")),
             Unsupported::Workbook => f.write_str(t!("editor-unsupported-workbook")),
+            Unsupported::Sqlite => f.write_str(t!("editor-unsupported-sqlite")),
             Unsupported::Docx => f.write_str(t!("editor-unsupported-docx")),
+            Unsupported::Pptx => f.write_str(t!("editor-unsupported-pptx")),
             Unsupported::Epub => f.write_str(t!("editor-unsupported-epub")),
             Unsupported::Pdf => f.write_str(t!("editor-unsupported-pdf")),
             Unsupported::Binary(size) => {
@@ -706,6 +717,64 @@ impl Document {
     /// 创建内容为空、没有路径的文档。
     pub fn empty(id: DocumentId) -> Self {
         Self::from_text(id, "")
+    }
+
+    /// 复制一份用于新窗口打开的文档副本，保留当前文本内容、未保存状态、语言、编码与视图位置。
+    ///
+    /// 尚未读取或非内存文本的磁盘文档（如图片、PDF、十六进制视图、大文件）生成对应的待读取占位，
+    /// 由目标窗口重新打开；既非内存文本又无路径的特殊标签返回 `None`。
+    pub fn clone_for_window(&self, id: DocumentId) -> Option<Self> {
+        if self.pending || !self.edits_text() || self.text.rope().is_none() {
+            let path = self.path.clone()?;
+            let mut copy = Self::pending(id, path);
+            copy.opened_path = self.opened_path.clone();
+            copy.chosen = self.chosen;
+            copy.pending_as_text = self.pending_as_text;
+            copy.pending_hex = self.pending_hex || self.hex.is_some();
+            copy.pending_new = self.pending_new;
+            copy.selection = self.selection;
+            copy.scroll_line = self.scroll_line;
+            copy.scroll_x = self.scroll_x;
+            if self.language_chosen {
+                copy.choose_language(self.highlighter.language());
+            }
+            return Some(copy);
+        }
+        let rope = self.text.rope()?;
+        let mut copy = Self::from_content(id, Content::Rope(rope.clone()));
+        copy.path = self.path.clone();
+        copy.opened_path = self.opened_path.clone();
+        copy.untitled_name = self.untitled_name.clone();
+        copy.empty_origin = self.empty_origin;
+        copy.selection = self.selection;
+        copy.scroll_line = self.scroll_line;
+        copy.scroll_x = self.scroll_x;
+        copy.line_ending = self.line_ending;
+        copy.encoding = self.encoding;
+        copy.utf16_bom = self.utf16_bom;
+        copy.chosen = self.chosen;
+        copy.escape_origin = self.escape_origin.clone();
+        copy.detected_indent = self.detected_indent;
+        copy.editorconfig = self.editorconfig.clone();
+        copy.indent_override = self.indent_override;
+        copy.tab_width_override = self.tab_width_override;
+        copy.readonly = self.readonly;
+        copy.locked = self.locked;
+        copy.preview_locked = self.preview_locked;
+        copy.split = self.split;
+        copy.rendered = self.rendered;
+        copy.readonly_before_preview = self.readonly_before_preview;
+        copy.highlighter = Highlighter::new(self.highlighter.language());
+        copy.language_chosen = self.language_chosen;
+        copy.disk_mtime = self.disk_mtime;
+        copy.source = self.source.clone();
+        copy.disk_len = self.disk_len;
+        copy.conflict = self.conflict;
+        copy.deleted_on_disk = self.deleted_on_disk;
+        if self.is_dirty() {
+            copy.history.mark_unsaved();
+        }
+        Some(copy)
     }
 
     /// 用给定文本创建没有路径的文档，换行风格取默认值。

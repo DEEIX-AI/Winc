@@ -57,8 +57,9 @@ use winc_lsp::Peer;
 use super::pages::{PageEvent, PageNode, PageState, PageTree};
 use super::*;
 
-pub(crate) use annotations::{Note, NoteKey, ShownNotes};
+pub(crate) use annotations::{Note, NoteKey, NoteMenu, ShownNote, ShownNotes};
 pub(crate) use asks::{FilesAsk, PluginPick};
+pub(crate) use marks::FileMark;
 pub(in crate::app::plugins) use page_size::SentSize;
 pub(crate) use process::{CodeStarted, launching_plugins, wait_plugin_launches};
 pub(crate) use saving::PageLimit;
@@ -67,6 +68,7 @@ pub(in crate::app::plugins) use spec::PageIcon;
 pub(in crate::app) use spec::{Blocked, CodeLaunch, CodePage, CodePlugin, CodeTarget, resolve};
 pub(super) use targets::opened_params;
 pub(in crate::app) use targets::{CodeProcessAction, CodeSource};
+pub(super) use terminals::PendingTerminal;
 
 /// 没有页面也没有新动静的进程在这段时间之后被请求退出（5 分钟）。
 const IDLE_EXIT: Duration = Duration::from_secs(300);
@@ -598,6 +600,8 @@ pub(crate) struct CodeProcesses {
     line_marks: HashMap<DocumentId, marks::LineMarks>,
     /// 插件为跟踪的文档给出的行尾文字与行号栏图标。
     notes: HashMap<DocumentId, annotations::Notes>,
+    /// 各插件的标注用到的自带图标。
+    note_icons: annotations::IconFiles,
     /// 已经用过的标注序号。
     note_serial: u64,
     /// 进程退出后使已合并的行标记失效。
@@ -753,6 +757,20 @@ impl App {
                 self.code_interacted(plugin);
                 let params = with_tab(&[("page", page), ("id", &id)]);
                 self.code_send(plugin, "winc/click", params);
+            }
+            PageEvent::ClickItem { id, item } => {
+                self.code_interacted(plugin);
+                let params = with_tab(&[("page", page), ("id", &id), ("item", &item)]);
+                self.code_send(plugin, "winc/click", params);
+            }
+            // 定位选中项时 Winc 也会展开上级，授权由用户操作的入口给出。
+            PageEvent::Expand { id, item, open } => {
+                let mut params = with_tab(&[("page", page), ("id", &id), ("item", &item)]);
+                if let Json::Object(fields) = &mut params {
+                    fields.insert("property".into(), Json::String("expanded".into()));
+                    fields.insert("value".into(), Json::Bool(open));
+                }
+                self.code_send(plugin, "winc/change", params);
             }
             PageEvent::ClickUrl(url) => {
                 self.code_interacted(plugin);
@@ -948,6 +966,7 @@ impl App {
                     settings: Json::Object(BTreeMap::new()),
                     secrets: Vec::new(),
                     documents: Vec::new(),
+                    patterns: Vec::new(),
                     completion: None,
                     formatting: None,
                     worktrees: false,

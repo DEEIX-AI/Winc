@@ -141,8 +141,6 @@ pub fn run() {
         winc_config::files::import_into_portable();
     }
 
-    // 配置中某个服务器的一项写了无法识别的键时，按内置服务器的设置节提示应写入的位置。
-    winc_config::set_settings_sections(winc_lsp::settings_section);
     winc_layout::set_shell_types_available(shell_integration::types_available);
 
     // 首次读取使用系统语言，确定界面语言后按需重新生成提示。
@@ -496,6 +494,7 @@ pub fn run() {
         // 测量时没有状态文件：不记录版本，开始页也不显示「首次设置」。
         if app.store.state_path.is_some() {
             app.note_version();
+            app.note_language_plugins();
         }
         // 从命令行打开的目录和文件同样记入「最近打开」。
         app.remember_workspace();

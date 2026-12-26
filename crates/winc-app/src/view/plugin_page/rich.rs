@@ -2,7 +2,7 @@
 //! 主题取色，并按终端的对比度设置调整到在底色上可读。
 
 use super::*;
-use crate::app::plugins::pages::{SpanColor, SpanStyle};
+use crate::app::plugins::pages::SpanStyle;
 use crate::plugin_page::{RichLines, TONE_PAD, rich_font, rich_line};
 use winc_theme::readable;
 
@@ -64,7 +64,7 @@ pub(super) fn draw_rich(
             let band = Rect::new(x + run.x, row.y, run.w, line);
             let behind = match style.bg {
                 Some(bg) => {
-                    let bg = span_color(app, bg);
+                    let bg = bg.color(&app.palette);
                     frame.rect(band.intersect(clip), bg);
                     bg
                 }
@@ -113,7 +113,7 @@ pub(super) fn draw_rich(
 fn text_color(app: &App, lines: &RichLines, style: &SpanStyle, behind: Color) -> Color {
     let p = &app.palette;
     let fg = match style.fg {
-        Some(fg) => span_color(app, fg),
+        Some(fg) => fg.color(&app.palette),
         None if style.link.is_some() => p.accent,
         None if lines.muted => p.text_muted,
         None => p.text,
@@ -126,13 +126,5 @@ fn text_color(app: &App, lines: &RichLines, style: &SpanStyle, behind: Color) ->
     match style.dim {
         true => behind.mix(fg, DIM),
         false => fg,
-    }
-}
-
-/// 文字段颜色 `color` 在当前主题中的颜色。
-fn span_color(app: &App, color: SpanColor) -> Color {
-    match color {
-        SpanColor::Ansi(n) => app.palette.ansi[usize::from(n) & 15],
-        SpanColor::Rgb(rgb) => Color::hex(rgb),
     }
 }

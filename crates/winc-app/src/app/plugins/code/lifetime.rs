@@ -279,6 +279,7 @@ impl App {
         let removed = plugins.code.running.remove(plugin);
         plugins.watch_keys();
         let code = &mut plugins.code;
+        code.note_icons.forget(plugin);
         let marks = code.file_marks.remove(plugin);
         let repaint = marks.is_some()
             || removed
@@ -305,6 +306,33 @@ impl App {
         self.clear_plugin_problem_sources(problems.as_slice());
         self.code_terminals_stop(terminals);
         self.code_asks_tick();
+    }
+
+    /// 处理插件 `plugin` 发来的 `$/cancelRequest`：撤销在途任务、差异、终端读取、待保存终端启动与询问。
+    pub(super) fn code_cancel(&mut self, plugin: &str, id: Json, now: Instant) {
+        self.code_language_cancel(plugin, &id);
+        let saved = self
+            .plugin_runtime
+            .command_runs
+            .cancel_pending_terminal(plugin, &id);
+        let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
+        else {
+            return;
+        };
+        for job in &mut process.jobs {
+            job.cancel_request(&id);
+        }
+        process.diffs.cancel_request(&id);
+        if process.terminals.cancel(&id) || saved {
+            let (code, message) = host::cancelled();
+            process.send(messages::error_response(id.clone(), code, &message), now);
+        }
+        if process.asking.as_ref().is_some_and(|a| a.id == id) {
+            process.asking = None;
+            let (code, message) = host::cancelled();
+            process.send(messages::error_response(id, code, &message), now);
+            self.code_asks_tick();
+        }
     }
 
     /// 关闭窗口或停用模块时撤销所有启动、任务及文档订阅。

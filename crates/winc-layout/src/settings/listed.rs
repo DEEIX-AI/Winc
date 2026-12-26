@@ -11,9 +11,13 @@ pub struct Listed {
     pub theme_import: Option<bool>,
     /// 「修复工具」一组列出的语言 id。
     pub fix: Vec<&'static str>,
-    /// 「服务器」一组列出的各行：（语言 id，该语言的第几个服务器）。语言包括配置了命令的、内置
-    /// 服务器已安装的，以及在设置中加入的。
+    /// 「服务器」一组列出的各行：（语言 id，该语言的第几个服务器）。语言包括配置了命令的、已安装的
+    /// 插件提供服务器的，以及在设置中加入的。
     pub lsp: Vec<(&'static str, usize)>,
+    /// 「调试适配器」一组列出的适配器的类型。
+    pub debug_adapters: Vec<&'static str>,
+    /// 插件为各语言提供的服务器：（语言 id，服务器名称），搜索设置时按名称查找。
+    pub lsp_names: Vec<(&'static str, String)>,
     /// 已安装的插件行数。
     pub plugins: usize,
     /// 各插件行的说明。
@@ -103,6 +107,12 @@ pub fn kept(text: &str) -> &'static str {
     found
 }
 impl Listed {
+    /// 语言服务器的一行 `setting` 的语言是否有名称含有 `query`（小写）的服务器。
+    pub fn names_server(&self, setting: Setting, query: &str) -> bool {
+        matches!(setting, Setting::LspCommand(id, _) if (self.lsp_names.iter())
+            .any(|(language, name)| *language == id && name.to_lowercase().contains(query)))
+    }
+
     /// 返回设置项 `setting` 的说明。「保存时格式化」有随插件变化的说明时用它；已信任仓库显示完整路径。
     pub fn description(&self, setting: Setting) -> Option<Cow<'_, str>> {
         match (setting, &self.format_on_save_note) {

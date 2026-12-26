@@ -479,6 +479,7 @@ pub(super) fn tab_menu(
         Item(MoveToSplitRight, docs.len() > 1),
         Item(MoveToSplitDown, docs.len() > 1),
         Item(MoveToNewWindow, movable),
+        Item(CopyToNewWindow, movable),
         Item(MoveToOtherWindow, movable && other_window),
         Separator,
         Item(CopyPath, file.copy),

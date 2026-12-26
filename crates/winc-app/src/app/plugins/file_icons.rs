@@ -3,7 +3,7 @@
 use cpui_render::{Frame, Rect};
 use winc_syntax::FileNames;
 
-use super::interface::Icon;
+use super::interface::{Icon, IconPixels};
 use super::*;
 
 /// 文件图标在逻辑像素中的最长边，略大于 12 像素宽的文件图标位，与同一行的文字留有间隔。
@@ -19,13 +19,14 @@ pub(super) struct FileIcons {
 impl FileIcons {
     /// 加入插件 `plugin` 的文件图标，`loaded` 是各条目已读取的图标。
     ///
-    /// 已有插件登记的扩展名或文件名保留原条目，并向 `problems` 报告冲突。
+    /// 已有插件登记的扩展名或文件名保留原条目，冲突合并为 `problems` 中的一条。
     pub(super) fn add(
         &mut self,
         plugin: &Plugin,
         loaded: &[Option<Icon>],
         problems: &mut Vec<String>,
     ) {
+        let mut taken = Vec::new();
         for (entry, icon) in plugin.file_icons.iter().zip(loaded) {
             let Some(icon) = icon else { continue };
             let index = self.icons.len();
@@ -36,12 +37,16 @@ impl FileIcons {
                 if self.names.insert(name, exact, index) {
                     used = true;
                 } else {
-                    problems.push(super::contributions::conflict("fileIcons", name));
+                    taken.push(name.clone());
                 }
             }
             if used {
                 self.icons.push(icon.clone());
             }
+        }
+        if !taken.is_empty() {
+            let names = super::provides::listed(&taken);
+            problems.push(super::contributions::conflict("fileIcons", &names));
         }
     }
 
@@ -57,8 +62,8 @@ impl App {
         self.contributions()?.file_icons.find(name)
     }
 
-    /// 以 `center` 为中心绘制序号为 `index` 的插件文件图标。图标尚未栅格化时返回 `false`，调用方
-    /// 绘制内置图标。
+    /// 以 `center` 为中心绘制序号为 `index` 的插件文件图标。图标正在栅格化时留空，无法绘制时返回
+    /// `false`，调用方绘制内置图标。
     pub(crate) fn draw_plugin_file_icon(
         &self,
         frame: &mut Frame<'_>,
@@ -74,8 +79,10 @@ impl App {
         };
         let scale = frame.scale();
         let edge = (EDGE * scale).round().max(1.0) as u32;
-        let Some(pixels) = icon.natural(self, edge) else {
-            return false;
+        let pixels = match icon.natural(self, edge) {
+            IconPixels::Ready(pixels) => pixels,
+            IconPixels::Pending => return true,
+            IconPixels::Failed => return false,
         };
         let fit = EDGE / pixels.width.max(pixels.height).max(1) as f32;
         let (w, h) = (pixels.width as f32 * fit, pixels.height as f32 * fit);

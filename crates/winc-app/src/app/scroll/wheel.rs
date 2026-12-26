@@ -8,8 +8,6 @@ use super::*;
 
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use crate::app::animation::ease_out;
-
 /// 其他系统上鼠标滚轮滚动一格的距离（逻辑像素）。
 ///
 /// 依据 Wayland 的 `axis_value120`：一格记为 120，每单位合 1 逻辑像素。
@@ -40,8 +38,20 @@ const SCROLL_INPUT_HOLD: Duration = Duration::from_millis(20);
 
 /// 鼠标滚轮一段过渡的基础时长，取跳转式滚动的时长。
 ///
-/// 同方向连续滚动时，新一段的时长为此值与上一段已运行时间之和，速度不在每格之间从零重新开始。
+/// 同方向连续滚动时，新一段的时长为此值与上一段已运行时间之和，速度从上一段当前的速度开始。
 const WHEEL_GLIDE_DURATION: Duration = crate::app::animation::SCROLL_GLIDE;
+
+/// 一段过渡的初速度上限，单位为该段的平均速度。不续接上一段的过渡取该值，此时进度与
+/// `ease_out` 相同。
+const GLIDE_SPEED: f32 = 3.0;
+
+/// 返回时间进度 `t`（0 到 1）对应的距离比例和速度。`start` 是 `t` 为 0 时的速度，终点速度为 0，
+/// 速度的单位为整段的平均速度。
+fn glide_curve(t: f32, start: f32) -> (f32, f32) {
+    let at = start * t * (1.0 - t).powi(2) + t * t * (3.0 - 2.0 * t);
+    let speed = (1.0 - t) * (start * (1.0 - 3.0 * t) + 6.0 * t);
+    (at, speed)
+}
 
 /// 触控板手势锁定的滚动方向。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +90,8 @@ pub struct WheelGlide {
     distance: (f32, f32),
     /// 本段已经应用的比例（缓出之后），取值 0 到 1。
     applied: f32,
+    /// 本段的初速度，见 [`glide_curve`]。
+    speed: f32,
     /// 本段过渡的开始时刻；同方向续接时为上一帧的时刻。
     started: Instant,
     /// 本段过渡的时长；同方向续接时随上一段已运行的时间延长。
@@ -113,18 +125,29 @@ impl WheelGlide {
             return false;
         }
         let ran = self.sampled.saturating_duration_since(self.started);
-        self.distance = (left.0 + delta.0, left.1 + delta.1);
+        let duration = WHEEL_GLIDE_DURATION + ran;
+        let distance = (left.0 + delta.0, left.1 + delta.1);
+        let length = |(x, y): (f32, f32)| x.hypot(y);
+        let (_, speed) = glide_curve(self.progress(self.sampled), self.speed);
+        let speed = speed * length(self.distance) / self.duration.as_secs_f32();
+        self.speed = (speed * duration.as_secs_f32() / length(distance)).clamp(0.0, GLIDE_SPEED);
+        self.distance = distance;
         self.applied = 0.0;
         self.started = self.sampled;
-        self.duration = WHEEL_GLIDE_DURATION + ran;
+        self.duration = duration;
         true
+    }
+
+    /// 返回时刻 `now` 的时间进度，取值 0 到 1。
+    fn progress(&self, now: Instant) -> f32 {
+        let elapsed = now.saturating_duration_since(self.started).as_secs_f32();
+        (elapsed / self.duration.as_secs_f32()).min(1.0)
     }
 
     /// 在时刻 `now` 应用本帧应滚动的距离，返回该距离以及过渡是否已经结束。
     fn take_step(&mut self, now: Instant) -> ((f32, f32), bool) {
-        let elapsed = now.saturating_duration_since(self.started).as_secs_f32();
-        let progress = (elapsed / self.duration.as_secs_f32()).min(1.0);
-        let applied = ease_out(progress);
+        let progress = self.progress(now);
+        let (applied, _) = glide_curve(progress, self.speed);
         let fraction = applied - self.applied;
         self.applied = applied;
         self.sampled = now;
@@ -245,6 +268,25 @@ impl App {
         }
     }
 
+    /// 滚动量 `delta` 对应的距离（逻辑像素），向左和向上滚动为正。
+    pub(in crate::app) fn wheel_distance(
+        &self,
+        delta: MouseScrollDelta,
+        continuous: bool,
+    ) -> (f32, f32) {
+        match delta {
+            MouseScrollDelta::LineDelta(x, y) => {
+                let (step_x, step_y) = self.wheel_step();
+                let speed = if continuous { 1.0 } else { self.wheel_speed() };
+                (x * step_x * speed, y * step_y * speed)
+            }
+            MouseScrollDelta::PixelDelta(p) => {
+                let scale = (self.frame.renderer.as_ref()).map_or(1.0, |r| r.scale());
+                (p.x as f32 / scale, p.y as f32 / scale)
+            }
+        }
+    }
+
     /// 处理滚轮事件 `delta`：滚动鼠标所在区域对应的内容。
     ///
     /// `gesture` 为 `true` 时触控板的滚动在整个手势中只沿手势开始时的主方向（见
@@ -253,24 +295,12 @@ impl App {
     pub(in crate::app) fn scroll_by_wheel(&mut self, delta: MouseScrollDelta, gesture: bool) {
         self.dismiss_hint();
         self.dismiss_lsp_hover();
-        let scale = self
-            .frame
-            .renderer
-            .as_ref()
-            .map_or(1.0, |renderer| renderer.scale());
         let now = Instant::now();
         let continuous = self
             .scroll
             .wheel
             .is_continuous(delta, now, FRACTIONAL_LINE_IS_TOUCHPAD);
-        let (dx, dy) = match delta {
-            MouseScrollDelta::LineDelta(x, y) => {
-                let (step_x, step_y) = self.wheel_step();
-                let speed = if continuous { 1.0 } else { self.wheel_speed() };
-                (x * step_x * speed, y * step_y * speed)
-            }
-            MouseScrollDelta::PixelDelta(p) => (p.x as f32 / scale, p.y as f32 / scale),
-        };
+        let (dx, dy) = self.wheel_distance(delta, continuous);
         // 鼠标位于全屏查看的图上时，滚动用于平移或缩放图，不再传给被遮住的预览。
         if self.diagram_view_wheel(dx, dy) {
             self.pace_wheel_frame();
@@ -426,6 +456,7 @@ impl App {
             self.scroll.wheel.glide = Some(WheelGlide {
                 distance: delta,
                 applied: 0.0,
+                speed: GLIDE_SPEED,
                 started: now,
                 duration: WHEEL_GLIDE_DURATION,
                 sampled: now,
@@ -497,6 +528,41 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 连续滚动时速度在新的一格到达的时刻不突变，停下后滚完全部距离。
+    #[test]
+    fn repeated_notches_keep_the_speed_of_the_running_glide() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut glide = WheelGlide {
+            distance: (0.0, 60.0),
+            applied: 0.0,
+            speed: GLIDE_SPEED,
+            started: start,
+            duration: WHEEL_GLIDE_DURATION,
+            sampled: start,
+            target: ScrollTarget::Popup,
+            origin: (0.0, 0.0),
+            shift: false,
+            pane: winc_editor::panes::PaneId(0),
+        };
+        let mut moved = 0.0;
+        let mut steps = Vec::new();
+        for ms in (8..=1200).step_by(8) {
+            let ((_, dy), _) = glide.take_step(at(ms));
+            moved += dy;
+            if (240..=720).contains(&ms) {
+                steps.push(dy);
+            }
+            if ms % 80 == 0 && ms <= 720 {
+                assert!(glide.extend((0.0, 60.0)));
+            }
+        }
+        assert!((moved - 600.0).abs() < 0.1, "{moved}");
+        let slowest = steps.iter().copied().fold(f32::MAX, f32::min);
+        let fastest = steps.iter().copied().fold(0.0, f32::max);
+        assert!(fastest < slowest * 1.3, "{slowest} {fastest}");
+    }
 
     #[test]
     fn fractional_line_deltas_are_tracked_as_continuous_touchpad_gestures() {

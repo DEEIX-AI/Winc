@@ -411,6 +411,17 @@ fn reserved_env(name: &str) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case("WINC_"))
 }
 
+/// 检查环境变量名 `name` 是否有效且没有被 Winc 保留。
+pub(super) fn check_env_name(name: &str) -> Result<(), Issue> {
+    if name.is_empty() || name.contains(['=', '\0']) {
+        return Err(Reason::BadEnvName(name.to_owned()).into());
+    }
+    if reserved_env(name) {
+        return Err(Reason::ReservedEnv(name.to_owned()).into());
+    }
+    Ok(())
+}
+
 pub(super) fn environment(item: &Json) -> Result<Vec<(String, String)>, Issue> {
     let mut env = Vec::new();
     if let Some(value) = item.get("env") {
@@ -418,14 +429,7 @@ pub(super) fn environment(item: &Json) -> Result<Vec<(String, String)>, Issue> {
             .as_object()
             .ok_or_else(|| Issue::from(Reason::Type(Expected::Object)).at("env"))?;
         for (key, value) in object {
-            if key.is_empty() || key.contains(['=', '\0']) {
-                let issue = Issue::from(Reason::BadEnvName(key.clone()));
-                return Err(issue.at(key).at("env").on_key());
-            }
-            if reserved_env(key) {
-                let issue = Issue::from(Reason::ReservedEnv(key.clone()));
-                return Err(issue.at(key).at("env").on_key());
-            }
+            check_env_name(key).map_err(|issue| issue.at(key).at("env").on_key())?;
             let value = string(value).map_err(|issue| issue.at(key).at("env"))?;
             env.push((key.clone(), value));
         }
@@ -593,6 +597,7 @@ fn absolute_first_reports_variable_after_multibyte_prefix() {
         settings: &[],
         inputs: &[],
         problem_patterns: &[],
+        picker: false,
     };
     let err = absolute_first("中${file:stem}/${file:path}", &scope).unwrap_err();
     assert!(matches!(err.reason, Reason::AbsoluteInside(ref v) if v == "${file:path}"));

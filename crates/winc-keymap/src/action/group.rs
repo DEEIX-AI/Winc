@@ -27,6 +27,7 @@ impl Action {
             | Settings
             | ExportSettings
             | OpenConfigFile
+            | OpenProjectConfigFile
             | ImportSettings
             | ReleaseNotes
             | RecentNotices
@@ -389,6 +390,7 @@ impl Action {
             | MoveToSplitRight
             | MoveToSplitDown
             | MoveToNewWindow
+            | CopyToNewWindow
             | MoveToOtherWindow
             | Unsplit
             | NextPane

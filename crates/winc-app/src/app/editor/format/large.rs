@@ -116,6 +116,7 @@ impl App {
         self.format.running.push(Running {
             id,
             task: Task::Format,
+            organize: false,
             source: RunningSource::Large {
                 revision,
                 line_ending,

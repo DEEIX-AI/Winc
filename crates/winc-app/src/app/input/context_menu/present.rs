@@ -222,12 +222,9 @@ impl App {
         }
         let entries = match &target {
             MenuTarget::PageCopy(..) => vec![MenuEntry::Item(MenuCommand::Copy, true)],
-            MenuTarget::PreviewProviders(_, options, _) => (0..options.len())
-                .map(|i| MenuEntry::Item(MenuCommand::PageOption(i), true))
-                .collect(),
-            MenuTarget::PageSelect(_, _, options, _) => (0..options.len())
-                .map(|i| MenuEntry::Item(MenuCommand::PageOption(i), true))
-                .collect(),
+            MenuTarget::PreviewProviders(_, options, _) => targets::page_options(options.len()),
+            MenuTarget::PageSelect(_, _, options, _) => targets::page_options(options.len()),
+            MenuTarget::PluginNotes(menu) => menu.entries(),
             &MenuTarget::AddLanguage(task) => {
                 let listed = match task {
                     Task::Format => &self.settings.listed.format,
@@ -340,7 +337,6 @@ impl App {
             }
             &MenuTarget::Font(setting) => font_menu(setting, self.font_value(setting).as_deref()),
             &MenuTarget::LspServer(id, slot) => self.lsp_server_menu(id, slot),
-            MenuTarget::AddLspLanguage => self.lsp_language_menu(),
             &MenuTarget::Tool(task, id) => {
                 let row = self.settings.tool_row(tool_setting(task, id));
                 let install = row.is_some_and(|r| !r.install.is_empty());
@@ -549,15 +545,18 @@ impl App {
                         MenuEntry::Item(MenuCommand::MergeBlame(part), true),
                     ]);
                 }
-                // Git 模块开着、文件在仓库里：最后是所选代码的历史和「逐行追溯」开关。
-                if in_repo {
+                // Git 模块开着、文件在仓库里：最后是所选代码的历史和「逐行追溯」开关；
+                // 单文件窗口中的本地仓库文件同样提供文件历史和所选代码历史。
+                let standalone_history =
+                    !in_repo && self.has_standalone_file_history(doc.path.as_deref());
+                if in_repo || standalone_history {
                     let history = Action::GitSelectionHistory;
                     menu.extend([
                         MenuEntry::Separator,
                         MenuEntry::Item(MenuCommand::GitAction(Action::GitFileHistory), true),
                         MenuEntry::Item(MenuCommand::GitAction(history), true),
                     ]);
-                    if merge_blame.is_none() {
+                    if in_repo && merge_blame.is_none() {
                         menu.push(MenuEntry::Item(MenuCommand::ToggleBlame, true));
                     }
                 }
@@ -861,6 +860,11 @@ impl App {
                     ]);
                     menu.extend(self.git_change_items(path));
                     menu.extend(ignore_menus(&self.ignore_kinds(path)));
+                } else if self.has_standalone_file_history(path) {
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::FileHistory, true),
+                    ]);
                 }
                 menu
             }
@@ -1044,6 +1048,15 @@ impl App {
             MenuTarget::TabList => (0..self.editor.tab_count())
                 .map(|i| MenuEntry::Item(MenuCommand::ShowTab(i), true))
                 .collect(),
+            MenuTarget::TableSheets => {
+                self.active_table()
+                    .and_then(|v| v.table())
+                    .map_or_else(Vec::new, |t| {
+                        (0..t.sheets.len())
+                            .map(|i| MenuEntry::Item(MenuCommand::ShowTableSheet(i), true))
+                            .collect()
+                    })
+            }
             MenuTarget::Lsp(id) => self.lsp_menu(*id, true),
             MenuTarget::LspProblems => self.lsp_problem_menu(),
             MenuTarget::LspActions => self.lsp_action_menu(),

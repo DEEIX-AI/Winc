@@ -209,6 +209,9 @@ fn line_col(text: &str, at: usize) -> (usize, usize) {
 impl App {
     /// 返回 `place` 的片段目录：用户片段在配置文件所在目录下，项目片段在打开的目录下。
     fn snippet_folder(&self, place: SnippetPlace) -> Option<PathBuf> {
+        if !self.plugins_enabled() {
+            return None;
+        }
         match place {
             SnippetPlace::User => Some(
                 self.store

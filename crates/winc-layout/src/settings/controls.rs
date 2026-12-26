@@ -29,7 +29,8 @@ impl Setting {
                 _,
                 winc_config::plugin::SettingType::String
                     | winc_config::plugin::SettingType::Number
-                    | winc_config::plugin::SettingType::Secret
+                    | winc_config::plugin::SettingType::Secret,
+                _
             )
         ) || self.is_plugin_path()
             || self.is_ai_text()
@@ -50,7 +51,8 @@ impl Setting {
             Setting::PluginValue(
                 _,
                 _,
-                winc_config::plugin::SettingType::File | winc_config::plugin::SettingType::Folder
+                winc_config::plugin::SettingType::File | winc_config::plugin::SettingType::Folder,
+                _
             )
         )
     }
@@ -96,7 +98,7 @@ impl Setting {
     /// 返回设置项右侧的控件种类。
     pub fn control(self) -> SettingControl {
         match self {
-            Setting::PluginValue(_, _, kind) => match kind {
+            Setting::PluginValue(_, _, kind, _) => match kind {
                 winc_config::plugin::SettingType::Boolean => SettingControl::Switch,
                 winc_config::plugin::SettingType::Choice => SettingControl::Choice,
                 winc_config::plugin::SettingType::Flags => SettingControl::Checks,
@@ -204,6 +206,7 @@ impl Setting {
             | Setting::InsertFinalNewline
             | Setting::FormatOnSave
             | Setting::FixOnSave
+            | Setting::OrganizeImportsOnSave
             | Setting::LspAutoStart
             | Setting::LspInlayHints
             | Setting::LspProblems
@@ -227,9 +230,7 @@ impl Setting {
             | Setting::FileAssociations
             | Setting::TerminalModule
             | Setting::RemoteModule
-            | Setting::LspModule
             | Setting::PluginsModule
-            | Setting::DebugModule
             | Setting::PluginCheckUpdates
             | Setting::Plugin(_)
             | Setting::PluginHeader(_)
@@ -310,7 +311,6 @@ impl Setting {
             | Setting::Keymap => SettingControl::Choice,
             Setting::AddLanguage
             | Setting::AddFixLanguage
-            | Setting::AddLspLanguage
             | Setting::AddAiHeader
             | Setting::AddRemoteEnv
             | Setting::AddHostEnv
@@ -362,6 +362,7 @@ impl Setting {
             | Setting::PluginLog(_)
             | Setting::CommunityPlugin(_) => SettingControl::Button,
             Setting::OpenConfig
+            | Setting::OpenProjectConfig
             | Setting::DefaultApps
             | Setting::ExportSettings
             | Setting::ImportSettings

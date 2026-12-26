@@ -17,6 +17,7 @@ mod code;
 mod controls;
 mod flow;
 mod grow;
+mod item_tree;
 mod media;
 mod memory;
 mod rich;
@@ -26,6 +27,7 @@ mod typeset;
 pub(crate) use code::{CodeLines, code_line, code_size};
 pub(crate) use controls::{COMPACT_CHEVRON, COMPACT_GAP, COMPACT_ICON, COMPACT_PAD};
 pub(crate) use flow::TAB_PAD;
+pub(crate) use item_tree::TreeRows;
 pub(crate) use rich::{RichLines, TONE_PAD, rich_font, rich_line};
 pub(crate) use selection::PagePoint;
 pub(crate) use typeset::TypesetRow;
@@ -122,6 +124,8 @@ pub(crate) struct ListItem {
 pub(crate) struct TabTitle {
     /// 标题文字。
     pub text: String,
+    /// 标题的标识，见 [`crate::app::plugins::pages::title_mark`]。
+    pub mark: u64,
     /// 左边的位置（逻辑像素）。
     pub x: f32,
     /// 上沿的位置（逻辑像素），标题放不下一排时换到下一排。
@@ -135,6 +139,8 @@ pub(crate) struct TabTitle {
 pub(crate) enum RowKind {
     /// 视口内自行滚动的文档。
     DocumentView(Arc<str>, crate::app::plugins::pages::DocumentSpec),
+    /// 由插件绘制的画布。
+    Canvas(Arc<str>, crate::app::plugins::code::views::CanvasSpec),
     /// 可激活节点的完整范围，排在内容之前，包含内边距和行间空白。
     Activation(Arc<str>),
     /// 标题，值为折行后的各行文字。
@@ -194,6 +200,8 @@ pub(crate) enum RowKind {
         key: Option<Arc<str>>,
         /// 背景图的来源和显示尺寸（逻辑像素），固定在容器可见区域的正中。
         backdrop: Option<(MediaSource, (f32, f32))>,
+        /// 是否含占满正文列的树形列表，见 [`TreeRows::full`]。
+        full: bool,
         /// 子行及其纵向索引。
         content: Arc<Laid>,
     },
@@ -265,11 +273,15 @@ pub(crate) enum RowKind {
         index: u16,
         /// 标题文字。
         title: String,
+        /// 标题的标识，见 [`crate::app::plugins::pages::title_mark`]。
+        mark: u64,
         /// 这个子节点是否打开。
         open: bool,
         /// 键盘是否作用于这个子节点，焦点在折叠面板上时它显示焦点。
         cursor: bool,
     },
+    /// 树形列表的标识和各行。
+    Tree(Arc<str>, TreeRows),
 }
 
 /// 页面中的一行，位置相对所在块的左上角。
@@ -312,6 +324,8 @@ impl PageRow {
             }
             RowKind::Activation(own)
             | RowKind::Anim(own, ..)
+            | RowKind::Tree(own, _)
+            | RowKind::Canvas(own, _)
             | RowKind::Link { key: own, .. }
             | RowKind::TabStrip { key: own, .. } => **own == *key,
             RowKind::AccordionHead {
@@ -502,6 +516,9 @@ pub(crate) struct TopBlock {
     pub laid: Arc<Laid>,
 }
 
+/// 截短后的标签：可用宽度的位模式和是否从末尾截短，然后是原文和截短的结果。
+pub(crate) type Labels = HashMap<(u32, bool), HashMap<String, String>>;
+
 /// 决定排版结果的字体参数：正文字号和界面字体的一项度量。字体设置改变时布局随之重排。
 pub(crate) type PageFont = [f32; 2];
 
@@ -561,11 +578,22 @@ pub(crate) struct FieldTail {
     pub starts: crate::field::Rows,
 }
 
-type CellTokens = (
-    u64,
-    Arc<str>,
-    Arc<std::sync::OnceLock<Vec<winc_syntax::TokenKind>>>,
-);
+/// 代码框的着色，由后台任务计算，算完之前沿用按编辑位置移动的上一次结果。
+#[derive(Debug)]
+pub(crate) struct CellTokens {
+    /// 所着色的文字版本。
+    pub revision: u64,
+    /// 所着色的语言。
+    pub language: Arc<str>,
+    /// 所着色的文字，过长而不着色时为空。
+    pub text: Arc<String>,
+    /// 后台任务是否已提交，任务满额时在以后的帧中重试。
+    pub started: bool,
+    /// 后台任务写入的逐字节词法类别。
+    pub result: Arc<std::sync::OnceLock<Vec<winc_syntax::TokenKind>>>,
+    /// 结果写入之前使用的逐字节词法类别。
+    pub interim: Vec<winc_syntax::TokenKind>,
+}
 
 /// 由窗格布局持有的输入框绘制缓存。
 #[derive(Debug, Default)]
@@ -578,7 +606,7 @@ pub(crate) struct FieldPaint {
     pub measured: Option<(u64, f32, Font, f32, f32, f32)>,
     /// 本帧需要详细坐标。
     pub used: bool,
-    /// 文字版本、语言与逐字节词法类别。
+    /// 代码框的着色。
     pub tokens: Option<CellTokens>,
     /// 上次在各层容器内定位的文字版本、光标位置和折行方向。
     pub follow: Option<(u64, usize, bool)>,
@@ -599,8 +627,8 @@ pub(crate) struct PageLayout {
     pub placement: (f32, f32, f32),
     /// 各输入框的绘制缓存。
     pub wraps: HashMap<String, FieldPaint>,
-    /// 仅保存当前布局中需要截短的标签，按可用宽度和原文查找。
-    pub labels: HashMap<u32, HashMap<String, String>>,
+    /// 仅保存当前布局中需要截短的标签，按可用宽度、截法和原文查找。
+    pub labels: Labels,
     /// 滑块和播放控件的读数按取值缓存。
     pub readouts: HashMap<Arc<str>, (crate::app::plugins::pages::controls::Thumbs, String)>,
     /// 绘制时可见项序号的缓冲区。

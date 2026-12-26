@@ -285,3 +285,10 @@ impl App {
         Some((self.terminal.tab()?.id, self.terminal_block_under(x, y)))
     }
 }
+
+/// 页面下拉框和预览提供者菜单的 `count` 个选项。
+pub(super) fn page_options(count: usize) -> Vec<MenuEntry> {
+    (0..count)
+        .map(|i| MenuEntry::Item(MenuCommand::PageOption(i), true))
+        .collect()
+}

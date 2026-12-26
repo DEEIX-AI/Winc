@@ -577,18 +577,60 @@ pub fn capture_listing(
     cancel: &Cancel,
 ) -> Vec<u8> {
     command.stderr(Stdio::null());
+    list(command, feed, timeout, cancel).1
+}
+
+/// 与 [`capture_listing`] 相同，但区分失败与没有候选项。命令以非零状态结束而没有写标准错误时，
+/// 视为没有候选项。
+///
+/// # Errors
+///
+/// 没有标准输出且命令没有成功时返回失败的说明：标准错误的最后一行，或无法启动、超时的原因。
+pub fn capture_items(
+    command: &mut Command,
+    feed: Feed,
+    timeout: Duration,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, String> {
+    command.stderr(Stdio::piped());
+    let (status, stdout, stderr) = list(command, feed, timeout, cancel);
+    let stopped = match status {
+        Ok(status) if status.success() => return Ok(stdout),
+        Ok(_) => None,
+        Err(error) => Some(error.to_string()),
+    };
+    if !stdout.is_empty() {
+        return Ok(stdout);
+    }
+    let text = winc_backend::local::decode_console_output(&stderr);
+    let last = text.lines().map(str::trim).rfind(|line| !line.is_empty());
+    match last.map(str::to_owned).or(stopped) {
+        Some(reason) => Err(reason),
+        None => Ok(stdout),
+    }
+}
+
+/// 运行列出候选值的命令，返回运行结果、标准输出和标准错误，标准输出的限制见
+/// [`capture_listing`]。
+fn list(
+    command: &mut Command,
+    feed: Feed,
+    timeout: Duration,
+    cancel: &Cancel,
+) -> (Result<ExitStatus, RunError>, Vec<u8>, Vec<u8>) {
     let limits = [Some(LISTING_LIMIT), Some(MAX_OUTPUT)];
-    let (status, [mut stdout, _]) = run_local(command, feed, timeout, cancel, [None, None], limits);
+    let (status, [mut stdout, stderr]) =
+        run_local(command, feed, timeout, cancel, [None, None], limits);
     match status {
-        Err(RunError::Cancelled) => Vec::new(),
+        Err(RunError::Cancelled) => stdout.clear(),
         Err(RunError::TooLarge) => {
             let end = stdout
                 .iter()
                 .rposition(|&byte| byte == b'\n')
                 .map_or(0, |at| at + 1);
             stdout.truncate(end);
-            stdout
         }
-        _ => stdout,
+        _ => {}
     }
+    (status, stdout, stderr)
 }

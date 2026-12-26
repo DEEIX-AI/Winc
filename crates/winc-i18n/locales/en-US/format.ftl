@@ -82,6 +82,11 @@ format-save-step-failed = didn’t { $task ->
         [fix] fix
        *[other] format
     }: { $error }
+format-organize-note = organized imports ({ $count ->
+        [one] { $count } line
+       *[other] { $count } lines
+    }) with { $tool }
+format-organize-failed = didn’t organize imports: { $error }
 format-saved-with-notes = Saved { $name }; { $notes }
 format-note-separator = { "; " }
 format-clean = Already formatted; no changes needed

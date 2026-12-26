@@ -234,8 +234,12 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         });
         return None;
     }
-    // PDF：逐页显示；打开失败时说明原因。
-    if app.editor.documents[index].unsupported == Some(Unsupported::Pdf) {
+    // PDF 与 PPTX：逐页显示；打开失败时说明原因。
+    if app.editor.documents[index]
+        .unsupported
+        .as_ref()
+        .is_some_and(Unsupported::reads_as_pages)
+    {
         match app.preview.pdf.pages.clone() {
             Some(Err(reason)) => {
                 use PlaceholderAction::*;
@@ -255,7 +259,6 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
     }
     let doc = &app.editor.documents[index];
     if let Some(view) = doc.table.as_deref().filter(|_| !doc.shows_text()) {
-        let workbook = doc.unsupported.is_some();
         match &view.state {
             winc_editor::TableState::Ready(_) => {
                 let area = app.layout.editor;
@@ -266,13 +269,17 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
             winc_editor::TableState::Failed(reason) => {
                 use PlaceholderAction::*;
                 let message = t!("editor-preview-failed", reason = reason.clone());
-                let actions: &[(PlaceholderAction, &str)] = if workbook {
-                    &[
+                let actions: &[(PlaceholderAction, &str)] = match doc.unsupported {
+                    Some(Unsupported::Sqlite) => &[
+                        (Retry, t!("editor-retry")),
+                        (ShowHex, t!("editor-show-hex")),
+                        (OpenWithDefaultApp, t!("common-open-with-default-app")),
+                    ],
+                    Some(_) => &[
                         (Retry, t!("editor-retry")),
                         (OpenWithDefaultApp, t!("common-open-with-default-app")),
-                    ]
-                } else {
-                    &[(ShowSource, t!("editor-show-source"))]
+                    ],
+                    None => &[(ShowSource, t!("editor-show-source"))],
                 };
                 draw_placeholder(app, frame, message, actions);
             }
@@ -341,7 +348,9 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
             Unsupported::Unreadable(_)
             | Unsupported::Image
             | Unsupported::Workbook
+            | Unsupported::Sqlite
             | Unsupported::Docx
+            | Unsupported::Pptx
             | Unsupported::Epub
             | Unsupported::Pdf => &[
                 (Retry, t!("editor-retry")),

@@ -360,6 +360,11 @@ pub fn presets(task: Task, language: &str) -> impl Iterator<Item = &'static Pres
         .filter(move |p| p.task == task && p.languages.contains(&language))
 }
 
+/// 自动选择 `language` 的 `task` 类工具时，是否要查看项目中的迹象（如 `.prettierrc`）。
+pub fn has_signs(task: Task, language: &str) -> bool {
+    presets(task, language).any(|p| matches!(p.auto, Auto::When(_) | Auto::OnlyWhen(_)))
+}
+
 /// 自动选择工具的结果。
 #[derive(Debug, PartialEq)]
 pub(super) enum Detected {

@@ -158,7 +158,8 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
         *'"method":"textDocument/codeAction"'*)
             case "$body" in
                 *'"only":["source.fixAll"]'*)
-                    reply '[{"title":"Fix all issues","kind":"source.fixAll.fake","data":2}]'
+                    unrelated="{\"title\":\"Unrelated\",\"edit\":{\"changes\":{\"$uri\":[{\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}},\"newText\":\"dbg\"}]}}}"
+                    reply "[$unrelated,{\"title\":\"Fix all issues\",\"kind\":\"source.fixAll.fake\",\"edit\":null,\"data\":2}]"
                     continue
                     ;;
             esac
@@ -170,7 +171,14 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
         *'"method":"codeAction/resolve"'*)
             case "$body" in
                 *'"data":2'*)
-                    reply "{\"title\":\"Fix all issues\",\"kind\":\"source.fixAll.fake\",\"edit\":{\"changes\":{\"$uri\":[{\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}},\"newText\":\"eprint\"}]}}}"
+                    case "$uri" in
+                        *disabled.rs*)
+                            reply "{\"title\":\"Fix all issues\",\"kind\":\"source.fixAll.fake\",\"disabled\":{\"reason\":\"No applicable fixes\"},\"edit\":{\"changes\":{\"$uri\":[{\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}},\"newText\":\"eprint\"}]}}}"
+                            ;;
+                        *)
+                            reply "{\"title\":\"Fix all issues\",\"kind\":\"source.fixAll.fake\",\"edit\":{\"changes\":{\"$uri\":[{\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}},\"newText\":\"eprint\"}]}}}"
+                            ;;
+                    esac
                     continue
                     ;;
             esac

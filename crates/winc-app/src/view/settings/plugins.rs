@@ -72,7 +72,7 @@ pub(super) fn draw_plugin_row(
         Setting::PluginRememberedValue(plugin, index) => {
             draw_remembered_value(app, frame, row, plugin, index, clip);
         }
-        Setting::PluginValue(_, _, winc_config::plugin::SettingType::Flags) => {
+        Setting::PluginValue(_, _, winc_config::plugin::SettingType::Flags, _) => {
             draw_plugin_checks(app, frame, row, clip);
             return false;
         }

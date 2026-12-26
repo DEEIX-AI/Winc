@@ -250,7 +250,6 @@ impl App {
             history: crate::app::workspace::History {
                 pending_recent: Vec::new(),
                 files: recent_files,
-                commands: Vec::new(),
                 closed: Vec::new(),
             },
             setup: Default::default(),

@@ -714,6 +714,15 @@ pub(crate) enum TipPlace {
     Pointer,
 }
 
+/// 悬停提示第一行文字之前的图标及其颜色。
+pub(crate) type TipIcon = (
+    crate::app::plugins::sidebar_pages::PageTabSymbol,
+    cpui_render::Color,
+);
+
+/// 画出的提示：对着的范围、文字、位置和图标。
+pub(crate) type DrawnTip = (Rect, String, TipPlace, Option<TipIcon>);
+
 /// 工具栏按钮悬停提示的计时状态。
 #[derive(Default)]
 pub struct Tooltip {
@@ -723,10 +732,10 @@ pub struct Tooltip {
     pub(crate) shown: bool,
     /// 开始悬停时鼠标的横坐标：对着列表一行的提示从这里开始（见 [`TipPlace::Pointer`]）。
     pub(crate) pointer_x: f32,
-    /// 最近一次画出的提示：对着的范围、文字和位置（见 `view::draw_tip`）。
-    pub(crate) last: std::cell::RefCell<Option<(Rect, String, TipPlace)>>,
-    /// 鼠标离开后正在淡出的提示和淡出的时钟。
-    pub(crate) leaving: Option<(Rect, String, TipPlace, Clock)>,
+    /// 最近一次画出的提示：对着的范围、文字、位置（见 `view::draw_tip`）和图标。
+    pub(crate) last: std::cell::RefCell<Option<DrawnTip>>,
+    /// 鼠标离开后正在淡出的提示、淡出的时钟和提示的图标。
+    pub(crate) leaving: Option<(Rect, String, TipPlace, Clock, Option<TipIcon>)>,
     /// 输入后暂停诊断提示，直到鼠标再次移动。
     pub(in crate::app) lsp_dismissed: bool,
     /// 行尾追溯刚进入或刚被关闭时的鼠标位置：过滤点击/切行后的微小抖动，位移达阈值才开始计时。
@@ -799,9 +808,9 @@ impl App {
         ) {
             return;
         }
-        if let (true, Some((rect, label, place))) = (self.overlays.tooltip.shown, last) {
+        if let (true, Some((rect, label, place, icon))) = (self.overlays.tooltip.shown, last) {
             let clock = self.clock(TOOLTIP_FADE);
-            self.overlays.tooltip.leaving = clock.map(|c| (rect, label, place, c));
+            self.overlays.tooltip.leaving = clock.map(|c| (rect, label, place, c, icon));
         }
     }
 }

@@ -296,6 +296,12 @@ pub(crate) fn history_title(path: &Path) -> String {
 
 /// 后台返回的结果。
 enum Loaded {
+    /// 远端单文件按需查找所属 Git 仓库的结果。
+    HistoryRoot {
+        path: PathBuf,
+        lines: Option<(usize, usize)>,
+        root: Option<PathBuf>,
+    },
     Choices {
         cancel: Cancel,
         result: Result<Vec<String>, String>,

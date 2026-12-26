@@ -139,6 +139,8 @@ impl UserFiles {
         if !matches!(
             event,
             PageEvent::Click(_)
+                | PageEvent::ClickItem { .. }
+                | PageEvent::Expand { .. }
                 | PageEvent::Change { .. }
                 | PageEvent::ViewClick(..)
                 | PageEvent::Activate(_)

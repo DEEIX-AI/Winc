@@ -44,7 +44,7 @@ pub use drag::dragging_out;
 pub use files::{default_browser, move_to_trash};
 pub use folder_menu::{FolderItem, on_folder_menu, popup_folder_menu};
 // 测试中由 `App` 上的字段代替剪贴板，不使用这两个函数。
-pub(crate) use accessibility::publish_page_button;
+pub(crate) use accessibility::publish_page_control;
 pub use accessibility::{SelectedText, expose_selection, publish_selection};
 #[cfg_attr(test, allow(unused_imports))]
 pub use pasteboard::{

@@ -5,42 +5,42 @@ use crate::app::PickerPart;
 use winc_keymap::Action;
 
 impl App {
-    /// 提交视图标题行「⋯」的菜单，自上而下：进行中的操作的继续、跳过和中止；拉取、推送、获取；储藏
-    /// 更改、远程仓库（见 [`branch_menu`]），提交、更改、分支、标签、工作树、仓库几个子菜单（更改一
-    /// 项的内容随视图不同）；以树形显示（排成树时打勾）、显示暂存区、显示全部仓库（有多个仓库时
-    /// 才有）、全部展开、全部折叠（已经是那样的灰显）；显示 Git 日志、显示 Git 输出。
-    pub(in crate::app) fn commit_more_menu(
-        &self,
-    ) -> Vec<crate::app::input::context_menu::MenuEntry> {
-        use crate::app::input::context_menu::MenuEntry;
-        // 没有文件的组不显示，不算在内（存在自定义变更列表时默认列表和自定义列表始终显示）。
+    /// 返回提交视图中是否有可折叠项、是否已全部折叠、是否已全部展开。
+    ///
+    /// 没有文件的分组不显示，不算在内（存在自定义变更列表时默认列表和自定义列表始终显示）。
+    fn commit_fold_state(&self) -> (bool, bool, bool) {
         let root = self.git.root.as_deref();
-        let shown = || {
-            let status = self.git.status.as_ref();
-            let has_custom = !self.git.commit.staging()
-                && root.is_some_and(|r| self.git.commit.has_custom_changelists(r));
-            self.git
-                .commit
-                .groups_for(root)
-                .into_iter()
-                .filter(move |&group| {
-                    (has_custom && matches!(group, CommitGroup::Changes | CommitGroup::Custom(_)))
-                        || status.is_some_and(|s| {
-                            s.entries
-                                .iter()
-                                .any(|e| self.git.commit.group_holds(root, group, e))
-                        })
-                })
-        };
-        let others_collapsed = !self.commit_shows_others()
+        let status = self.git.status.as_ref();
+        let has_custom = !self.git.commit.staging()
+            && root.is_some_and(|r| self.git.commit.has_custom_changelists(r));
+        let (mut has_shown, mut groups_collapsed, mut groups_expanded) = (false, true, true);
+        for group in self.git.commit.groups_for(root) {
+            let visible = (has_custom
+                && matches!(group, CommitGroup::Changes | CommitGroup::Custom(_)))
+                || status.is_some_and(|s| {
+                    s.entries
+                        .iter()
+                        .any(|e| self.git.commit.group_holds(root, group, e))
+                });
+            if !visible {
+                continue;
+            }
+            has_shown = true;
+            if self.git.commit.group_collapsed(group) {
+                groups_expanded = false;
+            } else {
+                groups_collapsed = false;
+            }
+        }
+        let shows_others = self.commit_shows_others();
+        let others_collapsed = !shows_others
             || self
                 .git
                 .repositories
                 .iter()
                 .all(|repo| self.git.commit.other_folds.contains(&(repo.clone(), None)));
-        let all_collapsed =
-            shown().all(|group| self.git.commit.group_collapsed(group)) && others_collapsed;
-        let all_expanded = shown().all(|group| !self.git.commit.group_collapsed(group))
+        let all_collapsed = groups_collapsed && others_collapsed;
+        let all_expanded = groups_expanded
             && self
                 .git
                 .commit
@@ -49,6 +49,24 @@ impl App {
                 .all(HashSet::is_empty)
             && self.git.commit.other_folds.is_empty()
             && self.git.commit.other_collapsed_dirs.is_empty();
+        (has_shown || shows_others, all_collapsed, all_expanded)
+    }
+
+    /// 提交视图中当前显示的分组与仓库是否已全部折叠；没有可折叠项时为 `false`。
+    pub(crate) fn commit_all_collapsed(&self) -> bool {
+        let (has_any, all_collapsed, _) = self.commit_fold_state();
+        has_any && all_collapsed
+    }
+
+    /// 提交视图标题行「⋯」的菜单，自上而下：进行中的操作的继续、跳过和中止；拉取、推送、获取；储藏
+    /// 更改、远程仓库（见 [`branch_menu`]），提交、更改、分支、标签、工作树、仓库几个子菜单（更改一
+    /// 项的内容随视图不同）；以树形显示（排成树时打勾）、显示暂存区、显示全部仓库（有多个仓库时
+    /// 才有）、全部展开、全部折叠（已经是那样的灰显）；显示 Git 日志、显示 Git 输出。
+    pub(in crate::app) fn commit_more_menu(
+        &self,
+    ) -> Vec<crate::app::input::context_menu::MenuEntry> {
+        use crate::app::input::context_menu::MenuEntry;
+        let (_, all_collapsed, all_expanded) = self.commit_fold_state();
         let busy = self.git.branch.running.is_some();
         let mut entries = branch_menu(
             &self.git.remote_list,

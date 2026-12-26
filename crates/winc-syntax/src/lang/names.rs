@@ -98,4 +98,28 @@ impl<T> FileNames<T> {
             .find(|(ext, _)| super::matches_compound(file_name, ext))
             .map(|(_, value)| value)
     }
+
+    /// 收集满足 `matches` 的文件名与扩展名 glob（用于按关联语言收敛搜索范围）。
+    pub(super) fn collect_globs(
+        &self,
+        mut matches: impl FnMut(&T) -> bool,
+        out: &mut std::collections::BTreeSet<String>,
+    ) {
+        let safe = |s: &str| !s.contains([',', '{', '}', '[', ']', '*', '?']);
+        for (ext, value) in &self.extensions {
+            if safe(ext) && matches(value) {
+                out.insert(format!("*.{ext}"));
+            }
+        }
+        for (ext, value) in &self.compound {
+            if safe(ext) && matches(value) {
+                out.insert(format!("*.{ext}"));
+            }
+        }
+        for (name, value) in &self.names {
+            if safe(name) && matches(value) {
+                out.insert(name.clone());
+            }
+        }
+    }
 }

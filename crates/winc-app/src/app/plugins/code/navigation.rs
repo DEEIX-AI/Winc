@@ -88,7 +88,7 @@ impl App {
             plugins.pages.reported = None;
             #[cfg(target_os = "macos")]
             if let Some(window) = &self.window.handle {
-                crate::macos::publish_page_button(window, None);
+                crate::macos::publish_page_control(window, None);
             }
             self.page_notice(doc, "winc/focused", ("id", Json::Null));
         }
@@ -181,6 +181,7 @@ impl App {
             }
             self.report_page_focus();
         }
+        self.open_to_tree_selection(doc, &id);
         self.plugin_page_mut(doc)
             .ok_or(Failure::PageDenied)?
             .view
@@ -339,18 +340,18 @@ impl App {
                 let PageState::Ready(tree) = &plugins.pages.get(*doc)?.state else {
                     return None;
                 };
-                let NodeKind::Button {
-                    compact: true,
-                    text,
-                    tooltip,
-                    ..
-                } = &tree.find(id)?.kind
-                else {
-                    return None;
-                };
-                Some(tooltip.as_ref().unwrap_or(text).as_str())
+                match &tree.find(id)?.kind {
+                    NodeKind::Button {
+                        compact: true,
+                        text,
+                        tooltip,
+                        ..
+                    } => Some(("AXButton", tooltip.as_ref().unwrap_or(text).as_str())),
+                    NodeKind::Canvas(spec) => Some(("AXImage", spec.label.as_deref()?)),
+                    _ => None,
+                }
             });
-            crate::macos::publish_page_button(window, label);
+            crate::macos::publish_page_control(window, label);
         }
         if current == plugins.pages.reported {
             return;

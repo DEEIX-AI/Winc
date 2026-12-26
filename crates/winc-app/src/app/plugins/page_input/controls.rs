@@ -179,7 +179,9 @@ impl App {
                 );
                 return self.open_button_menu(MenuButton::PageSelect, target, menu_below(rect));
             }
-            (Widget::Select { .. }, HitKind::Option(at)) => return self.choose_option(doc, id, at),
+            (Widget::Select { .. }, HitKind::Option(at, _)) => {
+                return self.choose_option(doc, id, at);
+            }
             (
                 Widget::Slider {
                     scale,

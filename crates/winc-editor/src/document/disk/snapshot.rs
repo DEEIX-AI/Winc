@@ -13,8 +13,12 @@ pub(super) fn content(
         OpenedContent::Image(mtime())
     } else if !as_text && winc_preview::table::is_workbook(path) {
         OpenedContent::Workbook(mtime())
+    } else if !as_text && winc_preview::table::is_sqlite(path) {
+        OpenedContent::Sqlite(mtime())
     } else if !as_text && winc_preview::docx::is_docx(path) {
         OpenedContent::Docx(mtime())
+    } else if !as_text && winc_preview::pptx::is_pptx(path) {
+        OpenedContent::Pptx(mtime())
     } else if !as_text && winc_preview::epub::is_epub(path) {
         OpenedContent::Epub(mtime())
     } else if !as_text && winc_preview::pdf::is_pdf(path) {

@@ -192,8 +192,7 @@ impl App {
                 self.flush_page_inputs();
                 let tab = match at {
                     PluginTarget::Active => self.editor.active().map(|doc| doc.id),
-                    PluginTarget::Tab(id) => Some(id),
-                    _ => None,
+                    _ => at.tab(),
                 };
                 let page = tab
                     .and_then(|id| self.plugin_page(id))
@@ -236,6 +235,7 @@ impl App {
                     .and_then(|_| self.document_file_target(id));
                 (path, Some(id))
             }
+            PluginTarget::Picked(item) => return self.action_path_omitted(plugin, item.document()),
             _ => return false,
         };
         if let Some(page) = page_id.and_then(|id| self.plugin_page(id)) {
@@ -266,6 +266,9 @@ impl App {
         let target = match at {
             PluginTarget::Active => self.editor.active().map(|doc| ("editor", doc.id)),
             PluginTarget::Tab(id) => Some(("tab", id)),
+            PluginTarget::Picked(item) => {
+                return self.code_context_for(plugin, source, item.document());
+            }
             _ => None,
         };
         if let Some((kind, id)) = target
@@ -298,7 +301,7 @@ impl App {
                 let doc = self.editor.document(id).filter(|d| !d.is_new_file());
                 ("tab", doc.and_then(|_| self.document_file_target(id)))
             }
-            PluginTarget::Multiple(_) => ("files", None),
+            PluginTarget::Multiple(_) | PluginTarget::Picked(_) => ("files", None),
             PluginTarget::Git(git) => (git.location().name(), git.file()),
         };
         let path = match at {

@@ -466,7 +466,7 @@ impl App {
 
                 if self.plugins.as_ref().is_some_and(|p| {
                     p.active.code.get(&plugin).is_some_and(|c| {
-                        !c.documents.is_empty()
+                        c.follows_any()
                             || p.pages
                                 .of_plugin(&plugin)
                                 .any(|page| page.preview.is_some())
@@ -708,6 +708,7 @@ impl App {
             let target = match request {
                 Request::GetEditor { .. } => self.code_document().map(|doc| doc.id),
                 Request::ApplyEdit(edit) => Some(DocumentId(edit.document)),
+                Request::SetSelection(request) => Some(DocumentId(request.document)),
                 Request::Language(request) => Some(DocumentId(request.document())),
                 Request::Buffers(request) => self.buffer_target(request),
                 _ => None,
@@ -790,29 +791,7 @@ impl App {
             }
         }
         match inbound {
-            Inbound::Cancel(id) => {
-                self.code_language_cancel(plugin, &id);
-                if let Some(process) = self
-                    .plugins
-                    .as_mut()
-                    .and_then(|p| p.code.running.get_mut(plugin))
-                {
-                    for job in &mut process.jobs {
-                        job.cancel_request(&id);
-                    }
-                    process.diffs.cancel_request(&id);
-                    if process.terminals.cancel(&id) {
-                        let (code, message) = host::cancelled();
-                        process.send(messages::error_response(id.clone(), code, &message), now);
-                    }
-                    if process.asking.as_ref().is_some_and(|a| a.id == id) {
-                        process.asking = None;
-                        let (code, message) = host::cancelled();
-                        process.send(messages::error_response(id, code, &message), now);
-                        self.code_asks_tick();
-                    }
-                }
-            }
+            Inbound::Cancel(id) => self.code_cancel(plugin, id, now),
             Inbound::Render {
                 page,
                 tab,
@@ -879,6 +858,7 @@ impl App {
             }
             Inbound::SetStatus(update) => self.code_set_status(plugin, update),
             Inbound::SetBadge(update) => self.code_set_badge(plugin, update),
+            Inbound::RedrawCanvas { page, tab, id } => self.redraw_canvas(plugin, &page, tab, &id),
             Inbound::PostMessage(post) => self.code_post_message(plugin, post),
             Inbound::WatchSelection(enabled) => self.code_watch_selection(plugin, enabled),
             Inbound::SetFileMarks(update) => self.code_set_file_marks(plugin, update),
@@ -931,10 +911,8 @@ impl App {
                 request,
             } => self.code_request(plugin, id, method, request, received, &receipt),
             Inbound::OversizedReply(id, reason) => {
-                self.code_log(
-                    plugin,
-                    &t!("plugin-log-code-invalid", reason = reason.text()),
-                );
+                let text = t!("plugin-log-code-invalid", reason = reason.text());
+                self.code_log(plugin, &text);
                 if self.code_completion_reply(plugin, id, None)
                     || self.code_format_reply(plugin, id, None)
                     || self.view_reply(plugin, id, None)
@@ -1267,6 +1245,7 @@ impl App {
         self.code_active_tick();
         self.code_mode_tick();
         self.code_status_tick();
+        self.code_note_icons_tick();
         let selected = self.code_selection_tick(now);
         let listed = self.code_projects_tick(now);
         let resized = self.page_size_tick(now);
@@ -1352,8 +1331,13 @@ impl App {
                     resume.push(id.clone());
                 }
             }
+            let runs = &self.plugin_runtime.command_runs;
             match process.phase {
-                Phase::Running if process.idle() && !plugins.pages.any_of(id) => {
+                Phase::Running
+                    if process.idle()
+                        && !plugins.pages.any_of(id)
+                        && !runs.has_pending_terminal(id) =>
+                {
                     let idle = process.activity + IDLE_EXIT;
                     if now < idle {
                         due(idle);
@@ -1493,6 +1477,8 @@ impl App {
         if !process.backlog.is_empty() {
             return Some(process.read_ready);
         }
-        (process.idle() && !plugins.pages.any_of(plugin)).then_some(process.activity + IDLE_EXIT)
+        let runs = &self.plugin_runtime.command_runs;
+        (process.idle() && !plugins.pages.any_of(plugin) && !runs.has_pending_terminal(plugin))
+            .then_some(process.activity + IDLE_EXIT)
     }
 }

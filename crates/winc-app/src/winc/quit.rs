@@ -214,9 +214,17 @@ impl Winc {
             .filter(|slot| reopen && !slot.app.is_settings_window() && Some(slot.key) != active)
             .filter_map(|slot| slot.app.session_key())
             .collect();
+        let settings_view = self
+            .windows
+            .iter()
+            .find(|slot| slot.app.settings.open && !slot.app.window.hidden)
+            .map(|slot| slot.app.settings_view_snapshot());
         let (_, result) = State::update(&path, &State::default(), |state| {
             state.others = others;
             state.standalone = standalone;
+            if let Some(view) = settings_view {
+                state.settings_view = Some(view);
+            }
         });
         if let Err(e) = result {
             eprintln!("winc: 无法记下开着的窗口：{e}");

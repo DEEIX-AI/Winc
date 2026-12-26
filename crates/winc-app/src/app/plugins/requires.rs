@@ -224,6 +224,8 @@ pub(crate) enum RequiresFound {
     Discover(super::discover::DiscoverFound),
     /// 安装命令（完整标识）成功结束后重新查找的结果：该命令安装的各个程序及其是否找到。
     Installed(String, Vec<(Need, Option<bool>)>),
+    /// 快速打开面板的来源列出的候选项。
+    Picker(super::pickers::PickerFound),
     /// 其他窗口的安装命令结束后，本窗口已刷新查找程序所用的 `PATH`。
     Refreshed,
 }
@@ -376,6 +378,10 @@ impl App {
                 self.plugin_install_checked(&command, found);
                 return false;
             }
+            RequiresFound::Picker(found) => {
+                self.receive_picker_items(found);
+                return false;
+            }
             RequiresFound::Refreshed => {
                 self.look_up_plugin_requires(true);
                 self.clear_missing_code_programs();
@@ -426,7 +432,7 @@ impl App {
                 },
             ) => {
                 let at = target.as_target();
-                if let PluginTarget::Tab(id) = at
+                if let Some(id) = at.tab()
                     && self.editor.document(id).is_none()
                 {
                     let title = command.command.run.name.as_str();
@@ -502,7 +508,9 @@ impl App {
         };
         let setting = (manifest.settings.iter().enumerate())
             .find(|(_, setting)| setting.key == key)
-            .map(|(row, setting)| Setting::PluginValue(index, row, setting.kind));
+            .map(|(row, setting)| {
+                Setting::PluginValue(index, row, setting.kind, SettingsPage::Plugins)
+            });
         self.open_plugin_search_hit(setting.unwrap_or(Setting::Plugin(index)));
     }
 

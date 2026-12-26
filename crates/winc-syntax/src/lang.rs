@@ -251,6 +251,69 @@ impl Language {
             "text" | "markdown" | "mdx" | "restructuredtext" | "asciidoc" | "log" | "diff"
         )
     }
+
+    /// 键入单引号时是否自动补全另一半。
+    ///
+    /// 除词法上以单引号界定字符串的语言外，C/C++/Java/C#/Go/Vue/HTML 等以单引号表示字符字面量
+    /// 或模板字符串的语言以及纯文本也支持自动配对（`don't` 等紧跟单词的撇号由编辑层单独抑制）；
+    /// Rust 生命周期、函数式/Lisp 引述、标记文档等易冲突的语言不自动配对。
+    pub fn auto_pair_single_quote(&self) -> bool {
+        if self.single_quote_string || self.id == "text" {
+            return true;
+        }
+        !self.is_prose()
+            && !matches!(
+                self.id,
+                "rust"
+                    | "ocaml"
+                    | "haskell"
+                    | "fsharp"
+                    | "lean"
+                    | "ada"
+                    | "vhdl"
+                    | "common-lisp"
+                    | "clojure"
+                    | "scheme"
+                    | "latex"
+                    | "typst"
+                    | "vb"
+                    | "assembly"
+                    | "llvm"
+                    | "wat"
+                    | "json"
+                    | "xml"
+                    | "svg"
+                    | "ini"
+                    | "properties"
+                    | "csv"
+                    | "tsv"
+                    | "http"
+                    | "ignore"
+                    | "gitattributes"
+                    | "codeowners"
+            )
+    }
+
+    /// 键入反引号时是否自动补全另一半。
+    ///
+    /// 涵盖以反引号界定模板/原始字符串的语言，以及 Markdown、MDX、Vue、HTML 等常用反引号表示
+    /// 行内代码或内嵌脚本的语言和纯文本。
+    pub fn auto_pair_backtick(&self) -> bool {
+        self.backtick_string
+            || matches!(
+                self.id,
+                "text"
+                    | "markdown"
+                    | "mdx"
+                    | "html"
+                    | "vue"
+                    | "svelte"
+                    | "astro"
+                    | "angular"
+                    | "wxml"
+                    | "wxs"
+            )
+    }
 }
 
 /// 纯文本的元数据，也是各语言没有写出的字段的默认值。
@@ -411,6 +474,34 @@ impl FileAssociations {
             registry,
             ids: ids.collect(),
         });
+    }
+
+    /// 返回与 `origin` 相关联语言（含用户文件关联）的 glob 列表；纯文本返回空列表。
+    pub fn related_file_globs(&self, origin: &'static Language) -> Vec<String> {
+        if origin.id == "text" {
+            return Vec::new();
+        }
+        let mut globs = BTreeSet::new();
+        for lang in languages()
+            .iter()
+            .copied()
+            .chain(std::iter::once(origin))
+            .chain(self.languages.iter().copied())
+            .filter(|lang| origin.is_related(lang))
+        {
+            for ext in lang.extensions {
+                globs.insert(format!("*.{ext}"));
+            }
+            for name in lang.file_names {
+                globs.insert((*name).to_owned());
+            }
+            for prefix in lang.name_prefixes {
+                globs.insert(format!("{prefix}*"));
+            }
+        }
+        self.files
+            .collect_globs(|lang| origin.is_related(lang), &mut globs);
+        globs.into_iter().collect()
     }
 
     /// 返回为该语言提供词法规则的窗口注册表。

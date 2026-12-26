@@ -841,9 +841,49 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let mut hits = std::mem::take(&mut app.hits.crumbs);
     hits.clear();
 
-    // 消息和 Vim 模式的状态先占位，消息最多占左侧的一半；路径和键路径排在余下的宽度内。
+    // 远程连接（SSH / WSL / Docker）时在状态栏最左侧以胶囊完整展示主机名/IP，
+    // 优先保证完整辨认，点击可管理端口转发或切换主机。
     let size = app.fonts.ui_small;
-    let half = left.w / 2.0;
+    if let Some((label, troubled)) = app.remote_status_badge() {
+        let icon_w = 16.0;
+        let pad_x = 8.0;
+        let pill_x = bar.x + ISLAND_MARGIN;
+        let max_pill_w = (left.right() - pill_x).max(0.0);
+        let max_text_w = (max_pill_w - pad_x * 2.0 - icon_w).max(0.0);
+        if max_text_w > 0.0 {
+            let shown = ellipsize(frame, &label, size, max_text_w);
+            let text_w = frame.measure(Font::ui(size), &shown);
+            let pill_w = (pad_x * 2.0 + icon_w + text_w).min(max_pill_w);
+            let pill = Rect::new(pill_x, bar.y + 4.0, pill_w, bar.h - 8.0);
+            let item = StatusItem::Remote;
+            let hovered = app.pointer.hover == Hover::Status(item);
+            let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
+            let ink = if troubled { p.warning } else { p.text };
+            if troubled {
+                let fill = p.warning.alpha(if pressed {
+                    0.28
+                } else if hovered {
+                    0.22
+                } else {
+                    0.16
+                });
+                frame.rect_clipped(pill, RADIUS_ROW, fill, left);
+            } else {
+                frame.rect_clipped(pill, RADIUS_ROW, p.selected_inactive, left);
+                if hovered || pressed {
+                    frame.rect_clipped(pill, RADIUS_ROW, p.hover, left);
+                }
+            }
+            let cy = icon_center_y(app, pill, size);
+            icons::remote_small(frame, (pill.x + pad_x + 5.5, cy), ink, left);
+            ui_text_small(frame, app, pill.x + pad_x + icon_w, pill, &shown, ink, left);
+            status_hits.push((pill.intersect(left), item));
+            x = pill.right() + 12.0;
+        }
+    }
+
+    // 消息和 Vim 模式的状态先占位，消息最多占左侧的一半；路径和键路径排在余下的宽度内。
+    let half = ((left.right() - x).max(0.0)) / 2.0;
     let vim = app.vim_status();
     let message = app.status_text().map(std::borrow::Cow::into_owned);
     let message = message.as_deref();

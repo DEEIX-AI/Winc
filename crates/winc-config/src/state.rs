@@ -99,6 +99,17 @@ impl LspState {
     }
 }
 
+/// 上次关闭设置时停留的分类页与滚动位置（逻辑像素）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsView {
+    /// 分类页的稳定键名（见 `winc_layout::SettingsPage::key`）。
+    pub page: String,
+    /// 右侧内容区的滚动位置（逻辑像素）。
+    pub scroll: f32,
+    /// 左侧分类栏的滚动位置（逻辑像素）。
+    pub nav_scroll: f32,
+}
+
 /// 由程序维护的运行状态：最近目录、各目录的现场和项目工具选择。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct State {
@@ -207,6 +218,8 @@ pub struct State {
     pub window: Option<WindowFrame>,
     /// 上次关闭的独立设置窗口的大小和位置；没有记录时为 `None`。
     pub settings_window: Option<WindowFrame>,
+    /// 上次关闭设置时停留的分类页与滚动位置；没有记录时为 `None`。
+    pub settings_view: Option<SettingsView>,
     /// 上次运行的程序的版本号（如 `0.1.626`）；没有记录时为 `None`。启动时与当前版本比较，
     /// 得知这是否为更新之后的第一次启动。
     pub version: Option<String>,
@@ -242,6 +255,8 @@ pub struct State {
     plugin_updates: PluginUpdates,
     /// 用户是否同意从 Winc 官方获取插件列表。
     pub community_plugins_allowed: bool,
+    /// 更新前用过其语言服务器或调试适配器、尚待自动安装的官方插件的标识，`None` 表示尚未确定。
+    pub language_plugins: Option<Vec<String>>,
     /// 插件运行时输入的按项目记住值，最近使用的项目在前，最多 [`MAX_PLUGIN_INPUT_PROJECTS`] 项。
     plugin_inputs: Vec<PluginProjectInputs>,
     /// 用户关掉的插件文件页面，每项为插件标识、点号和页面标识。
@@ -564,6 +579,10 @@ impl State {
                 .get("communityPluginsAllowed")
                 .and_then(Json::as_bool)
                 .unwrap_or(false),
+            language_plugins: root
+                .get("languagePlugins")
+                .and_then(Json::as_array)
+                .map(|ids| (ids.iter().filter_map(Json::as_str).map(str::to_owned)).collect()),
             plugin_inputs,
             file_pages_off: read_file_pages_off(root),
             file_page_defaults: file_pages::defaults(root, "filePageDefaults"),
@@ -693,6 +712,10 @@ impl State {
             .get("settingsWindow")
             .and_then(Json::as_object)
             .and_then(window_frame);
+        state.settings_view = root
+            .get("settingsView")
+            .and_then(Json::as_object)
+            .and_then(settings_view);
         state.setup_pending = root.get("setupPending").and_then(Json::as_bool) == Some(true);
         state.version = root
             .get("version")
@@ -954,6 +977,9 @@ impl State {
         if let Some(frame) = &self.settings_window {
             fields.push(("settingsWindow", window_json(frame)));
         }
+        if let Some(view) = &self.settings_view {
+            fields.push(("settingsView", settings_view_json(view)));
+        }
 
         let badges = self.badges.iter().map(|(folder, color)| {
             let folder = folder.to_string_lossy().into_owned();
@@ -996,6 +1022,10 @@ impl State {
         }
         if self.community_plugins_allowed {
             fields.push(("communityPluginsAllowed", Json::Bool(true)));
+        }
+        if let Some(ids) = &self.language_plugins {
+            let ids = ids.iter().cloned().map(Json::String).collect();
+            fields.push(("languagePlugins", Json::Array(ids)));
         }
         if let Some(inputs) = plugin_inputs_json(&self.plugin_inputs) {
             fields.push(("pluginInputs", inputs));
@@ -1389,6 +1419,42 @@ fn window_json(frame: &WindowFrame) -> Json {
         window.push(("y", Json::Number(y)));
     }
     Json::object(window)
+}
+
+/// 读取上次关闭设置时停留的分类页与滚动位置；缺少页名或数值非法时忽略该项。
+fn settings_view(object: &BTreeMap<String, Json>) -> Option<SettingsView> {
+    let page = object
+        .get("page")
+        .and_then(Json::as_str)
+        .filter(|page| !page.is_empty())?
+        .to_owned();
+    let finite = |key| {
+        object
+            .get(key)
+            .and_then(Json::as_number)
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .map_or(0.0, |v| v as f32)
+    };
+    Some(SettingsView {
+        page,
+        scroll: finite("scroll"),
+        nav_scroll: finite("navScroll"),
+    })
+}
+
+fn settings_view_json(view: &SettingsView) -> Json {
+    let finite = |v: f32| {
+        if v.is_finite() && v > 0.0 {
+            f64::from(v)
+        } else {
+            0.0
+        }
+    };
+    Json::object(vec![
+        ("page", Json::String(view.page.clone())),
+        ("scroll", Json::Number(finite(view.scroll))),
+        ("navScroll", Json::Number(finite(view.nav_scroll))),
+    ])
 }
 
 /// 读取 `favoriteBranches`：每个仓库根目录对应一个字符串数组（`"local:<name>"` 或 `"remote:<name>"`）。

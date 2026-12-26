@@ -109,6 +109,8 @@ pub struct PluginValueRow {
     pub description: String,
     /// 多选设置的选项数，其他类型为 0。
     pub checks: usize,
+    /// 是否同时列在语言服务器页中。
+    pub lsp: bool,
 }
 
 /// 单个插件在当前项目中记住的运行时输入展示数据。
@@ -518,7 +520,7 @@ impl Listed {
 
     /// 返回插件配置项对应的展示行。
     pub fn plugin_value(&self, setting: Setting) -> Option<&PluginValueRow> {
-        let Setting::PluginValue(plugin, index, _) = setting else {
+        let Setting::PluginValue(plugin, index, ..) = setting else {
             return None;
         };
         self.plugin_values.get(plugin)?.get(index)
@@ -562,6 +564,23 @@ impl Listed {
         rows
     }
 
+    /// 返回语言服务器页中各插件的设置，每个插件一组，标题为插件名称。
+    pub(super) fn plugin_lsp_sections(&self) -> impl Iterator<Item = Section> {
+        let names = self.plugin_details_page.iter().map(|page| &page.name);
+        (self.plugin_values.iter().zip(names).enumerate()).filter_map(|(plugin, (rows, name))| {
+            let items: Vec<_> = (rows.iter().enumerate())
+                .filter(|(_, row)| row.lsp)
+                .map(|(index, row)| {
+                    Setting::PluginValue(plugin, index, row.kind, SettingsPage::LanguageServices)
+                })
+                .collect();
+            (!items.is_empty()).then(|| Section {
+                title: Some(kept(name)),
+                items,
+            })
+        })
+    }
+
     /// 迭代插件声明的全部配置项行。
     pub fn plugin_value_rows(&self, plugin: usize) -> impl Iterator<Item = Setting> {
         self.plugin_values
@@ -569,7 +588,9 @@ impl Listed {
             .into_iter()
             .flatten()
             .enumerate()
-            .map(move |(index, row)| Setting::PluginValue(plugin, index, row.kind))
+            .map(move |(index, row)| {
+                Setting::PluginValue(plugin, index, row.kind, SettingsPage::Plugins)
+            })
     }
 
     pub(super) fn search_plugins(&self, whole: bool, named: impl Fn(&str) -> bool) -> Vec<Setting> {
@@ -686,7 +707,7 @@ impl Listed {
                 )
             }
             Setting::PluginRequired(..) => self.plugin_required_height(setting, row, measure),
-            Setting::PluginValue(..) => {
+            Setting::PluginValue(.., page) => {
                 let value = self.plugin_value(setting)?;
                 let checks = match value.checks {
                     0 => 0.0,
@@ -696,7 +717,7 @@ impl Listed {
                 if text.is_empty() {
                     return Some(SETTINGS_ROW.max(checks));
                 }
-                let indent = if searching {
+                let indent = if searching && page == SettingsPage::Plugins {
                     PLUGIN_SETTING_INDENT
                 } else {
                     0.0

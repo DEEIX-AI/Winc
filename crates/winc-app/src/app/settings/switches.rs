@@ -13,6 +13,7 @@ impl App {
             Setting::FormatOnSave => (self.config.format_on_save)
                 .unwrap_or_else(|| !self.plugin_format_on_save_languages().is_empty()),
             Setting::FixOnSave => self.config.fix_on_save == Some(true),
+            Setting::OrganizeImportsOnSave => self.config.organize_imports_on_save == Some(true),
             Setting::LspAutoStart => self.config.lsp_auto_start == Some(true),
             Setting::LspInlayHints => self.lsp_inlays_enabled(),
             Setting::LspProblems => self.config.lsp_problems == Some(true),
@@ -116,9 +117,7 @@ impl App {
             Setting::GitCombinedDiff => self.config.git_combined_diff == Some(true),
             Setting::TerminalModule => self.terminal_enabled(),
             Setting::RemoteModule => self.remote_enabled(),
-            Setting::LspModule => self.lsp_enabled(),
             Setting::PluginsModule => self.plugins_enabled(),
-            Setting::DebugModule => self.debug_enabled(),
             Setting::PluginCheckUpdates => self.config.plugins_check_updates != Some(false),
             Setting::Plugin(index) | Setting::PluginHeader(index) => self.plugin_on(index),
             Setting::PluginFilePage(_, row) => (self.settings.listed.plugin_file_page(row))
@@ -185,6 +184,7 @@ impl App {
             Setting::InsertFinalNewline => self.config.files_insert_final_newline = Some(on),
             Setting::FormatOnSave => self.config.format_on_save = Some(on),
             Setting::FixOnSave => self.config.fix_on_save = Some(on),
+            Setting::OrganizeImportsOnSave => self.config.organize_imports_on_save = Some(on),
             Setting::LspAutoStart => {
                 self.config.lsp_auto_start = Some(on);
                 if on {
@@ -329,27 +329,13 @@ impl App {
                 self.config.git_generate_commit_message = Some(on);
                 self.sync_ai_commit_visibility();
             }
-            Setting::TerminalModule => {
-                self.config.terminal_enabled = Some(on);
-                // 调试在终端中运行程序，终端关闭时一并关闭。
-                if !on && self.config.debug_enabled.is_some() {
-                    self.config.debug_enabled = Some(false);
-                }
-            }
+            Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
-            Setting::LspModule => self.config.lsp_enabled = Some(on),
             Setting::PluginsModule => {
                 if !on && self.keep_editing_pages_anywhere(None) {
                     return;
                 }
                 self.config.plugins_enabled = Some(on);
-            }
-            Setting::DebugModule => {
-                self.config.debug_enabled = Some(on);
-                if on && !self.terminal_enabled() {
-                    self.config.terminal_enabled = Some(true);
-                    self.reload_run_configs();
-                }
             }
             Setting::PluginCheckUpdates => self.config.plugins_check_updates = Some(on),
             Setting::Plugin(index) | Setting::PluginHeader(index) => {
@@ -480,12 +466,9 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::PluginsModule | Setting::PluginCheckUpdates
+            Setting::PluginsModule | Setting::PluginCheckUpdates | Setting::TerminalModule
         ) {
             self.plugins_config_changed();
-        }
-        if setting == Setting::LspModule {
-            self.lsp_module_changed();
         }
         if setting == Setting::SystemTitleBar {
             self.sync_title_bar();
@@ -497,8 +480,6 @@ impl App {
                 self.stop_terminal();
             }
             self.reload_run_configs();
-        }
-        if matches!(setting, Setting::TerminalModule | Setting::DebugModule) {
             self.debug_module_changed();
         }
         if matches!(

@@ -107,6 +107,8 @@ pub struct Hits {
     pub(crate) page_drops: Vec<crate::app::plugins::page_input::PageDrop>,
     /// 只在指针进入图片时检查其中的热点。
     pub(crate) page_images: Vec<crate::app::plugins::page_input::ImageHit>,
+    /// 插件页面的树形列表中本帧绘制的各行：所示的项的标识，文字是否没有完整显示。
+    pub(crate) page_items: Vec<(std::sync::Arc<str>, bool)>,
     /// 插件页面中比正文列宽、可以横向滚动的表格的位置。
     pub(crate) page_tables: Vec<crate::app::plugins::page_input::PageTable>,
     /// 已折叠行末尾 `⋯` 的可点击区域和行号，绘制时记录，点击后展开。
@@ -280,6 +282,7 @@ impl Hits {
             plugin_page,
             page_drops,
             page_images,
+            page_items,
             page_tables,
             folded,
             long_lines,
@@ -373,6 +376,7 @@ impl Hits {
         plugin_page.clear();
         page_drops.clear();
         page_images.clear();
+        page_items.clear();
         page_tables.clear();
         folded.clear();
         long_lines.clear();

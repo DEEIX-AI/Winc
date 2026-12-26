@@ -38,7 +38,7 @@ pub enum StartAction {
     /// 「首次设置」：弹出当前外观的「主题」菜单。
     Theme,
     /// 「首次设置」：开启或关闭一个可选模块。
-    Module(winc_keymap::Module),
+    Module(Setting),
     /// 「首次设置」第一页底部的「继续」：进入快捷键一页。
     SetupNext,
     /// 「首次设置」快捷键一页底部的「返回」。
@@ -1041,7 +1041,7 @@ impl App {
             .is_some_and(|path| state.recent_alias(path) != self.state.recent_alias(path));
         let recent_changed = alias_changed || state.recent_display_changed(&self.state);
         let system_changed = system_recents_changed(&self.state, &state);
-        let plugins_changed = self.plugins_enabled() && self.state.plugin_approvals_changed(&state);
+        let plugins_changed = self.plugins_wanted() && self.state.plugin_approvals_changed(&state);
         let changelists_changed = self.state.changelists != state.changelists;
         self.adopt_state(state);
         if changelists_changed {
@@ -1162,17 +1162,7 @@ impl App {
             StartAction::Command(action) => {
                 self.run_action(action);
             }
-            StartAction::Module(module) => {
-                use winc_keymap::Module;
-                self.settings_toggle(match module {
-                    Module::Git => Setting::GitModule,
-                    Module::Terminal => Setting::TerminalModule,
-                    Module::Remote => Setting::RemoteModule,
-                    Module::Lsp => Setting::LspModule,
-                    Module::Plugins => Setting::PluginsModule,
-                    Module::Debug => Setting::DebugModule,
-                });
-            }
+            StartAction::Module(setting) => self.settings_toggle(setting),
             StartAction::Recent(index) => {
                 let Some(folder) = self.state.recent.get(index).cloned() else {
                     return;

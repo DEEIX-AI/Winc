@@ -22,12 +22,17 @@ impl App {
         self.settings.listed.plugin_values = catalog
             .into_iter()
             .flat_map(|catalog| &catalog.plugins)
-            .map(|installed| {
+            .enumerate()
+            .map(|(index, installed)| {
+                let full = self.plugin_on(index);
+                let tools_only = !full && self.plugin_tools_only(index);
                 installed
                     .manifest
                     .as_ref()
                     .ok()
                     .map_or_else(Vec::new, |plugin| {
+                        let serves_lsp = !plugin.language_servers.is_empty()
+                            && (full || (tools_only && self.config.lsp_enabled != Some(false)));
                         plugin
                             .settings
                             .iter()
@@ -39,6 +44,7 @@ impl App {
                                     plugin::SettingType::Flags => setting.options.len(),
                                     _ => 0,
                                 },
+                                lsp: serves_lsp && setting.lsp_page,
                             })
                             .collect()
                     })
@@ -94,10 +100,18 @@ impl App {
         self.settings.listed.refresh_plugin_filter();
         self.refresh_plugin_keys();
         self.sync_plugin_page();
+        if self.settings.open
+            && (self.settings.selected.page() == winc_layout::SettingsPage::LanguageServices
+                || self.settings_searching())
+        {
+            self.look_up_listed_plugin_secrets();
+        }
     }
 
     pub(in crate::app) fn plugin_on(&self, index: usize) -> bool {
-        (self.plugins.as_ref()).and_then(|plugins| plugins.on.get(index)) == Some(&PluginStatus::On)
+        self.plugins_enabled()
+            && (self.plugins.as_ref()).and_then(|plugins| plugins.on.get(index))
+                == Some(&PluginStatus::On)
     }
 
     /// 重新列出各插件设置页中「快捷键」一组的行。
@@ -173,7 +187,7 @@ impl App {
         &self,
         setting: Setting,
     ) -> Option<(&InstalledPlugin, &str, &plugin::Setting)> {
-        let Setting::PluginValue(plugin, index, kind) = setting else {
+        let Setting::PluginValue(plugin, index, kind, _) = setting else {
             return None;
         };
         let installed = self.plugin_at(plugin)?;
@@ -555,7 +569,7 @@ impl App {
 
     /// 为文件或文件夹设置弹出本机的选择面板，从当前值所在的目录或主目录开始。
     pub(in crate::app) fn browse_plugin_setting(&mut self, row: Setting) {
-        let Some((_, setting)) = self.plugin_setting(row) else {
+        let Some((id, setting)) = self.plugin_setting(row) else {
             return;
         };
         if !setting.is_path() {
@@ -573,7 +587,7 @@ impl App {
         };
         let (dir, _) = super::inputs::paths::browse_start(kind, &typed, None, None);
         let dir = dir.or(home);
-        let field = PickField::Setting(Box::new(row));
+        let field = PickField::Setting(Box::new((row, id.to_owned(), setting.key.clone())));
         let pick = match kind {
             plugin::InputType::Folder => Pick::PluginInputFolder { field, dir },
             _ => Pick::PluginInputFile {
@@ -586,10 +600,17 @@ impl App {
         self.pick(pick);
     }
 
-    /// 把选择面板返回的绝对路径写入文件或文件夹设置。
-    pub(in crate::app) fn plugin_setting_picked(&mut self, row: Setting, path: PathBuf) {
+    /// 把选择面板返回的绝对路径写入文件或文件夹设置。期间插件重新载入，这一行已是另一项设置时
+    /// 不写入。
+    pub(in crate::app) fn plugin_setting_picked(
+        &mut self,
+        (row, id, key): (Setting, String, String),
+        path: PathBuf,
+    ) {
         let text = path.to_string_lossy().into_owned();
-        let Some((_, setting)) = self.plugin_setting(row) else {
+        let Some((_, setting)) = (self.plugin_setting(row))
+            .filter(|(owner, setting)| *owner == id && setting.key == key)
+        else {
             return;
         };
         let is_choice = setting.kind == plugin::SettingType::Choice;

@@ -51,18 +51,18 @@ pub(super) fn draw_strip(
             (tab, area),
             paint.doc,
             Arc::clone(key),
-            HitKind::Tab(at as u16),
+            HitKind::Tab(at as u16, title.mark),
         );
     }
 }
 
-/// 在 `rect` 中绘制折叠面板 `key` 第 `index` 个子节点的标题 `title`，`open` 为真时记号朝下。
-/// `cursor` 为真且焦点在折叠面板上时显示焦点。
+/// 在 `rect` 中绘制折叠面板 `key` 第 `index` 个子节点的标题 `title`，`id` 是标题的标识。
+/// `open` 为真时记号朝下，`cursor` 为真且焦点在折叠面板上时显示焦点。
 pub(super) fn draw_head(
     app: &mut App,
     frame: &mut Frame<'_>,
     paint: &mut RowPaint,
-    (key, index, title, open, cursor): (&Arc<str>, u16, &str, bool, bool),
+    (key, (index, id), title, open, cursor): (&Arc<str>, (u16, u64), &str, bool, bool),
     rect: Rect,
 ) {
     let (size, area) = (app.fonts.ui, paint.area);
@@ -100,6 +100,6 @@ pub(super) fn draw_head(
         (rect, area),
         paint.doc,
         Arc::clone(key),
-        HitKind::Tab(index),
+        HitKind::Tab(index, id),
     );
 }

@@ -316,10 +316,10 @@ pub(in crate::app::plugins) fn remote_contained_with(
 #[test]
 fn external_output_rejects_executables_and_allows_safe_documents() {
     let dir = tempfile::tempdir().unwrap();
-    let doc = dir.path().join("slide.pptx");
+    let doc = dir.path().join("slide.odp");
     std::fs::write(&doc, b"PK\x03\x04\0binary").unwrap();
     assert!(matches!(
-        OutputFile::read(dir.path(), "slide.pptx"),
+        OutputFile::read(dir.path(), "slide.odp"),
         OutputFile::External(_)
     ));
 
@@ -335,16 +335,16 @@ fn external_output_rejects_executables_and_allows_safe_documents() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        // exFAT/SMB 卷可能为所有文件带上执行位：非可执行魔数的 `.pptx` 应放行。
+        // exFAT/SMB 卷可能为所有文件带上执行位：非可执行魔数的 `.odp` 应放行。
         std::fs::set_permissions(&doc, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(matches!(
-            OutputFile::read(dir.path(), "slide.pptx"),
+            OutputFile::read(dir.path(), "slide.odp"),
             OutputFile::External(_)
         ));
         // 带执行位且头部为脚本/ELF 魔数的伪装文件必须拒绝。
         for (name, bytes) in [
-            ("sh.pptx", &b"#!/bin/sh\n\0binary"[..]),
-            ("elf.pptx", &b"\x7fELF\0\x01\x02"[..]),
+            ("sh.odp", &b"#!/bin/sh\n\0binary"[..]),
+            ("elf.odp", &b"\x7fELF\0\x01\x02"[..]),
         ] {
             let evil = dir.path().join(name);
             std::fs::write(&evil, bytes).unwrap();
@@ -364,12 +364,12 @@ fn external_output_rejects_executables_and_allows_safe_documents() {
         }
         assert!(!has_safe_external_extension(&link));
         // 不可读且带执行位的文件应失败关闭。
-        let unreadable = dir.path().join("blind.pptx");
+        let unreadable = dir.path().join("blind.odp");
         std::fs::write(&unreadable, b"PK\x03\x04\0binary").unwrap();
         std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o111)).unwrap();
         if std::fs::File::open(&unreadable).is_err() {
             assert!(matches!(
-                OutputFile::read(dir.path(), "blind.pptx"),
+                OutputFile::read(dir.path(), "blind.odp"),
                 OutputFile::Error(_)
             ));
         }

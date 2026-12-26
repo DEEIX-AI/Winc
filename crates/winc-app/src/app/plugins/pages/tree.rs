@@ -7,21 +7,28 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use cpui_render::Color;
+use winc_theme::Palette;
+
 mod memory;
 mod storage;
 use storage::Index;
 pub(crate) use storage::Nodes;
 
+use super::code::views::CanvasSpec;
 use super::controls::{Caption, InputKeys, InputKind, Widget};
+use super::item_tree::{ItemTree, MAX_TREE_ITEMS};
 use super::media::{Anim, Media, MediaSource};
 use super::typeset::{MAX_PAGE_CELLS, Typeset};
 use super::{LinkTarget, URL_KEY};
 
 /// 一个页面最多的节点数，嵌套的节点也计入。
 pub(crate) const MAX_NODES: usize = 4096;
+/// 一个页面最多的文档视图和画布的合计数。
+pub(crate) const MAX_VIEWS: u16 = 8;
 /// 容器（`box` 和 `tabs`）最多嵌套的层数。
 pub(crate) const MAX_DEPTH: usize = 8;
-/// 一个页面最多的控件数，含标识链接、标签组和动画。
+/// 一个页面最多的控件数，含标识链接、标签组、动画和树形列表。
 pub(crate) const MAX_CONTROLS: usize = 4096;
 /// 每页可编辑代码框的数量上限。
 pub(crate) const MAX_CODE_INPUTS: usize = 1024;
@@ -66,6 +73,16 @@ impl Tone {
             _ => return None,
         })
     }
+
+    /// 色调在主题 `palette` 中的颜色。
+    pub(crate) fn color(self, palette: &Palette) -> Color {
+        match self {
+            Self::Info => palette.accent,
+            Self::Success => palette.git_added,
+            Self::Warning => palette.warning,
+            Self::Error => palette.error,
+        }
+    }
 }
 
 /// 文字段的颜色，绘制时才换成界面颜色。
@@ -75,6 +92,16 @@ pub(crate) enum SpanColor {
     Ansi(u8),
     /// 原样绘制的 `0xRRGGBB` 颜色。
     Rgb(u32),
+}
+
+impl SpanColor {
+    /// 在主题 `palette` 中的颜色。
+    pub(crate) fn color(self, palette: &Palette) -> Color {
+        match self {
+            Self::Ansi(n) => palette.ansi[usize::from(n) & 15],
+            Self::Rgb(rgb) => Color::hex(rgb),
+        }
+    }
 }
 
 /// 一段文字的样式。
@@ -141,6 +168,8 @@ impl RichText {
 pub(crate) enum NodeKind {
     /// 按视口请求的只读文档。
     DocumentView(super::DocumentSpec),
+    /// 由插件绘制并接收输入的画布。
+    Canvas(CanvasSpec),
     /// 标题。
     Heading(String),
     /// 按宽度换行的段落。
@@ -265,6 +294,8 @@ pub(crate) enum NodeKind {
         /// 子节点。
         children: Nodes,
     },
+    /// 树形列表。
+    Tree(ItemTree),
 }
 
 /// 页面中的一个节点。
@@ -433,9 +464,20 @@ impl NodeKind {
                     | Self::Input { .. }
                     | Self::Control(..)
                     | Self::Tabs { .. }
+                    | Self::Tree(_)
                     | Self::Anim(_)
+                    | Self::Canvas(_)
                     | Self::Link { url: None, .. }
             )
+    }
+
+    /// 文档视图或画布的嵌入高度，铺满页面时为 `Some(None)`，其余节点为 `None`。
+    pub(in crate::app::plugins) fn view_height(&self) -> Option<Option<u16>> {
+        match self {
+            Self::DocumentView(spec) => Some(spec.height),
+            Self::Canvas(spec) => Some(spec.height),
+            _ => None,
+        }
     }
 
     /// 节点自身的文字（不含子节点）的字符数，计入页面的文字总量。
@@ -469,13 +511,14 @@ impl NodeKind {
                     }
             }
             NodeKind::Tabs { titles, .. } => titles.iter().map(count).sum(),
+            NodeKind::Tree(tree) => tree.chars(),
             NodeKind::Typeset(typeset) => typeset.chars,
             NodeKind::Media(media) => media.text_len(),
             NodeKind::Anim(anim) => {
                 anim.label_chars + anim.frames.iter().map(Media::text_len).sum::<usize>()
             }
             NodeKind::Box { backdrop, .. } => backdrop.as_ref().map_or(0, Media::text_len),
-            NodeKind::DocumentView(_) | NodeKind::Separator => 0,
+            NodeKind::DocumentView(_) | NodeKind::Canvas(_) | NodeKind::Separator => 0,
         }
     }
 
@@ -551,6 +594,14 @@ impl NodeKind {
     pub(crate) fn cell_count(&self) -> usize {
         match self {
             NodeKind::Typeset(typeset) => typeset.cells,
+            _ => 0,
+        }
+    }
+
+    /// 树形列表的项数，计入页面的合计项数。
+    pub(crate) fn item_count(&self) -> usize {
+        match self {
+            NodeKind::Tree(tree) => tree.items.len(),
             _ => 0,
         }
     }
@@ -719,13 +770,10 @@ impl PageTree {
 
     /// 整页视图必须独占顶层。
     pub(in crate::app::plugins) fn valid_views(&self) -> bool {
-        self.totals.views <= 8
+        self.totals.views <= MAX_VIEWS
             && (self.totals.views == 0
                 || self.roots.len() == 1
-                || self
-                    .roots
-                    .iter()
-                    .all(|n| !matches!(&n.kind, NodeKind::DocumentView(s) if s.height.is_none())))
+                || (self.roots.iter()).all(|n| n.kind.view_height() != Some(None)))
     }
 
     fn finish(&mut self) {
@@ -740,9 +788,53 @@ impl PageTree {
             .filter_map(|id| self.find(id).map(|node| (id.as_ref(), &node.kind)))
     }
 
+    /// 按文档顺序返回树形列表和它的标识，包括隐藏的标签页中的。
+    pub(super) fn item_trees(&self) -> Vec<(&Arc<str>, &ItemTree)> {
+        fn collect<'a>(nodes: &'a Nodes, found: &mut Vec<(&'a Arc<str>, &'a ItemTree)>) {
+            for node in nodes.iter().filter(|node| node.totals.controls != 0) {
+                if let (NodeKind::Tree(tree), Some(id)) = (&node.kind, &node.id) {
+                    found.push((id, tree));
+                }
+                collect(node.children(), found);
+            }
+        }
+        let mut found = Vec::new();
+        collect(&self.roots, &mut found);
+        found
+    }
+
     /// 按标识在索引中查找节点。
     pub(crate) fn find(&self, id: &str) -> Option<&PageNode> {
         node_at(&self.roots, self.ids.get(id)?)
+    }
+
+    /// 按文档顺序对内容中的每张图片调用 `f`，传入所在节点的标识和图片的来源。含未显示的标签页，
+    /// 跳过没有图片的子树。
+    pub(crate) fn each_image(&self, f: &mut dyn FnMut(Option<&Arc<str>>, &MediaSource)) {
+        fn visit(nodes: &Nodes, f: &mut dyn FnMut(Option<&Arc<str>>, &MediaSource)) {
+            for node in nodes.iter() {
+                if !node.has_images() && node.totals.keyed == 0 {
+                    continue;
+                }
+                let id = node.id.as_ref();
+                match &node.kind {
+                    NodeKind::Media(media)
+                    | NodeKind::Box {
+                        backdrop: Some(media),
+                        ..
+                    } => f(id, &media.source),
+                    NodeKind::Anim(anim) => {
+                        (anim.frames.iter()).for_each(|media| f(id, &media.source))
+                    }
+                    NodeKind::Typeset(typeset) => {
+                        (typeset.images.iter()).for_each(|image| f(id, &image.source))
+                    }
+                    _ => {}
+                }
+                visit(node.children(), f);
+            }
+        }
+        visit(&self.roots, f);
     }
 
     /// 返回节点在树中的位置，用于按文档顺序查找排版坐标。
@@ -900,10 +992,7 @@ impl PageTree {
         if node.kind.is_container() && depth >= MAX_DEPTH {
             return false;
         }
-        if let NodeKind::DocumentView(spec) = &node.kind
-            && spec.height.is_none()
-            && (depth != 0 || self.roots.len() != 1)
-        {
+        if node.kind.view_height() == Some(None) && (depth != 0 || self.roots.len() != 1) {
             return false;
         }
         let own = node.id.as_deref().filter(|id| !self.outside(id, path));
@@ -921,7 +1010,9 @@ impl PageTree {
             NodeKind::Input { .. }
             | NodeKind::Control(..)
             | NodeKind::DocumentView(_)
+            | NodeKind::Canvas(_)
             | NodeKind::Button { .. }
+            | NodeKind::Tree(_)
             | NodeKind::Link { url: None, .. }
                 if own.is_none() =>
             {
@@ -1177,6 +1268,7 @@ struct Totals {
     code_chars: usize,
     blocks: usize,
     cells: usize,
+    items: usize,
     animations: usize,
     views: u16,
     bytes: usize,
@@ -1235,7 +1327,8 @@ impl Totals {
             },
             blocks: kind.blocks(),
             cells: kind.cell_count(),
-            views: u16::from(matches!(kind, NodeKind::DocumentView(_))),
+            items: kind.item_count(),
+            views: u16::from(kind.view_height().is_some()),
             animations: usize::from(matches!(kind, NodeKind::Anim(_))),
             bytes: match kind {
                 NodeKind::Media(m) => bytes(&m.source),
@@ -1263,6 +1356,7 @@ impl Totals {
             input_bytes: self.input_bytes - old.input_bytes + new.input_bytes,
             blocks: self.blocks - old.blocks + new.blocks,
             cells: self.cells - old.cells + new.cells,
+            items: self.items - old.items + new.items,
             views: self.views - old.views + new.views,
             animations: self.animations - old.animations + new.animations,
             bytes: self.bytes - old.bytes + new.bytes,
@@ -1270,12 +1364,13 @@ impl Totals {
     }
 
     fn fits(self) -> bool {
-        self.views <= 8
+        self.views <= MAX_VIEWS
             && self.nodes <= MAX_NODES
             && self.metadata <= MAX_METADATA
             && self.text <= MAX_PAGE_TEXT
             && self.blocks <= super::MAX_BLOCKS
             && self.cells <= MAX_PAGE_CELLS
+            && self.items <= MAX_TREE_ITEMS
             && self.controls <= MAX_CONTROLS
             && self.inputs <= MAX_INPUTS
             && self.code_inputs <= MAX_CODE_INPUTS

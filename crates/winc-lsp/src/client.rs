@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 
 use ropey::Rope;
 
+pub use files::{RemoteChange, RemoteFiles, RemoteReport, RemoteWatch};
+
 use crate::transport::{Launch, Setup};
 use crate::{
     Capabilities, Change, Completion, CompletionItem, CompletionTrigger, Diagnostics, Hover,

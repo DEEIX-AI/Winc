@@ -357,7 +357,7 @@ impl App {
         let subscriptions = &mut code.documents;
         subscriptions.plugins.clear();
         for (id, spec) in &plugins.active.code {
-            if !spec.documents.is_empty() || subscriptions.previews.contains_key(id) {
+            if spec.follows_any() || subscriptions.previews.contains_key(id) {
                 subscriptions.plugins.push(Arc::from(id.as_str()));
             }
         }
@@ -369,7 +369,7 @@ impl App {
                     .active
                     .code
                     .get(id)
-                    .is_some_and(|c| c.documents.is_empty())
+                    .is_some_and(|c| !c.follows_any())
             {
                 subscriptions.plugins.push(Arc::from(id.as_str()));
             }
@@ -579,7 +579,7 @@ impl App {
                                 .active
                                 .code
                                 .get(&*plugin)
-                                .is_some_and(|c| c.follows(d.highlighter.language().id))
+                                .is_some_and(|c| c.follows_document(d))
                     })
             {
                 if let Some(at) = plugins
@@ -696,7 +696,7 @@ impl App {
         let mut wanted = doc.is_some_and(|doc| {
             eligible(doc)
                 && plugins.active.code.get(plugin).is_some_and(|c| {
-                    c.follows(doc.highlighter.language().id)
+                    c.follows_document(doc)
                         || plugins
                             .code
                             .documents

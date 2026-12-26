@@ -321,6 +321,8 @@ pub enum Setting {
     FormatOnSave,
     /// 保存时修复问题。
     FixOnSave,
+    /// 保存时整理导入。
+    OrganizeImportsOnSave,
     /// 保存时跳过的语言。
     SkipOnSave,
     /// 某种语言（语言 id）的格式化命令。
@@ -335,8 +337,6 @@ pub enum Setting {
     LspInitializeTimeout,
     /// 某种语言（语言 id）的第几个语言服务器（从 0 起，0 为主服务器）的命令。
     LspCommand(&'static str, usize),
-    /// 语言服务器一组下面的「添加语言…」。
-    AddLspLanguage,
     /// 某种语言（语言 id）的修复命令。
     FixCommand(&'static str),
     /// 格式化工具一组下面的「添加语言…」。
@@ -472,12 +472,8 @@ pub enum Setting {
     TerminalModule,
     /// 远程模块的开关。
     RemoteModule,
-    /// 语言服务器模块的开关（`lsp.enabled`）。
-    LspModule,
     /// 插件模块的开关。
     PluginsModule,
-    /// 调试模块的开关。
-    DebugModule,
     /// 一个内置调试适配器在本机的命令（`debug.adapters` 中的一项）。
     DebugAdapter(&'static str),
     /// 选择安装来源。
@@ -522,8 +518,8 @@ pub enum Setting {
     PluginShown(usize, usize),
     /// 插件设置页「打开文件」一组的一行：插件序号，行号。开关控制是否用这个页面打开匹配的文件。
     PluginFilePage(usize, usize),
-    /// 插件设置所在的插件、设置序号与类型。
-    PluginValue(usize, usize, winc_config::plugin::SettingType),
+    /// 插件设置所在的插件、设置序号、类型与这一行所在的页：插件页或语言服务器页。
+    PluginValue(usize, usize, winc_config::plugin::SettingType, SettingsPage),
     /// 插件记住的运行时输入为空时的提示行。
     PluginRememberedEmpty(usize),
     /// 插件记住的一条运行时输入（插件序号与列表序号）。
@@ -578,8 +574,10 @@ pub enum Setting {
     FileAssociations,
     /// 登记 Winc 并打开 Windows 的「默认应用」设置页（Windows）。
     DefaultApps,
-    /// 把配置文件导出为一个文件。
+    /// 打开全局配置文件（`config.json`）。
     OpenConfig,
+    /// 打开或新建当前项目的配置文件（`.winc/config.json`）。
+    OpenProjectConfig,
     /// 导出设置。
     ExportSettings,
     /// 用导出的文件替换当前的配置。
@@ -598,12 +596,7 @@ impl Setting {
     /// 名称或说明中是否含有 `query`；`query` 须已去掉首尾空白并转为小写，比较时不区分大小写。
     pub fn matches(self, query: &str) -> bool {
         let has = |text: &str| text.to_lowercase().contains(query);
-        // 语言服务器的一行同样按内置服务器的名称查找。
-        let server = match self {
-            Setting::LspCommand(id, _) => winc_lsp::servers_for(id).any(|server| has(server.name)),
-            _ => false,
-        };
-        server || has(self.label()) || self.description().is_some_and(|text| has(&text))
+        has(self.label()) || self.description().is_some_and(|text| has(&text))
     }
 
     /// 返回搜索 `query` 时列出的设置项，顺序与搜索结果中从上到下的顺序相同（见
@@ -649,12 +642,12 @@ pub struct SettingsView<'a> {
     pub git: f32,
     /// 分类栏中「远程」一项的显示比例，同 [`Self::terminal`]。
     pub remote: f32,
-    /// 分类栏中「语言服务器」一项的显示比例，同 [`Self::terminal`]。
-    pub lsp: f32,
-    /// 同上，分类栏中的「调试」一项。
-    pub debug: f32,
     /// 是否显示插件页。
     pub plugins: bool,
+    /// 是否显示语言服务器页。
+    pub lsp: bool,
+    /// 是否显示调试页，显示比例同 [`Self::terminal`]。
+    pub debug: bool,
     /// 正在输入的设置项：输入格式化命令时换成更宽的输入框。
     pub editing: Option<Setting>,
     /// 分类列表的滚动量（像素）。
@@ -777,9 +770,9 @@ impl SettingsLayout {
             terminal,
             git,
             remote,
+            plugins,
             lsp,
             debug,
-            plugins,
             editing,
             nav_scroll,
             scroll,
@@ -799,7 +792,7 @@ impl SettingsLayout {
         let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w), card.h);
         let right = Rect::new(nav.right(), card.y, (card.w - nav.w).max(0.0), card.h);
         let (header, close, search_x) = header::parts(card, right, close_on_left, view);
-        // 「语言服务器」「Git」「终端」「调试」「远程」五项的高度按显示比例收放，下方各项随之滑动。
+        // 「Git」「终端」「调试」「远程」四项的高度按显示比例收放，下方各项随之滑动。
         let nav::NavParts {
             search,
             list: nav_body,
@@ -808,10 +801,10 @@ impl SettingsLayout {
             pages,
         } = nav::NavParts::compute(nav, search_x, nav_top, nav_scroll, |page| match page {
             SettingsPage::Terminal => terminal,
+            SettingsPage::Debug => terminal * f32::from(u8::from(debug)),
+            SettingsPage::LanguageServices => f32::from(u8::from(lsp)),
             SettingsPage::Git => git,
             SettingsPage::Remote => remote,
-            SettingsPage::LanguageServices => lsp,
-            SettingsPage::Debug => debug,
             SettingsPage::Plugins => f32::from(u8::from(plugins)),
             _ => 1.0,
         });
@@ -890,9 +883,9 @@ impl SettingsLayout {
                 git: git > 0.0,
                 terminal: terminal > 0.0,
                 remote: remote > 0.0,
-                lsp: lsp > 0.0,
-                debug: debug > 0.0,
                 plugins,
+                lsp,
+                debug,
             };
             search_sections(query, listed, modules)
         } else {

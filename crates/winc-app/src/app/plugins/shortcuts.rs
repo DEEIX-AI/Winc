@@ -25,6 +25,8 @@ pub(in crate::app) enum PluginKey {
     Code(usize),
     /// 用户为页面或动作指定的键，序号是 `user_code` 的下标。
     UserCode(usize),
+    /// 快速打开面板的来源，序号是 `Contributions` 中 `pickers` 的下标。
+    Picker(usize),
     Chord,
 }
 
@@ -215,7 +217,8 @@ impl Shortcuts {
                                 KeybindingTarget::Dialog(_)
                                 | KeybindingTarget::Steps(_)
                                 | KeybindingTarget::Page(_)
-                                | KeybindingTarget::Main(_) => None,
+                                | KeybindingTarget::Main(_)
+                                | KeybindingTarget::Picker(_) => None,
                             };
                             let Some(value) = value else {
                                 if local {
@@ -238,6 +241,9 @@ impl Shortcuts {
                     KeybindingTarget::Page(id) | KeybindingTarget::Main(id) => {
                         let target = active.code_key(index, row).map(PluginKey::Code);
                         (target, id.as_str())
+                    }
+                    KeybindingTarget::Picker(id) => {
+                        (active.picker_index(id).map(PluginKey::Picker), id.as_str())
                     }
                 };
                 let (Some(keys), Some(target)) = (winc_keymap::parse_spec(spec), target) else {
@@ -370,6 +376,7 @@ impl Shortcuts {
             let target = match *resolved {
                 Resolved::Command(index) => PluginKey::Command(index),
                 Resolved::Dialog(index) => PluginKey::Dialog(index),
+                Resolved::Picker(index) => PluginKey::Picker(index),
                 Resolved::Code => {
                     let Some(code) = key_rows::code_target(id) else {
                         continue;
@@ -512,6 +519,13 @@ impl App {
                     continue;
                 }
             }
+            if let PluginKey::Picker(index) = target {
+                let platform = self.plugin_command_context().platform();
+                let source = self.contributions()?.pickers.get(index);
+                if !source.is_some_and(|s| matches_platform(s.platforms(), platform)) {
+                    continue;
+                }
+            }
             if let PluginKey::Code(index) = target
                 && !self.code_key_available(index)
             {
@@ -586,6 +600,7 @@ impl App {
             PluginKey::Command(index) => Some(self.run_plugin_command(index)),
             PluginKey::Steps(index) => Some(self.run_plugin_steps(index)),
             PluginKey::Dialog(index) => Some(self.open_plugin_dialog(index, PluginTarget::Active)),
+            PluginKey::Picker(index) => Some(self.open_picker_source(index)),
             PluginKey::Code(index) => {
                 let target = self.contributions()?.code_keys.get(index)?.2.clone();
                 Some(self.run_code_target(&target, CodeSource::Key, PluginTarget::Active))

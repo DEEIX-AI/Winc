@@ -6,12 +6,13 @@
 //! 使用，别的进程给出的标识一律按不存在处理。进程停止时仍在运行的程序被结束，标签留给用户
 //! 查看输出。
 
-use winc_config::plugin::{Permission, changes_tool_setup};
+use winc_config::plugin::{CommandSave, Permission, changes_tool_setup};
 use winc_pty::protocol::{Line, Marks};
 
 use super::messages::{self, MAX_INTEGER, MAX_TITLE, Reason, Request};
 use super::place::{FileRef, read_file_ref};
 use super::*;
+use crate::app::plugins::save_commands::documents_to_save;
 use crate::app::terminal::run::PluginTerminal;
 
 /// 一个进程同时持有的终端数，已退出但尚未释放的也计入。
@@ -29,6 +30,7 @@ const MAX_ENV_VALUE: usize = 32 << 10;
 /// `winc/terminalOutput` 返回的字节数上限，也是没有给出 `limit` 时的值（1 MiB）。
 pub(super) const MAX_OUTPUT: usize = 1 << 20;
 
+const OPEN: &str = "winc/openTerminal";
 const SHOW: &str = "winc/showTerminal";
 
 /// 请求失败的错误码和说明。
@@ -39,14 +41,42 @@ type Failed = (i32, String);
 pub(super) struct Open {
     /// 程序和参数。
     argv: Vec<String>,
-    /// 工作目录，本机的位置。
-    cwd: FileRef,
+    /// 工作目录，本机的位置。没有时用窗口打开的本机目录。
+    cwd: Option<FileRef>,
     /// 额外的环境变量，不含 `PATH` 和 `HOME`。
     env: Vec<(String, String)>,
     /// 标签上显示的名字，没有时取命令行。
     title: Option<String>,
     /// 是否切到新标签并把焦点交给它。
     show: bool,
+    /// 启动前保存哪些文档。
+    save: CommandSave,
+}
+
+/// 等待文档保存的 `winc/openTerminal` 请求。
+pub(in crate::app::plugins) struct PendingTerminal {
+    plugin: String,
+    /// 发出请求的进程的启动序号，进程重新启动后请求作废。
+    generation: u64,
+    rpc: Json,
+    spec: PluginTerminal,
+}
+
+impl PendingTerminal {
+    /// 终端标签上的名字。
+    pub(in crate::app::plugins) fn title(&self) -> String {
+        self.spec.title.clone()
+    }
+
+    /// 发出该请求的插件标识。
+    pub(in crate::app::plugins) fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// 是否匹配插件 `plugin` 的取消请求 `rpc`。
+    pub(in crate::app::plugins) fn matches_cancel(&self, plugin: &str, rpc: &Json) -> bool {
+        self.plugin == plugin && self.rpc == *rpc
+    }
 }
 
 /// 插件对终端的请求。
@@ -294,12 +324,24 @@ fn closed() -> Failed {
 
 /// 读取 `winc/openTerminal` 的参数。
 pub(super) fn open(params: &Json) -> Result<Request, Reason> {
-    let method = "winc/openTerminal";
+    let method = OPEN;
     let bad = |field| Reason::BadParams { method, field };
     let argv = argv::read(params, method)?;
-    let cwd = params.get("cwd").ok_or_else(|| bad("cwd"))?;
-    let FileRef::Local(cwd) = read_file_ref(cwd, method, Some("cwd"))? else {
-        return Err(bad("cwd"));
+    let cwd = match params.get("cwd") {
+        None | Some(Json::Null) => None,
+        Some(cwd) => match read_file_ref(cwd, method, Some("cwd"))? {
+            FileRef::Local(cwd) => Some(FileRef::Local(cwd)),
+            FileRef::Remote { .. } => return Err(bad("cwd")),
+        },
+    };
+    let save = match params.get("save") {
+        None | Some(Json::Null) => CommandSave::None,
+        Some(save) => match save.as_str() {
+            Some("none") => CommandSave::None,
+            Some("file") => CommandSave::File,
+            Some("all") => CommandSave::All,
+            _ => return Err(bad("save")),
+        },
     };
     let env = read_env(params.get("env")).ok_or_else(|| bad("env"))?;
     let title = match params.get("title") {
@@ -310,10 +352,11 @@ pub(super) fn open(params: &Json) -> Result<Request, Reason> {
     let show = messages::optional_bool(params, method, "show")?.unwrap_or(true);
     Ok(Request::Terminal(TerminalRequest::Open(Open {
         argv,
-        cwd: FileRef::Local(cwd),
+        cwd,
         env,
         title,
         show,
+        save,
     })))
 }
 
@@ -375,7 +418,13 @@ impl App {
         received: Instant,
     ) {
         let result = match request {
-            TerminalRequest::Open(open) => self.code_terminal_start(plugin, open, received),
+            TerminalRequest::Open(open) => {
+                match self.code_terminal_start(plugin, (&id, open), received) {
+                    Ok(None) => return,
+                    Ok(Some(result)) => Ok(result),
+                    Err(error) => Err(error),
+                }
+            }
             TerminalRequest::Output(n, limit) => {
                 return self.terminal_output(plugin, (id, method), n, limit);
             }
@@ -394,12 +443,14 @@ impl App {
         Some(&mut process.terminals)
     }
 
+    /// 核对请求 `open` 的权限后打开终端，返回应答的内容。需要先保存文档时返回 `None`，保存结束后
+    /// 再应答标识为 `rpc` 的请求。
     fn code_terminal_start(
         &mut self,
         plugin: &str,
-        open: Open,
+        (rpc, open): (&Json, Open),
         received: Instant,
-    ) -> Result<Json, Failed> {
+    ) -> Result<Option<Json>, Failed> {
         let Some(code) = self.contributions().and_then(|all| all.code.get(plugin)) else {
             return Err(host::denied());
         };
@@ -424,9 +475,17 @@ impl App {
         if lookup && !grants.contains(&Permission::Process) {
             return Err(host::denied());
         }
-        let path = self
-            .code_reach(&open.cwd)
-            .map_err(|error| (host::UNREACHABLE, error.text()))?;
+        let path = match &open.cwd {
+            Some(cwd) => self.code_reach(cwd),
+            None => {
+                let root = (self.editor.root()).filter(|root| !winc_backend::is_remote(root));
+                let missing = t!("plugin-log-code-terminal-no-folder");
+                Ok(root
+                    .ok_or((host::FAILED, missing.to_owned()))?
+                    .to_path_buf())
+            }
+        }
+        .map_err(|error| (host::UNREACHABLE, error.text()))?;
         let path = if grants.contains(&Permission::AllFiles) {
             path
         } else {
@@ -438,18 +497,29 @@ impl App {
             let text = t!("plugin-log-code-terminal-cwd", target = target.as_ref());
             return Err((host::FAILED, text));
         }
-        let count = self.terminals_of(plugin).ok_or_else(host::lost)?.list.len();
-        if count >= MAX_TERMINALS {
-            let text = t!("plugin-log-code-terminal-limit", count = MAX_TERMINALS);
-            return Err((host::BUSY, text));
+        self.terminal_room(plugin)?;
+        if open.save != CommandSave::None
+            && !grants.contains(&Permission::WorkspaceFiles)
+            && !grants.contains(&Permission::AllFiles)
+        {
+            return Err(host::denied());
         }
-        if open.show {
-            self.code_require_interaction(plugin, "winc/openTerminal", received)?;
+        let current = self.editor.active().map(|doc| doc.id);
+        let roots = crate::app::plugins::file_pages::editor_roots(&self.editor);
+        let mut unsaved = VecDeque::new();
+        for doc in documents_to_save(&self.editor, open.save, current) {
+            if scope::path_visible(&grants, roots, doc.path.as_deref()).is_some() {
+                unsaved.push_back(doc.id);
+            } else if open.save == CommandSave::File {
+                return Err(host::denied());
+            }
+        }
+        if open.show || open.save != CommandSave::None {
+            self.code_require_interaction(plugin, OPEN, received)?;
         }
         let title = open
             .title
             .unwrap_or_else(|| tab_title(&open.argv.join(" ")));
-        let shell = self.format.formatter.shell().clone();
         let spec = PluginTerminal {
             argv: open.argv,
             cwd: path,
@@ -457,6 +527,65 @@ impl App {
             title,
             show: open.show,
         };
+        if unsaved.is_empty() {
+            return self.code_terminal_open(plugin, spec).map(Some);
+        }
+        let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
+        let pending = PendingTerminal {
+            plugin: plugin.to_owned(),
+            generation: process.ok_or_else(host::lost)?.generation,
+            rpc: rpc.clone(),
+            spec,
+        };
+        self.save_before_terminal(pending, unsaved);
+        Ok(None)
+    }
+
+    /// 插件 `plugin` 持有的终端数已达上限时返回错误。
+    fn terminal_room(&mut self, plugin: &str) -> Result<(), Failed> {
+        let count = self.terminals_of(plugin).ok_or_else(host::lost)?.list.len();
+        if count >= MAX_TERMINALS {
+            let text = t!("plugin-log-code-terminal-limit", count = MAX_TERMINALS);
+            return Err((host::BUSY, text));
+        }
+        Ok(())
+    }
+
+    /// 发出请求 `pending` 的进程是否仍在运行。
+    fn terminal_awaited(&self, pending: &PendingTerminal) -> bool {
+        (self.plugins.as_ref())
+            .and_then(|p| p.code.running.get(&pending.plugin))
+            .is_some_and(|process| process.generation == pending.generation)
+    }
+
+    /// 文档已保存，打开 `pending` 请求的终端并应答。
+    pub(in crate::app::plugins) fn code_terminal_saved(&mut self, pending: PendingTerminal) {
+        if !self.terminal_awaited(&pending) {
+            return;
+        }
+        let PendingTerminal {
+            plugin, rpc, spec, ..
+        } = pending;
+        let result =
+            (self.terminal_room(&plugin)).and_then(|()| self.code_terminal_open(&plugin, spec));
+        self.code_answer(&plugin, rpc, OPEN, result);
+    }
+
+    /// 文档没有保存，不打开 `pending` 请求的终端，应答失败。
+    pub(in crate::app::plugins) fn code_terminal_unsaved(&mut self, pending: PendingTerminal) {
+        if self.terminal_awaited(&pending) {
+            let text = t!("plugin-log-code-terminal-unsaved").to_owned();
+            self.code_answer(
+                &pending.plugin,
+                pending.rpc,
+                OPEN,
+                Err((host::FAILED, text)),
+            );
+        }
+    }
+
+    fn code_terminal_open(&mut self, plugin: &str, spec: PluginTerminal) -> Result<Json, Failed> {
+        let shell = self.format.formatter.shell().clone();
         let handle = self
             .open_plugin_terminal(spec, &shell)
             .map_err(|text| (host::FAILED, text))?;

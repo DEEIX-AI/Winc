@@ -41,6 +41,8 @@ pub enum StatusItem {
     Update,
     /// 只读开关：菜单中可把当前文件或全部文件设为只读，或恢复为可以编辑。
     ReadOnly,
+    /// 状态栏左侧的远程主机标识：完整显示 SSH/WSL/Docker 主机，点击打开远程菜单。
+    Remote,
     /// 代码插件显示的文字项，值为窗口内唯一的序号：点击告知插件。
     Plugin(u64),
 }
@@ -81,6 +83,12 @@ impl App {
         if item == StatusItem::Position {
             return self.open_goto();
         }
+        if item == StatusItem::Remote {
+            if let Some(&(rect, _)) = self.hits.status.iter().find(|&&(_, i)| i == item) {
+                self.open_remote_menu_at(MenuButton::Status(item), rect);
+            }
+            return;
+        }
         if item == StatusItem::Update {
             #[cfg(target_os = "macos")]
             crate::macos::check_for_updates(true);
@@ -114,6 +122,7 @@ impl App {
                 | StatusItem::PluginPanel(_)
                 | StatusItem::Debug
                 | StatusItem::Update
+                | StatusItem::Remote
                 | StatusItem::Plugin(_),
                 _,
             ) => return,

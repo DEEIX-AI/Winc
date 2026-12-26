@@ -40,6 +40,30 @@ fn backspace_keeps_what_is_not_an_empty_pair() {
 }
 
 #[test]
+fn auto_pair_quotes_cover_code_markdown_and_plain_text_without_breaking_lifetimes() {
+    let type_char = |file: &str, content: &str, pos: usize, ch: &str| {
+        let mut d = doc(file, content, pos);
+        d.execute(Command::Insert(ch.into()), 10, 4);
+        text(&d)
+    };
+    // C / C# / Vue / 纯文本支持单引号配对，Rust 与 Markdown 保持不配对，单词后的撇号不配对。
+    assert_eq!(type_char("a.cs", "", 0, "'"), "''");
+    assert_eq!(type_char("a.c", "", 0, "'"), "''");
+    assert_eq!(type_char("a.vue", "", 0, "'"), "''");
+    assert_eq!(type_char("untitled", "", 0, "'"), "''");
+    assert_eq!(type_char("untitled", "don", 3, "'"), "don'");
+    assert_eq!(type_char("a.rs", "", 0, "'"), "'");
+    assert_eq!(type_char("a.md", "", 0, "'"), "'");
+
+    // Markdown / Vue / 纯文本支持反引号配对，退格成对删除。
+    assert_eq!(type_char("a.md", "", 0, "`"), "``");
+    assert_eq!(type_char("a.vue", "", 0, "`"), "``");
+    assert_eq!(type_char("untitled", "", 0, "`"), "``");
+    assert_eq!(backspace("a.cs", "''", 1), (String::new(), 0));
+    assert_eq!(backspace("a.md", "``", 1), (String::new(), 0));
+}
+
+#[test]
 fn paste_normalizes_line_endings() {
     let mut d = doc("a.py", "", 0);
     d.line_ending = winc_core::LineEnding::CrLf;

@@ -90,6 +90,6 @@ fn a_reload_closes_the_more_menu_and_a_stale_entry_keeps_its_button() {
     assert_eq!(app.folded_plugin_buttons(), [4, 5]);
     app.overlays.context_menu = stale;
     app.run_menu_command(MenuCommand::PluginButton(0));
-    assert_eq!(app.history.commands.first(), Some(&Action::QuickOpen));
+    assert_eq!(app.state.recent_commands(), [Action::QuickOpen.id()]);
     delete_for_test(&dir).unwrap();
 }

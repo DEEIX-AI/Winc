@@ -5,7 +5,9 @@
 pub(in crate::app) mod actions;
 mod association;
 pub(crate) mod card;
+pub(crate) mod catalog;
 mod commands;
+mod companion;
 mod completion;
 mod config_fix;
 mod configured;
@@ -35,7 +37,6 @@ mod symbols;
 pub(crate) mod tip;
 mod tree_marks;
 pub(crate) use tree_marks::DiagSummary;
-mod vue;
 mod workspace;
 mod workspace_symbols;
 
@@ -77,6 +78,8 @@ struct Lookup {
     path: PathBuf,
     language: &'static str,
     request: ProbeRequest,
+    /// 尚未开始，等待语言的官方插件装好。
+    waiting: bool,
 }
 
 /// 工作区内的一种服务器命令。共享可执行文件的语言可以使用同一个进程。
@@ -126,7 +129,7 @@ pub struct Probe {
     language: &'static str,
     /// 查找时使用的工作区边界。
     folder: Option<PathBuf>,
-    /// 查找时配置的命令；未配置时为 `None`，按内置顺序选取一个服务器。
+    /// 查找时配置的命令，未配置时为 `None`，按插件声明的顺序选取一个服务器。
     configured: Option<Vec<winc_config::LspCommand>>,
     plugin: bool,
     platform: Option<winc_config::plugin::Platform>,
@@ -138,11 +141,11 @@ pub struct Probe {
     navigated: bool,
     /// 查找得到的根目录仅为无项目/仓库标记时退回的文件父目录。
     fallback_root: bool,
-    /// 各条命令的查找结果按配置顺序排列，Vue 的配套服务器追加在末尾。
+    /// 各条命令的查找结果按配置顺序排列，配合的服务器追加在末尾。
     servers: Vec<Found>,
     /// 提供服务器的插件需要而找不到的程序，这时各条命令都不查找。
     missing: Option<Need>,
-    /// 项目的 `lsp.select` 值无法匹配任何命令或内置服务器时的警告文本；查找已降级到默认链。
+    /// 项目的 `lsp.select` 值无法匹配任何命令或服务器时的警告文本，查找已降级到默认链。
     selection_warning: Option<String>,
 }
 
@@ -151,8 +154,8 @@ pub struct Probe {
 struct Found {
     /// 文档所在项目的查找结果。
     server: Result<ServerKey, String>,
-    /// 是否为需要 TypeScript 服务器配合的 Vue 服务器。
-    vue: bool,
+    /// 是否为需要另一个服务器配合的服务器。
+    paired: bool,
     /// 当前复用的服务器。
     reuse: Option<Reuse>,
     /// 程序由项目配置选定，或在插件指定的项目目录中找到。
@@ -351,9 +354,24 @@ impl Manager {
 }
 
 impl App {
-    /// 语言服务器模块是否开启，默认关闭。关闭时不查找服务器，也不给出启用提示和状态栏项。
+    /// 语言服务器是否可用。`lsp.enabled` 没有写明时，插件或用户的设置提供了服务器即可用。不可用时
+    /// 不查找服务器，也不给出启用提示和状态栏项。
     pub(crate) fn lsp_enabled(&self) -> bool {
-        self.config.lsp_enabled.unwrap_or(false)
+        self.lsp_enabled_with(self.contributions())
+    }
+
+    /// 插件提供的内容为 `active` 时语言服务器是否可用，见 [`App::lsp_enabled`]。
+    pub(in crate::app) fn lsp_enabled_with(
+        &self,
+        active: Option<&crate::app::plugins::Contributions>,
+    ) -> bool {
+        self.config.lsp_enabled.unwrap_or_else(|| {
+            let hosts = self.config.remote_hosts.values();
+            active.is_some_and(|active| active.has_servers())
+                || std::iter::once(&self.config.lsp_commands)
+                    .chain(hosts.map(|host| &host.lsp_commands))
+                    .any(|commands| commands.values().any(|list| !list.is_empty()))
+        })
     }
 
     /// 用户是否停用了语言 `language` 的服务器（`lsp.commands` 或打开的目录所在主机的
@@ -399,7 +417,11 @@ impl App {
                 self.offer_lsp(key.clone());
                 continue;
             }
+            let servers = self.lsp_servers();
+            let python = || self.lsp_python_for(key);
             let launch = hub::Launch {
+                initialization: configured::default_initialization(&servers, key, python),
+                servers,
                 shell: self.format.formatter.shell().clone(),
                 proxy: self.link.proxy.clone(),
                 settings: self.lsp_settings_for(key),
@@ -440,9 +462,12 @@ impl App {
                 return;
             }
             let settings = self.lsp_settings_for(key);
+            let servers = self.lsp_servers();
+            let python = || self.lsp_python_for(key);
+            let initialization = configured::default_initialization(&servers, key, python);
             self.lsp_hub()
                 .borrow_mut()
-                .set_launch_settings(key, settings);
+                .set_launch_config(key, settings, initialization, servers);
         }
         let start = (self.lsp_hub().borrow_mut()).stop(key, self.lsp_owner(), restart);
         if start {
@@ -453,7 +478,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 为内置 Python 语言服务器解析默认的解释器（主机路径）：
+    /// 为 Python 语言服务器解析默认的解释器（主机路径）：
     /// 优先使用用户在当前工作区选择的解释器（`chosen_python`），其次自动探测服务器根目录及
     /// 所属工作区根目录中的 `.venv` / `venv`。
     fn lsp_python_for(&self, key: &ServerKey) -> Option<String> {
@@ -481,7 +506,8 @@ impl App {
 
     /// 计算服务器 `key` 应使用的设置（JSON 原文）。
     fn lsp_settings_for(&self, key: &ServerKey) -> Option<String> {
-        configured::settings_of(&self.config.lsp_servers, key, || self.lsp_python_for(key))
+        let python = || self.lsp_python_for(key);
+        configured::settings_of(&self.lsp_servers(), &self.config.lsp_servers, key, python)
     }
 
     /// 将当前计算出的服务器设置同步给运行中的服务器（如切换 Python 解释器后）。
@@ -562,19 +588,24 @@ impl App {
         self.link.shared.lsp.borrow().running()
     }
 
-    /// 窗口关闭时解除全部文档关联，不再使用各服务器；其他窗口仍在使用的服务器继续运行。
+    /// 窗口关闭或禁用语言服务器时解除全部文档关联，不再使用各服务器；其他窗口仍在使用的服务器继续运行。
     pub(crate) fn leave_lsp(&mut self) {
         self.lsp_hub().borrow_mut().leave(self.lsp_owner());
         let sessions = std::mem::take(&mut self.lsp.sessions);
         self.lsp.groups.clear();
         self.lsp.origins.clear();
         self.lsp.project_starts.clear();
-        for (id, _) in sessions.into_values().flat_map(|session| session.documents) {
-            if let Some(doc) = self.editor.document_mut(id) {
-                doc.detach_all_lsp();
+        self.lsp.elsewhere.clear();
+        for (key, session) in sessions {
+            self.workspace_symbols_detached(&key);
+            for (id, _) in session.documents {
+                if let Some(doc) = self.editor.document_mut(id) {
+                    doc.detach_all_lsp();
+                }
+                self.forget_lsp_features(id);
             }
-            self.forget_lsp_features(id);
         }
+        self.lsp.bump_diagnostics();
         self.close_lsp_problems();
     }
 
@@ -660,6 +691,9 @@ impl App {
         let active = self.editor.active().map(|doc| doc.id);
         let changed = std::mem::replace(&mut self.lsp.active, active) != active;
         let Some(id) = active else { return };
+        if changed {
+            self.install_used_plugins();
+        }
         let hub = self.lsp_hub();
         let running = hub.borrow().running();
         if changed || running {

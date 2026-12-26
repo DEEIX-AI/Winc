@@ -7,6 +7,9 @@ use std::collections::VecDeque;
 use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+
+use crate::RemoteFiles;
 
 /// 接收的单帧消息头上限（8 KiB）。
 ///
@@ -197,7 +200,7 @@ pub(crate) fn local(process: Process) -> io::Result<Spawned> {
 /// 客户端连接服务器所需的设置。
 #[derive(Debug, Clone)]
 pub struct Setup {
-    /// 项目根目录：本机命令的工作目录，以及客户端监视文件的起点。
+    /// 项目根目录：本机命令的工作目录，以及客户端监视本机文件的起点。
     pub root: PathBuf,
     /// 发给服务器的根目录 URI。
     pub uri: String,
@@ -206,9 +209,8 @@ pub struct Setup {
     /// 服务器查询的设置（`workspace/configuration`）的 JSON 原文，为对象；调用方保证其为合法的
     /// JSON。运行中可以改用 [`crate::Client::configure`] 更新。
     pub settings: Option<String>,
-    /// 是否由客户端监视服务器登记的文件模式。服务器与文件不在同一台主机上时为假：客户端不声明
-    /// 这项能力，由服务器自己监视。
-    pub watch: bool,
+    /// 服务器所在的远端主机，客户端经它监视服务器登记的文件模式。为 `None` 时监视本机的文件。
+    pub remote: Option<Arc<dyn RemoteFiles>>,
     /// 初始化请求中告知服务器的客户端进程号（`processId`）。服务器在其他主机或其他进程号空间中
     /// 运行时为 `None`：服务器在它所在的系统中查不到这个进程号，会认为客户端已退出而自行结束。
     pub process_id: Option<u32>,
@@ -226,7 +228,7 @@ impl Setup {
             uri,
             options,
             settings: None,
-            watch: true,
+            remote: None,
             process_id: Some(std::process::id()),
             initialize_timeout: None,
         })

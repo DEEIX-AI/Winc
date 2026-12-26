@@ -1,6 +1,7 @@
 //! 插件多语言翻译表的解析与清单引用替换。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use winc_i18n::{Locale, t};
 
@@ -255,13 +256,17 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: Locale)
     resolve(&mut plugin.name, REQUIRED, problems);
     resolve(&mut plugin.description, None, problems);
     let message = Some(MAX_REQUIREMENT_MESSAGE_CHARS);
-    let own = plugin
-        .commands
-        .iter_mut()
-        .flat_map(|command| &mut command.requires);
+    let accepts = plugin.pickers.iter_mut().flat_map(|p| &mut p.accept);
+    let own = (plugin.commands.iter_mut().chain(accepts)).flat_map(|command| &mut command.requires);
     for requirement in plugin.requires.iter_mut().chain(own) {
         if let Some(text) = &mut requirement.message {
             resolve(text, message, problems);
+        }
+    }
+    let servers = plugin.language_servers.iter_mut();
+    for server in servers.filter_map(|tool| tool.server.as_mut()) {
+        for text in Arc::make_mut(server).texts() {
+            resolve(text, REQUIRED, problems);
         }
     }
     for setting in &mut plugin.settings {
@@ -286,6 +291,15 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: Locale)
         resolve(&mut command.run.name, REQUIRED, problems);
         if let Some(confirm) = &mut command.confirm {
             resolve(confirm, Some(MAX_CONFIRM_CHARS), problems);
+        }
+    }
+    for picker in &mut plugin.pickers {
+        resolve(&mut picker.title, REQUIRED, problems);
+        for command in picker.commands.iter_mut().chain(&mut picker.accept) {
+            command.run.name.clone_from(&picker.title);
+            if let Some(confirm) = &mut command.confirm {
+                resolve(confirm, Some(MAX_CONFIRM_CHARS), problems);
+            }
         }
     }
     for menu in &mut plugin.menus {

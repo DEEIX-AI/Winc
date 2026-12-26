@@ -43,7 +43,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let Some(Ok(pages)) = app.preview.pdf.pages.clone() else {
         return;
     };
-    let dark_pages = p.dark && !app.state.pdf_original_colors;
+    let is_pptx = app
+        .editor
+        .active()
+        .is_some_and(|d| d.unsupported == Some(winc_editor::Unsupported::Pptx));
+    let dark_pages = p.dark && !app.state.pdf_original_colors && !is_pptx;
     let (border, bg) = (p.border, page_bg(p, dark_pages));
     app.preview
         .pdf
@@ -151,7 +155,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         frame,
         body,
         strip_fits.then_some(open),
-        app.palette.dark.then_some(dark_pages),
+        (app.palette.dark && !is_pptx).then_some(dark_pages),
     );
     let owner = app.editor.active().map_or(0, |doc| doc.id.0);
     let bar = crate::view::ScrollArea::Pdf;

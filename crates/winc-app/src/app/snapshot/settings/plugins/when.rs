@@ -66,7 +66,10 @@ fn shared_command_shortcut_follows_the_compiler_setting() {
         assert_eq!(run.entry.plugin.unwrap().command.run.command, program);
     };
     check(&mut app, "gcc");
-    app.choose_plugin_value(Setting::PluginValue(0, 0, SettingType::Choice), 1);
+    app.choose_plugin_value(
+        Setting::PluginValue(0, 0, SettingType::Choice, SettingsPage::Plugins),
+        1,
+    );
     check(&mut app, "clang");
 
     app.config.plugins_active.insert(ID.into(), false);

@@ -10,12 +10,13 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use winc_backend::host_path;
 use winc_backend::remote::{self, Exec, Running, Stopper};
+use winc_config::plugin::{Server, Servers};
 use winc_i18n::t;
 use winc_lsp::{Control, Exit, Launch, Spawned};
 
+use super::remote_files::HostFiles;
 use super::{
-    Error, ErrorKind, LspCheck, Resolved, Shell, VersionCheck, names_a_path, split_command,
-    typescript,
+    Error, ErrorKind, LspCheck, Resolved, Shell, VersionCheck, names_a_path, npm, split_command,
 };
 use crate::tools::remote_env;
 
@@ -37,10 +38,12 @@ impl LspPlace {
         }
     }
 
-    /// 是否由客户端监视文件：只在本机。发行版和远端的文件经文件共享或连接访问，变化通知不一定
-    /// 送达，由服务器在它所在的主机上自己监视。
-    pub fn watches(&self) -> bool {
-        matches!(self, Self::Local)
+    /// 返回客户端监视远端主机上的文件所用的接口，本机为 `None`，由客户端直接监视。
+    pub fn remote_files(&self) -> Option<Arc<dyn winc_lsp::RemoteFiles>> {
+        match self {
+            Self::Local => None,
+            Self::Remote(at) => Some(Arc::new(HostFiles::new(at.target.clone()))),
+        }
     }
 
     /// 把命令中的程序 `name` 换算为这台主机上的写法，以相对路径指定程序时返回 `None`。
@@ -128,23 +131,23 @@ pub fn lsp_native_path(path: &Path) -> String {
 
 impl Shell {
     /// 解析项目根目录 `root` 所在主机上 `language` 的服务器命令：`configured` 为配置的命令，`None`
-    /// 时按内置顺序查找参与自动选择的服务器。返回程序在那台主机上的路径和参数。
+    /// 时按 `servers` 的顺序查找参与自动选择的服务器。返回程序在那台主机上的路径和参数。
     ///
     /// 本机按格式化工具的登录环境查找（见 [`Shell::lsp_command`]）；发行版和远端按用户登录 shell
-    /// 的 `PATH` 查找。未配置命令时三处的选取规则相同：typescript-language-server 找不到
-    /// `tsserver.js` 时跳过，改用 TypeScript 7 的原生服务器。要等待查询，应在后台线程调用。
+    /// 的 `PATH` 查找。未配置命令时三处的选取规则相同。要等待查询，应在后台线程调用。
     ///
     /// # Errors
     ///
     /// 命令无法解析或找不到程序时返回错误，说明按当前界面语言写出。
     pub fn lsp_program(
         &self,
+        servers: &Servers,
         language: &str,
         root: &Path,
         configured: Option<&str>,
         failed: &[PathBuf],
     ) -> io::Result<(PathBuf, Vec<String>)> {
-        self.lsp_program_mode(language, root, configured, failed, false)
+        self.lsp_program_mode(servers, language, root, configured, failed, false)
     }
 
     /// 在项目所在主机上解析插件的语言服务器命令。
@@ -167,12 +170,15 @@ impl Shell {
         {
             return Ok((program, args, true));
         }
-        let (program, args) = self.lsp_program_mode(language, root, Some(configured), &[], true)?;
+        let servers = Servers::default();
+        let (program, args) =
+            self.lsp_program_mode(&servers, language, root, Some(configured), &[], true)?;
         Ok((program, args, false))
     }
 
     fn lsp_program_mode(
         &self,
+        servers: &Servers,
         language: &str,
         root: &Path,
         configured: Option<&str>,
@@ -182,16 +188,17 @@ impl Shell {
         let place = LspPlace::of(root);
         if place == LspPlace::Local {
             if plugin {
-                let resolved = self.resolve_lsp(language, root, configured, failed, true)?;
+                let resolved =
+                    self.resolve_lsp(servers, language, root, configured, failed, true)?;
                 return Ok((resolved.program, resolved.args));
             }
-            let command = self.lsp_command_skipping(language, root, configured, failed)?;
+            let command = self.lsp_command_skipping(servers, language, root, configured, failed)?;
             let args = command
                 .get_args()
                 .map(|arg| arg.to_string_lossy().into_owned());
             return Ok((PathBuf::from(command.get_program()), args.collect()));
         }
-        let resolved = resolve_at(&place, root, language, configured, failed, plugin)?
+        let resolved = resolve_at(&place, root, servers, language, configured, failed, plugin)?
             .ok_or_else(|| io::Error::other(t!("lsp-host-unavailable")))?;
         Ok((resolved.program, resolved.args))
     }
@@ -276,18 +283,18 @@ fn local_bin_program(
 /// 线程调用。
 ///
 /// 未配置命令时的选取规则同本机（见 [`Shell::lsp_program`]）：依次取第一个已安装、能够使用且
-/// 不在 `failed` 中的候选，候选为参与自动选择的服务器，其后是 TypeScript 7 的原生服务器。
-/// typescript-language-server 找不到 `tsserver.js` 时跳过，原生服务器只接受确认属于 TypeScript
-/// 7 的程序，项目安装的优先于 `PATH` 中的。能否使用要逐个到那台主机上检查，按顺序检查到第一个
+/// 不在 `failed` 中的候选。找不到要加载的文件的服务器跳过，只适用于某种包的服务器只接受确认属于
+/// 这种包的程序，项目安装的优先于 `PATH` 中的。能否使用要逐个到那台主机上检查，按顺序检查到第一个
 /// 可用的为止。
 ///
 /// # Errors
 ///
 /// 命令无法解析，或查询后确认找不到程序时返回错误，说明按当前界面语言写出。跳过了
-/// typescript-language-server 且没有别的可用服务器时返回 [`ErrorKind::Unsupported`]。
+/// 找不到所需文件的服务器且没有别的可用服务器时返回 [`ErrorKind::Unsupported`]。
 fn resolve_at(
     place: &LspPlace,
     root: &Path,
+    servers: &Servers,
     language: &str,
     configured: Option<&str>,
     failed: &[PathBuf],
@@ -309,15 +316,14 @@ fn resolve_at(
             vec![Resolved {
                 program: PathBuf::from(name),
                 args,
-                server: winc_lsp::server_with_command(language, configured),
+                server: servers.with_command(language, configured).cloned(),
             }]
         }
-        None => (winc_lsp::auto_servers(language))
-            .chain(native_server(language))
+        None => (servers.automatic(language))
             .map(|server| Resolved {
-                program: PathBuf::from(server.name),
-                args: server.args.iter().map(|&arg| arg.to_owned()).collect(),
-                server: Some(server),
+                program: PathBuf::from(&server.name),
+                args: server.args.clone(),
+                server: Some(Arc::clone(server)),
             })
             .collect(),
     };
@@ -374,11 +380,6 @@ fn resolve_at(
         .ok_or_else(|| place.missing(&names.join(", ")))
 }
 
-/// 返回 `language` 的 TypeScript 7 原生服务器，该语言没有时为 `None`。
-fn native_server(language: &str) -> Option<&'static winc_lsp::Server> {
-    winc_lsp::servers_for(language).find(|server| server.name == winc_lsp::TYPESCRIPT_NATIVE)
-}
-
 /// 从按优先顺序排列的候选 `candidates`（附查找到的程序）中选出自动选择的服务器，规则见
 /// [`resolve_at`]。`names` 为各候选的程序名，用于说明找不到的程序。
 ///
@@ -391,27 +392,36 @@ fn pick_auto(
     failed: &[PathBuf],
     names: &[String],
 ) -> io::Result<Resolved> {
-    let (mut skipped, mut first_failed) = (false, None);
+    let (mut unusable, mut first_failed) = (None, None);
+    let local = |program: &Path| lsp_local_path(root, program);
     for (program, candidate) in candidates {
-        let name = candidate.server.map_or("", |server| server.name);
-        let local = |program: &Path| lsp_local_path(root, program);
-        let program = match name {
-            winc_lsp::TYPESCRIPT_NATIVE => {
-                let project = local_bin_program(
-                    root,
-                    winc_lsp::TYPESCRIPT_NATIVE,
-                    &["node_modules/.bin".to_owned()],
-                )
-                .map(|(program, _)| program);
-                let native = |program: &PathBuf| typescript::is_native(&local(program));
-                project.filter(native).or_else(|| program.filter(native))
+        let server: Option<&Server> = candidate.server.as_deref();
+        let program = match server.and_then(|server| Some((server, server.package.as_ref()?))) {
+            Some((server, package)) => {
+                let program = match package.without.as_deref() {
+                    Some(without) => {
+                        let lacks =
+                            |program: &PathBuf| npm::lacks(&local(program), package, without);
+                        let bins = ["node_modules/.bin".to_owned()];
+                        (local_bin_program(root, &server.name, &bins))
+                            .map(|(program, _)| program)
+                            .filter(lacks)
+                            .or_else(|| program.filter(lacks))
+                    }
+                    None => program,
+                };
+                program.filter(|program| {
+                    let Some(loads) = &package.loads else {
+                        return true;
+                    };
+                    let usable = npm::usable(root, &local(program), &package.name, loads);
+                    if !usable {
+                        unusable = Some(loads.message.clone());
+                    }
+                    usable
+                })
             }
-            winc_lsp::TYPESCRIPT_SERVER => program.filter(|program| {
-                let usable = typescript::tsserver_usable(root, &local(program));
-                skipped |= !usable;
-                usable
-            }),
-            _ => program,
+            None => program,
         };
         let Some(program) = program else { continue };
         let candidate = Resolved {
@@ -423,9 +433,9 @@ fn pick_auto(
         }
         first_failed.get_or_insert(candidate);
     }
-    first_failed.ok_or_else(|| match skipped {
-        true => Error::new(ErrorKind::Unsupported, t!("lsp-typescript-no-tsserver")),
-        false => place.missing(&names.join(", ")),
+    first_failed.ok_or_else(|| match unusable {
+        Some(message) => Error::new(ErrorKind::Unsupported, message),
+        None => place.missing(&names.join(", ")),
     })
 }
 
@@ -438,6 +448,7 @@ fn pick_auto(
 pub(super) fn check_at(
     place: &LspPlace,
     root: &Path,
+    servers: &Servers,
     language: &str,
     configured: Option<&str>,
 ) -> LspCheck {
@@ -447,13 +458,13 @@ pub(super) fn check_at(
         server,
         version: VersionCheck::Skipped,
     };
-    let resolved = match resolve_at(place, root, language, configured, &[], false) {
+    let resolved = match resolve_at(place, root, servers, language, configured, &[], false) {
         Ok(Some(resolved)) => resolved,
         Ok(None) => {
-            let server = configured.and_then(|c| winc_lsp::server_with_command(language, c));
-            return unknown(server);
+            let server = configured.and_then(|c| servers.with_command(language, c));
+            return unknown(server.cloned());
         }
-        Err(error) => return LspCheck::failed(language, configured, &error),
+        Err(error) => return LspCheck::failed(servers, language, configured, &error),
     };
     // 经查找得到的程序已确认存在；以 `/` 开头的路径可能未经查找，另行检查。
     let unix = resolved
@@ -467,7 +478,7 @@ pub(super) fn check_at(
             Some(false) => {
                 let name = resolved.program.to_string_lossy();
                 let error = place.missing(&name);
-                return LspCheck::failed(language, configured, &error);
+                return LspCheck::failed(servers, language, configured, &error);
             }
             None => return unknown(resolved.server),
         }

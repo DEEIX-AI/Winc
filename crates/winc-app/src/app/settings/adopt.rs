@@ -8,7 +8,10 @@ impl App {
     /// `config` 由另一个窗口写入，或者是本窗口写回时文件中带有手动修改的项。更新的内容包括字体和
     /// 字号、Tab 宽度、主题和各开关，效果与在本窗口的设置页中修改相同，只是不再写文件。
     pub(crate) fn adopt_config(&mut self, config: Config) {
+        let (lsp, debug) = (self.lsp_enabled(), self.debug_enabled());
         let old = std::mem::replace(&mut self.config, config);
+        let lsp_module = self.lsp_enabled() != lsp;
+        let debug_module = self.debug_enabled() != debug;
         let new = &self.config;
         if old.keymap != new.keymap || old.shortcuts != new.shortcuts {
             for problem in winc_keymap::install_from(new) {
@@ -86,14 +89,13 @@ impl App {
             old.terminal_mark_errors == Some(true) && new.terminal_mark_errors != Some(true);
         let stop_remote =
             old.remote_enabled != new.remote_enabled && new.remote_enabled != Some(true);
-        let lsp_module = old.lsp_enabled != new.lsp_enabled;
-        let debug_module =
-            old.debug_enabled != new.debug_enabled || old.terminal_enabled != new.terminal_enabled;
         let plugins = old.plugins_enabled != new.plugins_enabled
             || old.plugins_active != new.plugins_active
             || old.plugins_settings != new.plugins_settings
             || old.plugins_dev != new.plugins_dev
-            || old.plugins_check_updates != new.plugins_check_updates;
+            || old.plugins_check_updates != new.plugins_check_updates
+            || old.lsp_enabled != new.lsp_enabled
+            || old.debug_enabled != new.debug_enabled;
         let inlays = old.lsp_inlay_hints != new.lsp_inlay_hints;
         let lsp_servers = old.lsp_servers != new.lsp_servers;
         let lsp_auto_start = old.lsp_auto_start != Some(true) && new.lsp_auto_start == Some(true);
@@ -287,11 +289,7 @@ impl App {
             self.terminal_position_changed();
         }
         self.keep_one_aux_tab();
-        // 模块关闭后它的那一页不再列出：设置停在该页时改到「模块」页。
-        let page = self.settings.selected.page();
-        if self.settings.open && !SettingsPage::listed(self.settings_modules()).any(|p| p == page) {
-            self.settings_show_page(SettingsPage::Modules);
-        }
+        self.leave_unlisted_settings_page();
         self.reload_run_configs();
         if title_bar {
             self.sync_title_bar();
@@ -316,8 +314,10 @@ impl App {
             crate::macos::relocalize_app_menu();
             crate::macos::relocalize_window_menus();
         }
-        if self.plugins_enabled() {
+        if self.plugins.is_some() {
             self.relocalize_plugins();
+        }
+        if self.plugins_enabled() {
             self.refresh_community_view();
             self.settings.community_readme_cache.clear();
             self.settings.local_readme_cache.clear();

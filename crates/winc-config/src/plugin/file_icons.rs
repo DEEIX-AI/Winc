@@ -8,9 +8,6 @@ use super::issue::{Expected, Issue, Reason, required, strings, unknown_keys};
 use super::keys::FILE_ICON_FIELDS;
 use super::{Json, check_extensions, check_file_names};
 
-/// `fileIcons` 最多的条目数。
-pub const MAX_FILE_ICONS: usize = 64;
-
 /// 一个条目中 `extensions` 与 `fileNames` 各自最多的项数。
 pub const MAX_FILE_ICON_NAMES: usize = 128;
 

@@ -112,7 +112,7 @@ pub(crate) struct DiskState {
     pub(in crate::app) ordered: Option<mpsc::Sender<OrderedTask>>,
 }
 
-/// 本窗口最近关闭的标签、最近切换到的文件和最近使用的命令。
+/// 本窗口最近关闭的标签和最近切换到的文件。
 pub(crate) struct History {
     /// 最近切换到的文件，最近的在前。
     ///
@@ -120,8 +120,6 @@ pub(crate) struct History {
     pub(in crate::app) files: Vec<PathBuf>,
     /// 尚未写入状态的文件及打开时间。
     pub(in crate::app) pending_recent: Vec<(PathBuf, u64)>,
-    /// 命令面板中最近使用的命令，最近的在前；未输入查询时先列出这些命令。
-    pub(in crate::app) commands: Vec<winc_keymap::Action>,
     /// 最近关闭的文件标签，⇧⌘T 按关闭的相反顺序重新打开。
     pub(in crate::app) closed: Vec<(PathBuf, ClosedView)>,
 }

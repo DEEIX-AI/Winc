@@ -366,6 +366,7 @@ impl PluginPage {
                 };
                 previous == accordion && (removed == Some(id) || names == titles)
             }
+            NodeKind::Tree(_) => true,
             _ => false,
         }
     }
@@ -383,13 +384,16 @@ impl PluginPage {
         let PageState::Ready(tree) = &self.state else {
             return false;
         };
-        let Some(NodeKind::Tabs {
-            accordion,
-            children,
-            ..
-        }) = tree.find(id).map(|n| &n.kind)
-        else {
-            return false;
+        let (accordion, children) = match tree.find(id).map(|n| &n.kind) {
+            Some(NodeKind::Tabs {
+                accordion,
+                children,
+                ..
+            }) => (accordion, children),
+            Some(NodeKind::Tree(items)) => {
+                return value.as_str().is_none_or(|id| items.find(id).is_some());
+            }
+            _ => return false,
         };
         value
             .as_number()

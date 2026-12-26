@@ -15,7 +15,7 @@ use crate::app::{
 use crate::bench::Bench;
 
 /// 从独立设置交给编辑窗口的语言服务器操作。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum LspSettingsAction {
     /// 选中用户配置中的服务器选项。
     Edit(String),
@@ -31,6 +31,8 @@ pub enum LspSettingsAction {
 pub enum EditorRequest {
     /// 打开可编辑的文件。
     OpenFile(PathBuf),
+    /// 打开或新建当前主编辑窗口所在项目的 `.winc/config.json`。
+    OpenProjectConfig,
     /// 在只读标签中打开插件目录中的说明文件或更新日志。
     PluginDoc(PathBuf, winc_layout::PluginDoc),
     /// 打开只读的输出标签：标题、正文。
@@ -234,6 +236,7 @@ impl Winc {
         let app = self.by_key(key)?;
         app.open_settings_local(target);
         app.resumed(event_loop);
+        app.settings_nav_into_view();
         app.raise();
         self.refresh_shared();
         Some(key)

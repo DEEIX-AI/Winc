@@ -71,7 +71,7 @@ globset = { version = "0.4", default-features = false }
 # 不是 UTF-8 的文件（GBK、Big5、Shift JIS、UTF-16……）的编解码和按内容猜编码。
 encoding_rs = "0.8"
 chardetng = "0.1"
-# 图片预览：PNG、JPEG、GIF、WebP 的解码，纯 Rust，各平台一样
+# 图片预览：PNG、JPEG、GIF、WebP、TIFF 的解码，纯 Rust，各平台一样
 # （BMP、ICO 自己解，SVG 用 zeno 画）。
 # macOS 上要缩小的 JPEG 例外，交给系统的 ImageIO 按目标大小解码
 # （winc-preview 的 src/image/imageio.rs）。
@@ -79,6 +79,7 @@ png = "0.18"
 zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
 gif = { version = "0.14", default-features = false, features = ["std"] }
 image-webp = "0.2"
+tiff = "0.11"
 # SVG 预览：XML 解析；路径光栅化用渲染层也在用的 zeno。
 roxmltree = "0.20"
 # Markdown 预览：CommonMark 加 GitHub 的扩展（表格、任务列表、删除线），纯 Rust 实现，解析速度快；

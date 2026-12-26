@@ -1295,6 +1295,7 @@ impl App {
             Action::Copy => "\"+yy",
             Action::Cut if visual => "\"+d",
             Action::Cut => "\"+dd",
+            Action::Paste if visual => "\"+P",
             Action::Paste => "\"+gP",
             Action::Undo => "u",
             Action::Redo => "<C-r>",

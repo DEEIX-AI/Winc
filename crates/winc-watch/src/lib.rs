@@ -8,9 +8,10 @@
 //!
 //! ```text
 //! 标准输出：  S            开始监视
-//!            P<路径>       路径发生变化，同一批中的路径不重复，先后顺序不定
+//!            P<路径>       路径发生变化，同一批中的消息不重复，先后顺序不定
+//!            C<路径>       同上，并且是新建或改名到这里
 //!            R            通知丢失或监视出错，需要重新扫描；两次之间至少间隔 `RESCAN_INTERVAL`
-//!            E            超出系统允许的监视数量，随后退出
+//!            E            超出系统允许的监视数量：在 `S` 之前时随后退出，否则继续监视已有的目录
 //! 标准输入：  W<路径>       另外监视该目录
 //!            U<路径>       不再监视该目录
 //! ```
@@ -18,10 +19,11 @@
 use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use notify::event::EventKind;
+use notify::event::{EventKind, ModifyKind};
 use notify::{ErrorKind, RecursiveMode, Watcher as _};
 
 /// 两次要求重新扫描之间的最短间隔（秒）。
@@ -93,13 +95,13 @@ fn run_with(root: &Path, recursive: bool) -> notify::Result<()> {
             send(&batch.into_iter().collect::<Vec<_>>().concat());
         }
     });
-    // 浅层监视符号链接目录（如远端 `/tmp` → `/private/tmp`）时在 Unix 上监视真实路径，并把报告的
-    // 路径换回链接路径，避免与调用方记录的文档路径失配。
+    // `root` 是符号链接（如远端 `/tmp` → `/private/tmp`）时在 Unix 上监视真实路径，并把报告的
+    // 路径换回链接路径，避免与调用方记录的路径失配。
     #[allow(
         clippy::disallowed_methods,
         reason = "仅在 Unix 上解析符号链接目录，不涉及 Windows \\\\?\\\\ 前缀且不增加 winc-watch 依赖"
     )]
-    let real = (!recursive && cfg!(unix))
+    let real = cfg!(unix)
         .then(|| std::fs::canonicalize(root).ok())
         .flatten()
         .filter(|real| real != root);
@@ -107,6 +109,10 @@ fn run_with(root: &Path, recursive: bool) -> notify::Result<()> {
     let base = root.to_path_buf();
     // 不跟随符号链接：文件树不展开链接到的目录，监视它们只会多占监视名额。
     let config = notify::Config::default().with_follow_symlinks(false);
+    let watching = Arc::new(AtomicBool::new(false));
+    let started = Arc::clone(&watching);
+    // 是否已报告过超出监视数量。
+    let mut limited = false;
     let handler = move |event: notify::Result<notify::Event>| {
         match classify_mapped(&event, &base, real.as_deref()) {
             Outcome::Send(messages) => {
@@ -115,6 +121,12 @@ fn run_with(root: &Path, recursive: bool) -> notify::Result<()> {
                 }
             }
             Outcome::Rescan => request_rescan(&throttle),
+            // 新建的目录监视不了，已有的监视仍然有效，只报告一次。
+            Outcome::Limit if started.load(Ordering::Relaxed) => {
+                if !std::mem::replace(&mut limited, true) {
+                    send(b"R\0E\0");
+                }
+            }
             // 还在等待发送的变化不再送出，由重新扫描弥补。
             Outcome::Limit => {
                 send(b"R\0E\0");
@@ -123,18 +135,19 @@ fn run_with(root: &Path, recursive: bool) -> notify::Result<()> {
         }
     };
     let mut watcher = notify::RecommendedWatcher::new(handler, config)?;
-    let watching = if recursive {
+    let result = if recursive {
         watch_tree(&mut watcher, &watched)
     } else {
         watcher.watch(&watched, RecursiveMode::NonRecursive)
     };
-    if let Err(error) = watching {
+    if let Err(error) = result {
         if matches!(error.kind, ErrorKind::MaxFilesWatch) {
             send(b"E\0");
         }
         return Err(error);
     }
     send(b"S\0");
+    watching.store(true, Ordering::Relaxed);
 
     let mut input = io::stdin().lock();
     let mut line = Vec::new();
@@ -210,6 +223,14 @@ fn watch_subtree(
     Ok(())
 }
 
+/// 系统通知是否表示路径新建或改名到这里。
+pub fn arrived(kind: &EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_))
+    )
+}
+
 /// 判断一次通知要做的事；打开、读取文件不算变化，没有消息要发送。
 #[cfg(test)]
 fn classify(event: &notify::Result<notify::Event>) -> Outcome {
@@ -234,7 +255,7 @@ fn classify_mapped(
                         .filter(|_| !path.starts_with(base))
                         .map(|rest| base.join(rest));
                     let path = mapped.as_deref().unwrap_or(path);
-                    let mut message = vec![b'P'];
+                    let mut message = vec![if arrived(&event.kind) { b'C' } else { b'P' }];
                     message.extend_from_slice(&path_bytes(path));
                     message.push(0);
                     message

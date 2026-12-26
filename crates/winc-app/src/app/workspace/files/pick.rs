@@ -12,8 +12,8 @@ const KEYMAP_EXTENSIONS: &[&str] = &["xml", "json", "jsonc"];
 pub enum PickField {
     /// 插件对话框中的第几个字段。
     Input(usize),
-    /// 插件设置页中的一项设置。
-    Setting(Box<winc_layout::Setting>),
+    /// 插件的一项设置，依次为它的行、插件标识和设置标识。
+    Setting(Box<(winc_layout::Setting, String, String)>),
 }
 
 /// 系统文件对话框的用途。

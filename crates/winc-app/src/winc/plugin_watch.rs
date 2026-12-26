@@ -10,7 +10,7 @@ use std::time::Duration;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use super::*;
-use crate::app::plugins::{PluginCatalog, ReadDirs};
+use crate::app::plugins::{CatalogScope, OfficialOutcome, PluginCatalog, ReadDirs};
 
 const QUIET: Duration = Duration::from_millis(180);
 
@@ -18,7 +18,7 @@ pub(super) struct PluginWatch {
     stop: Arc<AtomicBool>,
     wake: SyncSender<()>,
     started: Instant,
-    dev: Vec<PathBuf>,
+    scope: CatalogScope,
     requested: Arc<AtomicU64>,
     pub(super) deferred_unlocks: Vec<(String, u64)>,
 }
@@ -30,7 +30,7 @@ impl PluginWatch {
         seq
     }
 
-    fn start(dir: PathBuf, dev: Vec<PathBuf>, proxy: EventLoopProxy<Envelope>) -> Self {
+    fn start(dir: PathBuf, scope: CatalogScope, proxy: EventLoopProxy<Envelope>) -> Self {
         let (wake, changes) = mpsc::sync_channel(1);
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
@@ -38,7 +38,7 @@ impl PluginWatch {
         let req = Arc::clone(&requested);
         let notify = wake.clone();
         let started = Instant::now();
-        let dev_dirs = dev.clone();
+        let wanted = scope.clone();
         thread::spawn(move || {
             if stopping.load(Ordering::Acquire) {
                 return;
@@ -47,7 +47,7 @@ impl PluginWatch {
             crate::app::plugins::cleanup_stale_temps(&dir);
             // 插件目录和各开发插件的目录尚不存在时，由最近的现有上级目录得知它们的出现。
             let targets: Vec<PathBuf> = std::iter::once(dir.clone())
-                .chain(dev_dirs.iter().map(|path| watch_path(path)))
+                .chain(wanted.dev.iter().map(|path| watch_path(path)))
                 .collect();
             let reads = Arc::new(Mutex::new(ReadDirs::default()));
             let mut watcher = RecommendedWatcher::new(
@@ -68,7 +68,7 @@ impl PluginWatch {
             let mut watched = BTreeMap::new();
             let mut load = || {
                 let active = || !stopping.load(Ordering::Acquire);
-                let catalog = PluginCatalog::load(dir.clone(), &dev_dirs, active);
+                let catalog = PluginCatalog::load_scope(dir.clone(), &wanted, active);
                 let next = catalog.reads();
                 let changed = (watcher.as_mut())
                     .is_ok_and(|watcher| update_watches(watcher, &targets, &next, &mut watched));
@@ -118,7 +118,7 @@ impl PluginWatch {
             stop,
             wake,
             started,
-            dev,
+            scope,
             requested,
             deferred_unlocks: Vec::new(),
         }
@@ -246,13 +246,11 @@ fn start_if_enabled<T>(enabled: bool, start: impl FnOnce() -> Option<T>) -> Opti
 impl Winc {
     pub(super) fn sync_plugin_watch(&mut self) {
         let app = self.windows.first().map(|slot| &slot.app);
-        let enabled = app.is_some_and(|app| app.plugins_enabled());
-        let dev = app.map_or(&[][..], |app| app.development_plugins());
-        if !enabled
-            || self
-                .plugin_watcher
-                .as_ref()
-                .is_some_and(|watcher| watcher.dev != dev)
+        let scope = app.and_then(App::catalog_scope);
+        if self
+            .plugin_watcher
+            .as_ref()
+            .is_some_and(|watcher| scope.as_ref() != Some(&watcher.scope))
         {
             if let Some(watcher) = self.plugin_watcher.take() {
                 for (plugin, _) in &watcher.deferred_unlocks {
@@ -260,21 +258,64 @@ impl Winc {
                 }
             }
             self.plugin_catalog = None;
+            self.shared.official.unload();
         }
         if self.plugin_watcher.is_none() {
-            self.plugin_watcher = start_if_enabled(enabled, || {
+            self.plugin_watcher = start_if_enabled(scope.is_some(), || {
                 Some(PluginWatch::start(
                     winc_config::plugins_dir()?,
-                    dev.to_vec(),
+                    scope?,
                     self.proxy.clone()?,
                 ))
             });
         }
     }
 
-    pub(super) fn refresh_plugin_watch(&self) {
-        if let Some(watcher) = &self.plugin_watcher {
-            watcher.request_refresh();
+    /// 重新读取插件目录，返回本次读取的序号。
+    pub(super) fn refresh_plugin_watch(&self) -> Option<u64> {
+        self.plugin_watcher
+            .as_ref()
+            .map(PluginWatch::request_refresh)
+    }
+
+    /// 接收后台安装官方插件 `id` 的结果。写入了插件目录时等待重新读取的清单，失败而 `notify` 为真时
+    /// 在请求安装的窗口中提示。
+    pub(super) fn official_plugin_checked(
+        &mut self,
+        to: Recipient,
+        id: &'static str,
+        outcome: OfficialOutcome,
+        notify: bool,
+    ) {
+        let to = match self.recipient(to) {
+            Some(_) => to,
+            None => Recipient::Active,
+        };
+        let mut seq = None;
+        match outcome {
+            Ok(installed) => {
+                if let Some(installed) = installed {
+                    if let Some(app) = self.recipient(to) {
+                        app.official_plugin_installed(*installed);
+                    }
+                    seq = self.refresh_plugin_watch();
+                } else if let Some(app) = self.recipient(to) {
+                    app.ensure_official_approval(id);
+                    app.language_plugin_ready(id);
+                }
+                self.shared.official.finish(id, seq);
+            }
+            Err(reason) => {
+                self.shared.official.fail(id);
+                if let Some(app) = self.recipient(to).filter(|_| notify) {
+                    app.official_plugin_failed(id, &reason);
+                }
+            }
+        }
+        if seq.is_none() {
+            for slot in &mut self.windows {
+                slot.app.official_plugins_settled();
+            }
         }
     }
 
@@ -302,9 +343,12 @@ impl Winc {
         for plugin in ready {
             self.shared.unlock_plugin_fs(&plugin);
         }
+        self.shared.official.loaded(seq);
         self.plugin_catalog = Some(Arc::clone(&catalog));
         for slot in &mut self.windows {
             slot.app.receive_plugins(Some(Arc::clone(&catalog)));
+            slot.app.official_lsp_settled();
+            slot.app.request_redraw();
         }
     }
 }
@@ -384,7 +428,7 @@ mod tests {
             stop: Arc::new(AtomicBool::new(true)),
             wake,
             started,
-            dev: Vec::new(),
+            scope: CatalogScope::default(),
             requested: Arc::new(AtomicU64::new(2)),
             deferred_unlocks: vec![("acme.foo".into(), 2)],
         });

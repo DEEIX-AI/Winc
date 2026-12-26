@@ -1027,7 +1027,7 @@ mod terminal;
 mod window;
 use window::WINDOW;
 pub(super) mod servers;
-pub use servers::set_settings_sections;
+pub use servers::add_settings_sections;
 use servers::{LSP, PROJECT_LSP, string_map};
 
 /// 挪过位置或改名的设置：（旧的节，旧的键，新的节，新的键）。旧的位置仍然读入，写回时只写新的
@@ -1247,6 +1247,7 @@ pub(super) const FORMAT: &[Field] = &[
         write: |config| commands_json(&config.format_commands),
     },
     bool_field!("fixOnSave", fix_on_save),
+    bool_field!("organizeImportsOnSave", organize_imports_on_save),
     Field {
         key: "fixCommands",
         hint: Hint::Object,

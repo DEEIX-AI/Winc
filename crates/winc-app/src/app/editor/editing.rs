@@ -609,7 +609,16 @@ impl App {
     ///
     /// `whole_line` 为 `true` 表示复制的是整行，粘贴到编辑区时插入当前行上方。
     pub(in crate::app) fn set_clipboard(&mut self, text: String, whole_line: bool) {
-        if self.clipboard.set_text(text, whole_line) {
+        self.set_clipboard_code(text, None, whole_line);
+    }
+
+    /// 同时把带语法高亮格式的 `html`（若有）和纯文本 `text` 写入剪贴板。
+    fn set_clipboard_code(&mut self, text: String, html: Option<String>, whole_line: bool) {
+        let written = match html {
+            Some(html) => self.clipboard.set_html(html, text, whole_line),
+            None => self.clipboard.set_text(text, whole_line),
+        };
+        if written {
             self.forget_remote_copy();
         }
     }
@@ -715,7 +724,8 @@ impl App {
             content.push_str(doc.line_ending.as_str());
         }
 
-        self.set_clipboard(content, whole_line);
+        let html = self.build_copy_html(&[range], content.len());
+        self.set_clipboard_code(content, html, whole_line);
 
         if cut {
             self.run(if whole_line {
@@ -739,6 +749,7 @@ impl App {
         let ending = doc.line_ending.as_str();
         let whole_line = all.iter().all(|s| s.is_empty());
         let mut parts = Vec::with_capacity(all.len());
+        let mut ranges = Vec::with_capacity(all.len());
         let mut copied = 0;
         let mut last_line = None;
         for selection in &all {
@@ -765,12 +776,14 @@ impl App {
             if whole_line && range.end == text.end_pos() && !part.ends_with(['\n', '\r']) {
                 part.push_str(ending);
             }
+            ranges.push(range);
             parts.push(part);
         }
 
         // 整行各自带有行尾换行符，直接相连；选中的文字之间补充换行符。
         let content = parts.join(if whole_line { "" } else { ending });
-        self.set_clipboard(content, whole_line);
+        let html = self.build_copy_html(&ranges, content.len());
+        self.set_clipboard_code(content, html, whole_line);
 
         if cut {
             if !whole_line && self.markdown_live() && self.live_delete_selection() {

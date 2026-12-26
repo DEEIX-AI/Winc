@@ -4,7 +4,9 @@ use super::*;
 use cpui_render::{Capture, Color, Font, Frame, LineCap, LineJoin, Path, Stroke, StrokeStyle};
 use objects::Point;
 use unicode_segmentation::UnicodeSegmentation;
+mod caption;
 mod ink;
+pub(super) use caption::Layout;
 
 /// 文字批注中不能留在行尾的开始标点。
 const OPENING: &str = "（［｛《〈【〔〖「『“‘([{";
@@ -61,9 +63,13 @@ impl Canvas<'_, '_> {
         let (x, y) = self.pos((x + delta.0, y + delta.1));
         Rect::new(x, y, (w * self.scale) as f32, (h * self.scale) as f32)
     }
+    /// 当前缩放下的线宽，文字批注为字号。
+    fn weight(&self, m: &Mark) -> f32 {
+        (m.weight * self.scale).clamp(0.5, 2048.) as f32
+    }
     fn draw(&mut self, m: &Mark, delta: Point, range: std::ops::Range<usize>) {
         let r = self.bounds(m, delta);
-        let width = (m.weight * self.scale).clamp(0.5, 2048.) as f32;
+        let width = self.weight(m);
         let hit = r.inset(-width, -width).intersect(self.clip);
         if hit.w <= 0. || hit.h <= 0. {
             return;
@@ -71,59 +77,17 @@ impl Canvas<'_, '_> {
         let c = Color::hex(m.rgb).alpha(m.opacity as f32);
         let clip = self.clip;
         if m.kind == "text" {
-            let font = Font::ui(width.min(512.));
+            let look = caption::Lettering::new(self.frame, width);
             let clip = clip.intersect(r);
-            let metrics = self.frame.metrics(font);
-            let line = (metrics.ascent + metrics.descent).max(width * 1.2);
-            let mut y = r.y + metrics.ascent;
+            let mut y = r.y;
             for paragraph in m.text.split('\n') {
-                // `split` 和 `word` 为本行最后一个可断开处和最后一个词边界（字节偏移，横坐标）。
-                let (mut start, mut x) = (0, 0.);
-                let (mut split, mut word) = ((0, 0.), (0, 0.));
-                let mut previous = ' ';
-                for (i, unit) in paragraph.grapheme_indices(true) {
-                    if i < start {
-                        continue;
-                    }
-                    let current = unit.chars().next().unwrap_or(' ');
-                    let step: f32 = unit.chars().map(|ch| self.frame.advance(font, ch)).sum();
-                    if i > start && !OPENING.contains(previous) && !CLOSING.contains(current) {
-                        split = (i, x);
-                        if !(previous.is_ascii_alphanumeric() && current.is_ascii_alphanumeric()) {
-                            word = split;
-                        }
-                    }
-                    previous = current;
-                    if x + step > r.w && i > start {
-                        let fits = |at: &(usize, f32)| at.0 > start && x + step - at.1 <= r.w;
-                        let (end, cut) = [word, split].into_iter().find(fits).unwrap_or((i, x));
-                        self.frame
-                            .text(font, (r.x, y), &paragraph[start..end], c, clip);
-                        y += line;
-                        if y - metrics.ascent > clip.bottom() {
-                            return;
-                        }
-                        let rest = &paragraph[end..];
-                        let spaces = rest.len() - rest.trim_start_matches(' ').len();
-                        start = end + spaces;
-                        if start > i {
-                            x = 0.;
-                            continue;
-                        }
-                        // 新行的横坐标从行首算起，留在新行内的断点随之平移。
-                        let gone = cut + spaces as f32 * self.frame.advance(font, ' ');
-                        x -= gone;
-                        split.1 -= gone;
-                    }
-                    x += step;
-                }
-                if start > 0 && start == paragraph.len() {
-                    continue;
-                }
-                self.frame
-                    .text(font, (r.x, y), &paragraph[start..], c, clip);
-                y += line;
-                if y - metrics.ascent > clip.bottom() {
+                let more = caption::wrap(self.frame, look.font, paragraph, r.w, |frame, line| {
+                    let at = (r.x, y + look.ascent);
+                    frame.text(look.font, at, &paragraph[line], c, clip);
+                    y += look.line;
+                    y <= clip.bottom()
+                });
+                if !more {
                     break;
                 }
             }
@@ -227,23 +191,25 @@ impl Canvas<'_, '_> {
     fn handles(&mut self, m: &Mark, d: Point, c: Color) {
         let r = self.bounds(m, d).inset(-3., -3.);
         let (x, y, u, v) = (r.x, r.y, r.right(), r.bottom());
-        use Stroke::Line;
-        self.frame.stroke(
-            &[
-                Line(x, y, u, y),
-                Line(u, y, u, v),
-                Line(u, v, x, v),
-                Line(x, v, x, y),
-            ],
-            1.,
-            c,
-            self.clip,
-        );
+        outline(self.frame, r, c, self.clip);
         for (x, y) in [(x, y), (u, y), (u, v), (x, v)] {
             self.frame
                 .rect_clipped(Rect::new(x - 3., y - 3., 6., 6.), 1., c, self.clip)
         }
     }
+}
+
+/// 沿 `r` 的边缘绘制细线边框。
+fn outline(frame: &mut Frame<'_>, r: Rect, c: Color, clip: Rect) {
+    use Stroke::Line;
+    let (x, y, u, v) = (r.x, r.y, r.right(), r.bottom());
+    let lines = [
+        Line(x, y, u, y),
+        Line(u, y, u, v),
+        Line(u, v, x, v),
+        Line(x, v, x, y),
+    ];
+    frame.stroke(&lines, 1., c, clip);
 }
 
 impl App {
@@ -266,18 +232,13 @@ impl App {
         Some((m.view, e.bar.clone()))
     }
 
+    /// 绘制视图 `view` 的批注，`active` 表示正在输入的文字批注有键盘焦点，`background` 表示绘制
+    /// 的是后台窗格。
     pub(crate) fn paint_ink(
         &mut self,
         view: u64,
         frame: &mut Frame<'_>,
-        mut field: impl FnMut(
-            &mut App,
-            &mut Frame<'_>,
-            Rect,
-            Rect,
-            &mut pages::PageField,
-            &mut crate::plugin_page::FieldPaint,
-        ),
+        (active, background): (bool, bool),
     ) {
         let accent = self.palette.accent;
         let Some(tasks) = self.page_painting() else {
@@ -333,7 +294,8 @@ impl App {
                 scale: port.scale,
             };
             if let Some(c) = e.caption.as_ref().filter(|c| c.index == i) {
-                input = Some((canvas.bounds(&c.mark, (0., 0.)), canvas.clip));
+                let place = (canvas.bounds(&c.mark, (0., 0.)), canvas.clip);
+                input = Some((place, canvas.weight(&c.mark)));
             }
             if !reuse {
                 if let Some(l) = e.layers.get(&i) {
@@ -396,6 +358,9 @@ impl App {
                 }
                 if d.moving {
                     c.handles(&d.mark, d.delta, accent)
+                } else if d.mark.kind == "text" {
+                    let r = c.bounds(&d.mark, d.delta).inset(-3., -3.);
+                    outline(c.frame, r, accent, c.clip)
                 }
             }
         } else if let Some((i, m)) = &e.selected {
@@ -408,10 +373,10 @@ impl App {
             }
             .handles(m, (0., 0.), accent)
         }
-        if let Some((r, clip)) = input
+        if let Some((place, size)) = input
             && let Some(mut c) = e.caption.take()
         {
-            field(self, frame, r, clip, &mut c.input, &mut c.paint);
+            c.draw(self, frame, place, size, (active, background));
             if let Some(m) = self
                 .views_mut()
                 .and_then(|v| v.mounts.iter_mut().find(|m| m.view == view))

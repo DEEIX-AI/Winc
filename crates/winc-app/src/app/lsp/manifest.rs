@@ -235,12 +235,15 @@ impl App {
         let rope = doc.text().rope()?;
         let head = rope.char_to_byte(doc.selection.head);
         let text = rope.to_string();
+        let servers = self.lsp_choices();
         let completion = if let Some(kind) = doc.path.as_deref().and_then(|p| self.config_kind(p)) {
-            kind.complete(
-                &text,
-                head,
-                winc_lsp::SERVERS.iter().map(|server| server.name),
-            )?
+            let mut names: Vec<&str> = Vec::new();
+            for server in &servers {
+                if !names.contains(&server.name.as_str()) {
+                    names.push(&server.name);
+                }
+            }
+            kind.complete(&text, head, names.into_iter())?
         } else {
             authoring::complete(&text, head)?
         };

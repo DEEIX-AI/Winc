@@ -32,8 +32,8 @@ pub(super) use bars::WindowInterface;
 pub(in crate::app) use builtin_icons::builtin_icon;
 pub(crate) use git_menus::{GitMenuTarget, GitObject};
 pub(crate) use icons::ICON_EDGE;
-pub(crate) use icons::Icon;
 pub(crate) use icons::IconResult;
+pub(crate) use icons::{Icon, IconPixels};
 pub(super) use icons::{load_file_icons, load_icons, load_page_icons};
 pub(crate) use overflow::MORE_BUTTON;
 pub(super) use root::Listings;
@@ -41,7 +41,7 @@ pub(crate) use root::RootEntries;
 pub(crate) use selection::LargeSelection;
 
 pub(crate) use targets::OwnedPluginTarget;
-pub(in crate::app) use targets::PluginTarget;
+pub(in crate::app) use targets::{PickedItem, PluginTarget};
 use tree_menu::TreeTargets;
 
 /// 每个插件在一个栏上最多提供的按钮数，也是一个栏上同时显示的插件按钮数。
@@ -56,6 +56,8 @@ enum Target {
     Dialog(usize),
     /// 代码插件的页面或主进程动作。
     Code(code::CodeTarget),
+    /// 快速打开面板的来源。
+    Picker(usize),
 }
 
 impl Target {
@@ -84,6 +86,7 @@ impl Target {
             KeybindingTarget::Page(_) | KeybindingTarget::Main(_) => code::CodeTarget::of(value)
                 .filter(|target| all.code_usable(target))
                 .map(Self::Code),
+            KeybindingTarget::Picker(id) => all.picker_index(id).map(Self::Picker),
         }
     }
 }
@@ -454,6 +457,7 @@ fn target_platforms(target: &Target, all: &Contributions) -> Vec<Platforms> {
             .map(|dialog| dialog.platforms)
             .into_iter()
             .collect(),
+        Target::Picker(index) => vec![all.pickers[index].platforms()],
         _ => Vec::new(),
     }
 }
@@ -512,6 +516,7 @@ impl App {
                 Some(path) => return self.interface_input(PluginTarget::File(path), platform),
                 None => (None, None, false),
             },
+            PluginTarget::Picked(item) => return self.interface_input(item.document(), platform),
         };
         let lower_name = (!directory)
             .then(|| name.as_deref().map(str::to_lowercase))
@@ -612,6 +617,15 @@ impl App {
                     .then_some(Hidden::Platform(dialog.platforms))
             }
             Target::Code(ref target) => (!self.code_available(target)).then_some(Hidden::Target),
+            Target::Picker(index) => {
+                let Some(source) = self.contributions().and_then(|all| all.pickers.get(index))
+                else {
+                    return Some(Hidden::Target);
+                };
+                let platform = self.plugin_command_context().platform();
+                (!matches_platform(source.platforms(), platform))
+                    .then_some(Hidden::Platform(source.platforms()))
+            }
         }
     }
 
@@ -651,6 +665,9 @@ impl App {
             }
             Target::Code(target) => {
                 self.run_code_target(&target, source, at);
+            }
+            Target::Picker(index) => {
+                self.open_picker_source(index);
             }
             _ => {}
         }
@@ -848,6 +865,7 @@ impl App {
                     .get(*index)
                     .map_or("", |dialog| dialog.dialog.title.as_str()),
                 Target::Code(target) => all.code_title(target),
+                Target::Picker(index) => &all.pickers[*index].title,
             })
     }
 

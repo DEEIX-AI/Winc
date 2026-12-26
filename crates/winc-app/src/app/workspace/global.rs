@@ -491,7 +491,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 把侧栏切换到文件树，并把焦点交给文件树（`⇧⌘E`）。
+    /// 把侧栏切换到文件树，并把焦点交给文件树。
     pub(in crate::app) fn show_files(&mut self) {
         self.set_sidebar_view(SidebarView::Files);
 
@@ -501,6 +501,17 @@ impl App {
 
         self.set_focus(Focus::Tree);
         self.request_redraw();
+    }
+
+    /// 切换文件侧栏的显示与隐藏（`⌘1` / `Alt+1`、`⇧⌘E`）：侧栏已显示文件树时收起侧栏，
+    /// 否则切换到文件树并聚焦。
+    pub(in crate::app) fn toggle_files(&mut self) {
+        if self.panels.sidebar.visible && self.panels.sidebar.view == SidebarView::Files {
+            self.toggle_sidebar();
+        } else {
+            self.show_files();
+            self.remember_session();
+        }
     }
 
     /// 把侧栏切换到搜索面板，并把焦点放进查找输入框（`⇧⌘F` / `⇧⌘H`）。

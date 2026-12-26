@@ -81,6 +81,8 @@ pub(crate) enum Declared {
     Dialog,
     /// 页面，按 `id` 引用。
     Page,
+    /// 快速打开面板的来源，按 `id` 引用。
+    Picker,
 }
 
 impl Declared {
@@ -92,6 +94,7 @@ impl Declared {
             "commands" => Some((Self::Command, "id")),
             "dialogs" => Some((Self::Dialog, "id")),
             "pages" => Some((Self::Page, "id")),
+            "pickerProviders" => Some((Self::Picker, "id")),
             _ => None,
         }
     }
@@ -285,6 +288,7 @@ fn entry_name(field: &str, item: &Json) -> Option<String> {
     let key = match field {
         "commands" | "dialogs" | "pages" => "id",
         "languages" if object.contains_key("id") => "id",
+        "languageServers" if object.contains_key("languages") => "command",
         "languages" | "languageServers" | "formatters" | "fixers" => "language",
         "debuggers" => "type",
         "settings" | "inputs" | "keybindings" => "key",
@@ -357,6 +361,8 @@ pub(crate) enum Reason {
     BadPath(String),
     /// `localBin` 的一项不是可用的相对路径。
     BadLocalBin(String),
+    /// `interpreter` 的 `paths` 中的一项不是可用的相对路径。
+    BadInterpreterPath(String),
     /// 扩展名无效。
     BadExtension(String),
     /// 文件名无效。
@@ -517,6 +523,18 @@ pub(crate) enum Reason {
     DialogTaken(String),
     /// 页面标识已被前面的页面使用。
     PageTaken(String),
+    /// 来源标识已被前面的来源使用。
+    PickerTaken(String),
+    /// 来源的前缀已被前面的来源使用。
+    TriggerTaken(String),
+    /// 来源的前缀无效。
+    BadTrigger(String),
+    /// 变量不能用于这里，`picker:` 变量只用于来源的命令。
+    PickerVariable(String),
+    /// 目标不是本插件的来源。
+    UnknownPicker(String),
+    /// 目标是本插件中因无效而去掉的来源，附条目的位置。
+    InvalidPicker(String, String),
     /// 页面和 `main:` 目标需要有效的顶层 `main`。
     NoMain,
     /// `main` 的命令引用了 `${plugin:dir}` 之外的变量。
@@ -794,6 +812,14 @@ impl Reason {
                     "config-plugin-bad-local-bin",
                     key = key,
                     value = quoted(value)
+                )
+            }
+            Self::BadInterpreterPath(value) => {
+                let value = quoted(value);
+                t!(
+                    "config-plugin-bad-interpreter-path",
+                    key = key,
+                    value = value
                 )
             }
             Self::BadExtension(value) => {
@@ -1152,6 +1178,38 @@ impl Reason {
             Self::PageTaken(value) => {
                 t!("config-plugin-page-taken", key = key, value = quoted(value))
             }
+            Self::PickerTaken(value) => t!(
+                "config-plugin-picker-taken",
+                key = key,
+                value = quoted(value)
+            ),
+            Self::TriggerTaken(value) => t!(
+                "config-plugin-trigger-taken",
+                key = key,
+                value = quoted(value)
+            ),
+            Self::BadTrigger(value) => t!(
+                "config-plugin-bad-trigger",
+                key = key,
+                value = quoted(value),
+                limit = super::MAX_TRIGGER_CHARS
+            ),
+            Self::PickerVariable(name) => t!(
+                "config-plugin-picker-variable",
+                key = key,
+                value = name.as_str()
+            ),
+            Self::UnknownPicker(value) => t!(
+                "config-plugin-unknown-picker",
+                key = key,
+                value = quoted(value)
+            ),
+            Self::InvalidPicker(target, entry) => t!(
+                "config-plugin-invalid-picker",
+                key = key,
+                value = quoted(target),
+                field = entry.as_str()
+            ),
             Self::NoMain => t!("config-plugin-no-main").to_owned(),
             Self::MainVariable(value) => {
                 t!(

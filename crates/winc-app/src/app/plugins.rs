@@ -40,10 +40,12 @@ mod key_rows;
 mod locales;
 pub(crate) mod logs;
 pub(crate) mod nearest;
+mod official;
 pub(crate) mod page_images;
 pub(crate) mod page_input;
 pub(crate) mod pages;
 mod panel;
+pub(crate) mod pickers;
 mod platforms;
 mod preview_pages;
 pub(in crate::app) mod problems;
@@ -88,7 +90,7 @@ pub(crate) use community::readme::MarketDoc;
 pub(crate) use community::readme::parse_readme;
 #[cfg(test)]
 pub(crate) use community::token::{Token, resolve};
-use contributions::Contributions;
+pub(in crate::app) use contributions::Contributions;
 pub(crate) use contributions::PluginCommand;
 pub(in crate::app) use contributions::{Bins, effective_lsp_commands};
 pub(crate) use discover::choice_text;
@@ -110,10 +112,12 @@ pub(in crate::app) use snippets::SnippetEntry;
 
 pub use install::{InstallPlugin, PluginOperation};
 pub(in crate::app) use interface::OwnedPluginTarget;
-pub(in crate::app) use interface::PluginTarget;
 pub(crate) use interface::{
     ICON_EDGE, IconResult, LargeSelection, MORE_BUTTON, RootEntries, VisibleButton,
 };
+pub(in crate::app) use interface::{PickedItem, PluginTarget};
+pub(crate) use official::{CatalogScope, OfficialInstalls, OfficialOutcome, native_debugger};
+pub(in crate::app) use official::{official_debugger, official_debuggers};
 pub use sources::PluginFound;
 pub use updates::PluginUpdateReport;
 pub use user_snippets::SnippetFiles;
@@ -336,7 +340,14 @@ fn manifest_text(path: &Path) -> Result<String, String> {
 
 fn read_manifest(folder: &Path) -> Result<Plugin, String> {
     let text = manifest_text(&folder.join("plugin.json"))?;
-    Plugin::parse(&text, winc_version::VERSION)
+    let plugin = Plugin::parse(&text, winc_version::VERSION)?;
+    if !plugin.compatible
+        && official::is_official(&plugin.id)
+        && winc_config::compare_versions(winc_version::VERSION, official::WINC).is_lt()
+    {
+        return Plugin::parse(&text, official::WINC);
+    }
+    Ok(plugin)
 }
 
 fn read_localized_manifest(folder: &Path) -> Result<Plugin, String> {
@@ -390,8 +401,12 @@ impl PluginCatalog {
         self.plugins.iter().find(|plugin| plugin.folder == folder)
     }
 
-    /// 读取已安装的插件。来自相同标识的重复目录只让第一项生效。读取插件目录期间持有其共享锁。
-    pub(crate) fn load(folder: PathBuf, dev: &[PathBuf], active: impl Fn() -> bool) -> Self {
+    /// 读取 `scope` 内的插件。来自相同标识的重复目录只让第一项生效。读取插件目录期间持有其共享锁。
+    pub(crate) fn load_scope(
+        folder: PathBuf,
+        scope: &CatalogScope,
+        active: impl Fn() -> bool,
+    ) -> Self {
         let _shared = install::share_plugins(&folder);
         let locale = crate::current_locale();
         let (mut plugins, problem) = match fs::read_dir(&folder) {
@@ -400,6 +415,7 @@ impl PluginCatalog {
                     .take_while(|_| active())
                     .filter_map(Result::ok)
                     .filter(|entry| entry.kind.is_dir() && install::holds_plugin(&entry.name))
+                    .filter(|entry| scope.reads(&entry.path()))
                     .map(|entry| InstalledPlugin::read(entry.path(), false, locale))
                     .collect::<Vec<_>>(),
                 None,
@@ -408,7 +424,7 @@ impl PluginCatalog {
             Err(error) => (Vec::new(), Some(error.to_string())),
         };
         plugins.extend(
-            dev.iter()
+            (scope.dev.iter())
                 .take_while(|_| active())
                 .map(|path| InstalledPlugin::read(path.clone(), true, locale)),
         );
@@ -445,15 +461,6 @@ impl PluginCatalog {
             dirs.merge(&plugin.reads);
         }
         dirs
-    }
-
-    /// 返回标识为 `id` 的开发插件所在的目录。
-    #[cfg(test)]
-    pub(crate) fn development_folder(&self, id: &str) -> Option<&Path> {
-        let plugin = (self.plugins.iter()).find(|plugin| {
-            plugin.development && plugin.manifest.as_ref().is_ok_and(|m| m.id == id)
-        })?;
-        Some(plugin.folder.as_path())
     }
 
     /// 按新的界面语言在内存中重新解析清单文本，不重新读取磁盘。
@@ -668,7 +675,11 @@ impl App {
 
     pub(super) fn plugins_config_changed(&mut self) {
         self.stop_plugin_update_check();
-        if self.plugins_enabled() {
+        let catalog = (self.plugins.as_ref()).and_then(|plugins| plugins.catalog.as_deref());
+        if self.plugins_used(catalog) {
+            if !self.plugins_enabled() {
+                self.keep_official_plugins();
+            }
             if self
                 .plugins
                 .as_ref()
@@ -677,9 +688,44 @@ impl App {
                 self.plugins.get_or_insert_with(Box::default);
                 self.load_project_plugins();
             }
+            self.install_used_plugins();
+            self.sync_snippet_folders();
             self.refresh_plugins();
         } else {
+            self.install_used_plugins();
             self.receive_plugins(None);
+        }
+    }
+
+    /// 取消插件值的输入状态、关闭按插件下标定位的右键菜单，并清理重置链接命中区。
+    pub(super) fn clear_plugin_ui_interaction(&mut self, cancel_editing: bool) {
+        self.hits
+            .reset_links
+            .retain(|(setting, _)| !matches!(setting, Setting::PluginValue(..)));
+        self.pointer.settings_plugin_pressed = None;
+        if cancel_editing
+            && self
+                .settings
+                .editing
+                .as_ref()
+                .is_some_and(|(setting, _)| matches!(setting, Setting::PluginValue(..)))
+        {
+            self.settings_cancel_field();
+        }
+        if self.overlays.context_menu.as_ref().is_some_and(|menu| {
+            matches!(
+                menu.target,
+                MenuTarget::Plugin(_)
+                    | MenuTarget::CommunityPlugin(_)
+                    | MenuTarget::PluginChoice(_)
+                    | MenuTarget::Snippet(_)
+                    | MenuTarget::Language(_)
+                    | MenuTarget::AddLanguage(_)
+                    | MenuTarget::SkipOnSave
+            )
+        }) {
+            self.overlays.context_menu = None;
+            self.overlays.menu_button = None;
         }
     }
 
@@ -693,38 +739,10 @@ impl App {
                 Arc::new(catalog.relocalize(locale))
             }
         });
-        self.hits
-            .reset_links
-            .retain(|(setting, _)| !matches!(setting, Setting::PluginValue(..)));
-        self.pointer.settings_plugin_pressed = None;
-        if self.plugins_enabled() {
+        if self.plugins_used(catalog.as_deref()) {
             let page_kept = self.plugin_page_kept(catalog.as_deref());
-            if !page_kept
-                && self
-                    .settings
-                    .editing
-                    .as_ref()
-                    .is_some_and(|(setting, _)| matches!(setting, Setting::PluginValue(..)))
-            {
-                self.settings_cancel_field();
-            }
+            self.clear_plugin_ui_interaction(!page_kept);
             let new = self.plugins.is_none();
-            if self.overlays.context_menu.as_ref().is_some_and(|menu| {
-                matches!(
-                    menu.target,
-                    MenuTarget::Plugin(_)
-                        | MenuTarget::CommunityPlugin(_)
-                        | MenuTarget::PluginChoice(_)
-                        | MenuTarget::Snippet(_)
-                        | MenuTarget::Language(_)
-                        | MenuTarget::AddLanguage(_)
-                        | MenuTarget::AddLspLanguage
-                        | MenuTarget::SkipOnSave
-                )
-            }) {
-                self.overlays.context_menu = None;
-                self.overlays.menu_button = None;
-            }
             self.plugins.get_or_insert_with(Box::default).catalog = catalog;
             if let Some(index) = self.settings.listed.plugin_page
                 && !self.settings_searching()
@@ -738,22 +756,9 @@ impl App {
                 self.load_project_plugins();
             }
         } else {
-            if matches!(
-                self.overlays
-                    .form_dialog
-                    .as_ref()
-                    .map(|dialog| &dialog.kind),
-                Some(crate::app::git::form::FormKind::PluginGit(_))
-            ) {
-                self.close_form_dialog();
-            }
-            self.overlays.parked_plugin_input = None;
-            self.close_plugin_input();
-            self.reset_preview_pages();
-            self.detach_pages(None);
-            self.stop_code_plugins();
+            self.clear_plugin_ui_interaction(true);
+            self.close_plugin_module();
             if let Some(mut plugins) = self.plugins.take() {
-                self.preview.pages = Default::default();
                 self.remove_plugin_problems(plugins.problems);
                 if let Some(syntax) = plugins.syntax.take() {
                     syntax.clear();
@@ -773,26 +778,15 @@ impl App {
         if self.plugins.is_none() || !self.plugins_enabled() {
             self.resume_page_close();
         }
+        self.update_official_plugins();
         self.carry_development_approvals();
-        let mut deferred = Vec::new();
-        if let Some(plugins) = self.plugins.as_mut() {
-            plugins.deferred_permission_prompts.retain(|(folder, id)| {
-                if self.link.shared.is_plugin_fs_locked(id) {
-                    true
-                } else {
-                    deferred.push(folder.clone());
-                    false
-                }
-            });
-        }
-        for folder in deferred {
-            self.notify_pending_permissions(&folder);
-        }
+        self.notify_deferred_permissions();
         self.forget_plugin_log_tabs();
         self.refresh_plugins();
         if self.overlays.picker.open && self.picker_lists_commands() {
             self.picker_refresh();
         }
+        self.resume_waiting_debug();
     }
 
     /// 界面语言切换后按已加载的翻译表立即刷新全部插件文案。
@@ -872,6 +866,7 @@ impl App {
             plugins.project = Some(project);
             self.project_problems(&root, &problems);
             self.refresh_plugins();
+            self.resume_waiting_debug();
         }
     }
 
@@ -932,30 +927,7 @@ impl App {
             self.sync_plugin_page();
         }
         self.refresh_config_languages();
-        let selected = self.settings.selected;
-        let missing = match selected {
-            Setting::Plugin(index) => index >= self.settings.listed.plugins,
-            Setting::PluginValue(..) => self.settings.listed.plugin_value(selected).is_none(),
-            Setting::PluginRememberedEmpty(index)
-            | Setting::PluginRememberedValue(index, _)
-            | Setting::PluginEditInputs(index)
-            | Setting::PluginForgetInputs(index) => !self.settings.listed.plugin_has_inputs(index),
-            Setting::PluginUpdateAll => self.settings.listed.plugin_update_count() == 0,
-            Setting::PluginCategory => !self.settings.listed.has_plugin_categories(),
-            Setting::PluginRun(index, run) => self.settings.listed.plugin_run(index, run).is_none(),
-            setting if setting.page() == SettingsPage::Plugins => !self.plugins_enabled(),
-            _ => false,
-        };
-        if missing {
-            self.settings.selected = if self.plugins_enabled() {
-                Setting::PluginSearch
-            } else {
-                if self.focus == Focus::PluginSearch {
-                    self.set_focus(Focus::Settings);
-                }
-                Setting::PluginsModule
-            };
-        }
+        self.settle_settings_selection();
         if self.settings.open {
             self.settings.cache = None;
             self.settings.scroll_base = None;
@@ -1017,6 +989,9 @@ impl App {
 
     /// 项目请求开启用户已关闭的插件、且用户没有对此做过决定时提示一次。
     fn ask_about_project_plugins(&mut self) {
+        if !self.plugins_enabled() {
+            return;
+        }
         let Some(plugins) = &mut self.plugins else {
             return;
         };
@@ -1058,13 +1033,17 @@ impl App {
     fn plugin_details(&self, index: usize) -> Option<(String, String, winc_layout::PluginPageRow)> {
         let plugin = self.plugin_at(index)?;
         let current = *self.plugins.as_ref()?.on.get(index)?;
-        let mut summary = vec![current.label().to_owned()];
+        let label = match self.plugin_tools_only(index) {
+            true => t!("settings-plugin-tools-only"),
+            false => current.label(),
+        };
+        let mut summary = vec![label.to_owned()];
         let mut details = Vec::new();
         let (update, check) = self.plugin_update_hint(plugin);
         let mut page = winc_layout::PluginPageRow {
             update,
             name: plugin.name().to_owned(),
-            status: current.label().to_owned(),
+            status: label.to_owned(),
             on: current == PluginStatus::On,
             docs: plugin.docs.kinds(),
             ..Default::default()
@@ -1265,6 +1244,7 @@ impl App {
             if self.keep_editing_pages_anywhere(Some(&approval.id)) {
                 return;
             }
+            self.forget_used_plugin(&approval.id);
             if let Some(key) = &requested {
                 let key = key.clone();
                 self.update_state(move |state| state.approve_command_only(&key, "off"));
@@ -1274,10 +1254,13 @@ impl App {
             self.save_config();
             return;
         }
-        let approved = self
-            .state
-            .plugin_grants(approval.key(), &approval.version, &approval.permissions)
-            .is_some();
+        // 官方插件自动安装时的批准只用于其工具，首次开启时仍须确认权限。
+        let approved = !(official::provides(plugin, &self.state)
+            && !self.config.plugins_active.contains_key(&approval.id))
+            && self
+                .state
+                .plugin_grants(approval.key(), &approval.version, &approval.permissions)
+                .is_some();
         if approved && let Some(key) = requested {
             self.allow_project_plugin(
                 key,
@@ -1351,13 +1334,14 @@ impl App {
             return;
         };
         let change = approval.change.take();
-        if !catalog
-            .plugins
-            .iter()
-            .any(|plugin| plugin.approval().as_ref() == Some(&approval))
-        {
+        let plugin = (catalog.plugins.iter())
+            .find(|plugin| plugin.approval().as_ref() == Some(&approval))
+            .and_then(|plugin| plugin.manifest.as_ref().ok());
+        let Some(plugin) = plugin else {
             return;
-        }
+        };
+        let servers = !plugin.language_servers.is_empty();
+        let debuggers = !plugin.debuggers.is_empty();
         let id = approval.id.clone();
         let enabling = change.is_none();
         self.update_state(move |state| {
@@ -1377,8 +1361,10 @@ impl App {
             }
         });
         if enabling {
+            self.forget_used_plugin(&id);
             self.config.plugins_active.insert(id, true);
             self.save_config();
+            self.allow_tools(servers, debuggers);
         }
         self.link
             .shared
@@ -1450,7 +1436,7 @@ fn a_declarative_grant_does_not_activate_a_new_main_process() {
     app.state
         .approve_plugin(approval.key(), &approval.version, &approval.permissions);
     app.receive_plugins(Some(loaded));
-    assert!(app.plugins.as_ref().unwrap().active.code["test.activation"].follows("rust"));
+    assert!(app.plugins.as_ref().unwrap().active.code["test.activation"].follows("rust", None));
 }
 
 #[cfg(test)]

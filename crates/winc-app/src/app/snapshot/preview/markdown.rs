@@ -301,3 +301,42 @@ fn pinned_toc_prevents_wide_table_left_bleed() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 宽于预览区域的图：全屏按钮在露出的部分内。全屏查看时按住主修饰键滚动缩放图，不改变字号。
+#[test]
+fn a_wide_diagram_opens_and_zooms_in_the_full_view() {
+    use crate::app::preview::markdown::laid::EXPAND;
+    use winit::event::TouchPhase;
+
+    let row: String = (0..24)
+        .map(|i| format!("  A{i}[Node number {i}] --> A{}\n", i + 1))
+        .collect();
+    let md = format!("# T\n\n```mermaid\nflowchart LR\n{row}```\n");
+    let (mut app, dir) = live_doc("md-wide-diagram", &md);
+    let area = app.preview.markdown.area;
+    let diagram = app.hits.markdown_codes[0];
+    assert!(diagram.right() > area.right());
+    app.pointer.mouse = (area.x + area.w / 2.0, diagram.y + 10.0);
+    paint(&mut app);
+    let button = (app.hits.markdown_links.iter())
+        .find(|(_, url, ..)| url.as_str() == EXPAND)
+        .unwrap()
+        .0;
+    assert!(button.x >= area.x && button.right() <= area.right());
+
+    click(&mut app, (button.x + 14.0, button.y + 14.0));
+    paint(&mut app);
+    let zoom = |app: &App| app.preview.markdown.diagram.as_ref().unwrap().zoom;
+    let (before, size) = (zoom(&app), app.config.markdown_size);
+    app.pointer.mouse = (area.x + area.w / 2.0, area.y + area.h / 2.0);
+    app.pointer.modifiers = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    app.on_wheel_event(MouseScrollDelta::LineDelta(0.0, 1.0), TouchPhase::Moved);
+    assert_ne!(zoom(&app), before);
+    assert_eq!(app.config.markdown_size, size);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

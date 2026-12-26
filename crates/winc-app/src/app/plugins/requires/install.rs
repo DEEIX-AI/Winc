@@ -82,7 +82,8 @@ impl App {
                 !installed.overridden
                     && manifest.id == plugin
                     && (named(&manifest.requires)
-                        || manifest.commands.iter().any(|item| named(&item.requires)))
+                        || (manifest.commands.iter().chain(manifest.picker_commands()))
+                            .any(|item| named(&item.requires)))
             })
         });
         let Some((needs, bins)) = index.and_then(|index| self.plugin_page_needs(index)) else {

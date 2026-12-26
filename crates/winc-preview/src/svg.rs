@@ -445,6 +445,9 @@ struct Parser<'a, 'input> {
     /// 已解码的位图，按 `href` 索引：同一张图被多次引用（`<use>`）时只解码一次，内存中也只
     /// 保留一个副本。
     images: HashMap<&'a str, Option<Arc<Pixels>>>,
+    /// 调用方预先解码并共享的位图（如 PPTX 多页共用的母版背景图），优先按 `href` 命中，
+    /// 避免 base64 往返与重复解码。
+    preloaded: Option<&'a HashMap<String, Arc<Pixels>>>,
     /// `images` 中已解码的位图合计占用的字节数，上限见 [`Parser::image`]。
     image_bytes: u64,
     /// 已解析的渐变色标，按（含色标的渐变元素，透明度的二进制位，`currentColor`）索引：一个渐变
@@ -468,7 +471,20 @@ impl Drawing {
         base: Option<&Path>,
         glyphs: Option<Arc<dyn Glyphs>>,
     ) -> Result<Drawing, String> {
-        Self::parse_with_images(text, base, glyphs, true, BLACK, None)
+        Self::parse_with_images(text, base, glyphs, true, BLACK, None, None)
+    }
+
+    /// 解析 SVG 文本，`<image href="..."/>` 优先复用 `preloaded` 中已解码的位图且不读取外部文件。
+    ///
+    /// # Errors
+    ///
+    /// XML 语法错误或根元素不是 `<svg>` 时返回原因。
+    pub(crate) fn parse_preloaded(
+        text: &str,
+        glyphs: Option<Arc<dyn Glyphs>>,
+        preloaded: &HashMap<String, Arc<Pixels>>,
+    ) -> Result<Drawing, String> {
+        Self::parse_with_images(text, None, glyphs, false, BLACK, None, Some(preloaded))
     }
 
     /// 解析 SVG 图标，允许有界的内嵌位图（最多 256×256 像素），禁止外部资源引用。
@@ -477,7 +493,7 @@ impl Drawing {
     ///
     /// XML 语法错误或根元素不是 `<svg>` 时返回原因。
     pub fn parse_icon(text: &str) -> Result<Drawing, String> {
-        Self::parse_with_images(text, None, None, false, BLACK, Some(64 * 1024))
+        Self::parse_with_images(text, None, None, false, BLACK, Some(64 * 1024), None)
     }
 
     /// 根元素继承的 `color` 取 `current`（RGBA），不指定目录时只允许内嵌位图。
@@ -498,6 +514,7 @@ impl Drawing {
             base.is_some(),
             current,
             Some(crate::image::PAGE_PIXELS),
+            None,
         )
     }
 
@@ -508,6 +525,7 @@ impl Drawing {
         external_images: bool,
         current: [u8; 4],
         image_limit: Option<u64>,
+        preloaded: Option<&HashMap<String, Arc<Pixels>>>,
     ) -> Result<Drawing, String> {
         // 先展开 DOCTYPE 中的实体，之后的 XML 解析不支持 DTD（见 `dtd`）。
         let text = dtd::expand(text)?;
@@ -572,6 +590,7 @@ impl Drawing {
             external_images,
             image_limit,
             images: HashMap::new(),
+            preloaded,
             image_bytes: 0,
             ramps: HashMap::new(),
             active: Vec::new(),

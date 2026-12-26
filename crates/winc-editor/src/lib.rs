@@ -199,6 +199,11 @@ impl Editor {
         self.workspace.as_ref().map(|w| w.root.as_path())
     }
 
+    /// 返回 `path` 所属的工作区文件夹；未打开工作区或 `path` 不在任何已添加的文件夹内时返回 `None`。
+    pub fn folder_of(&self, path: &Path) -> Option<&Path> {
+        self.workspace.as_ref()?.folder_of(path)
+    }
+
     /// 打开文件并切换到其标签，返回标签序号（从 0 起）。
     ///
     /// 换成文档路径的写法（[`Self::document_path`]）后与已打开文档相同时直接切换到已有标签，
@@ -731,9 +736,19 @@ impl Editor {
     }
 
     /// 把新文档放在固定或普通标签的末尾，沿用窗口的只读状态，返回它的标签序号（从 0 起）。
-    fn insert_tab(&mut self, mut document: Document) -> usize {
+    fn insert_tab(&mut self, document: Document) -> usize {
+        self.insert_tab_at(document, None)
+    }
+
+    /// 把新文档插入到 `at` 指定的位置（按固定状态夹紧到所属分组内），`None` 表示放入分组末尾。
+    fn insert_tab_at(&mut self, mut document: Document, at: Option<usize>) -> usize {
         self.configure_document(&mut document);
-        self.insert_visible_tab(document, None)
+        self.insert_visible_tab_at(document, None, at)
+    }
+
+    /// 当前活动标签右侧的插入位置；没有活动标签时返回 `None`（放入末尾）。
+    fn next_to_active(&self) -> Option<usize> {
+        self.active.map(|active| active + 1)
     }
 
     fn configure_document(&self, document: &mut Document) {
@@ -751,10 +766,20 @@ impl Editor {
 
     /// 新建、跨窗格或跨窗口移入的文档按固定状态进入各自的分组，保留原活动标签。
     fn insert_visible_tab(&mut self, document: Document, from: Option<usize>) -> usize {
+        self.insert_visible_tab_at(document, from, None)
+    }
+
+    fn insert_visible_tab_at(
+        &mut self,
+        document: Document,
+        from: Option<usize>,
+        at: Option<usize>,
+    ) -> usize {
+        let pinned = self.pinned_tabs();
         let index = if document.is_pinned() {
-            self.pinned_tabs()
+            pinned
         } else {
-            self.panes.shown
+            at.map_or(self.panes.shown, |i| i.clamp(pinned, self.panes.shown))
         };
         self.plugin_indices_changed(index);
         if let Some(from) = from {
@@ -964,22 +989,22 @@ impl Editor {
         }
     }
 
-    /// 新建一个未命名的空文档并切换到对应标签，返回标签序号（从 0 起）。
+    /// 新建一个未命名的空文档并插入到当前活动标签右侧，同时切换到该标签，返回标签序号（从 0 起）。
     pub fn new_untitled(&mut self) -> usize {
         let id = self.allocate_id();
-        let index = self.insert_tab(Document::empty(id));
+        let index = self.insert_tab_at(Document::empty(id), self.next_to_active());
         self.active = Some(index);
         index
     }
 
-    /// 新建一个带初始内容与标题的可编辑未命名文档并切换到对应标签，返回标签序号（从 0 起）。
+    /// 新建一个带初始内容与标题的可编辑未命名文档并插入到当前活动标签右侧，返回标签序号（从 0 起）。
     ///
     /// 初始内容作为保存基线：未修改时关闭不询问是否保存。
     pub fn open_untitled_with(&mut self, title: &str, text: &str) -> usize {
         let id = self.allocate_id();
         let mut document = Document::output(id, title, text);
         document.make_untitled();
-        let index = self.insert_tab(document);
+        let index = self.insert_tab_at(document, self.next_to_active());
         self.active = Some(index);
         index
     }

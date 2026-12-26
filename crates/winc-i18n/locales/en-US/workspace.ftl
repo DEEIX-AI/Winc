@@ -576,6 +576,7 @@ workspace-status-branch-running = { $task }…
 workspace-status-branch-operation = { $operation } in progress
 workspace-status-formatting = Formatting…
 workspace-status-fixing = Fixing…
+workspace-status-organizing-imports = Organizing imports…
 workspace-status-vim-insert = INSERT
 workspace-status-vim-visual = VISUAL
 workspace-status-vim-visual-line = VISUAL LINE
@@ -733,7 +734,7 @@ workspace-backup-failed = Couldn’t back up unsaved changes: { $error }
 
 workspace-recent-clear = Clear
 workspace-recent-clear-title = Clear Recent?
-workspace-recent-clear-detail = Only recent records will be removed. Files and folders on disk will stay as they are.
+workspace-recent-clear-detail = Only recent records, including recently used commands, will be removed. Files and folders on disk will stay as they are.
 workspace-recent-more = More…
 workspace-recent-remote = { $name } ({ $host })
 

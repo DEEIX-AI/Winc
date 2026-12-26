@@ -79,6 +79,8 @@ format-save-step-failed = 未{ $task ->
         [fix] 修复
        *[other] 格式化
     }：{ $error }
+format-organize-note = 使用 { $tool } 整理导入，更改了 { $count } 行
+format-organize-failed = 未整理导入：{ $error }
 format-saved-with-notes = 已保存 { $name }，{ $notes }
 format-note-separator = ，
 format-clean = 格式正确，无需更改

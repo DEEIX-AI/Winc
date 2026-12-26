@@ -209,7 +209,11 @@ impl App {
         self.update_cursor_icon();
 
         self.end_stale_text_drag();
+        if (x, y) != (old_x, old_y) {
+            self.hover_canvas();
+        }
         match self.pointer.drag {
+            Drag::PageCanvas => self.canvas_drag(),
             Drag::SearchDialog { grab } => self.move_search_dialog(x, y, grab),
             Drag::SearchDialogEdge { edge, from, rect } => {
                 self.resize_search_dialog((x, y), edge, (from, rect));
@@ -232,7 +236,9 @@ impl App {
                     self.drag_columns(x, y, anchor);
                 }
             }
-            Drag::AddSelect { origin } => self.drag_add_selection(x, y, origin),
+            Drag::AddSelect { unit, origin } => {
+                self.drag_add_selection(x, y, unit, origin);
+            }
             Drag::MoveText { press, at, .. } => self.drag_text(x, y, press, at),
             Drag::DiffSelect { unit, origin, add } => {
                 self.drag_diff_select(x, y, unit, origin, add);
@@ -896,7 +902,7 @@ impl App {
     }
 
     /// 开始编辑区中的文本拖动 `drag`，记下当前文档及其版本号。
-    pub(super) fn start_text_drag(&mut self, drag: Drag) {
+    pub(in crate::app) fn start_text_drag(&mut self, drag: Drag) {
         self.pointer.drag = drag;
         self.pointer.text_drag_doc = self.editor.active().map(|d| (d.id, d.revision));
     }

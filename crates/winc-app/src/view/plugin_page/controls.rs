@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::plugins::pages::controls::{Caption, HIGH, Scale, SelectKind, Thumbs, Widget};
+use crate::app::plugins::pages::text_mark;
 use crate::icons::Direction;
 use crate::plugin_page::{COMPACT_CHEVRON, COMPACT_GAP, COMPACT_ICON, COMPACT_PAD};
 use crate::view::controls::{popup_text, segment_track};
@@ -218,7 +219,7 @@ pub(super) fn draw(
                     caption,
                     id,
                     slot,
-                    HitKind::Option(i as u16),
+                    HitKind::Option(i as u16, text_mark(option)),
                     None,
                 );
                 let inner = slot.intersect(clip);

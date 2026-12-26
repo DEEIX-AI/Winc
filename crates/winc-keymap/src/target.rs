@@ -2,8 +2,8 @@
 //!
 //! 插件目标的写法与插件快捷键的 `command` 相同：`<插件标识>.<命令标识>`、
 //! `snippet:<插件标识>.<片段名称>`、`dialog:<插件标识>.<对话框标识>`、
-//! `page:<插件标识>.<页面标识>` 和 `main:<插件标识>.<动作标识>`。插件标识含有点号，
-//! 不会与首字母小写的驼峰形式的内置命令标识相同。
+//! `page:<插件标识>.<页面标识>`、`main:<插件标识>.<动作标识>` 和
+//! `picker:<插件标识>.<来源标识>`。插件标识含有点号，不会与首字母小写的驼峰形式的内置命令标识相同。
 
 use winc_config::plugin::{valid_id, valid_local_id};
 
@@ -22,6 +22,8 @@ pub enum PluginTargetKind {
     Page,
     /// 代码插件主进程的动作。
     Main,
+    /// 插件声明的快速打开来源。
+    Picker,
 }
 
 /// 命令名指向的插件目标。
@@ -29,7 +31,7 @@ pub enum PluginTargetKind {
 pub struct PluginTarget<'a> {
     /// 目标的种类。
     pub kind: PluginTargetKind,
-    /// 去掉 `snippet:`、`dialog:`、`page:`、`main:` 前缀之后的 `<插件标识>.<名称>`。
+    /// 去掉 `snippet:`、`dialog:`、`page:`、`main:`、`picker:` 前缀之后的 `<插件标识>.<名称>`。
     body: &'a str,
 }
 
@@ -51,7 +53,8 @@ impl PluginTargetKind {
             PluginTargetKind::Command
             | PluginTargetKind::Dialog
             | PluginTargetKind::Page
-            | PluginTargetKind::Main => valid_local_id(name),
+            | PluginTargetKind::Main
+            | PluginTargetKind::Picker => valid_local_id(name),
         }
     }
 }
@@ -79,6 +82,8 @@ pub fn parse_target(id: &str) -> Target<'_> {
         (PluginTargetKind::Page, body)
     } else if let Some(body) = id.strip_prefix("main:") {
         (PluginTargetKind::Main, body)
+    } else if let Some(body) = id.strip_prefix("picker:") {
+        (PluginTargetKind::Picker, body)
     } else if let Some(action) = Action::from_id(id) {
         return Target::Action(action);
     } else if id.contains('.') {

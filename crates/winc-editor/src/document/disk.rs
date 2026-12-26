@@ -220,8 +220,12 @@ enum OpenedContent {
     Image(Option<Stamp>),
     /// xlsx 工作簿：只有修改时间，读取另外做。
     Workbook(Option<Stamp>),
+    /// SQLite 数据库：只有修改时间，读取另外做。
+    Sqlite(Option<Stamp>),
     /// docx 文字文档：只有修改时间，读取和转换另外做。
     Docx(Option<Stamp>),
+    /// pptx 演示文稿：只有修改时间，读取和转换另外做。
+    Pptx(Option<Stamp>),
     /// EPUB 电子书：只有修改时间，读取和转换另外做。
     Epub(Option<Stamp>),
     /// PDF：只有修改时间，读取和渲染另外做。
@@ -741,7 +745,9 @@ impl Document {
             Some(
                 Unsupported::Image
                     | Unsupported::Workbook
+                    | Unsupported::Sqlite
                     | Unsupported::Docx
+                    | Unsupported::Pptx
                     | Unsupported::Epub
                     | Unsupported::Pdf
             )
@@ -1198,9 +1204,20 @@ impl Document {
                 document.table = Some(TableView::loading(document.revision));
                 document.disk_mtime = mtime;
             }
+            OpenedContent::Sqlite(mtime) => {
+                document.readonly = true;
+                document.unsupported = Some(Unsupported::Sqlite);
+                document.table = Some(TableView::loading(document.revision));
+                document.disk_mtime = mtime;
+            }
             OpenedContent::Docx(mtime) => {
                 document.readonly = true;
                 document.unsupported = Some(Unsupported::Docx);
+                document.disk_mtime = mtime;
+            }
+            OpenedContent::Pptx(mtime) => {
+                document.readonly = true;
+                document.unsupported = Some(Unsupported::Pptx);
                 document.disk_mtime = mtime;
             }
             OpenedContent::Epub(mtime) => {

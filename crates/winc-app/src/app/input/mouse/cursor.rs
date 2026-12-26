@@ -18,6 +18,10 @@ impl App {
             self.set_cursor_icon(CursorIcon::Default);
             return;
         }
+        if self.pointer.drag == Drag::PageCanvas {
+            self.set_cursor_icon(CursorIcon::Default);
+            return;
+        }
         if matches!(self.pointer.drag, Drag::PageText { .. })
             || matches!(self.pointer.drag, Drag::Field) && self.focus == Focus::PageField
         {
@@ -80,6 +84,7 @@ impl App {
             return;
         }
         if self.preview.table_layout.clear_filters_btn.contains(x, y)
+            || self.preview.table_layout.sheets_btn.contains(x, y)
             || self
                 .preview
                 .table_layout

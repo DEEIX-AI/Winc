@@ -1,5 +1,6 @@
 //! 以原始页高的前缀和定位视口，缩放时保留指针所指的页内位置。
 
+use super::mapping::Point;
 use super::*;
 use crate::app::preview::images::ZOOMS;
 use crate::app::preview::pdf::{GAP, MAX_PAGE_WIDTH};
@@ -25,6 +26,8 @@ pub(super) struct Book {
     pub history: Option<annotations::History>,
     /// 节点和排版结果均支持源位置映射。
     pub mapped: bool,
+    /// 源文档首尾在页面中的位置，未提供时为全部页面的首尾。
+    range: Option<(Point, Point)>,
     /// 页面是图片：倍数为 1 时最多按原大小显示，可选的倍数与内置图片预览相同。
     pub picture: bool,
 }
@@ -92,7 +95,7 @@ impl Book {
             pages.push(page);
         }
         let has = |name| value.get("features").is_none_or(|v| includes(v, name));
-        Some(Self {
+        let mut book = Self {
             history: if spec.tools.is_some()
                 && has("annotations")
                 && value.get("readOnly").and_then(Json::as_bool) == Some(false)
@@ -108,8 +111,14 @@ impl Book {
             text: spec.text && has("text"),
             links: spec.links && has("links"),
             mapped: spec.source_map && has("sourceMap"),
+            range: None,
             picture: false,
-        })
+        };
+        if let Some(range) = value.get("sourceRange") {
+            let at = |key| Point::read(range.get(key)?).filter(|p| p.valid(&book));
+            book.range = Some((at("start")?, at("end")?));
+        }
+        Some(book)
     }
 }
 
@@ -126,8 +135,8 @@ pub(super) struct Port {
     pub shown: bool,
     /// 本次排版的可见画面。
     pub scene: tiles::Scene,
-    /// 首个新图块就绪前保留的旧画面。
-    pub fallback: Option<tiles::Scene>,
+    /// 新版本就绪前保留的旧画面。
+    pub fallback: Option<tiles::Held>,
     /// 最近一次缩放结束后的像素比例。
     pub stable: f64,
     /// 缩放期间可复用的图块比例。
@@ -199,6 +208,17 @@ impl Port {
     /// 页顶相对于整个视图内容的纵坐标。
     pub(super) fn top(&self, book: &Book, i: usize) -> f64 {
         PAD + self.head + book.pages[i].before * self.scale + i as f64 * f64::from(GAP)
+    }
+
+    /// 源文档首尾对应的滚动位置，末尾对齐窗格底部。
+    pub(super) fn ends(&self, book: &Book) -> (f64, f64) {
+        let max = f64::from(self.max);
+        let Some((start, end)) = book.range else {
+            return (0., max);
+        };
+        let start = start.offset(self, book).min(max);
+        let end = end.offset(self, book) + PAD - f64::from(self.area.h);
+        (start, end.clamp(start, max))
     }
 
     /// 二分查找与窗口纵坐标相交的首个页面。

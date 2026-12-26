@@ -182,7 +182,7 @@ impl Winc {
         let key = match self.window_for(&chosen) {
             Ok(key) => key,
             Err(folder) => {
-                self.new_window(event_loop, folder, token.take(), true);
+                self.new_window_for_content(event_loop, folder, token.take(), true);
                 let Some(key) = self.active_key() else { return };
                 key
             }

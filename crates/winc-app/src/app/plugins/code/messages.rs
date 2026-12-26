@@ -73,6 +73,7 @@ const MAX_COLOR_KINDS: usize = 64;
 /// 页面节点的类型，与 [`Reader`] 接受的类型一致，在 `winc/initialize` 中告知插件。
 pub(super) const NODE_TYPES: &[&str] = &[
     "documentView",
+    "canvas",
     "heading",
     "text",
     "separator",
@@ -94,6 +95,7 @@ pub(super) const NODE_TYPES: &[&str] = &[
     "animation",
     "box",
     "tabs",
+    "tree",
 ];
 
 /// 处理一条插件发来的通知的函数。
@@ -122,6 +124,7 @@ const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/setColors", set_colors),
     ("winc/setStatus", status::set_status),
     ("winc/setBadge", badges::set_badge),
+    ("winc/redrawCanvas", super::views::canvas_redraw),
     ("winc/watchSelection", selection::watch_selection),
     ("winc/postMessage", mailbox::post_message),
     ("winc/setFileMarks", marks::set_file_marks),
@@ -139,6 +142,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/reveal", |params| navigate(params, false)),
     ("winc/getEditor", get_editor),
     ("winc/applyEdit", apply_edit),
+    ("winc/setSelection", selection::set_selection),
     ("winc/run", host::run),
     ("winc/openTerminal", terminals::open),
     ("winc/terminalOutput", terminals::output),
@@ -214,6 +218,8 @@ pub(super) enum Reason {
     ManySnippets,
     /// `winc/applyEdit` 中设置了 `snippet` 的修改，其 `text` 不是有效的代码片段语法。
     BadSnippet,
+    /// `winc/setSelection` 的选区中 `field` 所指的位置在文本之外。
+    SelectionOutside(&'static str),
     /// `winc/putImage` 的图片超过上限，值为图片的字节数和上限。
     ImageTooLarge { length: usize, limit: usize },
 }
@@ -256,6 +262,9 @@ impl Reason {
             Self::EditsOverlap => t!("plugin-log-code-edits-overlap").to_owned(),
             Self::ManySnippets => t!("plugin-log-code-edits-many-snippets").to_owned(),
             Self::BadSnippet => t!("plugin-log-code-edit-bad-snippet").to_owned(),
+            Self::SelectionOutside(field) => {
+                t!("plugin-log-code-selection-outside", field = *field)
+            }
             Self::ImageTooLarge { length, limit } => {
                 t!(
                     "plugin-log-code-image-too-large",
@@ -363,6 +372,15 @@ pub(super) enum Inbound {
     SetStatus(StatusUpdate),
     /// 设置或去掉侧栏页面图标上的提示点。
     SetBadge(BadgeUpdate),
+    /// 要求重新绘制页面 `page` 上的画布 `id`。
+    RedrawCanvas {
+        /// 插件内的页面标识。
+        page: String,
+        /// 只针对这个编号的标签，`None` 时为页面的每个标签。
+        tab: Option<u64>,
+        /// 画布标识。
+        id: String,
+    },
     /// 发给其他窗口中同一插件的进程的消息。
     PostMessage(super::mailbox::Post),
     /// 开启或关闭 `winc/selectionChanged`。
@@ -626,7 +644,7 @@ fn update(params: &Json, icons: &PageIcons) -> Result<Inbound, Reason> {
 }
 
 /// 读取可选的标签编号 `tab`：没有或为 `null` 时为 `Some(None)`，不是非负整数时为 `None`。
-fn read_tab(params: &Json) -> Option<Option<u64>> {
+pub(super) fn read_tab(params: &Json) -> Option<Option<u64>> {
     match params.get("tab") {
         None | Some(Json::Null) => Some(None),
         value => integer(value, 0.0, MAX_INTEGER).map(Some),
@@ -887,6 +905,8 @@ pub(super) enum Request {
     },
     /// `winc/applyEdit`：修改文本文档。
     ApplyEdit(EditRequest),
+    /// `winc/setSelection`：设置文本文档的选区。
+    SetSelection(selection::SelectionRequest),
     /// `winc/openFolder`：打开文件夹。
     OpenFolder {
         /// 插件给出的位置。
