@@ -163,7 +163,7 @@ fn fast_plugin_and_transform_chain_survive_continued_identifier_typing() {
     let rope = app.editor.active().unwrap().text().rope().unwrap().clone();
     app.ask_completion_plugins(cursor, &CompletionTrigger::Invoked, true);
     app.lsp.completion.lsp_pending = Some((cursor, rope, true));
-    app.lsp.completion.seen = Some((cursor.doc, cursor.revision, cursor.head));
+    app.lsp.completion.seen = Some(cursor.position());
 
     let fast_req = app
         .code_fake_sent("acme.fast")
@@ -361,4 +361,91 @@ fn plugin_only_trigger_character_is_not_clobbered_by_lsp_on_filter() {
 
     app.dismiss_lsp_completion();
     assert!(!app.lsp.completion.skip_lsp);
+}
+
+/// 多个光标时，候选写入每个光标处：请求之后继续输入仍换算到正确的位置，前缀不同的光标只插入
+/// 不替换，一次撤销全部恢复。
+#[test]
+fn completion_is_applied_at_every_cursor() {
+    use winc_editor::Command;
+
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    app.plugins = Some(Box::default());
+    app.new_file();
+    app.editor.active_mut().unwrap().set_language("short.rs");
+    app.code_fake_documents("acme.a", &["rust"]);
+    app.code_fake_completion("acme.a", false);
+    app.code_fake_start("acme.a", "test");
+    app.code_tick(Instant::now());
+    app.focus = crate::app::Focus::Editor;
+    app.run(Command::Insert("fo\nfo\nx".into()));
+    let edit = |from: (usize, usize), to: (usize, usize), text: &str| {
+        let position = |(line, character)| winc_lsp::Position { line, character };
+        TextEdit {
+            range: winc_lsp::Range {
+                start: position(from),
+                end: position(to),
+            },
+            new_text: text.into(),
+        }
+    };
+    let text = |app: &App| {
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+    };
+
+    for (snippet, inserted, expected, heads) in [
+        (
+            false,
+            "food()",
+            "use a;\nfood()\nfood()\nxofood()",
+            [13, 20, 29],
+        ),
+        (
+            true,
+            "food($1)",
+            "use a;\nfood()\nfood()\nxofood()",
+            [12, 19, 28],
+        ),
+    ] {
+        let carets = [2, 5, 7].map(Selection::point).to_vec();
+        app.editor.active_mut().unwrap().set_selections(carets, 1);
+        let mut item = CompletionItem::new("food".into());
+        item.text_edit = Some(CompletionEdit::Replace(edit((1, 0), (1, 2), inserted)));
+        item.insert_text_format = snippet.then_some(2);
+        item.additional_text_edits = vec![edit((0, 0), (0, 0), "use a;\n")];
+        let cursor = app.completion_cursor().unwrap();
+        let rope = app.editor.active().unwrap().text().rope().unwrap().clone();
+        app.ask_completion_plugins(cursor, &CompletionTrigger::Invoked, false);
+        let mut list = List::empty(cursor, rope, 1, false);
+        list.items = vec![item];
+        list.sources = vec![Source::Plugin("acme.a".into())];
+        list.filters = vec!["food".into()];
+        list.resolved = vec![false];
+        index_filter_starts(&mut list);
+        app.lsp.completion.list = Some(list);
+        app.lsp.completion.seen = Some(cursor.position());
+
+        app.run(Command::Insert("o".into()));
+        let typed = text(&app);
+        app.lsp_completion_tick(Instant::now());
+        assert_eq!(app.preview.markdown.suggest.hits.len(), 1);
+        app.accept_lsp_completion(0);
+        assert_eq!(text(&app), expected);
+        let (all, primary) = app.editor.active().unwrap().selections();
+        assert_eq!(all, heads.map(Selection::point));
+        assert_eq!(primary, 1);
+        app.run(Command::Undo);
+        assert_eq!(text(&app), typed);
+        app.run(Command::Undo);
+        assert_eq!(text(&app), "fo\nfo\nx");
+    }
 }
