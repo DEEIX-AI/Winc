@@ -213,6 +213,7 @@ impl Setting {
             | Setting::GitModule
             | Setting::ProxyGit
             | Setting::ProxyAi
+            | Setting::Telemetry
             | Setting::GitConfirmPush
             | Setting::GitRememberCredentials
             | Setting::GitTrustAllRepositories

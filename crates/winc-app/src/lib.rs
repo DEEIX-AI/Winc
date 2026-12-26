@@ -37,6 +37,7 @@ mod release_notes;
 mod shell_command;
 mod shell_integration;
 mod system;
+mod telemetry;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod trash;
 #[cfg(not(target_os = "macos"))]
@@ -71,6 +72,7 @@ use winc::{Envelope, Winc};
 ///
 /// 无需窗口的情形（输出用法或版本、把目标交给已在运行的 winc、参数有误）直接返回或退出进程。
 pub fn run() {
+    telemetry::note_process_start();
     // 作为 `git`、`ssh` 的 askpass 程序启动时不创建窗口。
     if let Some(code) = askpass::helper() {
         std::process::exit(code);

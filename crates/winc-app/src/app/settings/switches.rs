@@ -98,6 +98,7 @@ impl App {
             Setting::GitModule => self.git_enabled(),
             Setting::ProxyGit => self.config.network_proxy_git != Some(false),
             Setting::ProxyAi => self.config.network_proxy_ai != Some(false),
+            Setting::Telemetry => self.config.telemetry_enabled != Some(false),
             Setting::GitConfirmPush => self.config.git_confirm_push != Some(false),
             Setting::GitRememberCredentials => self.config.git_remember_credentials != Some(false),
             Setting::GitTrustAllRepositories => {
@@ -307,6 +308,10 @@ impl App {
             Setting::ProxyAi => {
                 self.config.network_proxy_ai = Some(on);
                 winc_editor::proxy::configure(&self.config);
+            }
+            Setting::Telemetry => {
+                self.config.telemetry_enabled = Some(on);
+                crate::telemetry::set_enabled(on);
             }
             Setting::GitConfirmPush => self.config.git_confirm_push = Some(on),
             Setting::GitRememberCredentials => {

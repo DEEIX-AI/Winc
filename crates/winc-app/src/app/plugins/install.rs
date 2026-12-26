@@ -124,6 +124,10 @@ pub struct InstallPlugin {
     pub(super) unchanged: bool,
     /// 清单为本机声明的预编译程序，安装时下载并解压到 [`BIN_DIR`]。没有声明时为 `None`。
     binary: Option<Binary>,
+    /// 来源为 ZIP 压缩包时原始归档字节的 SHA-256（小写十六进制），供风险清单匹配。
+    pub(super) archive_sha256: Option<String>,
+    /// 用户已在风险警告对话框中确认继续安装。
+    pub(super) risk_confirmed: bool,
 }
 
 impl InstallPlugin {
@@ -450,6 +454,8 @@ fn prepare_plugin_at(
         updating: false,
         unchanged: false,
         binary,
+        archive_sha256: None,
+        risk_confirmed: false,
     })
 }
 
@@ -480,13 +486,20 @@ fn prepare_source(source: PathBuf, root: PathBuf, archive: bool) -> Result<Plugi
     let source = canonicalize(&source).map_err(path_problem(&source))?;
     let items = if archive {
         let bytes = read_bounded_zip(&source)?;
+        let zip_sha256 = {
+            use sha2::{Digest, Sha256};
+            format!("{:x}", Sha256::digest(&bytes))
+        };
         let zip = Archive::open(&bytes).map_err(|_| invalid())?;
         sources::zip_plugins(&zip)?
             .into_iter()
             .map(|prefix| Candidate {
                 folder: folder_label(&source, &prefix),
                 plugin: inspect_zip(&zip, &prefix).and_then(|plugin| {
-                    prepare_plugin_at(source.clone(), &root, Some(prefix), plugin)
+                    let mut prepared =
+                        prepare_plugin_at(source.clone(), &root, Some(prefix), plugin)?;
+                    prepared.archive_sha256 = Some(zip_sha256.clone());
+                    Ok(prepared)
                 }),
             })
             .collect()
@@ -913,6 +926,36 @@ impl App {
         if !self.plugins_enabled() {
             return;
         }
+        let result = match result {
+            Ok(plugin) => {
+                if let Some(risk) = risks::match_prepared(&plugin) {
+                    if risk.action == risks::RiskAction::Block {
+                        self.show_risk_blocked_install(&plugin.name, &risk.reason);
+                        if self.plugin_update_confirming(&plugin.id) {
+                            self.next_plugin_update();
+                        }
+                        return;
+                    }
+                    if !plugin.risk_confirmed {
+                        let name = plugin.name.clone();
+                        let sequenced = self.plugin_update_confirming(&plugin.id);
+                        let shown = self.show_risk_warning_dialog(
+                            &name,
+                            &risk.reason,
+                            true,
+                            sequenced,
+                            RiskProceed::InstallPrepared(Box::new(plugin)),
+                        );
+                        if sequenced && !shown {
+                            self.next_plugin_update();
+                        }
+                        return;
+                    }
+                }
+                Ok(plugin)
+            }
+            err => err,
+        };
         match result {
             Ok(plugin) if plugin.unchanged => self.keep_unchanged_plugin(plugin),
             Ok(plugin)
@@ -1052,6 +1095,13 @@ impl App {
     }
 
     pub(in crate::app) fn install_plugin(&mut self, prepared: InstallPlugin) {
+        if let Some(risk) = risks::match_prepared(&prepared)
+            && risk.action == risks::RiskAction::Block
+        {
+            self.show_risk_blocked_install(&prepared.name, &risk.reason);
+            self.plugin_update_installed(Some(&prepared.id));
+            return;
+        }
         self.plugin_update_installing(&prepared.id);
         if prepared.old.is_some() && self.keep_editing_pages_anywhere(Some(&prepared.id)) {
             self.plugin_update_installed(Some(&prepared.id));

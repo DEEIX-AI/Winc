@@ -147,10 +147,11 @@ pub(super) fn blocked(
         return Some(Blocked::Duplicate);
     }
     if !plugin.development
-        && state
+        && (state
             .plugin_source(&manifest.id)
             .and_then(winc_config::PluginSource::registry_status)
             == Some(&winc_config::RegistryStatus::Blocked)
+            || super::risks::is_blocked(&manifest.id, state.plugin_source(&manifest.id)))
     {
         return Some(Blocked::Revoked);
     }

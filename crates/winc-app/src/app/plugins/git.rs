@@ -29,6 +29,8 @@ pub(crate) struct PluginGitForm {
     entry: Option<Box<registry::Entry>>,
     /// 更新时按来源分组，手动 Git 每个仓库一组，市场共用一份索引。
     pub update: Vec<PluginGitUpdate>,
+    /// 用户已在市场安装前的风险警告弹窗中确认继续。
+    pub(super) risk_confirmed: bool,
 }
 
 impl PluginGitForm {
@@ -243,6 +245,7 @@ fn registry_install(
     let mut selected = Vec::new();
     let mut results = Vec::new();
     let updating = form.entry.is_none();
+    let risk_confirmed = form.risk_confirmed;
     if let Some(chosen) = form.entry {
         // 只允许安装用户选择时看到的条目。
         let Some(entry) = index.entry(&chosen.id).filter(|item| **item == *chosen) else {
@@ -285,6 +288,7 @@ fn registry_install(
             results.push(match &archive {
                 Ok(bytes) => registry::prepare(entry, root, bytes, cancel).map(|mut prepared| {
                     prepared.updating = updating;
+                    prepared.risk_confirmed = risk_confirmed;
                     prepared
                 }),
                 Err(error) => Err(error.clone()),
@@ -327,6 +331,15 @@ impl App {
 
     /// 社区市场点「安装」后直接在后台拉取索引并下载，不弹下载模态框；复用后续安装与确认流程。
     pub(super) fn install_registry_plugin(&mut self, entry: registry::Entry) {
+        self.install_registry_plugin_with_risk(entry, false);
+    }
+
+    /// 同 [`Self::install_registry_plugin`]，用户已确认该条目的风险警告。
+    pub(super) fn install_registry_plugin_confirmed(&mut self, entry: registry::Entry) {
+        self.install_registry_plugin_with_risk(entry, true);
+    }
+
+    fn install_registry_plugin_with_risk(&mut self, entry: registry::Entry, risk_confirmed: bool) {
         if !self.plugins_enabled()
             || self.overlays.form_dialog.is_some()
             || self.plugins.as_ref().is_some_and(|p| p.git.cloning())
@@ -335,6 +348,7 @@ impl App {
         }
         let form = PluginGitForm {
             entry: Some(Box::new(entry)),
+            risk_confirmed,
             ..Default::default()
         };
         let (id, _, _) = self.start_plugin_git_job();

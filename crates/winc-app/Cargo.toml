@@ -34,9 +34,10 @@ arboard.workspace = true
 unicode-segmentation.workspace = true
 roxmltree.workspace = true
 tempfile = "3"
-# SHA-256：核对下载的远端服务进程（remote/programs.rs）和 Windows 的更新包。签名库已经带着这个
-# 包，版本与它保持一致。
+# SHA-256：核对下载的远端服务进程（remote/programs.rs）、更新包和插件压缩包。
 sha2 = { version = "0.10", default-features = false }
+# Ed25519：核对应用内更新包与官方插件安全风险清单的签名。
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 
 # 全局分配器（large_alloc.rs，仅 macOS）的 mmap、munmap，测量（bench.rs）的 getrusage，
 # 插件终端退出信号的名字。
@@ -134,7 +135,6 @@ windows-sys = { workspace = true, features = [
 # macOS 的 Sparkle 同一把密钥），读 appcast。网络请求交给系统的 curl、wget，不带 TLS 实现。
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 arboard = { workspace = true, features = ["image-data"] }
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 winc-backend = { workspace = true, features = ["test-support"] }

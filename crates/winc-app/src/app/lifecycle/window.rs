@@ -727,6 +727,12 @@ impl App {
         self.frame.presented += 1;
 
         let loading = self.editor.active().is_some_and(|d| d.is_pending());
+        if self.frame.presented >= 2 && !loading && !self.frame.bench.silent() {
+            crate::telemetry::start(
+                self.config.telemetry_enabled,
+                self.store.state_path.as_deref(),
+            );
+        }
         let next = (self.frame.bench).on_present(self.frame.presented, elapsed, loading);
         match next {
             Next::Continue => {}

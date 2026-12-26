@@ -55,6 +55,10 @@ impl App {
                     }),
             );
         }
+        if super::risks::report_target_for_installed(plugin, &self.state).is_some() {
+            entries.push(MenuEntry::Separator);
+            entries.push(MenuEntry::Item(MenuCommand::ReportPlugin, true));
+        }
         entries
     }
 

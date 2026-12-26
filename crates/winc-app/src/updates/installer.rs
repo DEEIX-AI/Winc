@@ -69,7 +69,7 @@ impl Kind {
 }
 
 /// 读取主程序旁的标记；没有标记或类型不认识时视为便携版。
-fn kind_at(exe: &Path) -> Option<Kind> {
+pub(super) fn kind_at(exe: &Path) -> Option<Kind> {
     let marker = std::fs::read_to_string(exe.parent()?.join("winc-installation")).ok()?;
     match marker.trim() {
         "nsis" => Some(Kind::Nsis),

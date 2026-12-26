@@ -130,6 +130,7 @@ jobs:
       - name: Configure build
         env:
           WINC_UPDATE_PRIVATE_KEY: ${{ secrets.WINC_UPDATE_PRIVATE_KEY }}
+          WINC_TELEMETRY_ENDPOINT: ${{ vars.WINC_TELEMETRY_ENDPOINT }}
         run: |
           args=()
           if [[ -n "${WINDOWS_CERTIFICATE_THUMBPRINT:-}" ]]; then

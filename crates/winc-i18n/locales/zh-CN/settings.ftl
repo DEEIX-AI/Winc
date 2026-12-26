@@ -87,6 +87,7 @@ settings-import = 导入设置
 settings-import-desc = 用导出的文件替换当前设置，原设置另存为备份
 settings-import-button = 导入…
 settings-group-network = 网络
+settings-group-privacy = 隐私
 settings-group-brackets = 括号
 settings-group-text = 文本
 settings-group-tabs = 标签页
@@ -341,6 +342,7 @@ settings-terminal-restore-output = 恢复上次的输出
 settings-proxy = 代理
 settings-proxy-git = Git 使用代理
 settings-proxy-ai = AI 使用代理
+settings-telemetry = 使用体验改进
 settings-git-inline-blame = 当前行追溯
 settings-git-inline-blame-hover-delay = 追溯悬浮延迟
 settings-git-commit-history = 提交历史
@@ -581,6 +583,7 @@ settings-proxy-placeholder = 主机:端口
 settings-proxy-invalid = 请输入有效的代理地址
 settings-proxy-git-desc = 关闭后 Git 命令不使用代理，Git 自己配置的代理仍然生效
 settings-proxy-ai-desc = 关闭后 AI 请求不使用代理
+settings-telemetry-desc = 帮助我们改进 Winc，匿名发送版本与环境信息
 settings-git-inline-blame-desc = 在光标所在行末显示最后修改的作者、时间和说明
 settings-git-inline-blame-hover-delay-desc = 鼠标悬停在行尾追溯信息上弹出提交详情的延迟，单位为毫秒
 settings-git-commit-history-desc = 在更改下方列出最近的提交和提交图
@@ -778,6 +781,46 @@ settings-plugin-community-title = 插件列表
 settings-plugin-community-prompt = 从 Winc 官方获取插件列表
 settings-plugin-blocked-label = 已封禁
 settings-plugin-blocked = 因安全风险，Winc 已禁用此版本。
+settings-plugin-report = 举报插件…
+settings-plugin-report-title = 举报插件
+settings-plugin-report-category = 问题类型
+settings-plugin-report-cat-malware = 恶意行为
+settings-plugin-report-cat-privacy = 隐私泄露
+settings-plugin-report-cat-permissions = 越权行为
+settings-plugin-report-cat-impersonation = 冒充他人
+settings-plugin-report-cat-other = 其他问题
+settings-plugin-report-desc = 问题描述
+settings-plugin-report-desc-placeholder = 请说明发现的异常行为或风险线索
+settings-plugin-report-too-long = 问题描述不能超过 1500 个字符
+settings-plugin-report-submit = 提交举报
+settings-plugin-report-sent = 已收到你的举报，感谢帮助维护 Winc 插件安全。
+settings-plugin-report-busy = 正在提交上一条举报，请稍候。
+settings-plugin-report-rate-limited = 提交过于频繁，请稍后再试。
+settings-plugin-report-failed = 举报提交失败：{ $reason }
+settings-plugin-risk-blocked-title = 已阻止恶意插件「{ $name }」
+settings-plugin-risk-blocked-install =
+    Winc 安全清单已阻止安装此插件：
+
+    { $reason }
+settings-plugin-risk-blocked-installed =
+    Winc 安全清单已禁用此插件，建议立即移除：
+
+    { $reason }
+settings-plugin-risk-warning-title = 安全警告：「{ $name }」
+settings-plugin-risk-warning-install =
+    Winc 安全清单对此插件发出风险警告，请谨慎确认后再安装：
+
+    { $reason }
+settings-plugin-risk-warning-enable =
+    Winc 安全清单对此插件发出风险警告，请谨慎确认后再开启：
+
+    { $reason }
+settings-plugin-risk-install-anyway = 仍然安装
+settings-plugin-risk-enable-anyway = 仍然开启
+settings-plugin-risk-remove = 移除插件
+settings-plugin-risk-market-blocked = 已阻止（安全风险）
+settings-plugin-risk-market-warn = 安全警告
+settings-plugin-risk-detail = 安全提示：{ $reason }
 settings-plugin-unlisted = 已下架，已安装的版本仍可使用。
 settings-plugin-deprecated = 此插件已弃用。
 settings-plugin-replacement = 此插件已弃用，建议改用 { $id }。

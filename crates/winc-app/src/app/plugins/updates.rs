@@ -423,6 +423,7 @@ impl App {
 
     /// 与 [`App::plugin_updates_page_opened`] 相同，系统时间由 `wall` 给出。
     pub(in crate::app) fn plugin_updates_page_opened_at(&mut self, wall: SystemTime) {
+        self.refresh_risk_feed(false);
         self.check_plugin_updates(wall, PAGE_INTERVAL);
     }
 
@@ -469,6 +470,7 @@ impl App {
         {
             return;
         }
+        self.refresh_risk_feed(false);
         let now = epoch_seconds(wall);
         if !check_due(self.state.plugin_updates_checked(), now, interval) {
             return;

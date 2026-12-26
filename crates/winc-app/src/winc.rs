@@ -147,6 +147,8 @@ pub enum Request {
     LspProjectsExcluded(Option<WindowKey>, Vec<PathBuf>),
     /// 窗口 `.0` 修改了插件权限批准或来源记录，立即同步到其他窗口。
     PluginGrantsChanged(Option<WindowKey>),
+    /// 窗口 `.0` 已加载新的插件安全风险清单，立即刷新其他窗口以停用被封禁插件。
+    RiskFeedLoaded(Option<WindowKey>),
     /// 独立设置窗口请求所有编辑窗口重启指定代码插件。
     RestartCodePlugin(String),
     /// 窗口 `.0` 中的安装命令在目录 `.1` 所在的主机上运行结束：其他窗口刷新查找程序所用的
@@ -783,6 +785,14 @@ impl Winc {
                 self.sync_plugin_grants(*from);
                 false
             }
+            Request::RiskFeedLoaded(from) => {
+                for slot in &mut self.windows {
+                    if Some(slot.key) != *from {
+                        slot.app.refresh_plugins();
+                    }
+                }
+                false
+            }
             Request::RestartCodePlugin(plugin) => {
                 for slot in &mut self.windows {
                     if !slot.app.is_settings_window() {
@@ -1078,6 +1088,7 @@ impl Winc {
                     Request::Recent(..)
                     | Request::LspProjectsExcluded(..)
                     | Request::PluginGrantsChanged(..)
+                    | Request::RiskFeedLoaded(..)
                     | Request::RestartCodePlugin(..)
                     | Request::ProgramsInstalled(..)
                     | Request::Moved(..)

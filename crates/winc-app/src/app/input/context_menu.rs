@@ -181,6 +181,10 @@ pub enum MenuCommand {
     ShowPluginProcessLog,
     /// 移除插件。
     RemovePlugin,
+    /// 举报已安装的插件。
+    ReportPlugin,
+    /// 举报市场中的插件。
+    ReportCommunityPlugin,
     /// 更改一项插件权限。
     PluginGrant(usize, bool),
     /// 选择一项插件设置值。

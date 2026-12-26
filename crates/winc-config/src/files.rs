@@ -241,13 +241,14 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     write_atomic_as(path, text.as_bytes(), false)
 }
 
-/// 同 [`write_atomic`]，但文件只有本人可以读写（Unix 上权限为 `0600`），无论原文件的权限如何：
-/// 用于含凭据的文件。权限在临时文件新建时就是 `0600`，改名之前其他用户读不到内容。
+/// 原子写入文件并限制为仅本人可读写（Unix 上权限为 `0600`），无论原文件的权限如何：
+/// 用于含凭据、匿名统计标识或风险清单缓存等文件。权限在临时文件新建时即设为 `0600`，改名之前
+/// 其他用户读不到内容；目录不存在时先创建，失败时删除临时文件。
 ///
 /// # Errors
 ///
-/// 同 [`write_atomic`]。
-pub(crate) fn write_private(path: &Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
+/// 目录创建失败、临时文件写入或落盘失败、改名失败时返回对应的 `std::io::Error`。
+pub fn write_private(path: &Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
     write_atomic_as(path, contents.as_ref(), true)
 }
 
