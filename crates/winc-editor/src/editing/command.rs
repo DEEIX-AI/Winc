@@ -325,7 +325,15 @@ impl Document {
                 if self.grown.last().map(|&(_, to)| to) != Some(self.selection) {
                     self.grown.clear();
                 }
-                if let Some(next) = transform::expand_selection(&self.text, self.selection) {
+                let language = self.highlighter.language();
+                if let Some(next) = transform::expand_selection(
+                    &self.text,
+                    self.selection,
+                    language.line_comments,
+                    language.block_comments,
+                    language.nested_comments,
+                    language.single_quote_string,
+                ) {
                     self.grown.push((self.selection, next));
                     self.selection = next;
                 }

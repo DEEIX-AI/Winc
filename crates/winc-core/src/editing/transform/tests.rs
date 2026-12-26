@@ -6,6 +6,11 @@ use ropey::Rope;
 use super::*;
 use crate::editing::edit::History;
 
+/// 测试里按 Rust 的注释符和单引号规则扩大选区，与编辑器传入语言信息的方式一致。
+fn expand_rust(text: &Rope, selection: Selection) -> Option<Selection> {
+    expand_selection(text, selection, &["//"], &[("/*", "*/")], true, false)
+}
+
 /// 执行一次操作并撤销，返回操作后的文本和选区。
 ///
 /// 撤销后必须还原为原文，否则断言失败，因此每个用例同时验证撤销。
@@ -160,12 +165,12 @@ fn expanding_through_deep_nesting_shares_one_budget() {
     let text = Rope::from_str(&format!("({}{}Z)", "(".repeat(n), ")".repeat(n)));
     // 选区从最内层括号之间到 `Z` 之后：内层的每一对都在选区里结束，要一层层向外找。
     let sel = Selection::new(n + 1, 2 * n + 2);
-    let grown = expand_selection(&text, sel).unwrap();
+    let grown = expand_rust(&text, sel).unwrap();
     // 预算在找到最外层之前耗尽：直接扩大到整行，不选最外层括号内的内容。
     assert_eq!((grown.from(), grown.to()), (0, 2 * n + 3));
     // 层数少时找得到最外层，选中其中的内容。
     let text = Rope::from_str("(((()))Z)");
-    let wider = expand_selection(&text, Selection::new(4, 8)).unwrap();
+    let wider = expand_rust(&text, Selection::new(4, 8)).unwrap();
     assert_eq!((wider.from(), wider.to()), (1, 8));
 }
 
@@ -173,11 +178,11 @@ fn expanding_through_deep_nesting_shares_one_budget() {
 #[test]
 fn expand_selection_skips_unmatched_inner_opener() {
     let text = Rope::from_str("outer(a + [b)");
-    let word = expand_selection(&text, Selection::point(11)).unwrap();
+    let word = expand_rust(&text, Selection::point(11)).unwrap();
     assert_eq!((word.from(), word.to()), (11, 12));
-    let inner = expand_selection(&text, word).unwrap();
+    let inner = expand_rust(&text, word).unwrap();
     assert_eq!((inner.from(), inner.to()), (6, 12));
-    let outer = expand_selection(&text, inner).unwrap();
+    let outer = expand_rust(&text, inner).unwrap();
     assert_eq!((outer.from(), outer.to()), (5, 13));
 }
 
@@ -188,7 +193,7 @@ fn expand_selection_ignores_brackets_inside_strings() {
         let text = Rope::from_str(line);
         let mut sel = Selection::point(at);
         let mut seen = Vec::new();
-        while let Some(wider) = expand_selection(&text, sel) {
+        while let Some(wider) = expand_rust(&text, sel) {
             seen.push(text.slice(wider.range()).to_string());
             sel = wider;
         }
@@ -196,7 +201,19 @@ fn expand_selection_ignores_brackets_inside_strings() {
     };
     let want = ["a", "a)b", "\"a)b\"", "(\"a)b\")", "fn(\"a)b\")"];
     assert_eq!(steps("fn(\"a)b\")", 4), want);
-    assert_eq!(steps("call('x)y', c)", 12)[1], "'x)y', c");
+    // 单引号字符串按 `single_quote_string` 为真的语言扫描，与 Python 一致。
+    let single_quoted = {
+        let text = Rope::from_str("call('x)y', c)");
+        let mut sel = Selection::point(12);
+        let mut seen = Vec::new();
+        while let Some(wider) = expand_selection(&text, sel, &["//"], &[("/*", "*/")], false, true)
+        {
+            seen.push(text.slice(wider.range()).to_string());
+            sel = wider;
+        }
+        seen
+    };
+    assert_eq!(single_quoted[1], "'x)y', c");
     assert_eq!(steps("\"f(a)\"", 3)[..3], ["a", "(a)", "f(a)"]);
     let lifetimes = steps("f(x: &'a str, y: &'a str)", 9);
     assert_eq!(lifetimes[1], "x: &'a str, y: &'a str");
@@ -207,6 +224,66 @@ fn expand_selection_ignores_brackets_inside_strings() {
     assert_eq!(after_lifetime[..3], ["a", "a)b", "\"a)b\""]);
     let with_char = steps("fn f<'a>(c: char) { if c == '\"' { call(); } }", 35);
     assert!(with_char.iter().any(|s| s == " call(); "));
+}
+
+/// 注释内的括号不与外面的括号配对；字符串里的注释符不算注释，注释里的引号不算字符串。
+#[test]
+fn expand_selection_ignores_brackets_inside_comments() {
+    let steps = |line: &str,
+                 at,
+                 line_comments: &[&str],
+                 block_comments: &[(&str, &str)],
+                 nested_comments: bool,
+                 single_quote_string: bool| {
+        let text = Rope::from_str(line);
+        let mut sel = Selection::point(at);
+        let mut seen = Vec::new();
+        while let Some(wider) = expand_selection(
+            &text,
+            sel,
+            line_comments,
+            block_comments,
+            nested_comments,
+            single_quote_string,
+        ) {
+            seen.push(text.slice(wider.range()).to_string());
+            sel = wider;
+        }
+        seen
+    };
+    let rust = |line: &str, at| steps(line, at, &["//"], &[("/*", "*/")], true, false);
+    assert_eq!(
+        rust("foo(/* ) */)", 6),
+        ["/* ) */", "(/* ) */)", "foo(/* ) */)"]
+    );
+    assert_eq!(rust("call(a, /* ) */ b)", 5)[1], "a, /* ) */ b");
+    assert_eq!(rust("fn(// )\n)", 5)[0], "// )\n");
+    assert_eq!(
+        rust("foo(/*\n)\n*/)", 7),
+        [")", ")\n", "/*\n)\n*/", "(/*\n)\n*/)", "foo(/*\n)\n*/)"]
+    );
+    assert_eq!(
+        rust("foo(/* bar */)", 7),
+        ["bar", "/* bar */", "(/* bar */)", "foo(/* bar */)"]
+    );
+    // 字符串里的 `//` 不是注释，其中的 `)` 仍按字符串处理。
+    assert_eq!(rust("foo(\"http://x)\")", 6)[1], "http://x)");
+    // 注释里的引号不开启字符串，其中的 `)` 不提前闭合调用。
+    assert_eq!(rust("call(a, /* \"x)y\" */ b)", 5)[1], "a, /* \"x)y\" */ b");
+    assert_eq!(
+        steps("call(a, # )\nb)", 5, &["#"], &[], false, true)[1],
+        "a, # )\nb"
+    );
+    // 同一行两个生命周期之间的注释和字符串仍按代码扫描。
+    assert_eq!(
+        rust("f(x: &'a str, /* ) */ y: &'a str)", 9)[1],
+        "x: &'a str, /* ) */ y: &'a str"
+    );
+    assert_eq!(rust("f(x: &'a str, \"a)b\", y: &'a str)", 15)[1], "a)b");
+    assert_eq!(
+        rust("call(x, /* outer /* inner */ ) */ y)", 5)[1],
+        "x, /* outer /* inner */ ) */ y"
+    );
 }
 
 /// 按 `java.util.Properties` 读出的值（UTF-16 码元）；转义残缺或末尾是反斜杠时返回 `None`。

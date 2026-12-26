@@ -157,3 +157,22 @@ fn fold_ranges_include_block_and_consecutive_line_comments() {
     assert_eq!(pairs, vec![(0, 2), (4, 7), (5, 6)]);
     assert_eq!(doc.block_starts(0..source.lines().count(), 4), [0, 4, 5]);
 }
+
+/// 扩大选区使用当前语言的注释符，注释里的括号不提前闭合外层调用。
+#[test]
+fn expand_selection_skips_brackets_in_language_comments() {
+    let selected = |file: &str, source: &str, pos: usize, times: usize| {
+        let mut d = doc(file, source, pos);
+        for _ in 0..times {
+            d.execute(Command::ExpandSelection, 10, 4);
+        }
+        d.text_range(d.selection.from(), d.selection.to()).unwrap()
+    };
+    assert_eq!(selected("a.rs", "foo(/* ) */)", 6, 1), "/* ) */");
+    assert_eq!(selected("a.rs", "call(a, /* ) */ b)", 5, 2), "a, /* ) */ b");
+    assert_eq!(selected("a.py", "call(a, # )\nb)", 5, 2), "a, # )\nb");
+    assert_eq!(
+        selected("a.rs", "f(x: &'a str, /* ) */ y: &'a str)", 9, 2),
+        "x: &'a str, /* ) */ y: &'a str"
+    );
+}

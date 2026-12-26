@@ -3,6 +3,8 @@
 //!
 //! 每个命令只生成 [`Transaction`]，不直接修改文本。
 
+use std::cell::RefCell;
+
 use crate::editing::edit::{Change, EditKind, Transaction, selected_lines, shift_selection};
 use crate::editing::movement;
 use crate::editing::selection::Selection;
@@ -493,7 +495,17 @@ pub fn jump_to_bracket(text: &impl Lines, pos: usize) -> Option<usize> {
 ///
 /// 依次扩大到光标所在的词、引号内的字符串、括号内的内容、所在的行和整个文件。字符串与括号各分
 /// 不含、含两侧符号两级，行分不含缩进、整行、含换行符三级。只按文本写法判断，不依赖语言服务。
-pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selection> {
+/// 字符串和注释里的括号不参与配对。`line_comments` 与 `block_comments` 取当前语言的注释符，没有
+/// 注释的语言传入空切片。`nested_comments` 为真时块注释可以嵌套。`single_quote_string` 为假时，
+/// 单引号只开启字符字面量，生命周期 `'a` 不当成字符串。
+pub fn expand_selection(
+    text: &impl Lines,
+    selection: Selection,
+    line_comments: &[&str],
+    block_comments: &[(&str, &str)],
+    nested_comments: bool,
+    single_quote_string: bool,
+) -> Option<Selection> {
     let (from, to) = (selection.from(), selection.to());
     let wider = |&(a, b): &(usize, usize)| a <= from && to <= b && (a, b) != (from, to);
 
@@ -508,7 +520,15 @@ pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selec
             candidates.push((start, end));
         }
     }
-    let strings = strings_around(text, from, to);
+    let strings = strings_around(
+        text,
+        from,
+        to,
+        line_comments,
+        block_comments,
+        nested_comments,
+        single_quote_string,
+    );
     candidates.extend(&strings);
     let inner = candidates.len();
     let (first, mut last) = (text.line_of(from), text.line_of(to));
@@ -525,14 +545,22 @@ pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selec
     // 括号对只有不宽于其余候选中最窄的一个时才会选中，更远处不必查找。
     let width = (candidates.iter().filter(|c| wider(c))).map(|&(a, b)| b - a);
     let width = width.min()?;
-    // 选区在字符串内时，字符串内的括号对优先，其余的括号对不计字符串内的括号。
+    // 选区在字符串内时，字符串内的括号对优先，其余的括号对不计字符串和注释内的括号。
     let quoted = (strings.first()).filter(|&&(a, b)| a <= from && to <= b);
+    let masked = Unquoted {
+        text,
+        line_comments,
+        block_comments,
+        nested_comments,
+        single_quote_string,
+        block_at: RefCell::new(Vec::new()),
+    };
     let pair = quoted
         .and_then(|&(a, b)| {
             brackets_around(text, from, to, width.min(b - a))
                 .filter(|&(open, close)| a <= open && close < b)
         })
-        .or_else(|| brackets_around(&Unquoted(text), from, to, width));
+        .or_else(|| brackets_around(&masked, from, to, width));
     let inside = pair.map(|(open, close)| (open + 1, close));
     let whole = pair.map(|(open, close)| (open, close + 1));
     // 宽度相同时排在前面的优先。
@@ -546,45 +574,107 @@ pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selec
         .map(|(a, b)| Selection::new(a, b))
 }
 
-/// 字符串内的括号换成空格的文本，位置与原文相同。字符串的判断同 [`strings_in`]。
-struct Unquoted<'a, L>(&'a L);
+/// 字符串和注释内的括号换成空格的文本，位置与原文相同。
+///
+/// 字符串的判断同 [`strings_in`]，但注释里的引号不开启字符串，字符串里的注释符也不开启注释。
+/// 块注释可以跨行，因此按行记下开头是否仍在注释中。
+struct Unquoted<'a, L> {
+    text: &'a L,
+    line_comments: &'a [&'a str],
+    block_comments: &'a [(&'a str, &'a str)],
+    nested_comments: bool,
+    single_quote_string: bool,
+    /// 第 `i` 行行首所在的块注释；尚未扫描到的行不在表中。
+    block_at: RefCell<Vec<Option<OpenBlock<'a>>>>,
+}
+
+impl<'a, L: Lines> Unquoted<'a, L> {
+    /// 保证已经知道第 `line` 行行首是否处于块注释中。
+    fn ensure_block_at(&self, line: usize) {
+        let mut block_at = self.block_at.borrow_mut();
+        if block_at.is_empty() {
+            block_at.push(None);
+        }
+        while block_at.len() <= line {
+            let prev = block_at.len() - 1;
+            let start = block_at[prev];
+            let chars: Vec<char> = self.text.line_content(prev).slice().chars().collect();
+            let scan = scan_line(
+                &chars,
+                start,
+                self.line_comments,
+                self.block_comments,
+                self.nested_comments,
+                self.single_quote_string,
+            );
+            block_at.push(scan.end_block);
+        }
+    }
+}
 
 impl<L: Lines> Lines for Unquoted<'_, L> {
     fn line_count(&self) -> usize {
-        self.0.line_count()
+        self.text.line_count()
     }
 
     fn line_start(&self, line: usize) -> usize {
-        self.0.line_start(line)
+        self.text.line_start(line)
     }
 
     fn line_of(&self, pos: usize) -> usize {
-        self.0.line_of(pos)
+        self.text.line_of(pos)
     }
 
     fn line_content(&self, line: usize) -> Line<'_> {
-        let content = self.0.line_content(line);
+        self.ensure_block_at(line);
+        let start_block = self.block_at.borrow()[line];
+        let content = self.text.line_content(line);
         let slice = content.slice();
-        if !slice.chars().any(|c| matches!(c, '"' | '\'' | '`')) {
+        // 没有引号和注释时保持借用，避免括号扫描为每一行分配副本。
+        if start_block.is_none()
+            && !slice.chars().any(|c| matches!(c, '"' | '\'' | '`'))
+            && self.line_comments.is_empty()
+            && self.block_comments.is_empty()
+        {
             return content;
         }
         let mut chars: Vec<char> = slice.chars().collect();
-        for (open, close) in strings_in(&chars) {
-            for c in &mut chars[open..close] {
-                if matches!(c, '(' | ')' | '[' | ']' | '{' | '}') {
-                    *c = ' ';
-                }
-            }
+        if start_block.is_none()
+            && !chars.iter().any(|&c| matches!(c, '"' | '\'' | '`'))
+            && !has_comment_mark(&chars, self.line_comments, self.block_comments)
+        {
+            return content;
         }
+        let scan = scan_line(
+            &chars,
+            start_block,
+            self.line_comments,
+            self.block_comments,
+            self.nested_comments,
+            self.single_quote_string,
+        );
+        mask_brackets(&mut chars, scan.strings.iter().copied());
+        mask_brackets(&mut chars, scan.comments.iter().copied());
         Line::Owned(chars.into_iter().collect())
     }
 
     fn substring(&self, from: usize, to: usize) -> String {
-        self.0.substring(from, to)
+        self.text.substring(from, to)
     }
 
     fn end_pos(&self) -> usize {
-        self.0.end_pos()
+        self.text.end_pos()
+    }
+}
+
+/// 把 `ranges` 里的括号换成空格。字符串区间不含右引号，与原先只处理字符串时相同。
+fn mask_brackets(chars: &mut [char], ranges: impl IntoIterator<Item = (usize, usize)>) {
+    for (open, close) in ranges {
+        for c in &mut chars[open..close] {
+            if matches!(c, '(' | ')' | '[' | ']' | '{' | '}') {
+                *c = ' ';
+            }
+        }
     }
 }
 
@@ -897,32 +987,281 @@ fn invisible(c: char) -> bool {
 
 /// 返回包住选区的引号字符串的位置区间，依次是不含引号、含引号两种。
 ///
-/// 只在选区所在的一行内查找，选区跨行时返回空表。
-fn strings_around(text: &impl Lines, from: usize, to: usize) -> Vec<(usize, usize)> {
+/// 只在选区所在的一行内查找，选区跨行时返回空表。注释里的引号不算字符串。
+fn strings_around(
+    text: &impl Lines,
+    from: usize,
+    to: usize,
+    line_comments: &[&str],
+    block_comments: &[(&str, &str)],
+    nested_comments: bool,
+    single_quote_string: bool,
+) -> Vec<(usize, usize)> {
     let line = text.line_of(from);
     if text.line_of(to) != line {
         return Vec::new();
     }
     let base = text.line_start(line);
     let chars: Vec<char> = text.line_content(line).slice().chars().collect();
-    (strings_in(&chars).into_iter())
-        .map(|(open, close)| (base + open, base + close + 1))
-        .filter(|&(a, b)| a <= from && to <= b)
-        .flat_map(|(a, b)| [(a + 1, b - 1), (a, b)])
-        .collect()
+    let start_block = block_before_line(
+        text,
+        line,
+        line_comments,
+        block_comments,
+        nested_comments,
+        single_quote_string,
+    );
+    (scan_line(
+        &chars,
+        start_block,
+        line_comments,
+        block_comments,
+        nested_comments,
+        single_quote_string,
+    )
+    .strings
+    .into_iter())
+    .map(|(open, close)| (base + open, base + close + 1))
+    .filter(|&(a, b)| a <= from && to <= b)
+    .flat_map(|(a, b)| [(a + 1, b - 1), (a, b)])
+    .collect()
+}
+
+/// 返回第 `line` 行行首所在的块注释；不在块注释中时返回 `None`。
+fn block_before_line<'a>(
+    text: &impl Lines,
+    line: usize,
+    line_comments: &[&str],
+    block_comments: &'a [(&'a str, &'a str)],
+    nested_comments: bool,
+    single_quote_string: bool,
+) -> Option<OpenBlock<'a>> {
+    if line == 0 || block_comments.is_empty() {
+        return None;
+    }
+    let mut block = None;
+    for prev in 0..line {
+        let chars: Vec<char> = text.line_content(prev).slice().chars().collect();
+        block = scan_line(
+            &chars,
+            block,
+            line_comments,
+            block_comments,
+            nested_comments,
+            single_quote_string,
+        )
+        .end_block;
+    }
+    block
 }
 
 /// `chars[i]`（单引号）是否开启了一个单字符字面量（如 `'"'`、`'\''`）。
 fn is_char_literal(chars: &[char], i: usize) -> bool {
+    char_literal_len(chars, i).is_some()
+}
+
+/// 返回 `chars[i]` 处字符字面量的长度；不是字符字面量时返回 `None`。
+fn char_literal_len(chars: &[char], i: usize) -> Option<usize> {
+    if chars.get(i) != Some(&'\'') {
+        return None;
+    }
     match (chars.get(i + 1), chars.get(i + 2), chars.get(i + 3)) {
-        (Some('\\'), Some(_), Some('\'')) => true,
-        (Some(&ch), Some('\''), _) => ch != '\\' && ch != '\'',
-        _ => false,
+        (Some('\\'), Some(_), Some('\'')) => Some(4),
+        (Some(&ch), Some('\''), _) if ch != '\\' && ch != '\'' => Some(3),
+        _ => None,
+    }
+}
+
+/// 行首或扫描中尚未结束的块注释。
+#[derive(Clone, Copy)]
+struct OpenBlock<'a> {
+    open: &'a str,
+    close: &'a str,
+    depth: usize,
+}
+
+/// 一行扫描的结果：闭合字符串、注释区间，以及行尾是否仍在块注释中。
+struct LineScan<'a> {
+    strings: Vec<(usize, usize)>,
+    comments: Vec<(usize, usize)>,
+    end_block: Option<OpenBlock<'a>>,
+}
+
+/// `chars[i..]` 是否以 `mark` 开头。空标记不匹配，避免把每个位置都当成注释。
+fn starts_with_mark(chars: &[char], i: usize, mark: &str) -> bool {
+    if mark.is_empty() {
+        return false;
+    }
+    mark.chars()
+        .enumerate()
+        .all(|(k, c)| chars.get(i + k) == Some(&c))
+}
+
+/// 这一行是否出现行注释符或块注释的起止符。
+fn has_comment_mark(
+    chars: &[char],
+    line_comments: &[&str],
+    block_comments: &[(&str, &str)],
+) -> bool {
+    (0..chars.len()).any(|i| {
+        line_comments
+            .iter()
+            .any(|&mark| starts_with_mark(chars, i, mark))
+            || block_comments.iter().any(|&(open, close)| {
+                starts_with_mark(chars, i, open) || starts_with_mark(chars, i, close)
+            })
+    })
+}
+
+/// 从 `i` 起最长的块注释起始符；同样长度时取先出现的。
+fn block_open_at<'a>(
+    chars: &[char],
+    i: usize,
+    block_comments: &'a [(&'a str, &'a str)],
+) -> Option<(&'a str, &'a str)> {
+    block_comments
+        .iter()
+        .copied()
+        .filter(|&(open, close)| !close.is_empty() && starts_with_mark(chars, i, open))
+        .max_by_key(|&(open, _)| open.chars().count())
+}
+
+/// 从 `i` 起最长的行注释符。
+fn line_comment_at<'a>(chars: &[char], i: usize, line_comments: &'a [&str]) -> Option<&'a str> {
+    line_comments
+        .iter()
+        .copied()
+        .filter(|&mark| starts_with_mark(chars, i, mark))
+        .max_by_key(|mark| mark.chars().count())
+}
+
+/// 扫描一行，找出字符串和注释。`start_block` 是行首尚未结束的块注释。
+///
+/// 字符串规则同 [`strings_in`]。先遇到的结构优先：字符串里的注释符不算注释，注释里的引号不算
+/// 字符串。`nested_comments` 为真时，同一种块注释按深度配对。
+fn scan_line<'a>(
+    chars: &[char],
+    start_block: Option<OpenBlock<'a>>,
+    line_comments: &[&str],
+    block_comments: &'a [(&'a str, &'a str)],
+    nested_comments: bool,
+    single_quote_string: bool,
+) -> LineScan<'a> {
+    if start_block.is_none() && !has_comment_mark(chars, line_comments, block_comments) {
+        return LineScan {
+            strings: strings_in(chars, single_quote_string),
+            comments: Vec::new(),
+            end_block: None,
+        };
+    }
+
+    let mut strings = Vec::new();
+    let mut comments = Vec::new();
+    let mut block = start_block;
+    let mut comment_from = start_block.map(|_| 0);
+    let mut open: Option<(usize, char)> = None;
+    let mut escaped = false;
+    let mut unclosed = 0u8;
+    let quote_bit = |q: char| match q {
+        '"' => 1u8,
+        '\'' => 2u8,
+        _ => 4u8,
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        if let Some(state) = block.as_mut() {
+            if nested_comments && starts_with_mark(chars, i, state.open) {
+                state.depth += 1;
+                i += state.open.chars().count();
+            } else if starts_with_mark(chars, i, state.close) {
+                state.depth -= 1;
+                i += state.close.chars().count();
+                if state.depth == 0 {
+                    comments.push((comment_from.take().unwrap_or(0), i));
+                    block = None;
+                }
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+
+        let c = chars[i];
+        match open {
+            Some(_) if escaped => escaped = false,
+            Some(_) if c == '\\' => escaped = true,
+            Some((_, '\''))
+                if single_quote_string
+                    && c == '\''
+                    && (chars
+                        .get(i + 1)
+                        .is_some_and(|&n| n.is_alphanumeric() || n == '_')
+                        || (i > 0
+                            && (chars[i - 1].is_whitespace()
+                                || matches!(chars[i - 1], '=' | '(' | '[' | ',' | ':'))
+                            && is_char_literal(chars, i))) =>
+            {
+                open = Some((i, c));
+            }
+            Some((start, q)) if c == q => {
+                strings.push((start, i));
+                open = None;
+            }
+            Some(_) => {}
+            None if !single_quote_string && c == '\'' => {
+                if let Some(len) = char_literal_len(chars, i) {
+                    strings.push((i, i + len - 1));
+                    i += len;
+                    continue;
+                }
+            }
+            None if c == '\'' && i > 0 && chars[i - 1].is_alphanumeric() => {}
+            None if block_open_at(chars, i, block_comments).is_some() => {
+                let (mark, close) = block_open_at(chars, i, block_comments).unwrap();
+                comment_from = Some(i);
+                block = Some(OpenBlock {
+                    open: mark,
+                    close,
+                    depth: 1,
+                });
+                i += mark.chars().count();
+                continue;
+            }
+            None if line_comment_at(chars, i, line_comments).is_some() => {
+                comments.push((i, chars.len()));
+                break;
+            }
+            None if (c == '"' || c == '`' || (single_quote_string && c == '\''))
+                && (unclosed & quote_bit(c)) == 0 =>
+            {
+                open = Some((i, c));
+            }
+            None => {}
+        }
+        i += 1;
+        if i == chars.len()
+            && let Some((start, q)) = open.take()
+        {
+            unclosed |= quote_bit(q);
+            escaped = false;
+            i = start + 1;
+        }
+    }
+    if let Some(from) = comment_from {
+        comments.push((from, chars.len()));
+    }
+    LineScan {
+        strings,
+        comments,
+        end_block: block,
     }
 }
 
 /// 返回一行 `chars` 中各个引号字符串左右引号的下标。没有右引号的不计入。
-fn strings_in(chars: &[char]) -> Vec<(usize, usize)> {
+///
+/// `single_quote_string` 为假时，单引号只收录字符字面量，生命周期 `'a` 不当字符串，因此同一行
+/// 两个生命周期之间的注释和双引号仍按代码扫描。
+fn strings_in(chars: &[char], single_quote_string: bool) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
     let mut open: Option<(usize, char)> = None;
     let mut escaped = false;
@@ -941,7 +1280,8 @@ fn strings_in(chars: &[char]) -> Vec<(usize, usize)> {
             Some(_) if c == '\\' => escaped = true,
             // 后面紧跟字母/下划线的单引号是生命周期（`'a`、`'_`），或空格/运算符后的字符字面量（`'"'`）。
             Some((_, '\''))
-                if c == '\''
+                if single_quote_string
+                    && c == '\''
                     && (chars
                         .get(i + 1)
                         .is_some_and(|&n| n.is_alphanumeric() || n == '_')
@@ -957,16 +1297,24 @@ fn strings_in(chars: &[char]) -> Vec<(usize, usize)> {
                 open = None;
             }
             Some(_) => {}
+            None if !single_quote_string && c == '\'' => {
+                if let Some(len) = char_literal_len(chars, i) {
+                    found.push((i, i + len - 1));
+                    i += len;
+                    continue;
+                }
+            }
             // 字母后面的撇号不是引号：`don't`、`it's`。
             None if c == '\'' && i > 0 && chars[i - 1].is_alphanumeric() => {}
-            None if matches!(c, '"' | '\'' | '`') && (unclosed & quote_bit(c)) == 0 => {
+            None if (c == '"' || c == '`' || (single_quote_string && c == '\''))
+                && (unclosed & quote_bit(c)) == 0 =>
+            {
                 open = Some((i, c));
             }
             None => {}
         }
         i += 1;
-        // 遇到行尾仍未闭合的引号（如单独的 Rust 生命周期 `'a`）：记为未闭合后从下一字符继续扫描，
-        // 避免吞掉同行后面的双引号字符串。
+        // 遇到行尾仍未闭合的引号：记为未闭合后从下一字符继续扫描，避免吞掉同行后面的其他字符串。
         if i == chars.len()
             && let Some((start, q)) = open.take()
         {
