@@ -7,15 +7,27 @@ use std::sync::Arc;
 use winc_config::Json;
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
+use super::annotations::{self, NotesUpdate};
 use super::asks::{self, Ask};
 use super::assets::{self, MAX_ASSETS};
+use super::badges::{self, BadgeUpdate};
+use super::commands;
+use super::diagnostics::{self, DiagnosticsUpdate};
 use super::diffs;
+use super::files;
+use super::folders;
 use super::host::{self, HostRequest};
 use super::language::{self, LanguageRequest};
+use super::mailbox;
 use super::marks;
 use super::nodes::{MAX_ID, PageIcons, Reader};
 use super::place::{FileRef, read_file_ref};
+use super::projects;
+use super::secrets;
+use super::selection;
 use super::status::{self, StatusUpdate};
+use super::symbols;
+use super::terminals;
 use crate::app::lsp::{LineToken, token_kind};
 use crate::app::plugins::pages::{
     Blob, MAX_BOX, MAX_CELL_TEXT, MAX_DEPTH, MAX_FIELD_TEXT, MAX_FRAMES, MAX_HOTSPOTS, MAX_IMAGE,
@@ -47,8 +59,8 @@ const MAX_METHOD: usize = 100;
 const METHOD_NOT_FOUND: i32 = -32601;
 /// 请求的参数有误时返回的错误码。
 pub(super) const INVALID_PARAMS: i32 = -32602;
-/// 一条 `winc/applyEdit` 中最多的修改数。
-const MAX_EDITS: usize = 1000;
+/// 一条 `winc/applyEdit` 或 `winc/format` 应答中最多的修改数。
+pub(super) const MAX_EDITS: usize = 1000;
 /// 文档标识和版本号的上限，即 `f64` 能精确表示的最大整数。
 pub(super) const MAX_INTEGER: f64 = 9_007_199_254_740_991.0;
 /// 页面标签标题最多保留的字符数。
@@ -61,6 +73,7 @@ const MAX_COLOR_KINDS: usize = 64;
 /// 页面节点的类型，与 [`Reader`] 接受的类型一致，在 `winc/initialize` 中告知插件。
 pub(super) const NODE_TYPES: &[&str] = &[
     "documentView",
+    "canvas",
     "heading",
     "text",
     "separator",
@@ -82,6 +95,7 @@ pub(super) const NODE_TYPES: &[&str] = &[
     "animation",
     "box",
     "tabs",
+    "tree",
 ];
 
 /// 处理一条插件发来的通知的函数。
@@ -109,8 +123,14 @@ const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/setInput", set_input),
     ("winc/setColors", set_colors),
     ("winc/setStatus", status::set_status),
+    ("winc/setBadge", badges::set_badge),
+    ("winc/redrawCanvas", super::views::canvas_redraw),
+    ("winc/watchSelection", selection::watch_selection),
+    ("winc/postMessage", mailbox::post_message),
     ("winc/setFileMarks", marks::set_file_marks),
     ("winc/setLineMarks", marks::set_line_marks),
+    ("winc/setDecorations", annotations::set_decorations),
+    ("winc/setDiagnostics", diagnostics::set_diagnostics),
 ];
 
 /// 读取一条插件发来的请求的参数的函数。
@@ -122,7 +142,15 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/reveal", |params| navigate(params, false)),
     ("winc/getEditor", get_editor),
     ("winc/applyEdit", apply_edit),
+    ("winc/setSelection", selection::set_selection),
     ("winc/run", host::run),
+    ("winc/openTerminal", terminals::open),
+    ("winc/terminalOutput", terminals::output),
+    ("winc/waitTerminal", terminals::wait),
+    ("winc/killTerminal", terminals::kill),
+    ("winc/releaseTerminal", terminals::release),
+    ("winc/showTerminal", terminals::show),
+    ("winc/closeTerminal", terminals::close),
     ("winc/readFile", host::read_file),
     ("winc/writeFile", host::write_file),
     ("winc/getBaseline", super::buffers::get_baseline),
@@ -133,8 +161,16 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/showInput", asks::show_input),
     ("winc/chooseFile", asks::choose_file),
     ("winc/showDiff", diffs::show_diff),
+    ("winc/openFolder", folders::open_folder),
+    ("winc/getSymbols", symbols::get_symbols),
+    ("winc/getSecret", secrets::get_secret),
+    ("winc/getProjects", projects::get_projects),
+    ("winc/watchFiles", files::watch_files),
     ("winc/lspServers", language::servers),
     ("winc/lspRequest", language::forward),
+    ("winc/runCommand", commands::run_command),
+    ("winc/sendKeys", commands::send_keys),
+    ("winc/getKeymap", commands::get_keymap),
 ];
 
 mod capabilities;
@@ -178,6 +214,12 @@ pub(super) enum Reason {
     EditOutside(&'static str),
     /// `winc/applyEdit` 的修改相互重叠。
     EditsOverlap,
+    /// `winc/applyEdit` 有多处修改设置了 `snippet`。
+    ManySnippets,
+    /// `winc/applyEdit` 中设置了 `snippet` 的修改，其 `text` 不是有效的代码片段语法。
+    BadSnippet,
+    /// `winc/setSelection` 的选区中 `field` 所指的位置在文本之外。
+    SelectionOutside(&'static str),
     /// `winc/putImage` 的图片超过上限，值为图片的字节数和上限。
     ImageTooLarge { length: usize, limit: usize },
 }
@@ -218,6 +260,11 @@ impl Reason {
             Self::EditsTooLong => t!("plugin-log-code-edits-too-long").to_owned(),
             Self::EditOutside(field) => t!("plugin-log-code-edit-outside", field = *field),
             Self::EditsOverlap => t!("plugin-log-code-edits-overlap").to_owned(),
+            Self::ManySnippets => t!("plugin-log-code-edits-many-snippets").to_owned(),
+            Self::BadSnippet => t!("plugin-log-code-edit-bad-snippet").to_owned(),
+            Self::SelectionOutside(field) => {
+                t!("plugin-log-code-selection-outside", field = *field)
+            }
             Self::ImageTooLarge { length, limit } => {
                 t!(
                     "plugin-log-code-image-too-large",
@@ -323,6 +370,21 @@ pub(super) enum Inbound {
     },
     /// 设置或移去状态栏上的一个文字项。
     SetStatus(StatusUpdate),
+    /// 设置或去掉侧栏页面图标上的提示点。
+    SetBadge(BadgeUpdate),
+    /// 要求重新绘制页面 `page` 上的画布 `id`。
+    RedrawCanvas {
+        /// 插件内的页面标识。
+        page: String,
+        /// 只针对这个编号的标签，`None` 时为页面的每个标签。
+        tab: Option<u64>,
+        /// 画布标识。
+        id: String,
+    },
+    /// 发给其他窗口中同一插件的进程的消息。
+    PostMessage(super::mailbox::Post),
+    /// 开启或关闭 `winc/selectionChanged`。
+    WatchSelection(bool),
     /// 文件页面的修改状态。
     Dirty {
         page: String,
@@ -342,6 +404,10 @@ pub(super) enum Inbound {
     SetFileMarks(marks::FileMarksUpdate),
     /// 文档中各行的改动标记。
     SetLineMarks(marks::LineMarksUpdate),
+    /// 文档中各行的标注。
+    SetDecorations(NotesUpdate),
+    /// 各文件的问题。
+    SetDiagnostics(DiagnosticsUpdate),
     /// 方法不在 [`REQUESTS`] 中的请求。
     Request {
         /// 请求的标识。
@@ -578,7 +644,7 @@ fn update(params: &Json, icons: &PageIcons) -> Result<Inbound, Reason> {
 }
 
 /// 读取可选的标签编号 `tab`：没有或为 `null` 时为 `Some(None)`，不是非负整数时为 `None`。
-fn read_tab(params: &Json) -> Option<Option<u64>> {
+pub(super) fn read_tab(params: &Json) -> Option<Option<u64>> {
     match params.get("tab") {
         None | Some(Json::Null) => Some(None),
         value => integer(value, 0.0, MAX_INTEGER).map(Some),
@@ -839,6 +905,21 @@ pub(super) enum Request {
     },
     /// `winc/applyEdit`：修改文本文档。
     ApplyEdit(EditRequest),
+    /// `winc/setSelection`：设置文本文档的选区。
+    SetSelection(selection::SelectionRequest),
+    /// `winc/openFolder`：打开文件夹。
+    OpenFolder {
+        /// 插件给出的位置。
+        folder: FileRef,
+        /// 是否在新窗口打开。
+        new_window: bool,
+    },
+    /// `winc/getSecret`：读取这个标识的机密设置。
+    Secret(String),
+    /// `winc/watchFiles`：按这些模式告知文件变化，`None` 时停止。
+    WatchFiles(Option<Vec<String>>),
+    /// `winc/getProjects`：读取项目列表，有值时开启或停止 `winc/projectsChanged`。
+    Projects(Option<bool>),
     /// 在工作线程上执行的请求。
     Host(HostRequest),
     /// 请用户选择或输入。
@@ -849,6 +930,10 @@ pub(super) enum Request {
     Language(LanguageRequest),
     /// 经编辑器缓冲区读写文件。
     Buffers(super::buffers::BufferRequest),
+    /// 打开和控制终端。
+    Terminal(terminals::TerminalRequest),
+    /// 执行编辑器命令、输入按键或读取键位表。
+    Commands(commands::CommandRequest),
 }
 
 /// `winc/applyEdit` 的参数。
@@ -871,6 +956,8 @@ pub(super) struct TextEdit {
     pub(super) end: Position,
     /// 插入的文字。
     pub(super) text: String,
+    /// `text` 是否为 LSP 代码片段语法，展开后选中第一个制表位。
+    pub(super) snippet: bool,
 }
 
 /// 文本中的位置：行号和列号都从 1 起，列号按字符计。
@@ -934,6 +1021,19 @@ pub(super) fn integer(value: Option<&Json>, min: f64, max: f64) -> Option<u64> {
     (n.fract() == 0.0 && (min..=max).contains(&n)).then_some(n as u64)
 }
 
+/// 读取可选的布尔字段，缺失或 `null` 时返回 `Ok(None)`，类型错误时返回参数错误。
+pub(super) fn optional_bool(
+    params: &Json,
+    method: &'static str,
+    field: &'static str,
+) -> Result<Option<bool>, Reason> {
+    match params.get(field) {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::Bool(value)) => Ok(Some(*value)),
+        Some(_) => Err(Reason::BadParams { method, field }),
+    }
+}
+
 /// 读取 `value` 中的位置，行号或列号缺失、不是正整数时为 `None`。
 pub(super) fn position(value: Option<&Json>) -> Option<Position> {
     let value = value?;
@@ -964,13 +1064,21 @@ fn apply_edit(params: &Json) -> Result<Request, Reason> {
             let end = (position(item.get("end")).filter(|end| *end >= start))
                 .ok_or_else(|| bad("end"))?;
             let text = (item.get("text").and_then(Json::as_str)).ok_or_else(|| bad("text"))?;
+            let snippet = match item.get("snippet") {
+                None => false,
+                Some(value) => value.as_bool().ok_or_else(|| bad("snippet"))?,
+            };
             Ok(TextEdit {
                 start,
                 end,
                 text: text.to_owned(),
+                snippet,
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if edits.iter().filter(|edit| edit.snippet).count() > 1 {
+        return Err(Reason::ManySnippets);
+    }
     if edits.iter().map(|edit| edit.text.len()).sum::<usize>() > PLUGIN_TEXT_LIMIT {
         return Err(Reason::EditsTooLong);
     }

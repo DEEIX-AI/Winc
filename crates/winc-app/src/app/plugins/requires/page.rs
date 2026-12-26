@@ -108,6 +108,7 @@ impl App {
         for requirement in manifest
             .commands
             .iter()
+            .chain(manifest.picker_commands())
             .flat_map(|command| &command.requires)
         {
             if !list.iter().any(|item| item.program == requirement.program) {

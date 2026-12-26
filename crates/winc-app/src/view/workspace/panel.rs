@@ -102,7 +102,12 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
                 app.draw_plugin_view_icon(frame, id, center(rect), color, clip)
             }
         }
-        if view == SidebarView::Commit && share >= 1.0 && app.commit_count_text().is_some() {
+        let changed = match view {
+            SidebarView::Commit => share >= 1.0 && app.commit_count_text().is_some(),
+            SidebarView::Plugin(id) => app.plugin_view_badge(id),
+            _ => false,
+        };
+        if changed {
             draw_change_dot(frame, p, rect, base, clip);
         }
     }
@@ -764,7 +769,7 @@ fn draw_file_row(
     let Some(text) = file_text(app, f) else {
         return;
     };
-    draw_file_icon(frame, p, (row.x + PANEL_LEFT, cy), text.name, clip);
+    draw_file_icon(frame, app, (row.x + PANEL_LEFT, cy), text.name, clip);
     let x = row.x + PANEL_TEXT;
 
     // 右端的匹配数绘制为与按钮同高的胶囊；文字的右边界按胶囊计算，悬停时保持不变。
@@ -962,6 +967,13 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, with_key(tip, Some(action))))
         }
+        Hover::Status(item @ crate::app::StatusItem::Remote) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((
+                rect,
+                with_key(&app.remote_tip(), Some(Action::RemoteConnect)),
+            ))
+        }
         Hover::Status(item @ crate::app::StatusItem::Update) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             Some((rect, crate::view::status::update_tooltip(app)?))
@@ -1126,6 +1138,14 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label.to_owned()))
         }
+        Hover::MarkdownToc(target @ crate::app::preview::markdown::TocTarget::Heading(i)) => {
+            if !app.hits.markdown_toc_ellipsized.contains(&i) {
+                return None;
+            }
+            let rect = app.hits.markdown_toc.iter().find(|(_, t)| *t == target)?.0;
+            let title = app.preview.markdown.toc_titles.as_ref()?.titles.get(i)?;
+            Some((rect, title.text.clone()))
+        }
         Hover::Outline(target @ OutlineTarget::FoldAll) => {
             let rect = app.hits.outline.iter().find(|(_, t)| *t == target)?.0;
             let label = if app.outline_any_expanded() {
@@ -1180,23 +1200,37 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 return Some((rect, t!("workspace-tip-git-refresh").to_owned()));
             }
             if target == CommitTarget::CollapseAll {
-                return Some((rect, t!("menu-commit-collapse-all").to_owned()));
+                let label = if app.commit_all_collapsed() {
+                    t!("menu-commit-expand-all")
+                } else {
+                    t!("menu-commit-collapse-all")
+                };
+                return Some((rect, label.to_owned()));
             }
             Some((rect, t!("workspace-tip-more-actions").to_owned()))
         }
         Hover::Merge(target) => super::git::merge::tooltip(app, target),
-        // 附属工作树：写明是哪个仓库的工作树、在哪里（项目名写的是工作树自己的目录名）。
+        // 附属工作树或远程项目：工作树写明所属仓库和路径；远程项目写完整项目名与主机标记。
         Hover::ProjectName => {
-            let main = app.git.main_worktree()?;
-            let root = app.git.root.as_deref()?;
-            let name = crate::app::git::worktree::worktree_name(main);
-            let path = winc_editor::display_path(root, None);
-            let tip = t!("workspace-tip-worktree-of", name = name, path = path);
-            Some((app.hits.project, tip))
+            if let Some(main) = app.git.main_worktree()
+                && let Some(root) = app.git.root.as_deref()
+            {
+                let name = crate::app::git::worktree::worktree_name(main);
+                let path = winc_editor::display_path(root, None);
+                let tip = t!("workspace-tip-worktree-of", name = name, path = path);
+                return Some((app.hits.project, tip));
+            }
+            if let Some(ws) = app.editor.workspace.as_ref()
+                && winc_backend::is_remote(&ws.root)
+            {
+                return Some((app.hits.project, ws.name.clone()));
+            }
+            None
         }
         Hover::RulerChange(hunk) => app.ruler_tip(hunk),
         Hover::Blame(line) => app.blame_tip(line),
         Hover::InlineBlame(line) => app.inline_blame_tip(line),
+        Hover::PluginNote(key) => app.plugin_note_tip(key),
         Hover::LatexStatus => Some((app.hits.latex_status, app.latex_status_tip()?)),
         Hover::LatexProblem(line) => app.latex_problem_tip(line),
         Hover::Change(target) => {

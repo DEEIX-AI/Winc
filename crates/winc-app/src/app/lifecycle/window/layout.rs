@@ -102,28 +102,18 @@ impl App {
         }
         self.sync_plugin_selection();
         self.sync_plugin_buttons();
-        if !self.showing_background_pane()
-            && (self.toolbar_has_builtin()
-                || !self
-                    .visible_plugin_buttons(ButtonLocation::Toolbar)
-                    .is_empty())
-        {
-            self.layout.reserve_plugin_toolbar();
-        }
         // 快速打开面板至少显示一行，最多显示 `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
         if self.overlays.picker.open {
-            let bar = self.layout.plugin_toolbar;
-            let top = if bar.y == TOP_BAR_END {
-                bar.bottom()
-            } else {
-                TOP_BAR_END
-            };
+            let top = TOP_BAR_END;
             let room = (h - status_height - top - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
             let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
             self.layout
                 .place_picker(self.overlays.picker.hits.len().clamp(1, most), top);
         }
         self.place_editor_parts();
+        if let Some(y) = self.document_search_top() {
+            self.layout.search.y = y;
+        }
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();
         self.place_git_picker();
@@ -133,6 +123,7 @@ impl App {
         }
 
         self.place_open_editors();
+        self.place_sections();
         self.place_outline();
         self.place_tree_filter();
         // 搜索和插件页面有自己的内容，不能命中工作区文件树原来的区域。
@@ -157,9 +148,10 @@ impl App {
         self.select_document_pane();
         self.prepare_preview();
         self.place_terminal_return();
+        self.place_toolbar_capsule();
+        self.place_plugin_buttons();
         self.place_preview_button();
         self.place_bar_buttons();
-        self.place_plugin_buttons();
         self.place_split();
         self.place_preview_page();
         self.place_merge_panes();
@@ -212,24 +204,16 @@ impl App {
         l.tabs.w -= (full + TAB_GAP) * share;
     }
 
-    /// 在标签栏和工具栏的右端放置内置按钮（[`PLACED`]），标签栏让出按钮所占的宽度。出现、消失的
-    /// 动画同预览切换。
+    /// 在标签栏右端放置标签栏内置按钮（[`PLACED`]），标签栏让出按钮所占的宽度；工具栏内置按钮
+    /// 已在 `place_toolbar_capsule` 中排入最右端胶囊，这里保持不变。
     fn place_bar_buttons(&mut self) {
-        let bar = self.layout.plugin_toolbar.inset(TAB_GAP, 0.0);
-        let mut right = bar.right();
-        self.layout.bar_buttons = std::array::from_fn(|i| {
-            let (share, _) = PLACED[i].reveal(self);
-            if PLACED[i].bar != ButtonLocation::Toolbar {
-                return self.take_tab_button(share);
+        for (i, button) in PLACED.iter().enumerate() {
+            if button.bar == ButtonLocation::Toolbar {
+                continue;
             }
-            if share <= 0.0 || right - bar.x < BUTTON {
-                return Rect::default();
-            }
-            let h = BUTTON_SMALL.min(bar.h);
-            let rect = Rect::new(right - BUTTON, bar.y + (bar.h - h) / 2.0, BUTTON, h);
-            right = rect.x - TAB_GAP;
-            rect
-        });
+            let (share, _) = button.reveal(self);
+            self.layout.bar_buttons[i] = self.take_tab_button(share);
+        }
     }
 
     /// 在标签栏右端按出现的比例 `share`（0 到 1）留出一个按钮，标签栏让出该处，返回按钮的位置；

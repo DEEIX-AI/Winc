@@ -25,6 +25,7 @@ use winc_core::{Lines, Selection};
 
 use crate::document::Document;
 use crate::document::content::Content;
+use crate::document::large::sorted_ranges;
 use crate::document::lsp::Inlays;
 use crate::editing::long_lines::{Limits, WholeLines};
 use crate::editing::modal::Marks;
@@ -750,32 +751,53 @@ pub(crate) struct Tracked<'a> {
     pub run: &'a mut Option<Box<crate::document::diagnostics::RunDiagnostics>>,
     /// 活动片段使用的修改记录。
     pub snippet: &'a mut Option<Vec<crate::snippet::Edit>>,
+    /// 其后还有同一批的修改：为真时不调用 [`settle`]，由调用方在整批结束后调用一次。
+    pub hold: bool,
 }
 
 impl Drop for Tracked<'_> {
-    /// 一批修改结束：重建内联提示和色块的索引，补断有提示或色块的行。修改期间索引待重建，各行
-    /// 按没有提示断开。
     fn drop(&mut self) {
-        if !self.inlays.stale() {
-            return;
+        if !self.hold {
+            settle(self.text, self.folds, self.whole, self.parked, self.inlays);
         }
-        let Some(rope) = self.text.rope() else { return };
-        self.inlays.reindex(rope);
-        let Some(lines) = self.inlays.lines(rope) else {
-            return;
+    }
+}
+
+/// 一批修改结束：重建内联提示和色块的索引，补断有提示或色块的行。修改期间索引待重建，各行按
+/// 没有提示断开。
+pub(crate) fn settle(
+    text: &Content,
+    folds: &mut Folds,
+    whole: &WholeLines,
+    parked: &mut crate::document::Parked,
+    inlays: &mut Inlays,
+) {
+    if !inlays.stale() {
+        return;
+    }
+    let Some(rope) = text.rope() else { return };
+    inlays.reindex(rope);
+    let Some(lines) = inlays.lines(rope) else {
+        return;
+    };
+    let last = lines.end - 1;
+    let inlays = Some(&*inlays);
+    folds.edit_wrap(text, (lines.start, last, last), (whole, inlays));
+    parked.edit_wraps(text, (lines.start, last, last), (whole, inlays));
+}
+
+impl Tracked<'_> {
+    /// 在整批修改 `changes` 之前移动标记，返回是否已移动。各处不按位置排列时不移动。
+    fn edit_marks(&mut self, changes: &[(usize, usize, &str)]) -> bool {
+        let Some(ranges) = sorted_ranges(changes) else {
+            return false;
         };
-        let last = lines.end - 1;
-        let inlays = Some(&*self.inlays);
-        (self.folds).edit_wrap(
-            &*self.text,
-            (lines.start, last, last),
-            (&*self.whole, inlays),
-        );
-        (self.parked).edit_wraps(
-            &*self.text,
-            (lines.start, last, last),
-            (&*self.whole, inlays),
-        );
+        // 从后往前处理，各处的位置都是整批修改之前的位置。
+        for &(from, to, inserted) in ranges.iter().rev() {
+            let (from, to) = (from as usize, to as usize);
+            self.marks.edit(&*self.text, from, to - from, inserted);
+        }
+        true
     }
 }
 
@@ -817,8 +839,7 @@ impl EditBuffer for Tracked<'_> {
             (self.text.line_of(start), self.text.line_of(end))
         });
         if !self.marks.is_empty() {
-            self.marks
-                .edit(&*self.text, start, removed, inserted.chars().count());
+            self.marks.edit(&*self.text, start, removed, inserted);
         }
         let parked_lines = (!self.parked.is_empty()).then(|| {
             let first = self.text.line_of(start);
@@ -870,6 +891,7 @@ impl EditBuffer for Tracked<'_> {
             && self.folds.wrap.is_none()
             && !marked
             && !parked
+            && (self.marks.is_empty() || self.edit_marks(changes))
         {
             // 整批修改不逐处调整列索引，全部丢弃。
             self.whole.forget();

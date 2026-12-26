@@ -2,7 +2,6 @@
 
 use std::fmt::Write as _;
 use std::io::{self, BufReader, Read};
-use std::path::Path;
 
 use crate::json::Value;
 use crate::{protocol, transport};
@@ -47,8 +46,8 @@ impl<'a> Message<'a> {
     }
 }
 
-/// 逐帧处理服务器的标准输出。应答经通道交给写入线程，通知和文档请求的结果交给应用；`watch`
-/// 为客户端监视文件的起点，不监视时为 `None`，服务器登记的监视模式只作应答。
+/// 逐帧处理服务器的标准输出。应答经通道交给写入线程，通知和文档请求的结果交给应用，服务器登记的
+/// 监视模式交给 `files`。
 ///
 /// # Errors
 ///
@@ -58,11 +57,9 @@ pub(super) fn run(
     stdout: impl Read,
     send: &Sender<Input>,
     shared: &Arc<Shared>,
-    watch: Option<&Path>,
+    mut files: files::FileWatch,
     folder: &str,
 ) -> io::Result<()> {
-    let mut files = watch
-        .map(|root| files::FileWatch::new(root.to_path_buf(), send.clone(), Arc::clone(shared)));
     let mut stdout = BufReader::new(stdout);
     let mut body = Vec::new();
     loop {
@@ -117,12 +114,8 @@ pub(super) fn run(
                         let reply = answer(id, &method, params, folder, settings.as_deref());
                         drop(settings);
                         match method.as_ref() {
-                            "client/registerCapability" if let Some(files) = &mut files => {
-                                files.register(params, reply);
-                            }
-                            "client/unregisterCapability" if let Some(files) = &mut files => {
-                                files.unregister(params, reply);
-                            }
+                            "client/registerCapability" => files.register(params, reply),
+                            "client/unregisterCapability" => files.unregister(params, reply),
                             "workspace/semanticTokens/refresh" => {
                                 shared.push(Event::SemanticRefresh);
                                 let _ = send.send(Input::Reply(reply));

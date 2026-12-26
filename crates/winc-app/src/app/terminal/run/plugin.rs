@@ -335,6 +335,7 @@ impl App {
             install: None,
             plugin: Some(Box::new(command.clone())),
             debug: false,
+            code: false,
         };
         Ok((entry, background))
     }
@@ -721,6 +722,13 @@ impl<'a> PluginCommandContext<'a> {
                 PluginTarget::Git(git) => git.text(variable).map(str::to_owned),
                 _ => None,
             },
+            ContextVariable::PickerQuery
+            | ContextVariable::PickerValue
+            | ContextVariable::PickerLabel
+            | ContextVariable::PickerDetail => match self.target {
+                PluginTarget::Picked(item) => item.text(variable).map(str::to_owned),
+                _ => None,
+            },
         }
     }
 }
@@ -741,6 +749,7 @@ impl App {
                 doc.path.as_deref() == Some(path) || doc.opened_path.as_deref() == Some(path)
             }),
             PluginTarget::Folder(_) | PluginTarget::Multiple(_) | PluginTarget::Git(_) => None,
+            PluginTarget::Picked(item) => return self.plugin_io_document(item.document()),
         }?;
         (!doc.is_pending()).then_some(doc)
     }
@@ -781,6 +790,12 @@ impl App {
                 false,
             ),
             PluginTarget::Git(git) => (git.file(), false),
+            PluginTarget::Picked(item) => {
+                return PluginCommandContext {
+                    target,
+                    ..self.plugin_command_context_at(item.document())
+                };
+            }
         };
         // Git 菜单的命令以仓库所在的主机和目录为准。
         let place = match target {
@@ -1161,14 +1176,15 @@ pub(super) fn remote_run_launch(
     let line = if settings_shell {
         let kind = ShellKind::PowerShell;
         let mut script = format!(
-            "{QUIET_PROGRESS}Set-Location -ErrorAction Stop -LiteralPath {}\n",
+            "{QUIET_PROGRESS}try {{ Set-Location -ErrorAction Stop -LiteralPath {} }} \
+             catch {{ [Console]::Error.WriteLine(\"$_\"); exit 1 }}\n",
             quoted(&dir, kind)
         );
         if !secrets.is_empty() {
             script.push_str(READ_SECRETS_POWERSHELL);
         }
         // 用户为这台主机设置的变量在前，命令自己的变量在后，同名时后者生效。
-        let host_env = host_env::powershell_env(&at.target, &[]);
+        let host_env = host_env::powershell_env(&at.target, &[], terminal);
         if !host_env.is_empty() {
             script.push_str(host_env.trim_end());
             script.push('\n');
@@ -1198,7 +1214,7 @@ pub(super) fn remote_run_launch(
         };
         let mut run = format!("{read}cd {} && exec env --", quoted(&dir, kind));
         // 用户为这台主机设置的变量在前，命令自己的变量在后，同名时后者生效。
-        run.push_str(&host_env::posix_env_words(&at.target, &[]));
+        run.push_str(&host_env::posix_env_words(&at.target, &[], terminal));
         for (key, value) in plain() {
             run.push(' ');
             run.push_str(&quoted(&format!("{key}={value}"), kind));

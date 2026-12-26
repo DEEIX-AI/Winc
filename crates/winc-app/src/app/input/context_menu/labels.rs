@@ -33,6 +33,7 @@ impl App {
                     Some(MenuTarget::PageSelect(_, _, options, _)) => {
                         MenuLabel::plain(options.get(i).map_or("", String::as_str))
                     }
+                    Some(MenuTarget::PluginNotes(menu)) => MenuLabel::plain(menu.title(i)),
                     _ => MenuLabel::plain(""),
                 }
             }
@@ -46,14 +47,36 @@ impl App {
                     .unwrap_or_default(),
             ),
             MenuCommand::CommitChangelistMove(Some(id)) => {
-                let name = self
-                    .git
-                    .root
-                    .as_deref()
+                // 列表的编号只在所属的仓库中有效，按菜单所指文件的仓库查找。
+                let root = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
+                    Some(MenuTarget::CommitFile(root, _)) => Some(root),
+                    _ => self.git.root.as_ref(),
+                };
+                let name = root
                     .and_then(|r| self.git.commit.repo_changelists(r))
                     .and_then(|c| c.list(id))
                     .map_or("", |l| l.name.as_str());
                 MenuLabel::plain(name)
+            }
+            MenuCommand::GitResolveConflict(side) => {
+                let root = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
+                    Some(MenuTarget::CommitFile(root, _)) => Some(root.as_path()),
+                    _ => self.git.root.as_deref(),
+                };
+                let targets = root
+                    .and_then(|r| self.status_in(r, winc_editor::git::Status::conflict_targets))
+                    .unwrap_or([None, None]);
+                let title = match side {
+                    winc_editor::git::ConflictSide::Ours => match targets[0].as_deref() {
+                        Some(target) => t!("git-conflict-use-current-target", target = target),
+                        None => t!("git-conflict-use-current").to_owned(),
+                    },
+                    winc_editor::git::ConflictSide::Theirs => match targets[1].as_deref() {
+                        Some(target) => t!("git-conflict-use-incoming-target", target = target),
+                        None => t!("git-conflict-use-incoming").to_owned(),
+                    },
+                };
+                MenuLabel::plain(&title)
             }
             MenuCommand::PluginButton(index) => MenuLabel::plain(&self.plugin_button_title(index)),
             MenuCommand::OpenWith(index) => MenuLabel::plain(&self.open_with_label(index)),
@@ -104,6 +127,19 @@ impl App {
             MenuCommand::MarkdownBlock(op) => MenuLabel::plain(op.label()),
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),
             MenuCommand::ShowTab(i) | MenuCommand::CompareWithTab(i) => self.tab_list_label(i),
+            MenuCommand::ShowTableSheet(i) => {
+                let name = self
+                    .active_table()
+                    .and_then(|v| v.table())
+                    .and_then(|t| t.sheets.get(i))
+                    .map(|s| s.name.as_str())
+                    .unwrap_or("");
+                if name.is_empty() {
+                    MenuLabel::plain(&t!("preview-table-sheet", number = i + 1))
+                } else {
+                    MenuLabel::plain(name)
+                }
+            }
             MenuCommand::CompareWithActive => {
                 let name = self.editor.active().map(|doc| doc.name().into_owned());
                 let name = name.unwrap_or_default();
@@ -499,17 +535,26 @@ impl App {
                 Some(target) => t!("menu-git-push-publish-to", branch = here, target = target),
                 None => t!("menu-git-push-set-upstream", branch = here),
             }),
-            // 平时的拉取写明这次是合并还是变基（设置 `git.pull`）。
-            (MenuCommand::GitPull, Some(up)) => {
+            // 拉取写明上游和待拉取提交数；默认拉取额外标出合并还是变基（设置 `git.pull`）。
+            (
+                cmd @ (MenuCommand::GitPull
+                | MenuCommand::GitPullRebase
+                | MenuCommand::GitPullMerge),
+                Some(up),
+            ) => {
                 let detail = match behind {
                     0 => t!("menu-git-pull-from", upstream = up),
                     _ => t!("menu-git-pull-behind", count = behind, upstream = up),
                 };
-                let mode = match self.pulls_with_rebase() {
-                    true => t!("menu-git-pull-mode-rebase"),
-                    false => t!("menu-git-pull-mode-merge"),
-                };
-                Some(t!("menu-git-pull-mode", detail = detail, mode = mode))
+                Some(if cmd == MenuCommand::GitPull {
+                    let mode = match self.pulls_with_rebase() {
+                        true => t!("menu-git-pull-mode-rebase"),
+                        false => t!("menu-git-pull-mode-merge"),
+                    };
+                    t!("menu-git-pull-mode", detail = detail, mode = mode)
+                } else {
+                    detail
+                })
             }
             (
                 MenuCommand::GitPull | MenuCommand::GitPullRebase | MenuCommand::GitPullMerge,

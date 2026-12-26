@@ -502,6 +502,14 @@ pub struct EscapeOrigin {
     latin1: bool,
 }
 
+impl PartialEq for EscapeOrigin {
+    fn eq(&self, other: &Self) -> bool {
+        self.raw == other.raw && self.latin1 == other.latin1 && self.lines == other.lines
+    }
+}
+
+impl Eq for EscapeOrigin {}
+
 impl EscapeOrigin {
     /// 长期保留原貌所需的堆空间估算，包括散列表的空槽和控制字节。
     pub fn retained_bytes(&self) -> usize {

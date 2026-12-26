@@ -207,7 +207,8 @@ pub fn detected_run_configs(root: &Path) -> Vec<RunConfig> {
         .collect()
 }
 
-/// 配置文件不存在时新建，内容按项目类型生成；已存在时不改动。返回是否新建了文件。
+/// 配置文件不存在时新建，内容按项目类型生成，已存在时不改动。返回是否新建了文件。`adapter` 是调试
+/// 配置示例中的适配器。
 ///
 /// `root` 在远端主机上时在那台主机上新建，要等待网络：文件由那台主机以不覆盖的方式创建，期间
 /// 有别处建好同名文件时同样不改动。
@@ -215,11 +216,11 @@ pub fn detected_run_configs(root: &Path) -> Vec<RunConfig> {
 /// # Errors
 ///
 /// 无法创建目录或写入文件时返回对应的 `std::io::Error`。`root` 在远端主机上时还有连接的错误。
-pub fn create_run_configs(root: &Path) -> std::io::Result<bool> {
+pub fn create_run_configs(root: &Path, adapter: &str) -> std::io::Result<bool> {
     if winc_backend::fs::exists(run_configs_path(root)) {
         return Ok(false);
     }
-    create(root, &template(root, None))
+    create(root, &template(root, adapter, None))
 }
 
 /// 以内容 `text` 新建 `root` 的配置文件，返回是否新建了文件，见 [`create_run_configs`]。
@@ -245,8 +246,8 @@ fn create(root: &Path, text: &str) -> std::io::Result<bool> {
 /// 返回新建配置文件的内容，每项都写明全部字段，便于修改。
 ///
 /// 认出项目类型时列出常用命令，否则是一个各 shell 都能运行的示例，不冒充项目的命令。`debug` 是
-/// 调试配置的原文，为 `None` 时写入注释掉的示例。
-fn template(root: &Path, debug: Option<&str>) -> String {
+/// 调试配置的原文，为 `None` 时写入注释掉的示例，其中的适配器为 `adapter`。
+fn template(root: &Path, adapter: &str, debug: Option<&str>) -> String {
     let string = |text: &str| Json::String(text.to_owned()).compact();
     let note = t!("config-run-template-note");
     let mut commands = detect_commands(root);
@@ -273,7 +274,7 @@ fn template(root: &Path, debug: Option<&str>) -> String {
                 program: Some("main.out".to_owned()),
             };
             let note = t!("config-debug-template-note");
-            let example = example.text("  //   ");
+            let example = example.text(adapter, "  //   ");
             format!("  // {note}\n  // \"{DEBUG}\": [\n{example}\n  // ],\n")
         }
     };

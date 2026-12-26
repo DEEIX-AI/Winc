@@ -381,6 +381,14 @@ impl App {
         self.request_redraw();
     }
 
+    /// 文档 `id` 是否有来自活跃插件的语法着色。
+    pub(in crate::app) fn has_plugin_colors(&self, id: DocumentId) -> bool {
+        self.plugins
+            .as_ref()
+            .and_then(|p| p.code.colors.get(&id))
+            .is_some_and(|list| list.iter().any(|c| c.owner.strong_count() != 0))
+    }
+
     /// 把插件给文档 `doc` 第 `line` 行的颜色叠加到着色结果 `tokens` 上，范围与参数同
     /// [`App::lsp_highlight_line`]。没有插件颜色时不做什么。
     pub(crate) fn plugin_highlight_line(

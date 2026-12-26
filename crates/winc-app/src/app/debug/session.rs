@@ -178,7 +178,7 @@ impl Session {
         };
         let arguments = format!(
             r#"{{"clientID":"winc","clientName":"Winc","adapterID":{},"pathFormat":"path","linesStartAt1":true,"columnsStartAt1":true,"supportsRunInTerminalRequest":true,"supportsStartDebuggingRequest":true,"supportsVariableType":true}}"#,
-            quoted(&session.adapter.name)
+            quoted(&session.adapter.declared.name)
         );
         session.ask(Request::Initialize, &arguments, Purpose::Initialize);
         session
@@ -833,6 +833,10 @@ impl App {
             return;
         }
         for doc in &self.editor.documents {
+            // 这些标签的断点还在 `Editor::bookmarks` 中，文档里没有。
+            if doc.is_pending() || doc.unsupported.is_some() {
+                continue;
+            }
             let Some(path) = &doc.path else {
                 continue;
             };

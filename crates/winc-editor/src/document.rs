@@ -20,7 +20,7 @@ use winc_core::text::{Aligned, CellLayout, CellRule, ColumnWidths, Columns, Fiel
 use winc_core::transform::{JsonError, JsonLayout};
 use winc_core::{History, Indent, LineEnding, Lines, Selection, diff, indent, transform};
 use winc_i18n::t;
-use winc_syntax::{Highlighter, Token};
+use winc_syntax::{Highlighter, Token, TokenContext};
 
 use crate::Command;
 use crate::diff_view::DiffView;
@@ -34,7 +34,7 @@ use content::Content;
 use editorconfig::FileConfig;
 pub use edits::ByteEdit;
 use edits::EditLog;
-pub(crate) use edits::Measured;
+pub(crate) use edits::{Measured, measure};
 use encoding::{self as charset, Encoding, UTF8_BOM, utf16_text, utf16_unmarked};
 use large::LargeText;
 use winc_preview::image::Picture;
@@ -80,6 +80,11 @@ pub struct SaveFormat {
 }
 
 impl SaveFormat {
+    /// 是否与 `other` 写出相同的编码和 UTF-16 BOM。
+    pub fn same_encoding(&self, other: &Self) -> bool {
+        (self.encoding, self.utf16_bom) == (other.encoding, other.utf16_bom)
+    }
+
     /// 即使关闭文档，恢复基线也会继续持有转义原貌。
     pub fn retained_bytes(&self) -> usize {
         self.escape_origin
@@ -150,6 +155,17 @@ pub enum TableState {
     Failed(String),
 }
 
+/// 后台按读取时的条件算好的可见行。
+#[derive(Debug)]
+pub struct TableRows {
+    /// 工作表的序号（从 0 起）。
+    pub sheet: usize,
+    /// 计算所用的筛选与排序条件。
+    pub filter: winc_preview::table::SheetFilter,
+    /// 可见行映射，见 [`TableView::visible_rows`]。
+    pub rows: Option<Arc<[usize]>>,
+}
+
 /// 编辑区中只读的表格：xlsx 工作簿，或切换到预览、分栏的 csv、tsv。
 #[derive(Debug, Clone)]
 pub struct TableView {
@@ -177,7 +193,7 @@ pub struct TableView {
     /// 各工作表的筛选与排序条件（工作表序号 -> 条件），仅作用于预览，不修改源文件。
     pub filters: std::collections::HashMap<usize, winc_preview::table::SheetFilter>,
     /// 当前工作表应用筛选/排序后的可见行映射（显示行号 -> 原始行号）；未启用筛选排序时为 `None`。
-    pub visible_rows: Option<Vec<usize>>,
+    pub visible_rows: Option<Arc<[usize]>>,
     /// 可见行映射的变化次数：筛选、排序、切换工作表或重新读取后递增，供查找等缓存判断是否过期。
     pub generation: u64,
 }
@@ -213,7 +229,7 @@ impl TableView {
     pub fn display_row_count(&self, sheet: &winc_preview::table::Sheet) -> usize {
         self.visible_rows
             .as_ref()
-            .map_or_else(|| sheet.row_count(), Vec::len)
+            .map_or_else(|| sheet.row_count(), |rows| rows.len())
     }
 
     /// 将显示行号映射为原始工作表中的行号。
@@ -243,6 +259,11 @@ impl TableView {
                     .get(&self.sheet)
                     .and_then(|f| f.compute_rows(sheet))
             });
+        self.show_rows(rows.map(Arc::from));
+    }
+
+    /// 采用可见行映射 `rows`，并修正越界的选区。
+    fn show_rows(&mut self, rows: Option<Arc<[usize]>>) {
         self.visible_rows = rows;
         let max_row = self
             .table()
@@ -334,8 +355,12 @@ pub enum Unsupported {
     Image,
     /// xlsx 工作簿：编辑区显示表格（见 `Document::table`）。
     Workbook,
+    /// SQLite 数据库：编辑区以只读表格显示各张数据表（见 `Document::table`）。
+    Sqlite,
     /// docx 文字文档：编辑区显示转换成 Markdown 后排版的阅读视图，由界面读取和转换。
     Docx,
+    /// pptx 演示文稿：编辑区逐页渲染为幻灯片视图（与 [`Unsupported::Pdf`] 共用分页浏览）。
+    Pptx,
     /// EPUB 电子书：与 [`Unsupported::Docx`] 相同，显示转换成 Markdown 后排版的阅读视图。
     Epub,
     /// PDF：编辑区逐页显示，由界面读取和渲染。
@@ -352,6 +377,11 @@ impl Unsupported {
     /// 是否显示转换成 Markdown 后排版的阅读视图（docx、EPUB）。
     pub fn reads_as_markdown(&self) -> bool {
         matches!(self, Unsupported::Docx | Unsupported::Epub)
+    }
+
+    /// 是否逐页渲染为分页阅读视图（PDF、pptx）。
+    pub fn reads_as_pages(&self) -> bool {
+        matches!(self, Unsupported::Pdf | Unsupported::Pptx)
     }
 }
 
@@ -374,7 +404,9 @@ impl std::fmt::Display for Unsupported {
         match self {
             Unsupported::Image => f.write_str(t!("editor-unsupported-image")),
             Unsupported::Workbook => f.write_str(t!("editor-unsupported-workbook")),
+            Unsupported::Sqlite => f.write_str(t!("editor-unsupported-sqlite")),
             Unsupported::Docx => f.write_str(t!("editor-unsupported-docx")),
+            Unsupported::Pptx => f.write_str(t!("editor-unsupported-pptx")),
             Unsupported::Epub => f.write_str(t!("editor-unsupported-epub")),
             Unsupported::Pdf => f.write_str(t!("editor-unsupported-pdf")),
             Unsupported::Binary(size) => {
@@ -592,6 +624,8 @@ pub struct Document {
     pub scroll_line: f64,
     /// 横向滚动的偏移（像素）。
     pub scroll_x: f32,
+    /// 语言服务器给出的联动编辑范围，见 [`Document::set_linked`]。
+    pub(crate) linked: Option<crate::editing::linked::Linked>,
     /// 主选区以外的其余选区（多光标）。
     pub(crate) extra: crate::editing::cursors::Extra,
     /// 撤销多光标操作的历史，以及键盘列选择正在框选的区域。
@@ -685,6 +719,64 @@ impl Document {
         Self::from_text(id, "")
     }
 
+    /// 复制一份用于新窗口打开的文档副本，保留当前文本内容、未保存状态、语言、编码与视图位置。
+    ///
+    /// 尚未读取或非内存文本的磁盘文档（如图片、PDF、十六进制视图、大文件）生成对应的待读取占位，
+    /// 由目标窗口重新打开；既非内存文本又无路径的特殊标签返回 `None`。
+    pub fn clone_for_window(&self, id: DocumentId) -> Option<Self> {
+        if self.pending || !self.edits_text() || self.text.rope().is_none() {
+            let path = self.path.clone()?;
+            let mut copy = Self::pending(id, path);
+            copy.opened_path = self.opened_path.clone();
+            copy.chosen = self.chosen;
+            copy.pending_as_text = self.pending_as_text;
+            copy.pending_hex = self.pending_hex || self.hex.is_some();
+            copy.pending_new = self.pending_new;
+            copy.selection = self.selection;
+            copy.scroll_line = self.scroll_line;
+            copy.scroll_x = self.scroll_x;
+            if self.language_chosen {
+                copy.choose_language(self.highlighter.language());
+            }
+            return Some(copy);
+        }
+        let rope = self.text.rope()?;
+        let mut copy = Self::from_content(id, Content::Rope(rope.clone()));
+        copy.path = self.path.clone();
+        copy.opened_path = self.opened_path.clone();
+        copy.untitled_name = self.untitled_name.clone();
+        copy.empty_origin = self.empty_origin;
+        copy.selection = self.selection;
+        copy.scroll_line = self.scroll_line;
+        copy.scroll_x = self.scroll_x;
+        copy.line_ending = self.line_ending;
+        copy.encoding = self.encoding;
+        copy.utf16_bom = self.utf16_bom;
+        copy.chosen = self.chosen;
+        copy.escape_origin = self.escape_origin.clone();
+        copy.detected_indent = self.detected_indent;
+        copy.editorconfig = self.editorconfig.clone();
+        copy.indent_override = self.indent_override;
+        copy.tab_width_override = self.tab_width_override;
+        copy.readonly = self.readonly;
+        copy.locked = self.locked;
+        copy.preview_locked = self.preview_locked;
+        copy.split = self.split;
+        copy.rendered = self.rendered;
+        copy.readonly_before_preview = self.readonly_before_preview;
+        copy.highlighter = Highlighter::new(self.highlighter.language());
+        copy.language_chosen = self.language_chosen;
+        copy.disk_mtime = self.disk_mtime;
+        copy.source = self.source.clone();
+        copy.disk_len = self.disk_len;
+        copy.conflict = self.conflict;
+        copy.deleted_on_disk = self.deleted_on_disk;
+        if self.is_dirty() {
+            copy.history.mark_unsaved();
+        }
+        Some(copy)
+    }
+
     /// 用给定文本创建没有路径的文档，换行风格取默认值。
     pub fn from_text(id: DocumentId, text: &str) -> Self {
         Self::from_content(id, Content::Rope(Rope::from_str(text)))
@@ -738,6 +830,7 @@ impl Document {
             inlay_epoch: 0,
             scroll_line: 0.0,
             scroll_x: 0.0,
+            linked: None,
             extra: Default::default(),
             cursor_memory: Default::default(),
             grown: Vec::new(),
@@ -1188,11 +1281,16 @@ impl Document {
 
     /// 返回包含第 `line` 行的块的层数，即粘滞滚动时顶部需要固定的行数。
     pub fn scope_depth(&mut self, line: usize, tab_width: usize) -> usize {
+        let settled = self.prepare_highlight(line);
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| starts_quoted(highlighter, text, line);
-        let memo = self.sticky_memo.get(self.revision, tab_width);
-        scopes::depth(text, language, line, tab_width, &mut quoted, memo)
+        let memo = self.sticky_memo.records(self.revision, tab_width);
+        let depth = scopes::depth(text, language, line, tab_width, &mut quoted, memo);
+        if !settled {
+            self.sticky_memo.discard();
+        }
+        depth
     }
 
     /// 返回位置 `from` 到 `to` 之间的文本（字符偏移），用于复制；
@@ -1246,7 +1344,7 @@ impl Document {
         let Content::Rope(rope) = &self.text else {
             return None;
         };
-        if self.readonly {
+        if !self.text_editable() {
             return None;
         }
 
@@ -1254,7 +1352,10 @@ impl Document {
         if old != text {
             let changes = diff::line_changes(&old, text);
             let before = self.selection;
+            // 只看预览期间文档暂时只读，替换内容时临时解除。
+            let readonly = std::mem::replace(&mut self.readonly, false);
             self.apply_unlocked(Transaction::new(changes, before, before, EditKind::Other));
+            self.readonly = readonly;
         }
         self.selection = selection.clamped(self.text.end_pos());
 
@@ -1332,6 +1433,7 @@ impl Document {
             inlays: &mut self.inlays,
             run: &mut self.run,
             snippet: &mut self.snippet_edits,
+            hold: false,
         });
         self.selection = transaction.after.clamped(self.text.end_pos());
         let extra = transaction.extra_after.clone();
@@ -1372,6 +1474,21 @@ impl Document {
             self.picture = Some(PictureState::Loading);
         }
     }
+}
+
+/// 从文件开头起精确分析到第 `line` 行，不能精确分析时返回 `false`。
+///
+/// 一次分析的字节数有上限，因此每隔若干行推进一次。已分析过的行只检查缓存。
+pub(crate) fn prepare_exact_to(
+    highlighter: &mut Highlighter,
+    text: &impl Lines,
+    line: usize,
+) -> bool {
+    (0..line).step_by(64).chain([line]).all(|line| {
+        highlighter.prepare(text, line);
+        let context = highlighter.token_context(line);
+        context.is_some_and(TokenContext::is_exact)
+    })
 }
 
 /// 行首是否处于跨行结构中。

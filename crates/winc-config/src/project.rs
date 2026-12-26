@@ -193,11 +193,23 @@ pub fn write_project(path: &Path, folders: &[PathBuf]) -> io::Result<bool> {
     Ok(true)
 }
 
-/// `a` 和 `b` 是否为同一个目录：都能规范化时比较规范化后的路径。
+/// `a` 和 `b` 是否为同一个目录：都能规范化时比较规范化后的路径，否则按字面消去 `.` 和 `..`
+/// 后比较。
 fn same_dir(a: &Path, b: &Path) -> bool {
+    let lexical = |path: &Path| {
+        let mut out = PathBuf::new();
+        for part in path.components() {
+            match part {
+                Component::CurDir => {}
+                Component::ParentDir => _ = out.pop(),
+                other => out.push(other),
+            }
+        }
+        out
+    };
     match (crate::files::canonicalize(a), crate::files::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
+        _ => lexical(a) == lexical(b),
     }
 }
 
@@ -248,7 +260,8 @@ fn replace_folders(text: &str, value: &str) -> String {
 /// 返回顶层对象中 `folders` 的值在 `text` 中的字节范围；没有这一项时返回 `None`。
 fn folders_span(text: &str) -> Option<(usize, usize)> {
     let bytes = text.as_bytes();
-    let mut at = skip_blank(bytes, 0);
+    let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
+    let mut at = skip_blank(bytes, bom);
     if bytes.get(at) != Some(&b'{') {
         return None;
     }

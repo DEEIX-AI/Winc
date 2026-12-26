@@ -139,6 +139,67 @@ fn the_in_place_preference_and_the_callback_apply_to_existing_files_only() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 系统拒绝替换目标时用临时文件覆盖它的内容，返回的是目标的文件信息，没有留下临时文件。
+#[test]
+fn a_refused_replacement_overwrites_the_content() {
+    let dir = scratch("refused");
+    let file = dir.join("note.txt");
+    std::fs::write(&file, "a longer old text").unwrap();
+    let refuse = |_: &Path, _: &Path| {
+        Err(match cfg!(windows) {
+            true => io::ErrorKind::PermissionDenied.into(),
+            false => io::ErrorKind::ResourceBusy.into(),
+        })
+    };
+    let write = |out: &mut dyn Write| out.write_all(b"new");
+    let written = save_local_with(&file, &in_memory(), write, refuse).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"new");
+    assert_eq!(written, super::super::metadata(&file).unwrap());
+    assert_eq!(names(&dir), ["note.txt"]);
+    // 内容引用着目标文件时不能覆盖，目标保持不变。
+    assert!(save_local_with(&file, &SaveOptions::default(), write, refuse).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), b"new");
+    assert_eq!(names(&dir), ["note.txt"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 有多个硬链接的文件保存后，其他名字读到的仍是同一份新内容。
+#[test]
+fn hard_links_stay_together() {
+    let dir = scratch("links");
+    let (file, other) = (dir.join("note.txt"), dir.join("other.txt"));
+    std::fs::write(&file, "old").unwrap();
+    std::fs::hard_link(&file, &other).unwrap();
+    save(&file, &in_memory(), |out| out.write_all(b"new")).unwrap();
+    assert_eq!(std::fs::read(&other).unwrap(), b"new");
+    assert_eq!(names(&dir), ["note.txt", "other.txt"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 替换发布阶段文件被透明加密驱动改写并推进 `mtime` 时，返回发布后的最新文件信息。
+#[test]
+fn publish_mutation_updates_returned_metadata() {
+    let dir = scratch("publish-mtime");
+    let file = dir.join("secret.c");
+    std::fs::write(&file, "old").unwrap();
+    let bumped = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+    let written = save_local_with(
+        &file,
+        &in_memory(),
+        |out| out.write_all(b"int main(void) { return 0; }\n"),
+        |tmp, dest| {
+            crate::local::replace_file_within(tmp, dest, 1)?;
+            std::fs::File::options()
+                .write(true)
+                .open(dest)?
+                .set_modified(bumped)
+        },
+    )
+    .unwrap();
+    assert_eq!(written, super::super::metadata(&file).unwrap());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn virtual_paths_need_a_connection() {
     let file = virtual_path(&Target::new("unconnected-save").unwrap(), b"/tmp/note.txt");

@@ -24,6 +24,15 @@ pub(super) fn checked_text(
     })
 }
 
+/// 去掉 `text` 开头的 BOM，返回原来是否有 BOM。
+pub(super) fn strip_bom(text: &mut String) -> bool {
+    let bom = text.starts_with('\u{feff}');
+    if bom {
+        text.remove(0);
+    }
+    bom
+}
+
 /// 读取工作区中的文件 `path` 的文字；文件不存在时为 `None`。
 pub(super) fn optional_worktree_text(
     path: &Path,
@@ -41,7 +50,7 @@ pub(super) fn optional_worktree_text(
 }
 
 /// 提交视图打开的差异比较哪两份内容。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) enum DiffKind {
     /// 上次提交 ↔ 工作区：勾选式，以及暂存区视图中未跟踪、有冲突的文件。
     #[default]
@@ -257,6 +266,17 @@ fn left_title(kind: DiffKind, oid: Option<&str>, present: bool) -> String {
     }
 }
 
+/// 子模块在差异视图中显示的一行提交号文字。
+pub(super) fn submodule_line(oid: &str) -> String {
+    format!("Subproject commit {oid}\n")
+}
+
+/// 子模块差异的一侧：固定为纯文本只读，没有子模块时标为缺失。
+pub(super) fn submodule_side(title: impl Into<String>, text: Option<&str>) -> DiffSide {
+    DiffSide::new(title, text.unwrap_or(""), None, winc_syntax::detect(""))
+        .with_missing(text.is_none())
+}
+
 /// 子模块差异：比较父仓库中两侧的 gitlink 提交号，各显示一行 `Subproject commit <提交号>`。
 ///
 /// 两侧都不是磁盘文件，右侧只读，不读取快照、逐行追溯或图片。
@@ -276,8 +296,10 @@ fn prepare_submodule(
         DiffKind::Unstaged => (commits.index, commits.worktree),
         DiffKind::Staged => (commits.head, commits.index),
     };
-    let line = |oid: Option<&String>| oid.map(|oid| format!("Subproject commit {oid}\n"));
-    let (old, new) = (line(old.as_ref()), line(new.as_ref()));
+    let (old, new) = (
+        old.as_deref().map(submodule_line),
+        new.as_deref().map(submodule_line),
+    );
     let left_title = left_title(kind, oid, old.is_some());
     let right_title = match (kind, new.is_some()) {
         (DiffKind::Staged, present) => index_title(present).to_owned(),
@@ -285,11 +307,8 @@ fn prepare_submodule(
         (_, false) => t!("git-diff-side-worktree-missing").to_owned(),
     };
     // 两侧内容固定为 `Subproject commit <oid>` 纯文本，不按子模块目录名猜测语法高亮。
-    let language = winc_syntax::detect("");
-    let left = DiffSide::new(left_title, old.as_deref().unwrap_or(""), None, language)
-        .with_missing(old.is_none());
-    let right = DiffSide::new(right_title, new.as_deref().unwrap_or(""), None, language)
-        .with_missing(new.is_none());
+    let left = submodule_side(left_title, old.as_deref());
+    let right = submodule_side(right_title, new.as_deref());
     let mut view = DiffView::new(left, right);
     view.repo_path = Some(path.to_path_buf());
     Ok(view)
@@ -379,6 +398,13 @@ impl App {
 
     /// 以工作区路径找到持有文件正文的文档，跳过同路径的差异等视图。
     pub(super) fn worktree_document(&self, path: &Path) -> Option<&winc_editor::Document> {
+        // 换成文档路径要访问磁盘：没有同名的文档时不换。
+        if !(self.editor.documents.iter())
+            .filter_map(|d| d.path.as_deref())
+            .any(|at| may_share_name(path, at))
+        {
+            return None;
+        }
         let canonical = self.editor.document_path(path);
         self.editor
             .documents
@@ -418,8 +444,12 @@ impl App {
         .flatten()
     }
 
-    /// 当前标签是 Git 差异时比较的两份内容；其他标签为 [`DiffKind::Whole`]。
+    /// 当前标签是 Git 差异时比较的两份内容，「未提交的更改」标签中换进来的一段取这一段的，其他
+    /// 标签为 [`DiffKind::Whole`]。
     pub(crate) fn active_diff_kind(&self) -> DiffKind {
+        if let Some(section) = (self.combined_tab()).and_then(|t| t.sections.get(t.inside?)) {
+            return section.kind;
+        }
         let tab = (self.editor.active()).and_then(|d| self.git.diff_tabs.get(&d.id));
         tab.map_or(DiffKind::Whole, |tab| tab.kind)
     }
@@ -582,6 +612,18 @@ impl App {
         }
     }
 
+    /// 重新比较 Git 差异标签 `id` 并原地更新。`id` 不是 Git 差异标签，或者文件不在已知的仓库中时
+    /// 返回 `false`。
+    pub(in crate::app) fn refetch_diff_tab(&mut self, id: DocumentId) -> bool {
+        let tab = self.git.diff_tabs.get(&id);
+        let Some(tab) = tab.filter(|tab| self.repo_of(&tab.path).is_some()) else {
+            return false;
+        };
+        let (path, kind) = (tab.path.clone(), tab.kind);
+        self.fetch_diff(&path, Target::Refresh(id), kind);
+        true
+    }
+
     /// 在后台读取 `path` 的 Git 改动（上次提交 ↔ 工作区），完成后按 `target` 交给界面线程。
     pub(in crate::app) fn fetch_changes(&mut self, path: &Path, target: Target) {
         self.fetch_diff(path, target, DiffKind::Whole);
@@ -683,12 +725,26 @@ impl App {
                     continue;
                 }
             };
+            // 比较期间右侧的文档已关闭：结果可能含有放弃的修改，按磁盘上的内容重新比较。
+            if view.source.is_some()
+                && (view.new.path.as_deref())
+                    .is_some_and(|path| self.file_compare_document(path).is_none())
+            {
+                self.fetch_diff(&tab.path, prepared.target, tab.kind);
+                continue;
+            }
             let name = winc_editor::display_name(&tab.path).into_owned();
             let title = diff_title(&tab.path, tab.kind);
             // 合并差异标签的标题随正在查看的段变化，可能与单独的文件差异同名。
             let combined = self.combined_tab().map(|tab| tab.doc);
             let index = match prepared.target {
                 Target::Refresh(id) => {
+                    // 标签在读取期间换成了别的差异：结果不再属于它。
+                    if (self.git.diff_tabs.get(&id))
+                        .is_none_or(|shown| shown.path != tab.path || shown.kind != tab.kind)
+                    {
+                        continue;
+                    }
                     // 替换内容，保留滚动位置。
                     if let Some(index) = self.editor.replace_diff(id, &title, view) {
                         self.git.diff_tabs.insert(id, tab);
@@ -740,6 +796,13 @@ impl App {
             self.request_redraw();
         }
     }
+}
+
+/// 两个路径的文件名是否可能指同一个文件。不区分大小写的文件系统上写法可以不同，非 ASCII 的
+/// 名字还可能是另一种规范化形式，后者不按名字排除。
+pub(super) fn may_share_name(a: &Path, b: &Path) -> bool {
+    (a.file_name().zip(b.file_name()))
+        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b) || !(a.is_ascii() || b.is_ascii()))
 }
 
 // 仅在 Unix 上编译测试：Git 的测试只在该平台上运行。

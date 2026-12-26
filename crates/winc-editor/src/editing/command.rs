@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use winc_config::{AutoPair, AutoPairs};
-use winc_core::edit::{self, EditKind, EditOptions, Transaction};
+use winc_core::edit::{self, BracketMemo, EditKind, EditOptions, Transaction};
 use winc_core::transform::{self, Case, JsonLayout};
 use winc_core::{Lines, Restored, Selection, movement};
 use winc_syntax::{Highlighter, Language};
@@ -17,7 +17,7 @@ use crate::editing::folding::Tracked;
 
 /// 编辑命令推算行首状态时最多推算的行数：超出时，查找内嵌代码的语言按整个文件的语言，判断
 /// 结束引号按不在字符串中。
-const STATE_SCAN: usize = 20_000;
+pub(super) const STATE_SCAN: usize = 20_000;
 
 /// 编辑命令。
 ///
@@ -208,6 +208,18 @@ pub enum Command {
 }
 
 impl Command {
+    /// 命令是否按选区所在嵌入代码的语言处理注释。
+    pub(super) fn uses_comment_scope(&self) -> bool {
+        matches!(
+            self,
+            Command::ToggleComment
+                | Command::ToggleBlockComment
+                | Command::Newline
+                | Command::LineBreakInsert
+                | Command::OpenLine { below: true }
+        )
+    }
+
     /// 是否会修改文本。
     ///
     /// 只读文档拒绝返回真值的命令。
@@ -262,6 +274,15 @@ impl Document {
         // 移动选区的命令记下移动前的选区，供光标撤销（`⌘U`）退回。
         if !command.is_edit() {
             self.record_cursors();
+        }
+
+        if self.linked.is_some() && self.execute_linked(&command, page_lines, tab_width, auto_pairs)
+        {
+            return;
+        }
+
+        if command == Command::ToggleComment {
+            self.prepare_jsx_comment();
         }
 
         // `Command::Duplicate` 的事务已包含全部选区。
@@ -348,6 +369,7 @@ impl Document {
                     inlays: &mut self.inlays,
                     run: &mut self.run,
                     snippet: &mut self.snippet_edits,
+                    hold: false,
                 };
                 let result = if undo {
                     self.history.undo(&mut text)
@@ -361,7 +383,7 @@ impl Document {
                 self.restore(result, measured);
             }
             command if command.is_edit() => {
-                if let Some(transaction) = self.transaction(&command, tab_width, auto_pairs) {
+                if let Some(transaction) = self.transaction(&command, tab_width, auto_pairs, None) {
                     self.apply(transaction);
                 }
             }
@@ -522,12 +544,25 @@ impl Document {
         }
     }
 
-    /// 把编辑类命令转换为事务；命令没有产生修改时返回 `None`。
+    /// 切换行注释之前，把词法分析推进到最后一处选区的第一行。
+    ///
+    /// JSX 标签之间的注释写法由词法状态决定，前一次修改之后的各行可能尚未重新分析。
+    pub(crate) fn prepare_jsx_comment(&mut self) {
+        if matches!(self.highlighter.language().id, "javascript" | "tsx") {
+            let last = self.all_selections().map(|sel| sel.from()).max();
+            let line = self.text.line_of(last.unwrap_or(0));
+            self.highlighter.prepare(&self.text, line);
+        }
+    }
+
+    /// 把编辑类命令转换为事务；命令没有产生修改时返回 `None`。`batch` 是一次命令的各个光标
+    /// 共用的括号统计和推算行首状态的行数上限，只有一个光标时为 `None`。
     pub(crate) fn transaction(
         &self,
         command: &Command,
         tab_width: usize,
         auto_pairs: AutoPairs,
+        batch: Option<(&BracketMemo, usize)>,
     ) -> Option<Transaction> {
         let text = &self.text;
         let sel = self.selection;
@@ -542,13 +577,17 @@ impl Document {
                 auto_pairs,
             ));
         }
-        let (comment_target, code) = match command {
-            Command::ToggleComment
-            | Command::ToggleBlockComment
-            | Command::Newline
-            | Command::LineBreakInsert
-            | Command::OpenLine { .. } => self.highlighter.comment_scope(text, sel, STATE_SCAN),
-            _ => (Some(sel), language),
+        let (comment_target, code) = if command.uses_comment_scope() {
+            let scan = batch.map_or(STATE_SCAN, |(_, scan)| scan);
+            self.highlighter.comment_scope(text, sel, scan)
+        } else {
+            (Some(sel), language)
+        };
+        let code = match command {
+            Command::ToggleComment => (self.highlighter)
+                .jsx_comment_language(text.line_of(sel.from()))
+                .unwrap_or(code),
+            _ => code,
         };
         let options = EditOptions {
             tab_width,
@@ -559,6 +598,7 @@ impl Document {
             line_comment: code.comment_prefix(),
             block_comment: code.block_comments.first().copied(),
             single_quote_string: language.single_quote_string,
+            brackets: batch.map(|(brackets, _)| brackets),
         };
 
         match command {
@@ -631,7 +671,7 @@ impl Document {
 }
 
 /// 把外部文本中的换行统一为 `line_ending`；一致时直接借用原文。
-pub(crate) fn normalize_newlines<'a>(s: &'a str, line_ending: &str) -> Cow<'a, str> {
+pub fn normalize_newlines<'a>(s: &'a str, line_ending: &str) -> Cow<'a, str> {
     if !s.contains('\r') && line_ending == "\n" {
         return Cow::Borrowed(s);
     }
@@ -697,9 +737,9 @@ fn insert(
         '(' => Some(')'),
         '[' => Some(']'),
         '{' => Some('}'),
-        // 单引号不是字符串定界符的语言（如 Rust），单引号多用于生命周期，不补全。
-        '\'' if !wrapping && !language.single_quote_string => None,
-        '`' if !wrapping && !language.backtick_string => None,
+        // Rust 生命周期、Markdown 英文撇号等易冲突的语言不自动补全单引号/反引号。
+        '\'' if !wrapping && !language.auto_pair_single_quote() => None,
+        '`' if !wrapping && !language.auto_pair_backtick() => None,
         // 紧跟在单词之后的引号多用作撇号（如 don't），不补全；紧跟在同种引号之后时通常是在
         // 输入连续引号（```、"""），同样不补全。
         '"' | '\'' | '`' => (wrapping || !follows_word_or_quote(prev, c)).then_some(c),
@@ -818,8 +858,10 @@ fn inside_empty_pair(
     match (open, close) {
         ('(', ')') | ('[', ']') | ('{', '}') => true,
         ('"', '"') => quotes_pair(text, open_at, open, language),
-        ('\'', '\'') => language.single_quote_string && quotes_pair(text, open_at, open, language),
-        ('`', '`') => language.backtick_string && quotes_pair(text, open_at, open, language),
+        ('\'', '\'') => {
+            language.auto_pair_single_quote() && quotes_pair(text, open_at, open, language)
+        }
+        ('`', '`') => language.auto_pair_backtick() && quotes_pair(text, open_at, open, language),
         pair => language.cjk_pairs && CJK_PAIRS.contains(&pair),
     }
 }

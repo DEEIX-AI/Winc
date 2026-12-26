@@ -71,7 +71,7 @@ pub struct Layout {
     pub controls: Rect,
     /// 顶栏中放置标签和新建按钮的区域。
     pub tabs: Rect,
-    /// 前台窗格标签栏下方的插件工具栏，没有可见按钮时高度为 0。
+    /// 前台窗格标签栏最右端的插件工具栏轻胶囊，没有可见按钮时宽度为 0。
     pub plugin_toolbar: Rect,
     /// 标签栏右端切换「源代码 / 分栏 / 预览」的三个按钮（仅 SVG 等可预览的文件有，见
     /// [`preview_segments`]）；没有时为空矩形，由 `App::relayout` 放置。
@@ -266,23 +266,6 @@ impl Layout {
             column: Rect::default(),
             git_panel: Rect::default(),
             git_divider: Rect::default(),
-        }
-    }
-
-    /// 在前台窗格的编辑区上沿留出插件工具栏，保持编辑区下沿不变。
-    pub fn reserve_plugin_toolbar(&mut self) {
-        let editor = self.editor;
-        let h = PLUGIN_TOOLBAR_HEIGHT.min(editor.h);
-        if h <= 0.0 || editor.w <= 0.0 {
-            return;
-        }
-        self.plugin_toolbar = Rect::new(editor.x, editor.y, editor.w, h);
-        for content in [&mut self.editor, &mut self.gutter, &mut self.text] {
-            content.y += h;
-            content.h -= h;
-        }
-        if self.search.h > 0.0 {
-            self.search.y += h;
         }
     }
 

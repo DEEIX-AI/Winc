@@ -9,6 +9,7 @@ use std::sync::Arc;
 use winc_config::Json;
 
 pub(super) mod controls;
+pub(super) mod item_tree;
 pub(super) mod media;
 mod typeset;
 
@@ -18,8 +19,8 @@ use super::messages::{MAX_TEXT, clip, openable, plain, valid_id};
 use crate::app::plugins::pages::controls::{HIGH, InputKeys, InputKind};
 use crate::app::plugins::pages::{
     LinkTarget, MAX_CODE_INPUTS, MAX_CONTROLS, MAX_DEPTH, MAX_FIELD_TEXT, MAX_INPUTS, MAX_METADATA,
-    MAX_NODES, MAX_PAGE_CELLS, MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor,
-    SpanStyle, Tone,
+    MAX_NODES, MAX_PAGE_CELLS, MAX_PAGE_TEXT, MAX_TREE_ITEMS, NodeKind, PageNode, RichText, Span,
+    SpanColor, SpanStyle, Tone,
 };
 use winc_theme::ANSI_KEYS;
 
@@ -104,6 +105,8 @@ pub(super) struct Reader<'a> {
     text: usize,
     /// 还可以保留的表格单元格数。
     cells: usize,
+    /// 还可以保留的树形列表的项数。
+    items: usize,
     blocks: usize,
     /// 剩余的元数据字节数。
     metadata: usize,
@@ -130,6 +133,7 @@ impl<'a> Reader<'a> {
             strict: false,
             text: MAX_PAGE_TEXT,
             cells: MAX_PAGE_CELLS,
+            items: MAX_TREE_ITEMS,
             blocks: super::super::pages::MAX_BLOCKS,
             metadata: MAX_METADATA,
             nodes: 0,
@@ -184,8 +188,8 @@ impl<'a> Reader<'a> {
             return None;
         }
         let mut kind = kind(item, id, self)?;
-        if let NodeKind::DocumentView(spec) = &kind
-            && (self.ids.contains(id?) || depth != 0 && spec.height.is_none())
+        if let Some(height) = kind.view_height()
+            && (self.ids.contains(id?) || depth != 0 && height.is_none())
         {
             return None;
         }
@@ -200,7 +204,7 @@ impl<'a> Reader<'a> {
         }
         if matches!(
             kind,
-            NodeKind::Button { .. } | NodeKind::Link { url: None, .. }
+            NodeKind::Button { .. } | NodeKind::Link { url: None, .. } | NodeKind::Tree(_)
         ) && self.ids.contains(id?)
         {
             return None;
@@ -236,6 +240,7 @@ impl<'a> Reader<'a> {
             .checked_sub(kind.metadata() + PageNode::overhead(id))?;
         self.blocks = blocks;
         (self.text, self.cells) = (text, cells);
+        self.items = self.items.saturating_sub(kind.item_count());
         self.inputs += usize::from(plain);
         self.code_inputs += usize::from(code);
         self.controls += usize::from(control);
@@ -400,7 +405,7 @@ fn tone(item: &Json) -> Option<Tone> {
 }
 
 /// 读取一个节点的种类和内容，容器的子节点留空。类型未知或缺少必需的字段时为 `None`。
-fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
+fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> {
     let strict = reader.strict;
     let kind = item.get("type")?.as_str()?;
     let text = || item.get("text")?.as_str().map(|text| clip(text, MAX_TEXT));
@@ -410,6 +415,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
         "documentView" => {
             super::views::declaration(item, |v| reader.icons.get(v)).map(NodeKind::DocumentView)
         }
+        "canvas" => super::views::canvas_declaration(item).map(NodeKind::Canvas),
         "separator" => Some(NodeKind::Separator),
         "markdown" => typeset::markdown(item, reader),
         "math" => typeset::math(item),
@@ -581,6 +587,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                 children: Default::default(),
             })
         }
+        "tree" => item_tree::read(item, reader).map(NodeKind::Tree),
         _ => None,
     }
 }
@@ -669,7 +676,7 @@ fn span_style(span: &Json) -> SpanStyle {
 }
 
 /// 读取颜色：`ansi:` 加终端颜色名，或 `#rrggbb`。无法识别时为 `None`。
-fn color(value: Option<&Json>) -> Option<SpanColor> {
+pub(super) fn color(value: Option<&Json>) -> Option<SpanColor> {
     let text = value?.as_str()?;
     if let Some(name) = text.strip_prefix("ansi:") {
         let at = ANSI_KEYS.iter().position(|key| *key == name)?;

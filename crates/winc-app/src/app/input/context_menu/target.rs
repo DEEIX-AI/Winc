@@ -15,8 +15,12 @@ pub enum MenuTarget {
     PageCopy(DocumentId, Option<u64>),
     /// 插件页面下拉菜单的标签、标识、打开时的选项和选中项。
     PageSelect(DocumentId, String, std::sync::Arc<[String]>, Option<u16>),
+    /// 点击插件的标注后弹出的菜单。
+    PluginNotes(std::sync::Arc<crate::app::plugins::code::NoteMenu>),
     /// 插件列表顶部的「添加插件」菜单。
     InstallPlugin,
+    /// 插件列表顶部的分类筛选菜单。
+    PluginCategory,
     /// 已安装的插件目录。
     Plugin(PathBuf),
     /// 社区插件列表中的一项。
@@ -33,6 +37,8 @@ pub enum MenuTarget {
     SearchDock(usize),
     /// 文件树下方大纲的标题行。
     OutlineHeader,
+    /// 文件树下方插件收缩栏的标题行。
+    SectionHeader,
     /// 文件树中的一项，`None` 表示空白处，即根目录。
     Tree(Option<PathBuf>),
     /// 标签栏中的一个标签。
@@ -139,8 +145,6 @@ pub enum MenuTarget {
     Tool(Task, &'static str),
     /// 设置的语言服务器页中一种语言（语言 id）的第几个服务器（从 0 起，0 为主服务器）。
     LspServer(&'static str, usize),
-    /// 设置的语言服务器页中「服务器」一组下面的「添加语言…」。
-    AddLspLanguage,
     /// 状态栏中一个文档的缩进。
     Indent(DocumentId),
     /// 状态栏中一个文档的行尾。
@@ -179,6 +183,8 @@ pub enum MenuTarget {
     PluginOverflow,
     /// 标签栏最右端「⌄」弹出的标签列表。
     TabList,
+    /// 表格预览底栏左侧列表按钮弹出的全部工作表/数据表列表。
+    TableSheets,
     /// 编辑区有终端时标签栏的「+」弹出的菜单：新建文件、新建终端。
     NewTab,
     /// 右键点击标签栏「+」按钮：新建文件、打开文件/目录、最近打开的文件等。
@@ -236,8 +242,8 @@ pub enum MenuTarget {
     HistoryCommit(String),
     /// 日志详情（或比较）里改动的一个文件：文件列表里的下标和文件的路径。
     LogFile(usize, PathBuf),
-    /// 终端标签栏上的一个标签（编号）。
-    TerminalTab(u16),
+    /// 终端标签栏上的一个标签（编号），第二项为真时是竖向列表中拆分出的一个终端。
+    TerminalTab(u16, bool),
     /// 右键点着的终端编号和命令块编号，菜单打开后不随当前焦点改变。
     Terminal(u16, Option<u32>),
     /// 全局搜索结果里的一行：文件的路径和该文件中第几处匹配（`None` 是文件行），和

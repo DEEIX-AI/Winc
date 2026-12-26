@@ -7,6 +7,23 @@ use crate::app::Focus;
 use crate::icons::Direction;
 use winc_layout::SearchButton;
 
+/// 绘制一处匹配的底色，`current` 为真时使用更醒目的当前匹配底色。
+pub(in crate::view) fn draw_match(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    radius: f32,
+    current: bool,
+    clip: Rect,
+) {
+    let fill = if current {
+        p.search_current
+    } else {
+        p.search_match
+    };
+    frame.rect_clipped(rect, radius, fill, clip);
+}
+
 /// 绘制查找条或全局搜索面板的搜索历史下拉按钮。
 pub(super) fn draw_history_button(
     app: &App,
@@ -266,13 +283,14 @@ fn draw_search_bar(
         draw_button(frame, p, rect, bar, can_step && hovered(button), false);
     }
     // 「只显示匹配的行」开关：开启时与三个选项开关一样铺强调色底色。差异标签里用不了（两侧
-    // 按改动对齐），预览和表格上也用不了（没有「行」），置灰。
+    // 按改动对齐），预览、表格和插件页面上也用不了（没有「行」），置灰。
     let on = app.bars.find.filter_lines;
     let filter_usable = app.editor.active().is_none_or(|d| d.diff.is_none())
         && !app.combined_active()
         && !app.markdown_focused()
         && !app.markdown_live()
-        && !app.table_find_active();
+        && !app.table_find_active()
+        && !app.searches_page();
     draw_toggle(
         frame,
         p,

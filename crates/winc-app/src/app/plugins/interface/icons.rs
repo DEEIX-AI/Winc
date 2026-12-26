@@ -18,6 +18,17 @@ struct Svg {
     last: Mutex<Option<(u32, std::sync::Weak<Pixels>)>>,
 }
 
+/// 图标某一尺寸和颜色的位图状态。
+#[derive(Debug, Clone)]
+pub(crate) enum IconPixels {
+    /// 可以绘制。
+    Ready(Arc<Pixels>),
+    /// 正在后台绘制，完成后窗口重绘。
+    Pending,
+    /// 无法绘制，调用方改用替代内容。
+    Failed,
+}
+
 /// 可按尺寸和颜色复用的插件图标。
 #[derive(Debug, Clone)]
 pub(crate) struct Icon(Arc<Svg>);
@@ -134,16 +145,37 @@ impl Icon {
         pixels
     }
 
-    /// 根据当前显示比例在后台生成蒙版和着色结果。未完成时由窗口接收重绘请求。
-    pub(crate) fn coloured(&self, app: &App, edge: u32, colour: Color) -> Option<Arc<Pixels>> {
-        let cache = app
-            .plugins
-            .as_ref()?
-            .interface
-            .rasters
-            .get_or_init(Default::default);
+    /// 立即生成着色的位图，不经过共用的缓存（仅用于 macOS 离屏系统菜单图标）。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app::plugins) fn tinted_now(&self, edge: u32, colour: Color) -> Pixels {
+        tinted(&self.mask(edge.clamp(1, 256)), colour)
+    }
+
+    /// 仍在使用的 `edge` 尺寸蒙版。后台正在绘制蒙版时不等待，返回 `None`。
+    fn live_mask(&self, edge: u32) -> Option<Arc<Pixels>> {
+        let last = self.0.last.try_lock().ok()?;
+        let (size, weak) = last.as_ref()?;
+        (*size == edge).then(|| weak.upgrade())?
+    }
+
+    /// 根据当前显示比例在后台生成蒙版和着色结果。已有同尺寸的蒙版时立即着色。未完成时由窗口
+    /// 接收重绘请求。
+    pub(crate) fn coloured(&self, app: &App, edge: u32, colour: Color) -> IconPixels {
+        self.raster(app, edge, Some(colour))
+    }
+
+    /// 按图标自身的颜色在后台生成位图，其余同 [`Icon::coloured`]。
+    pub(crate) fn natural(&self, app: &App, edge: u32) -> IconPixels {
+        self.raster(app, edge, None)
+    }
+
+    fn raster(&self, app: &App, edge: u32, colour: Option<Color>) -> IconPixels {
+        let Some(plugins) = &app.plugins else {
+            return IconPixels::Failed;
+        };
+        let cache = plugins.interface.rasters.get_or_init(Default::default);
         let edge = edge.clamp(1, 256);
-        let tint = [colour.r, colour.g, colour.b, colour.a].map(f32::to_bits);
+        let tint = colour.map(|c| [c.r, c.g, c.b, c.a].map(f32::to_bits));
         let key = (self.0.id, edge, tint);
         let mut store = cache
             .lock()
@@ -152,45 +184,55 @@ impl Icon {
         let frame = app.frame.presented;
         if let Some(entry) = rasters.ready.get_mut(&key) {
             entry.frame = frame;
-            return Some(entry.pixels.clone());
+            return IconPixels::Ready(entry.pixels.clone());
         }
-        if rasters.pending.len() >= 4 || rasters.pending.contains(&key) {
-            return None;
+        if rasters.pending.contains(&key) {
+            return IconPixels::Pending;
+        }
+        let mask = self.live_mask(edge);
+        if mask.is_none() && rasters.pending.len() >= 4 {
+            return IconPixels::Pending;
         }
         let cost = 512 + edge as usize * edge as usize * 8;
         if !rasters.reserve(key, frame, cost) {
-            return None;
+            return IconPixels::Failed;
+        }
+        let paint = move |mask: Arc<Pixels>| Raster {
+            pixels: match colour {
+                Some(colour) => Arc::new(tinted(&mask, colour)),
+                None => Arc::clone(&mask),
+            },
+            _mask: mask,
+            cost,
+            frame,
+        };
+        if let Some(mask) = mask {
+            let raster = paint(mask);
+            let pixels = Arc::clone(&raster.pixels);
+            rasters.ready.insert(key, raster);
+            return IconPixels::Ready(pixels);
         }
         let window = app.window.handle.as_ref().map(Arc::downgrade);
         rasters.pending.insert(key);
         let cache = Arc::clone(cache);
         let icon = self.clone();
         winc_editor::background::spawn(move || {
-            let mask = icon.mask(edge);
-            let pixels = Arc::new(tinted(&mask, colour));
+            let raster = paint(icon.mask(edge));
             let mut rasters = cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             rasters.pending.remove(&key);
-            rasters.ready.insert(
-                key,
-                Raster {
-                    _mask: mask,
-                    pixels,
-                    cost,
-                    frame,
-                },
-            );
+            rasters.ready.insert(key, raster);
             drop(rasters);
             if let Some(window) = window.and_then(|w| w.upgrade()) {
                 window.request_redraw();
             }
         });
-        None
+        IconPixels::Pending
     }
 }
 
-type RasterKey = (u64, u32, [u32; 4]);
+type RasterKey = (u64, u32, Option<[u32; 4]>);
 
 #[derive(Debug)]
 struct Raster {
@@ -237,31 +279,78 @@ impl Rasters {
     }
 }
 
-pub(in crate::app::plugins) fn load_icons(folder: &Path, plugin: &mut Plugin) -> Vec<Option<Icon>> {
+fn load_svg_icons<'a>(
+    folder: &Path,
+    paths: impl Iterator<Item = Option<&'a Path>>,
+    max_bytes: Option<usize>,
+    problems: &mut Vec<String>,
+) -> Vec<Option<Icon>> {
     let mut by_path = BTreeMap::new();
-    plugin
-        .buttons
-        .iter()
-        .map(|button| {
-            let ButtonIcon::File(path) = button.icon.as_ref()? else {
-                return None;
-            };
+    let mut used = 0usize;
+    paths
+        .map(|path| {
+            let path = path?;
             by_path
                 .entry(path)
                 .or_insert_with(|| {
-                    let icon = Icon::load(folder, path);
-                    if icon.is_none() {
-                        plugin.problems.push(t!(
+                    let Some(icon) = Icon::load(folder, path) else {
+                        problems.push(t!(
                             "settings-plugin-button-icon",
                             path = path.to_string_lossy(),
                             reason = Icon::unusable(folder, path)
                         ));
+                        return None;
+                    };
+                    if let Some(limit) = max_bytes {
+                        let bytes = icon.bytes();
+                        if used.saturating_add(bytes) > limit {
+                            problems.push(t!(
+                                "settings-plugin-button-icon",
+                                path = path.to_string_lossy(),
+                                reason = t!("settings-plugin-icon-too-large", limit = limit / 1024)
+                            ));
+                            return None;
+                        }
+                        used += bytes;
                     }
-                    icon
+                    Some(icon)
                 })
                 .clone()
         })
         .collect()
+}
+
+pub(in crate::app::plugins) fn load_icons(folder: &Path, plugin: &mut Plugin) -> Vec<Option<Icon>> {
+    let mut problems = Vec::new();
+    let paths = plugin.buttons.iter().map(|button| match &button.icon {
+        Some(ButtonIcon::File(path)) => Some(path.as_path()),
+        _ => None,
+    });
+    let icons = load_svg_icons(folder, paths, None, &mut problems);
+    plugin.problems.extend(problems);
+    icons
+}
+
+/// 读取各文件图标条目的 SVG 文件，顺序同清单中的条目。无法读取或超出单个插件内存预算的图标
+/// 记为插件的问题。
+pub(in crate::app::plugins) fn load_file_icons(
+    folder: &Path,
+    plugin: &mut Plugin,
+) -> Vec<Option<Icon>> {
+    const MAX_PLUGIN_FILE_ICON_BYTES: usize = 8 * 1024 * 1024;
+    let mut problems = Vec::new();
+    let paths = plugin
+        .file_icons
+        .iter()
+        .map(|entry| Some(entry.icon.as_path()));
+    let icons = load_svg_icons(
+        folder,
+        paths,
+        Some(MAX_PLUGIN_FILE_ICON_BYTES),
+        &mut problems,
+    );
+    plugin.problems.extend(problems);
+    icons
 }
 
 /// 读取各页面的 SVG 图标，顺序同清单中的页面。没有 SVG 图标的页面为 `None`，无法读取的图标
@@ -271,22 +360,11 @@ pub(in crate::app::plugins) fn load_page_icons(
     plugin: &mut Plugin,
 ) -> Vec<Option<Icon>> {
     let mut problems = Vec::new();
-    let icons = (plugin.pages.iter())
-        .map(|page| {
-            let Some(ButtonIcon::File(path)) = &page.icon else {
-                return None;
-            };
-            let icon = Icon::load(folder, path);
-            if icon.is_none() {
-                problems.push(t!(
-                    "settings-plugin-button-icon",
-                    path = path.to_string_lossy(),
-                    reason = Icon::unusable(folder, path)
-                ));
-            }
-            icon
-        })
-        .collect();
+    let paths = plugin.pages.iter().map(|page| match &page.icon {
+        Some(ButtonIcon::File(path)) => Some(path.as_path()),
+        _ => None,
+    });
+    let icons = load_svg_icons(folder, paths, None, &mut problems);
     plugin.problems.extend(problems);
     icons
 }

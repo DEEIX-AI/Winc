@@ -39,7 +39,7 @@ pub enum NoticeAction {
     },
     /// 启用提示中列出的服务器。
     EnableLsp(crate::app::lsp::ServerKey),
-    /// 在目标主机的终端中安装内置语言服务器。
+    /// 在目标主机的终端中安装语言服务器。
     InstallLsp {
         install: Box<crate::app::lsp::Install>,
         label: String,
@@ -97,6 +97,8 @@ pub enum NoticeAction {
     RevertAnnotations(DocumentId, u64, u64),
     /// 「打开设置」：打开插件设置页并定位到该设置，参数为插件标识和设置的键。
     ShowPluginSetting(Box<(String, String)>),
+    /// 「安装」：安装提供语言服务器或调试适配器的官方插件，参数为插件标识。
+    InstallLanguagePlugin(&'static str),
     /// 「安装」：运行插件为需要的程序给出的安装命令，参数为命令的完整标识和 `https://` 页面。
     /// 有页面时第二个按钮在浏览器中打开它。
     InstallRequired {
@@ -148,7 +150,9 @@ impl NoticeAction {
                 t!("workspace-notice-show-output")
             }
             NoticeAction::ShowSkippedKeymap(_) => t!("settings-keys-view-skipped"),
-            NoticeAction::InstallRequired { .. } => t!("settings-plugin-required-install"),
+            NoticeAction::InstallRequired { .. } | NoticeAction::InstallLanguagePlugin(_) => {
+                t!("settings-plugin-required-install")
+            }
             NoticeAction::Install { .. } | NoticeAction::OpenUrl(_) => {
                 t!("workspace-notice-install")
             }
@@ -238,11 +242,8 @@ impl App {
         if let Some(message) = &self.status.message {
             return Some(Cow::Borrowed(message));
         }
-        let format = self.format_in_progress().map(|task| match task {
-            winc_editor::format::Task::Format => t!("workspace-status-formatting"),
-            winc_editor::format::Task::Fix => t!("workspace-status-fixing"),
-        });
-        let busy = format.or_else(|| self.http_busy().then(|| t!("editor-http-sending")));
+        let busy = (self.format_in_progress())
+            .or_else(|| self.http_busy().then(|| t!("editor-http-sending")));
         busy.map(Cow::Borrowed)
     }
 
@@ -516,6 +517,7 @@ impl App {
             NoticeAction::OpenProject(file) => self.open_project_file(&file),
             NoticeAction::VimKey(c) => self.show_setting(Setting::VimKey(c)),
             NoticeAction::ShowSetting(setting) => self.show_setting(setting),
+            NoticeAction::InstallLanguagePlugin(id) => self.install_language_plugin(id, false),
             NoticeAction::NewTerminal => self.new_terminal_tab(),
             NoticeAction::AllowProjectPlugin(prompt) => self.accept_project_plugin_prompt(prompt),
             NoticeAction::GrantPluginPermissions(grant) => self.grant_plugin_permissions(grant),

@@ -107,6 +107,8 @@ pub struct Hits {
     pub(crate) page_drops: Vec<crate::app::plugins::page_input::PageDrop>,
     /// 只在指针进入图片时检查其中的热点。
     pub(crate) page_images: Vec<crate::app::plugins::page_input::ImageHit>,
+    /// 插件页面的树形列表中本帧绘制的各行：所示的项的标识，文字是否没有完整显示。
+    pub(crate) page_items: Vec<(std::sync::Arc<str>, bool)>,
     /// 插件页面中比正文列宽、可以横向滚动的表格的位置。
     pub(crate) page_tables: Vec<crate::app::plugins::page_input::PageTable>,
     /// 已折叠行末尾 `⋯` 的可点击区域和行号，绘制时记录，点击后展开。
@@ -232,6 +234,8 @@ pub struct Hits {
     pub(crate) markdown_toc_tops: Vec<f32>,
     /// 标题指示条列出的各标题所在的顶层块，与 `markdown_toc_tops` 对应。
     pub(crate) markdown_toc_blocks: Vec<usize>,
+    /// 上一帧标题列表中因宽度不足被省略（`…`）的标题序号，悬停时显示完整标题提示。
+    pub(crate) markdown_toc_ellipsized: Vec<usize>,
     /// 上一帧 Markdown 预览左侧行号栏（含与正文的间距）的宽度，拖动把手据此定位。
     pub(crate) markdown_numbers: f32,
     /// PDF 预览缩略图栏中各页的位置，以及点击后正文滚动到的位置（逻辑像素）。
@@ -255,6 +259,8 @@ pub struct Hits {
     pub(crate) tab_switch: Vec<(Rect, usize)>,
     /// `.http` 文件行号栏中发送请求的按钮的位置和请求行的行号（从 0 起）。
     pub(crate) http_runs: Vec<(Rect, usize)>,
+    /// 编辑区中插件标注的行尾文字和行号栏图标的位置，只含有提示或可以点击的。
+    pub(crate) plugin_notes: Vec<(Rect, crate::app::plugins::code::NoteKey)>,
 }
 
 impl Hits {
@@ -276,6 +282,7 @@ impl Hits {
             plugin_page,
             page_drops,
             page_images,
+            page_items,
             page_tables,
             folded,
             long_lines,
@@ -326,6 +333,7 @@ impl Hits {
             markdown_toc,
             markdown_toc_tops,
             markdown_toc_blocks,
+            markdown_toc_ellipsized,
             markdown_numbers,
             suggest_card,
             search_preview,
@@ -343,6 +351,7 @@ impl Hits {
             keys_parts,
             tab_switch,
             http_runs,
+            plugin_notes,
         } = self;
         lsp_diagnostics.clear();
         inlays.clear();
@@ -367,6 +376,7 @@ impl Hits {
         plugin_page.clear();
         page_drops.clear();
         page_images.clear();
+        page_items.clear();
         page_tables.clear();
         folded.clear();
         long_lines.clear();
@@ -417,6 +427,7 @@ impl Hits {
         markdown_toc.clear();
         markdown_toc_tops.clear();
         markdown_toc_blocks.clear();
+        markdown_toc_ellipsized.clear();
         pdf_thumbs.clear();
         *gif_toggle = Rect::default();
         pdf_tools.clear();
@@ -426,5 +437,6 @@ impl Hits {
         keys_parts.clear();
         tab_switch.clear();
         http_runs.clear();
+        plugin_notes.clear();
     }
 }

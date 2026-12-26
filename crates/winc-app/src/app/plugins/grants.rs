@@ -161,6 +161,24 @@ impl App {
         }
     }
 
+    /// 提示文件不再被占用的插件等待允许的权限。
+    pub(super) fn notify_deferred_permissions(&mut self) {
+        let mut deferred = Vec::new();
+        if let Some(plugins) = self.plugins.as_mut() {
+            plugins.deferred_permission_prompts.retain(|(folder, id)| {
+                if self.link.shared.is_plugin_fs_locked(id) {
+                    true
+                } else {
+                    deferred.push(folder.clone());
+                    false
+                }
+            });
+        }
+        for folder in deferred {
+            self.notify_pending_permissions(&folder);
+        }
+    }
+
     /// 目录 `folder` 中的插件开启着且有等待允许的权限时，用一条提示列出全部这些权限。
     pub(super) fn notify_pending_permissions(&mut self, folder: &Path) {
         if let Some(plugins) = self.plugins.as_mut() {
@@ -168,6 +186,9 @@ impl App {
                 .permission_prompts
                 .retain(|_, prompt| prompt.strong_count() != 0);
             plugins.permission_prompts.remove(folder);
+        }
+        if !self.plugins_enabled() {
+            return;
         }
         let Some(plugins) = self.plugins.as_ref() else {
             return;
@@ -227,6 +248,9 @@ impl App {
     /// 只接受当前一轮的提示，且只批准在写状态时仍等待允许的权限。
     pub(in crate::app) fn grant_plugin_permissions(&mut self, prompt: Arc<PermissionPrompt>) {
         let approval = &prompt.approval;
+        if !self.plugins_enabled() {
+            return;
+        }
         let Some(plugins) = self.plugins.as_ref() else {
             return;
         };

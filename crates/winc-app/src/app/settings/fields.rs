@@ -173,11 +173,18 @@ impl App {
             }
             None if let Setting::DebugAdapter(name) = setting => {
                 self.settings_cancel_field();
+                if value.is_some() {
+                    self.allow_tools(false, true);
+                }
+                let enabled = self.debug_enabled();
                 match value {
                     Some(command) => self.config.debug_adapters.insert(name.to_owned(), command),
                     None => self.config.debug_adapters.remove(name),
                 };
                 self.save_config();
+                if self.debug_enabled() != enabled {
+                    self.debug_module_changed();
+                }
             }
             None if setting == Setting::EditorRulers => self.settings_commit_rulers(value),
             None if setting == Setting::FilesExclude => self.settings_commit_exclude(value),

@@ -84,6 +84,7 @@ impl Setting {
             Setting::MaxTabs => Some(t!("settings-max-tabs-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
+            Setting::DiffAlign => Some(t!("settings-diff-align-desc")),
             Setting::DiffCollapse => Some(t!("settings-diff-collapse-desc")),
             Setting::DiffIndentHeuristic => Some(t!("settings-diff-indent-heuristic-desc")),
             Setting::RenderWhitespace => Some(t!("settings-render-whitespace-desc")),
@@ -99,6 +100,9 @@ impl Setting {
             Setting::StatusBar => Some(t!("settings-status-bar-desc")),
             Setting::FullTabNames => Some(t!("settings-full-tab-names-desc")),
             Setting::TabBarNavigation => Some(t!("settings-tab-bar-navigation-desc")),
+            Setting::TabActionCloseVisibility => {
+                Some(t!("settings-tab-action-close-visibility-desc"))
+            }
             Setting::CloseTabOnDoubleClick => Some(t!("settings-close-tab-on-double-click-desc")),
             Setting::RenameOnTabClick => Some(t!("settings-rename-on-tab-click-desc")),
             Setting::NewFileOnDoubleClick => Some(t!("settings-new-file-on-double-click-desc")),
@@ -140,6 +144,7 @@ impl Setting {
             Setting::InsertFinalNewline => Some(t!("settings-insert-final-newline-desc")),
             Setting::FormatOnSave => Some(t!("settings-format-on-save-desc")),
             Setting::FixOnSave => Some(t!("settings-fix-on-save-desc")),
+            Setting::OrganizeImportsOnSave => Some(t!("settings-organize-imports-on-save-desc")),
             Setting::SkipOnSave => Some(t!("settings-skip-on-save-desc")),
             Setting::LspAutoStart => Some(t!("settings-lsp-auto-start-desc")),
             Setting::LspInlayHints => Some(t!("settings-lsp-inlay-hints-desc")),
@@ -147,9 +152,7 @@ impl Setting {
             Setting::LspInitializeTimeout => Some(t!("settings-lsp-initialize-timeout-desc")),
             Setting::GitModule => Some(t!("settings-git-module-desc")),
             Setting::RemoteModule => Some(t!("settings-remote-module-desc")),
-            Setting::LspModule => Some(t!("settings-lsp-module-desc")),
             Setting::PluginsModule => Some(t!("settings-plugins-module-desc")),
-            Setting::DebugModule => Some(t!("settings-debug-module-desc")),
             Setting::RemoteGitIdentity => Some(t!("settings-remote-git-identity-desc")),
             Setting::RemoteServerDir => Some(t!("settings-remote-server-dir-desc")),
             Setting::HostShell => Some(t!("settings-host-shell-desc")),
@@ -162,6 +165,7 @@ impl Setting {
             Setting::FileAssociations => Some(t!("settings-file-associations-desc")),
             Setting::DefaultApps => Some(t!("settings-default-apps-desc")),
             Setting::OpenConfig => Some(t!("settings-open-config-desc")),
+            Setting::OpenProjectConfig => Some(t!("settings-open-project-config-desc")),
             Setting::ExportSettings => Some(t!("settings-export-desc")),
             Setting::ImportSettings => Some(t!("settings-import-desc")),
             Setting::GitConfirmPush => Some(t!("settings-git-confirm-push-desc")),
@@ -171,6 +175,9 @@ impl Setting {
             Setting::ProxyGit => Some(t!("settings-proxy-git-desc")),
             Setting::ProxyAi => Some(t!("settings-proxy-ai-desc")),
             Setting::GitInlineBlame => Some(t!("settings-git-inline-blame-desc")),
+            Setting::GitInlineBlameHoverDelay => {
+                Some(t!("settings-git-inline-blame-hover-delay-desc"))
+            }
             Setting::GitCommitHistory => Some(t!("settings-git-commit-history-desc")),
             Setting::GitLineCounts => Some(t!("settings-git-line-counts-desc")),
             Setting::GitAutoFetch => Some(t!("settings-git-auto-fetch-desc")),

@@ -22,6 +22,8 @@ pub(super) enum Resolved {
     Dialog(usize),
     /// 可以使用的代码插件的页面或主进程动作。
     Code,
+    /// `Contributions::pickers` 中的快速打开来源。
+    Picker(usize),
 }
 
 /// 读入后起作用的用户快捷键。
@@ -69,6 +71,7 @@ impl<'c> UserKeys<'c> {
                 PluginTargetKind::Page | PluginTargetKind::Main => code_target(id)
                     .filter(|code| active.code_usable(code))
                     .map(|_| Resolved::Code),
+                PluginTargetKind::Picker => active.picker_index(id).map(Resolved::Picker),
             };
             if let Some(resolved) = resolved {
                 out.all.extend(keys.iter().copied());
@@ -95,8 +98,10 @@ impl<'c> UserKeys<'c> {
 pub(super) fn code_target(id: &str) -> Option<CodeTarget> {
     let target = if id.starts_with("page:") {
         KeybindingTarget::Page(id.to_owned())
-    } else {
+    } else if id.starts_with("main:") {
         KeybindingTarget::Main(id.to_owned())
+    } else {
+        return None;
     };
     CodeTarget::of(&target)
 }
@@ -104,7 +109,7 @@ pub(super) fn code_target(id: &str) -> Option<CodeTarget> {
 /// 插件快捷键在页面中归属的行。
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Assigned {
-    /// 插件命令、命名片段、对话框、页面或主进程动作，参数是目标的命令名。
+    /// 插件命令、命名片段、对话框、页面、主进程动作或快速打开来源，参数是目标的命令名。
     Target(String),
     /// 内置命令，不能在页面中修改，参数是声明快捷键的插件。
     Action(usize, Action),
@@ -167,7 +172,8 @@ pub(super) fn steps_title(steps: &[KeybindingTarget], snippet: impl Fn(&str) -> 
             KeybindingTarget::Dialog(_)
             | KeybindingTarget::Steps(_)
             | KeybindingTarget::Page(_)
-            | KeybindingTarget::Main(_) => step.id().to_owned(),
+            | KeybindingTarget::Main(_)
+            | KeybindingTarget::Picker(_) => step.id().to_owned(),
         })
         .collect::<Vec<_>>()
         .join(t!("settings-list-separator"))
@@ -260,6 +266,8 @@ pub(super) fn collect<'a>(
                     let code = code_target(target).filter(|code| active.code_usable(code))?;
                     (active.code.get_key_value(code.plugin())).map(|(id, _)| id.as_str())
                 }
+                PluginTargetKind::Picker => (active.picker_index(target))
+                    .map(|index| active.pickers[index].plugin_id.as_str()),
             },
             _ => None,
         }
@@ -274,6 +282,8 @@ pub(super) fn collect<'a>(
                 CodeTarget::Page { .. } => open_title(active.code_title(&code)),
                 CodeTarget::Main { .. } => active.code_title(&code).to_owned(),
             }
+        } else if let Some(index) = active.picker_index(target) {
+            active.pickers[index].title.clone()
         } else {
             (active.snippets.names.get(target)).map_or_else(String::new, |named| named.name.clone())
         }
@@ -301,6 +311,13 @@ pub(super) fn collect<'a>(
             let id = format!("dialog:{}.{}", plugin.id, dialog.id);
             if active.dialog_ids.contains_key(&id) {
                 let title = row_title(name, &title_of(&id));
+                builder.target(index, title, &id, &keys_for(&id));
+            }
+        }
+        for picker in &plugin.pickers {
+            let id = format!("picker:{}.{}", plugin.id, picker.id);
+            if active.picker_index(&id).is_some() {
+                let title = row_title(name, &picker.title);
                 builder.target(index, title, &id, &keys_for(&id));
             }
         }
@@ -397,6 +414,9 @@ pub(super) fn manifest_rows(index: usize, plugin: &Plugin, config: &Config) -> V
             (Some("page"), Some(name)) => (plugin.pages.iter())
                 .find(|page| page.id == name)
                 .map_or_else(|| name.to_owned(), |page| open_title(&page.title)),
+            (Some("picker"), Some(name)) => (plugin.pickers.iter())
+                .find(|picker| picker.id == name)
+                .map_or_else(|| name.to_owned(), |picker| picker.title.clone()),
             (_, Some(name)) => name.to_owned(),
             (_, None) => body.to_owned(),
         }
@@ -419,6 +439,10 @@ pub(super) fn manifest_rows(index: usize, plugin: &Plugin, config: &Config) -> V
             builder.target(index, row_title(name, &page.title), &id, &[]);
         }
     }
+    for picker in &plugin.pickers {
+        let id = format!("picker:{}.{}", plugin.id, picker.id);
+        builder.target(index, row_title(name, &picker.title), &id, &[]);
+    }
     for binding in &plugin.keybindings {
         let Some(keys) = (binding.platforms.contains(Platform::LOCAL))
             .then(|| winc_keymap::parse_spec(&binding.key))
@@ -440,6 +464,7 @@ pub(super) fn manifest_rows(index: usize, plugin: &Plugin, config: &Config) -> V
             | KeybindingTarget::Dialog(id)
             | KeybindingTarget::Page(id)
             | KeybindingTarget::Main(id)
+            | KeybindingTarget::Picker(id)
                 if own(id) =>
             {
                 builder.target(index, row_title(name, &short(id)), id, &[keys]);

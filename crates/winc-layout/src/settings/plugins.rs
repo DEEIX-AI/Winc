@@ -1,5 +1,7 @@
 //! 插件行及插件设置的布局数据。
 
+use winc_config::plugin::Category;
+
 use super::*;
 
 mod file_pages;
@@ -12,7 +14,9 @@ pub use file_pages::PluginFilePageLine;
 pub use provides::{PROVIDES_GAP, ProvidesLine, ProvidesValue, provides_layout};
 pub use runs::PluginRunsListed;
 pub use shown::{PluginShownLine, shown_lines};
-pub use split::{DETAIL_PAD_X, DETAIL_PAD_Y, PLUGIN_TAB_BAR_H, compute_plugin_split};
+pub use split::{
+    DETAIL_PAD_X, DETAIL_PAD_Y, PLUGIN_TAB_BAR_H, compute_plugin_split, plugin_category_label,
+};
 pub use split::{InstalledDetailTab, MarketDetailTab, PluginSplit, PluginTab};
 
 /// 搜索结果中插件设置项的缩进。
@@ -39,6 +43,8 @@ pub struct CommunityPluginRow {
     pub version: String,
     /// 是否为官方收录插件。
     pub official: bool,
+    /// 作者声明的分类。
+    pub categories: Vec<Category>,
     /// 收录版本的提交日期（`YYYY-MM-DD`），缺失时为空。
     pub pushed_at: String,
     /// 右侧操作按钮对应的动作。
@@ -50,6 +56,8 @@ pub struct CommunityPluginRow {
 pub enum CommunityAction {
     /// 未安装：点击安装。
     Install,
+    /// 正在内联下载：再次点击取消。
+    Downloading,
     /// 存在同名/替换来源：点击替换安装。
     Replace,
     /// 已安装：点击打开对应已安装插件序号。
@@ -63,6 +71,7 @@ impl CommunityAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::Install => t!("settings-plugin-community-install"),
+            Self::Downloading => t!("settings-plugin-registry-downloading"),
             Self::Replace => t!("cmd-replace"),
             Self::Open(_) => t!("common-open"),
             Self::Update(_) => t!("settings-plugin-update"),
@@ -100,6 +109,8 @@ pub struct PluginValueRow {
     pub description: String,
     /// 多选设置的选项数，其他类型为 0。
     pub checks: usize,
+    /// 是否同时列在语言服务器页中。
+    pub lsp: bool,
 }
 
 /// 单个插件在当前项目中记住的运行时输入展示数据。
@@ -150,6 +161,8 @@ pub struct PluginPageRow {
     pub version: Option<String>,
     /// 插件唯一标识。
     pub id: Option<String>,
+    /// 作者声明的分类。
+    pub categories: Vec<Category>,
     /// 插件配置或加载问题列表。
     pub problems: Vec<String>,
     /// 开关或配置较上次保存是否已变动。
@@ -291,6 +304,9 @@ impl Listed {
     fn plugin_list_sections(&self) -> Vec<Section> {
         let plain = |items| Section { title: None, items };
         let mut sections = vec![plain(vec![Setting::InstallPlugin])];
+        if self.has_plugin_categories() {
+            sections.push(plain(vec![Setting::PluginCategory]));
+        }
         match self.plugin_tab {
             PluginTab::Marketplace => {
                 let mut community = Vec::new();
@@ -303,7 +319,7 @@ impl Listed {
                     CommunityView::Error(_) => community.push(Setting::CommunityRetry),
                     CommunityView::Loaded(items) => {
                         let start = community.len();
-                        if self.plugin_filter.is_empty() {
+                        if !self.plugins_filtered() {
                             community.extend((0..items.len()).map(Setting::CommunityPlugin));
                         } else {
                             community.extend(
@@ -327,7 +343,7 @@ impl Listed {
                 if self.plugin_update_count() > 0 {
                     sections.push(plain(vec![Setting::PluginUpdateAll]));
                 }
-                let mut installed: Vec<_> = if self.plugin_filter.is_empty() {
+                let mut installed: Vec<_> = if !self.plugins_filtered() {
                     self.installed_order
                         .iter()
                         .copied()
@@ -342,7 +358,7 @@ impl Listed {
                 };
                 if installed.is_empty() {
                     installed.push(Setting::PluginsEmpty);
-                    if self.plugin_filter.is_empty() {
+                    if !self.plugins_filtered() {
                         installed.push(Setting::PluginStarter);
                     }
                 }
@@ -365,7 +381,7 @@ impl Listed {
         if title != t!("settings-plugin-installed") {
             return Cow::Borrowed(title);
         }
-        Cow::Owned(if self.plugin_filter.is_empty() {
+        Cow::Owned(if !self.plugins_filtered() {
             t!("settings-plugin-installed-count", count = self.plugins)
         } else {
             t!(
@@ -390,29 +406,80 @@ impl Listed {
         self.installed_order = order;
     }
 
-    /// 按当前搜索词重新筛选已安装与市场插件列表。
+    /// 插件列表是否按搜索词或分类筛选。
+    pub fn plugins_filtered(&self) -> bool {
+        !self.plugin_filter.is_empty() || self.plugin_category.is_some()
+    }
+
+    /// [`Self::plugin_categories`] 是否不为空，不分配内存。
+    pub fn has_plugin_categories(&self) -> bool {
+        let listed = match (self.plugin_tab, &self.community) {
+            (PluginTab::Marketplace, CommunityView::Loaded(items)) => {
+                items.iter().any(|item| !item.categories.is_empty())
+            }
+            (PluginTab::Installed, _) => {
+                (self.plugin_details_page.iter()).any(|page| !page.categories.is_empty())
+            }
+            _ => return false,
+        };
+        listed || self.plugin_category.is_some()
+    }
+
+    /// 返回当前标签的列表中出现的分类和正在筛选的分类，按界面显示的顺序排列。
+    pub fn plugin_categories(&self) -> Vec<Category> {
+        let mut found: Vec<Category> = match (self.plugin_tab, &self.community) {
+            (PluginTab::Marketplace, CommunityView::Loaded(items)) => items
+                .iter()
+                .flat_map(|item| &item.categories)
+                .copied()
+                .collect(),
+            (PluginTab::Installed, _) => (self.plugin_details_page.iter())
+                .flat_map(|page| &page.categories)
+                .copied()
+                .collect(),
+            _ => return Vec::new(),
+        };
+        found.extend(self.plugin_category);
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
+    /// 按当前搜索词和分类重新筛选已安装与市场插件列表。
     pub fn refresh_plugin_filter(&mut self) {
         self.installed_matches.clear();
         self.community_matches.clear();
-        let query = &self.plugin_filter;
-        if query.is_empty() {
+        if !self.plugins_filtered() {
             return;
         }
+        let query = &self.plugin_filter;
         let matches = |text: &str| text.to_lowercase().contains(query);
+        let chosen = |categories: &[Category]| {
+            self.plugin_category
+                .is_none_or(|category| categories.contains(&category))
+        };
+        let in_category = |categories: &[Category]| {
+            (categories.iter()).any(|category| matches(category.key()) || matches(category.label()))
+        };
         let pages = &self.plugin_details_page;
         self.installed_matches
             .extend(self.installed_order.iter().copied().filter(|&index| {
                 pages.get(index).is_some_and(|plugin| {
-                    matches(&plugin.name)
-                        || matches(&plugin.description)
-                        || plugin.id.as_deref().is_some_and(matches)
+                    chosen(&plugin.categories)
+                        && (matches(&plugin.name)
+                            || matches(&plugin.description)
+                            || plugin.id.as_deref().is_some_and(matches)
+                            || in_category(&plugin.categories))
                 })
             }));
         if let CommunityView::Loaded(items) = &self.community {
             self.community_matches
                 .extend(items.iter().enumerate().filter_map(|(index, item)| {
                     let found = [&item.id, &item.title, &item.full_name, &item.description];
-                    found.into_iter().any(|text| matches(text)).then_some(index)
+                    let found = chosen(&item.categories)
+                        && (found.into_iter().any(|text| matches(text))
+                            || in_category(&item.categories));
+                    found.then_some(index)
                 }));
         }
     }
@@ -453,7 +520,7 @@ impl Listed {
 
     /// 返回插件配置项对应的展示行。
     pub fn plugin_value(&self, setting: Setting) -> Option<&PluginValueRow> {
-        let Setting::PluginValue(plugin, index, _) = setting else {
+        let Setting::PluginValue(plugin, index, ..) = setting else {
             return None;
         };
         self.plugin_values.get(plugin)?.get(index)
@@ -497,6 +564,23 @@ impl Listed {
         rows
     }
 
+    /// 返回语言服务器页中各插件的设置，每个插件一组，标题为插件名称。
+    pub(super) fn plugin_lsp_sections(&self) -> impl Iterator<Item = Section> {
+        let names = self.plugin_details_page.iter().map(|page| &page.name);
+        (self.plugin_values.iter().zip(names).enumerate()).filter_map(|(plugin, (rows, name))| {
+            let items: Vec<_> = (rows.iter().enumerate())
+                .filter(|(_, row)| row.lsp)
+                .map(|(index, row)| {
+                    Setting::PluginValue(plugin, index, row.kind, SettingsPage::LanguageServices)
+                })
+                .collect();
+            (!items.is_empty()).then(|| Section {
+                title: Some(kept(name)),
+                items,
+            })
+        })
+    }
+
     /// 迭代插件声明的全部配置项行。
     pub fn plugin_value_rows(&self, plugin: usize) -> impl Iterator<Item = Setting> {
         self.plugin_values
@@ -504,7 +588,9 @@ impl Listed {
             .into_iter()
             .flatten()
             .enumerate()
-            .map(move |(index, row)| Setting::PluginValue(plugin, index, row.kind))
+            .map(move |(index, row)| {
+                Setting::PluginValue(plugin, index, row.kind, SettingsPage::Plugins)
+            })
     }
 
     pub(super) fn search_plugins(&self, whole: bool, named: impl Fn(&str) -> bool) -> Vec<Setting> {
@@ -621,7 +707,7 @@ impl Listed {
                 )
             }
             Setting::PluginRequired(..) => self.plugin_required_height(setting, row, measure),
-            Setting::PluginValue(..) => {
+            Setting::PluginValue(.., page) => {
                 let value = self.plugin_value(setting)?;
                 let checks = match value.checks {
                     0 => 0.0,
@@ -631,7 +717,7 @@ impl Listed {
                 if text.is_empty() {
                     return Some(SETTINGS_ROW.max(checks));
                 }
-                let indent = if searching {
+                let indent = if searching && page == SettingsPage::Plugins {
                     PLUGIN_SETTING_INDENT
                 } else {
                     0.0

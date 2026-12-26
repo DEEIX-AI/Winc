@@ -181,6 +181,34 @@ fn expand_selection_skips_unmatched_inner_opener() {
     assert_eq!((outer.from(), outer.to()), (5, 13));
 }
 
+/// 字符串内的括号不与外面的括号配对，生命周期的单引号不算字符串。
+#[test]
+fn expand_selection_ignores_brackets_inside_strings() {
+    let steps = |line: &str, at| {
+        let text = Rope::from_str(line);
+        let mut sel = Selection::point(at);
+        let mut seen = Vec::new();
+        while let Some(wider) = expand_selection(&text, sel) {
+            seen.push(text.slice(wider.range()).to_string());
+            sel = wider;
+        }
+        seen
+    };
+    let want = ["a", "a)b", "\"a)b\"", "(\"a)b\")", "fn(\"a)b\")"];
+    assert_eq!(steps("fn(\"a)b\")", 4), want);
+    assert_eq!(steps("call('x)y', c)", 12)[1], "'x)y', c");
+    assert_eq!(steps("\"f(a)\"", 3)[..3], ["a", "(a)", "f(a)"]);
+    let lifetimes = steps("f(x: &'a str, y: &'a str)", 9);
+    assert_eq!(lifetimes[1], "x: &'a str, y: &'a str");
+    let anon = steps("f(x: &'_ str, y: &'_ str)", 9);
+    assert_eq!(anon[1], "x: &'_ str, y: &'_ str");
+    // 单个生命周期后的双引号串与字符字面量仍正确识别。
+    let after_lifetime = steps("fn f(x: &'a str) { bar(\"a)b\"); }", 25);
+    assert_eq!(after_lifetime[..3], ["a", "a)b", "\"a)b\""]);
+    let with_char = steps("fn f<'a>(c: char) { if c == '\"' { call(); } }", 35);
+    assert!(with_char.iter().any(|s| s == " call(); "));
+}
+
 /// 按 `java.util.Properties` 读出的值（UTF-16 码元）；转义残缺或末尾是反斜杠时返回 `None`。
 fn java_value(raw: &str) -> Option<Vec<u16>> {
     let chars: Vec<char> = raw.chars().collect();

@@ -1,6 +1,7 @@
 //! 快速打开面板（`⌘P`）：面板的开关、查询、选择，以及最近打开的文件。
 //!
-//! 输入框内容以 `>` 开头时进入命令面板（见 `palette.rs`），以 `@` 开头时列出当前文件的符号。
+//! 输入框内容以 `>` 开头时进入命令面板（见 `palette.rs`），以 `@` 开头时列出当前文件的符号，以
+//! 插件来源的前缀开头时列出该来源的候选项（见 `plugins/pickers.rs`）。
 //! 文件名后面可以写位置（`main.rs:42:7`、`main.rs#L10-L20` 等，见 [`goto`]），打开后选中该处；
 //! 只写 `:位置` 时在当前文件中跳转，输入时预览目标行。
 
@@ -166,7 +167,7 @@ impl App {
         self.open_name_list(|picker| picker.tab_windows = Some(TabWindows { ids, rows }));
     }
 
-    fn open_name_list(&mut self, init: impl FnOnce(&mut Picker)) {
+    pub(in crate::app) fn open_name_list(&mut self, init: impl FnOnce(&mut Picker)) {
         if self.overlays.picker.open {
             self.close_picker();
         }
@@ -298,6 +299,7 @@ impl App {
         self.overlays.picker.goto = None;
         self.overlays.picker.index.forget_query();
         self.overlays.picker.open = false;
+        self.overlays.picker.source = None;
         self.overlays.picker.log_choices = None;
         self.overlays.picker.tab_windows = None;
         self.overlays.picker.compare_file = None;
@@ -562,6 +564,10 @@ impl App {
         self.overlays.picker.scroll = 0.0;
         self.overlays.picker.recent = 0;
         self.overlays.picker.goto = None;
+        let source = self.picker_finds_source();
+        if source.is_none() {
+            self.overlays.picker.source = None;
+        }
         if self.overlays.picker.places().is_some() {
             self.places_refresh();
             return;
@@ -588,6 +594,9 @@ impl App {
             return self.symbols_refresh();
         }
         self.drop_symbols();
+        if let Some(source) = source {
+            return self.picker_source_refresh(source);
+        }
         match &self.overlays.picker.mode {
             PickerMode::Places(_) => return self.places_refresh(),
             PickerMode::Branches(_) => return self.branch_picker_refresh(),
@@ -611,6 +620,8 @@ impl App {
             }
             PickerMode::Text if self.picker_lists_commands() => return self.palette_refresh(),
             PickerMode::Text | PickerMode::RecentFiles => {}
+            // 来源所属的插件已关闭：按输入的文字列出文件。
+            PickerMode::Source(_) => self.overlays.picker.mode = PickerMode::Text,
         }
 
         // 只写 `:位置` 时在当前文件内跳转，不列出文件；计数行不再显示上一次查询的命中数。
@@ -797,11 +808,13 @@ impl App {
         if !changed {
             return;
         }
+        self.forget_checked_links();
         self.reveal_filtered();
 
         let files = !self.picker_lists_commands()
             && !self.picker_lists_symbols()
             && !self.picker_lists_workspace_symbols()
+            && self.overlays.picker.source.is_none()
             && self.overlays.picker.log_choices.is_none()
             && self.overlays.picker.tab_windows.is_none()
             && matches!(
@@ -915,6 +928,9 @@ impl App {
             }
             return;
         }
+        if self.overlays.picker.source.is_some() {
+            return self.picker_source_accept();
+        }
         match &self.overlays.picker.mode {
             PickerMode::Places(_) => return self.places_accept(),
             PickerMode::Branches(_) => return self.branch_picker_accept(),
@@ -933,7 +949,7 @@ impl App {
                 return self.workspace_symbols_accept();
             }
             PickerMode::Text if self.picker_lists_symbols() => return self.symbols_accept(),
-            PickerMode::Text | PickerMode::RecentFiles => {}
+            PickerMode::Text | PickerMode::RecentFiles | PickerMode::Source(_) => {}
         }
         let goto = self.overlays.picker.goto.take();
         let path = self
@@ -1088,6 +1104,8 @@ pub(in crate::app) enum PickerMode {
     Vim(crate::app::vim::VimList),
     /// 插件选项。
     Plugin(crate::app::plugins::code::PluginPick),
+    /// 经目标打开的插件来源，参数是完整标识。
+    Source(String),
 }
 
 impl Picker {
@@ -1271,6 +1289,8 @@ pub struct Picker {
     pub(crate) symbols: Option<crate::app::editor::symbols::SymbolList>,
     /// 当前列表及其内容。
     pub(in crate::app) mode: PickerMode,
+    /// 正在列出的插件来源，没有列出来源时为 `None`。
+    pub(crate) source: Option<crate::app::plugins::pickers::SourceList>,
     /// 位置浮窗中选中处的代码预览和预览区的高度（逻辑像素），高度为 0 时不显示。
     pub(crate) preview: (Preview, f32),
     /// 日志多选筛选器中尚未应用的候选项与选择。
@@ -1312,6 +1332,7 @@ impl Default for Picker {
             input: TextField::default(),
             hits: Vec::new(),
             selected: 0,
+            source: None,
             default: None,
             recent: 0,
             goto: None,

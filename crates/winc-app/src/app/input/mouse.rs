@@ -3,6 +3,7 @@
 //! 绘制每帧把可点击的区域记入 `*_hits` 表（标签、文件树、编辑区、按钮等），鼠标事件按当前
 //! 焦点和这些表找到目标。拖动包括标签排序、文件树拖动、滚动条和文本选区。
 
+mod canvas;
 mod click;
 mod cursor;
 mod drag;
@@ -17,7 +18,9 @@ use target::*;
 pub(in crate::app) struct DeferredPress {
     pub(in crate::app) at: (f32, f32),
     target: Target,
-    page: Option<(cpui_render::Rect, crate::app::plugins::page_input::PageHit)>,
+    page: Option<crate::app::plugins::page_input::PageHit>,
+    /// 按在页面的树形列表上时所按的项。
+    row: Option<crate::app::plugins::page_input::PageItem>,
 }
 
 use std::time::Instant;
@@ -53,6 +56,9 @@ impl App {
     /// 左键按在关闭按钮上、或中键按在标签上之后，松开时鼠标仍在同一个标签上才关闭该标签；
     /// 左键按在窗口按钮上之后，松开时鼠标仍在同一个按钮上才执行该按钮。
     pub(in crate::app) fn on_mouse_up(&mut self, button: MouseButton) {
+        if self.pointer.drag == Drag::PageCanvas {
+            return self.release_canvas(button);
+        }
         if button == MouseButton::Left && self.alert_mouse_up() {
             return;
         }
@@ -145,29 +151,17 @@ impl App {
                 | Drag::PluginPanelDivider { .. }
                 | Drag::GitPanelDivider { .. }
                 | Drag::SplitDivider { .. }
+                | Drag::MarkdownTocDivider { .. }
                 | Drag::PaneDivider { .. }
                 | Drag::TerminalSplit { .. }
                 | Drag::TerminalGroupSplit { .. }
                 | Drag::TerminalListEdge { .. }
                 | Drag::OutlineDivider { .. }
+                | Drag::SectionDivider { .. }
                 | Drag::CommitDrawerDivider { .. }
-        );
-        let persist_layout = matches!(
-            self.pointer.drag,
-            Drag::TerminalDivider { .. }
-                | Drag::TerminalListEdge { .. }
-                | Drag::OutlineDivider { .. }
         );
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
             self.terminal_dragging(false);
-        }
-        if matches!(self.pointer.drag, Drag::Splitter { .. }) {
-            self.remember_panel_width();
-        }
-        if matches!(self.pointer.drag, Drag::PluginPanelDivider { .. }) {
-            self.remember_plugin_panel_width();
-        }
-        if persist_layout {
             self.remember_session();
         }
         if matches!(self.pointer.drag, Drag::ImageResize) {
@@ -218,6 +212,10 @@ impl App {
             self.page_interaction(None);
         }
         let (continuous, fresh) = self.note_wheel_gesture(delta, phase);
+        // 按住修饰键转动滚轮不算单按修饰键。触控板的惯性事件在手指离开后仍会到达，不计入。
+        if !continuous {
+            self.input.taps = Default::default();
+        }
         let (x, y) = self.pointer.mouse;
         // 可以滚动的语言提示卡片在鼠标下：滚动卡片，卡片保持显示。触控板的手势只在开始于卡片上时
         // 滚动卡片：开始于别处的手势（含惯性滚动）途中，卡片可能出现在指针下。
@@ -280,7 +278,7 @@ impl App {
             return;
         }
         let wheel = move |app: &mut App| {
-            if !app.wheel_zoom(delta, fresh) {
+            if !app.wheel_canvas(delta, continuous, fresh) && !app.wheel_zoom(delta, fresh) {
                 app.scroll_by_wheel(delta, true);
             }
         };
@@ -290,6 +288,7 @@ impl App {
             self.with_pane(pane, wheel);
             self.refresh_pointer_hover();
             self.request_redraw();
+            self.pace_wheel_frame();
         } else if let Some(group) = self.terminal_group_at(x, y) {
             self.with_terminal_group(group, |app| {
                 if let Some(at) = app.terminal_pane_at(x, y) {
@@ -299,6 +298,7 @@ impl App {
                 }
             });
             self.request_redraw();
+            self.pace_wheel_frame();
         } else {
             wheel(self);
         }
@@ -316,7 +316,10 @@ impl App {
             && keys.control_key() != keys.super_key()
             && !keys.shift_key()
             && !keys.alt_key();
-        let zoomed = match self.target_at(self.pointer.mouse.0, self.pointer.mouse.1) {
+        let (x, y) = self.pointer.mouse;
+        // 全屏查看的图自行缩放，浮层下面的内容不缩放：都交给滚动处理。
+        let zoomed = match self.target_at(x, y) {
+            _ if self.on_diagram_view(x, y) || self.overlay_covers(x, y) => None,
             Target::Editor if self.on_pdf_body() => Some(Zoomed::Pdf),
             Target::Picture => Some(Zoomed::Picture),
             Target::MarkdownText(_) => Some(Zoomed::Markdown),
@@ -387,12 +390,15 @@ impl App {
     }
 
     /// 处理双指捏合 `delta`（放大为正，相对变化）：交给鼠标所在的图、PDF、图片，或调整编辑区、
-    /// 终端、Markdown 预览的字号。
+    /// 终端、Markdown 预览的字号。被浮层遮住时不处理。
     pub(in crate::app) fn pinch(&mut self, delta: f32) {
         if self.diagram_view_pinch(delta) {
             return;
         }
         let (x, y) = self.pointer.mouse;
+        if self.overlay_covers(x, y) {
+            return;
+        }
         if let Some(pane) = self.background_pane_at(x, y) {
             self.with_pane(pane, |app| app.pinch_in_pane(delta));
             self.refresh_pointer_hover();
@@ -403,7 +409,9 @@ impl App {
     }
 
     fn pinch_in_pane(&mut self, delta: f32) {
-        if self.plugins.is_some() && self.document_zoom(None, Some(delta)) {
+        if self.plugins.is_some()
+            && (self.pinch_canvas(delta) || self.document_zoom(None, Some(delta)))
+        {
             return;
         }
         self.pdf_pinch(delta);
@@ -454,12 +462,14 @@ impl App {
 
     /// 同时结束指针和页面上的滑钮拖动。
     pub(in crate::app) fn end_pointer_drag(&mut self) {
+        self.remember_dragged_size();
         if let Drag::PageSlider { doc, .. } = self.pointer.drag
             && let Some(page) = self.plugin_page_mut(doc)
         {
             page.controls.drag = None;
         }
         self.pointer.drag = Drag::None;
+        self.apply_due_panel_sizes();
     }
 }
 

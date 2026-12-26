@@ -24,7 +24,7 @@ mod taskbar;
 mod theme;
 mod touch;
 
-pub(crate) use browser::open_in_browser;
+pub(crate) use browser::{open_in_browser, shell_open};
 #[cfg_attr(test, allow(unused_imports))]
 pub(crate) use clipboard::{ClipboardImage, clipboard_has_image, clipboard_image};
 pub use cloak::{set_cloaked, show_cloaked};
@@ -43,6 +43,7 @@ pub use shortcut_icon::sync_shortcut_icon;
 pub use theme::system_theme;
 pub use touch::{WindowHitTest, WindowInput};
 
+use std::borrow::Cow;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
@@ -54,11 +55,11 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FE_FONTSMOOTHINGCLEARTYPE, FE_FONTSMOOTHINGORIENTATIONBGR, FE_FONTSMOOTHINGORIENTATIONRGB,
-    FE_FONTSMOOTHINGSTANDARD, GetSystemMetrics, SM_CXSMICON, SM_CYSMICON, SPI_GETFONTSMOOTHING,
-    SPI_GETFONTSMOOTHINGORIENTATION, SPI_GETFONTSMOOTHINGTYPE, SPI_GETWHEELSCROLLCHARS,
-    SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
+    FE_FONTSMOOTHINGSTANDARD, GetSystemMetrics, SM_CXSMICON, SM_CYSMICON,
+    SPI_GETCLIENTAREAANIMATION, SPI_GETFONTSMOOTHING, SPI_GETFONTSMOOTHINGORIENTATION,
+    SPI_GETFONTSMOOTHINGTYPE, SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES,
+    SystemParametersInfoW,
 };
-use windows_sys::w;
 
 /// 本应用在 Windows 任务栏与快捷方式中使用的显式应用用户模型标识（AppUserModelID）。
 ///
@@ -66,12 +67,42 @@ use windows_sys::w;
 /// 任务栏都会把运行中的窗口归并到同一个固定图标下，而不会按进程路径拆出第二个图标。
 pub const APP_USER_MODEL_ID: &str = "DEEIX.Winc";
 
-/// 为当前进程设置显式 AppUserModelID，必须在创建任何窗口之前调用。
+/// 返回目录 `dir` 的散列（64 位 FNV-1a），不区分大小写：Windows 上路径不区分大小写。
+///
+/// 用于便携版的命名管道名与 `AppUserModelID`，同一目录在各次运行中得到相同的值。
+pub(crate) fn path_tag(dir: &Path) -> u64 {
+    let text = dir.to_string_lossy().to_lowercase();
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+/// 返回当前进程应使用的显式 `AppUserModelID`。
+///
+/// 安装版固定为 [`APP_USER_MODEL_ID`]；便携版按规范化后的便携数据目录派生
+/// （`DEEIX.Winc.Portable.<hash>`），使不同目录中的便携副本在任务栏各自独立分组，同时在
+/// Scoop 联接目录升级后仍保持不变。
+pub fn app_user_model_id() -> Cow<'static, str> {
+    let Some(dir) = winc_config::files::portable_dir() else {
+        return Cow::Borrowed(APP_USER_MODEL_ID);
+    };
+    let dir = winc_config::files::canonicalize(&dir).unwrap_or(dir);
+    Cow::Owned(format!(
+        "{APP_USER_MODEL_ID}.Portable.{:016x}",
+        path_tag(&dir)
+    ))
+}
+
+/// 为当前进程设置显式 `AppUserModelID`，必须在创建任何窗口之前调用。
 #[allow(unsafe_code)] // SetCurrentProcessExplicitAppUserModelID
 pub fn set_app_user_model_id() {
-    // SAFETY: `w!("DEEIX.Winc")` 是静态以 NUL 结尾的 UTF-16 字符串，在整个进程生命周期内有效。
+    let wide: Vec<u16> = app_user_model_id()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `wide` 是以 NUL 结尾的 UTF-16 字符串，在调用期间有效。
     unsafe {
-        let _ = SetCurrentProcessExplicitAppUserModelID(w!("DEEIX.Winc"));
+        let _ = SetCurrentProcessExplicitAppUserModelID(wide.as_ptr());
     }
 }
 
@@ -133,6 +164,16 @@ pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
     )
 }
 
+/// 系统设置中的「动画效果」是否开启，读取失败时视为开启。
+#[allow(unsafe_code)] // SystemParametersInfoW
+pub fn client_area_animation() -> bool {
+    let mut value: i32 = 1;
+    // SAFETY: 该设置向 `pvparam` 指向的位置写入一个 `BOOL`，`value` 在调用期间有效。
+    let ok =
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut value).cast(), 0) };
+    ok == 0 || value != 0
+}
+
 /// 把多个文件或目录一次性移到回收站（`SHFileOperationW` 单次批量调用），避免批量回滚或
 /// 删除时按文件逐个触发系统确认弹窗。
 ///
@@ -179,7 +220,10 @@ pub fn move_all_to_recycle_bin(paths: &[std::path::PathBuf]) -> io::Result<()> {
         // SAFETY: 与上面成功的 `CoInitializeEx` 配对。
         unsafe { CoUninitialize() };
     }
-    if operation.fAnyOperationsAborted != 0 {
+    /// 用户取消时返回的错误码（`DE_OPCANCELLED` 和 `ERROR_CANCELLED`）。
+    const CANCELLED: [i32; 2] = [0x75, 1223];
+    // 不显示错误提示时系统自行中止也会设置 `fAnyOperationsAborted`，有错误码时以错误码为准。
+    if CANCELLED.contains(&code) || code == 0 && operation.fAnyOperationsAborted != 0 {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
             winc_i18n::t!("common-trash-cancelled"),

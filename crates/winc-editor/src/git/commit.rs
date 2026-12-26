@@ -48,7 +48,7 @@ impl Git {
                 command.arg(source);
             }
             command.args(["--worktree", "--"]).args(batch);
-            self.run(&mut command, STATUS_TIMEOUT, &Cancel::default())?;
+            self.run(&mut command, OPERATION_TIMEOUT, &Cancel::default())?;
         }
         Ok(())
     }
@@ -69,12 +69,15 @@ impl Git {
         self.require_trust(root)?;
         let cancel = Cancel::default();
         if !added.is_empty() {
+            let sparse = self.sparse(root).then_some("--sparse");
             for batch in path_batches(root, added) {
                 let mut command = self.command(root);
                 command
-                    .args(["rm", "--cached", "--quiet", "--"])
+                    .args(["rm", "--cached", "--quiet"])
+                    .args(sparse)
+                    .arg("--")
                     .args(batch);
-                self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+                self.run(&mut command, OPERATION_TIMEOUT, &cancel)?;
             }
         }
         if !paths.is_empty() {
@@ -82,10 +85,179 @@ impl Git {
                 let mut command = self.command(root);
                 let restore = ["restore", "--source=HEAD", "--staged", "--worktree", "--"];
                 command.args(restore).args(batch);
-                self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+                self.run(&mut command, OPERATION_TIMEOUT, &cancel)?;
             }
         }
         Ok(())
+    }
+
+    /// 将冲突文件 `paths` 整份采用 `side` 一侧的版本，并更新暂存区标记为已解决。
+    ///
+    /// - 目标一侧存在该文件时：检出该侧内容并暂存（`git checkout --ours/--theirs` + `git add`）。
+    /// - 目标一侧为子模块（`160000`）时：将暂存区更新为该侧记录的提交并检出子模块工作区。
+    /// - 目标一侧已删除或不存在该文件（如 `DU` 选当前、`UD` 选传入、`DD`）时：运行 `git rm -f`
+    ///   删除工作区副本并解除未合并状态。
+    /// - 已不在未合并索引阶段中的路径跳过，避免误改其他文件。
+    ///
+    /// # Errors
+    ///
+    /// 仓库不受信任或 `git` 报错时返回说明。
+    pub fn resolve_conflicts(
+        &self,
+        root: &Path,
+        paths: &[PathBuf],
+        side: ConflictSide,
+    ) -> Result<String, String> {
+        self.require_trust(root)?;
+        if paths.is_empty() {
+            return Ok(String::new());
+        }
+        let target_stage = match side {
+            ConflictSide::Ours => b"2",
+            ConflictSide::Theirs => b"3",
+        };
+        let flag = match side {
+            ConflictSide::Ours => "--ours",
+            ConflictSide::Theirs => "--theirs",
+        };
+        let cancel = Cancel::default();
+        let to_path = parse::path_in(root);
+        let mut unmerged = HashSet::new();
+        let mut present = HashSet::new();
+        let mut submodules: HashMap<PathBuf, String> = HashMap::new();
+        for batch in path_batches(root, paths) {
+            let mut command = self.command(root);
+            command
+                .args(["ls-files", "--unmerged", "-z", "--"])
+                .args(batch);
+            let out = self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+            for record in out.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+                let Some(tab) = record.iter().position(|&b| b == b'\t') else {
+                    continue;
+                };
+                let mut parts = record[..tab].split(|&b| b == b' ');
+                let (Some(mode), Some(oid), Some(stage)) =
+                    (parts.next(), parts.next(), parts.next())
+                else {
+                    continue;
+                };
+                let abs = to_path(&record[tab + 1..]);
+                unmerged.insert(abs.clone());
+                if stage == target_stage {
+                    if mode == b"160000" {
+                        submodules.insert(abs, String::from_utf8_lossy(oid).into_owned());
+                    } else {
+                        present.insert(abs);
+                    }
+                }
+            }
+        }
+        let mut checkout = Vec::new();
+        let mut sub_updates = Vec::new();
+        let mut remove = Vec::new();
+        let mut seen = HashSet::new();
+        for path in paths {
+            if !unmerged.contains(path) || !seen.insert(path) {
+                continue;
+            }
+            if present.contains(path) {
+                checkout.push(path.clone());
+            } else if submodules.contains_key(path) {
+                sub_updates.push(path.clone());
+            } else {
+                remove.push(path.clone());
+            }
+        }
+        if !checkout.is_empty() {
+            for batch in path_batches(root, &checkout) {
+                let mut args: Vec<OsString> = ["checkout", flag, "--"].map(OsString::from).into();
+                args.extend(batch);
+                self.operate(root, &args)?;
+            }
+            self.stage(root, &checkout)?;
+        }
+        if !sub_updates.is_empty() {
+            for path in &sub_updates {
+                if let Some(oid) = submodules.get(path) {
+                    let rel = slash_path(root, path)?;
+                    let info = joined_arg(&[
+                        OsStr::new("160000,"),
+                        OsStr::new(oid),
+                        OsStr::new(","),
+                        rel.as_os_str(),
+                    ]);
+                    let args: [OsString; 3] = ["update-index".into(), "--cacheinfo".into(), info];
+                    self.operate(root, &args)?;
+                }
+            }
+            self.update_submodules(root, &sub_updates)?;
+        }
+        if !remove.is_empty() {
+            let sparse = self.sparse(root).then_some("--sparse");
+            for batch in path_batches(root, &remove) {
+                let mut args: Vec<OsString> = ["rm", "-f", "--quiet", "--ignore-unmatch"]
+                    .map(OsString::from)
+                    .into();
+                if let Some(sparse) = sparse {
+                    args.push(OsString::from(sparse));
+                }
+                args.push(OsString::from("--"));
+                args.extend(batch);
+                self.operate(root, &args)?;
+            }
+        }
+        Ok(String::new())
+    }
+
+    /// 仓库 `root` 是否为稀疏检出，且 `git add`、`git rm` 要加 `--sparse` 才处理检出范围之外的文件
+    /// （`git` 2.34 起）。没有稀疏检出的规则文件时不运行 `git`。
+    pub(super) fn sparse(&self, root: &Path) -> bool {
+        let cancel = Cancel::default();
+        git_dir(root).is_some_and(|dir| winc_backend::fs::exists(dir.join("info/sparse-checkout")))
+            && self.require_trust(root).is_ok()
+            && self.turned_on(root, "core.sparseCheckout", &cancel)
+            && self.version(root, &cancel) >= Some((2, 34))
+    }
+
+    /// 在稀疏检出的仓库中暂存 `paths`，含检出范围之外的文件，其余同 [`Git::stage`]。
+    ///
+    /// `git add --sparse` 找不到范围之外已删除的文件，磁盘上没有的文件由 `git update-index` 移出
+    /// 暂存区。因稀疏检出而不在磁盘上的文件没有被删除（`git ls-files --deleted` 不列出），保持
+    /// 暂存区中的内容。
+    pub(super) fn stage_sparse(&self, root: &Path, paths: &[PathBuf]) -> Result<String, String> {
+        let (mut gone, mut present) = (Vec::new(), Vec::new());
+        let found = winc_backend::fs::symlink_metadata_many(paths);
+        for (path, metadata) in paths.iter().cloned().zip(found) {
+            if metadata.is_err_and(|e| winc_backend::fs::is_absent(&e)) {
+                gone.push(path);
+            } else {
+                present.push(path);
+            }
+        }
+        let mut said = String::new();
+        if !gone.is_empty() {
+            for batch in path_batches(root, &gone) {
+                let mut command = self.command(root);
+                command
+                    .args(["ls-files", "--deleted", "-z", "--"])
+                    .args(batch);
+                let deleted = self.run(&mut command, STATUS_TIMEOUT, &Cancel::default())?;
+                if !deleted.is_empty() {
+                    let args = ["update-index", "--force-remove", "-z", "--stdin"];
+                    said = self.operate_fed(root, &args, deleted)?;
+                }
+            }
+        }
+        if !present.is_empty() {
+            for batch in path_batches(root, &present) {
+                let mut args: Vec<OsString> = ["add", "--all", "--sparse", "--"]
+                    .map(OsString::from)
+                    .into();
+                args.extend(batch);
+                said = self.operate(root, &args)?;
+            }
+        }
+        Ok(said)
     }
 
     /// 把子模块 `paths` 的工作区更新为父仓库暂存区记录的 gitlink 提交
@@ -169,8 +341,12 @@ impl Git {
     /// 仓库不受信任、`git` 报错时返回说明。
     pub fn unstage(&self, root: &Path, paths: &[PathBuf]) -> Result<(), String> {
         self.require_trust(root)?;
+        if paths.is_empty() {
+            return Ok(());
+        }
         let cancel = Cancel::default();
         let born = self.born(root, &cancel);
+        let sparse = (!born && self.sparse(root)).then_some("--sparse");
         for batch in path_batches(root, paths) {
             let mut command = self.command(root);
             if born {
@@ -178,10 +354,13 @@ impl Git {
             } else {
                 // `--force`：暂存的内容与工作区不同（只暂存了一部分）时 `git rm` 默认拒绝。
                 let args = ["rm", "--cached", "--force", "--quiet", "-r"];
-                command.args(args).args(["--ignore-unmatch", "--"]);
+                command
+                    .args(args)
+                    .args(sparse)
+                    .args(["--ignore-unmatch", "--"]);
             }
             command.args(batch);
-            self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+            self.run(&mut command, OPERATION_TIMEOUT, &cancel)?;
         }
         Ok(())
     }
@@ -348,14 +527,36 @@ impl Git {
     ///
     /// 仓库不受信任、`git` 报错时返回说明。
     pub fn stage_content(&self, root: &Path, path: &Path, content: Vec<u8>) -> Result<(), String> {
+        self.stage_contents(root, [(path, content)])
+    }
+
+    /// 依次登记各个文件的内容（见 [`Git::stage_content`]），仓库的设置只读一次。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`Git::stage_content`]。遇到失败即停止，已登记的保留。
+    pub fn stage_contents<'a>(
+        &self,
+        root: &Path,
+        files: impl IntoIterator<Item = (&'a Path, Vec<u8>)>,
+    ) -> Result<(), String> {
         self.require_trust(root)?;
+        let tracked = std::cell::OnceCell::new();
+        (files.into_iter())
+            .try_for_each(|(path, content)| self.stage_one(root, path, content, &tracked))
+    }
+
+    fn stage_one(
+        &self,
+        root: &Path,
+        path: &Path,
+        content: Vec<u8>,
+        tracked: &std::cell::OnceCell<bool>,
+    ) -> Result<(), String> {
         let cancel = Cancel::default();
         let relative = slash_path(root, path)?;
-        let mut command = self.command(root);
-        command
-            .args(["hash-object", "-w", "--stdin"])
-            .arg(joined_arg(&[OsStr::new("--path="), &relative]))
-            .stderr(Stdio::piped());
+        let mut command = self.hash_object(root, &relative, &content, &cancel);
+        command.stderr(Stdio::piped());
         let oid = match process::run(&mut command, content, STATUS_TIMEOUT, &cancel) {
             Ok(output) if output.status.success() => {
                 String::from_utf8_lossy(&output.stdout).trim().to_owned()
@@ -363,7 +564,7 @@ impl Git {
             Ok(output) => return Err(failure(&output.stderr)),
             Err(e) => return Err(describe(&e)),
         };
-        let mode = self.file_mode(root, path, &relative, &cancel)?;
+        let mode = self.file_mode(root, path, &relative, tracked, &cancel)?;
         let mut command = self.command(root);
         command
             .args(["update-index", "--add", "--cacheinfo"])
@@ -371,8 +572,71 @@ impl Git {
                 OsStr::new(&format!("{mode},{oid},")),
                 &relative,
             ]));
-        self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+        self.run(&mut command, OPERATION_TIMEOUT, &cancel)?;
         Ok(())
+    }
+
+    /// 返回登记 `content` 的 `git hash-object` 命令，套用路径 `relative` 的过滤器。
+    ///
+    /// 暂存区中的文件已含 CRLF 时，`git add` 不做自动的换行符转换。`hash-object` 不查看暂存区，
+    /// 总是转换成 LF，整个文件的每一行都会变化，因此这时关闭自动转换。属性写明要转换的
+    /// （`text`、`eol`）照常转换，与 `git add` 相同。
+    fn hash_object(
+        &self,
+        root: &Path,
+        relative: &OsStr,
+        content: &[u8],
+        cancel: &Cancel,
+    ) -> Command {
+        let kept = memchr::memmem::find(content, b"\r\n")
+            .and_then(|_| self.stored_crlf(root, relative, cancel));
+        let mut command = self.command(root);
+        match kept.as_deref() {
+            Some("") => _ = command.args(["-c", "core.autocrlf=false"]),
+            // 属性优先于 `core.autocrlf`，只能不用过滤器。
+            Some(text)
+                if text.starts_with("text=auto") && !self.has_filter(root, relative, cancel) =>
+            {
+                command.args(["hash-object", "-w", "--stdin", "--no-filters"]);
+                return command;
+            }
+            _ => {}
+        }
+        command
+            .args(["hash-object", "-w", "--stdin"])
+            .arg(joined_arg(&[OsStr::new("--path="), relative]));
+        command
+    }
+
+    /// 文件 `relative` 在暂存区中的内容含 CRLF 时返回它的换行符属性（例如 `text=auto`，没有时为
+    /// 空），不含或不在暂存区中时返回 `None`。
+    fn stored_crlf(&self, root: &Path, relative: &OsStr, cancel: &Cancel) -> Option<String> {
+        let mut command = self.command(root);
+        command
+            .args(["--literal-pathspecs", "ls-files", "--eol", "--"])
+            .arg(relative);
+        let stdout = self.run(&mut command, SHOW_TIMEOUT, cancel).ok()?;
+        // 每行为 `i/<暂存区> w/<工作区> attr/<属性><制表符><路径>`，各列以空格补齐。
+        let line = String::from_utf8_lossy(&stdout);
+        let (columns, _) = line.split_once('\t')?;
+        let (index, attributes) = columns.split_once("attr/")?;
+        (index.starts_with("i/crlf") || index.starts_with("i/mixed"))
+            .then(|| attributes.trim().to_owned())
+    }
+
+    /// 文件 `relative` 是否有换行符以外的转换：过滤器、`$Id$` 展开或工作区编码。读取失败时为真。
+    fn has_filter(&self, root: &Path, relative: &OsStr, cancel: &Cancel) -> bool {
+        let mut command = self.command(root);
+        command
+            .args(["check-attr", "-z", "filter", "ident"])
+            .args(["working-tree-encoding", "--"])
+            .arg(relative);
+        // 每个属性依次输出路径、属性名和值，各以 NUL 结尾。
+        self.run(&mut command, SHOW_TIMEOUT, cancel)
+            .map_or(true, |stdout| {
+                (stdout.split(|b| *b == 0).skip(2).step_by(3))
+                    .any(|value| !matches!(value, b"unspecified" | b"unset"))
+            })
     }
 
     /// 运行 `git commit`，提交信息由标准输入传入。远端的仓库没有提交者身份时按需借用本机的

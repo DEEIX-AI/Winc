@@ -899,6 +899,11 @@ pub fn remote(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
     framed(frame, Icon::Server, center, color, clip);
 }
 
+/// 绘制状态栏左侧远程主机胶囊里的小号服务器图标。
+pub fn remote_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::Server, center, 11.0, 1.3, color, clip);
+}
+
 /// 绘制书签图标，7×11：竖条，下端中央有一个缺口。
 ///
 /// 绘制在行号栏左侧，标记设置了书签的行。

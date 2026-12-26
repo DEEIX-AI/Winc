@@ -52,6 +52,40 @@ fn moving_a_tab_keeps_the_active_document() {
     assert_eq!(order(&editor), [ids[2], ids[1], ids[3], ids[0]]);
 }
 
+#[test]
+fn new_untitled_inserts_to_the_right_of_active_tab() {
+    let mut editor = Editor::default();
+    let new_id = |e: &mut Editor| {
+        let i = e.new_untitled();
+        e.documents[i].id
+    };
+    let a = new_id(&mut editor);
+    let b = new_id(&mut editor);
+    let c = new_id(&mut editor);
+    let order = |e: &Editor| e.tabs().iter().map(|d| d.id).collect::<Vec<_>>();
+    assert_eq!(order(&editor), [a, b, c]);
+
+    // 活动标签在中间时，新建的未命名标签插到其右侧并成为活动标签。
+    editor.active = Some(0);
+    let inserted = new_id(&mut editor);
+    assert_eq!(editor.active, Some(1));
+    assert_eq!(order(&editor), [a, inserted, b, c]);
+
+    // 活动标签已固定时，新建的未命名标签排在固定分组之后，不破坏固定标签分组。
+    editor.documents[0].set_pinned(true);
+    editor.documents[1].set_pinned(true);
+    editor.active = Some(0);
+    let after_pinned = new_id(&mut editor);
+    assert_eq!(editor.active, Some(2));
+    assert_eq!(order(&editor), [a, inserted, after_pinned, b, c]);
+
+    // 活动标签在最右侧时，继续插到末尾。
+    editor.active = Some(4);
+    let tail = new_id(&mut editor);
+    assert_eq!(editor.active, Some(5));
+    assert_eq!(order(&editor), [a, inserted, after_pinned, b, c, tail]);
+}
+
 /// 输出标签通过独立的文档标识更新，同名页面的修改不能被替换。
 #[test]
 fn output_refresh_preserves_a_dirty_page_with_the_same_title() {

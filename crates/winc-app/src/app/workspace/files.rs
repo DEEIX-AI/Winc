@@ -6,6 +6,7 @@
 use std::time::{Duration, Instant};
 
 use winc_config::AutoSave;
+use winc_editor::editorconfig;
 use winc_i18n::t;
 
 use super::*;
@@ -49,6 +50,8 @@ pub enum PlaceholderAction {
     OpenWithDefaultApp,
     /// 在系统文件管理器中显示。
     Reveal,
+    /// 在插件市场中搜索文件的扩展名。
+    SearchMarketplace,
     /// SVG 预览无法绘制时切回源代码。
     ShowSource,
     /// 阅读标签的内容未能取回时，在浏览器中查看。
@@ -179,7 +182,17 @@ impl App {
 
         // 被拖动的标签最后绘制、压在其他标签之上，因此从后向前查找，先判断被拖动的标签。
         let hit = self.hits.tabs.iter().rev().find(|h| h.tab.contains(x, y))?;
-        Some((hit.index, hit.close.inset(-2.0, -2.0).contains(x, y)))
+        // 关闭按钮隐藏时，固定的标签仍在原位置保留图钉点击（用于取消固定）。
+        let has_action = self.tab_close_button_visible()
+            || self
+                .editor
+                .documents
+                .get(hit.index)
+                .is_some_and(winc_editor::Document::is_pinned);
+        Some((
+            hit.index,
+            has_action && hit.close.inset(-2.0, -2.0).contains(x, y),
+        ))
     }
 
     pub(in crate::app) fn open_preloaded_path(&mut self, path: &Path, opened: winc_editor::Opened) {
@@ -242,6 +255,11 @@ impl App {
     /// 设置中是否启用了双击关闭标签（`editor.closeTabOnDoubleClick`）。
     pub(in crate::app) fn close_tab_on_double_click(&self) -> bool {
         self.config.close_tab_on_double_click == Some(true)
+    }
+
+    /// 设置中是否显示编辑器标签页上的关闭按钮（`editor.tabActionCloseVisibility`，默认开启）。
+    pub(crate) fn tab_close_button_visible(&self) -> bool {
+        self.config.tab_action_close_visibility != Some(false)
     }
 
     /// 返回前台窗格中预览标签的序号。没有预览标签，或者它不在前台窗格、已固定、已关闭或已修改时
@@ -332,6 +350,8 @@ impl App {
         new: bool,
         opened: Option<winc_editor::Opened>,
     ) {
+        let resolved = winc_editor::wsl::resolve_symlink_here(path);
+        let path = resolved.as_path();
         if self.open_in_file_page(
             path,
             preview,
@@ -339,7 +359,7 @@ impl App {
         ) {
             return;
         }
-        self.open_file_text(path, preview, new, opened, None);
+        self.open_file_text_resolved(path, preview, new, opened, None);
     }
 
     /// 在文本编辑器中打开文件 `path`，不经过插件页面。文件已在标签中打开时切换过去。
@@ -349,6 +369,18 @@ impl App {
 
     /// 同 [`Self::open_file`]，文件总在文本编辑器中打开。
     pub(in crate::app) fn open_file_text(
+        &mut self,
+        path: &Path,
+        preview: bool,
+        new: bool,
+        opened: Option<winc_editor::Opened>,
+        origin: Option<OpenOrigin>,
+    ) {
+        let resolved = winc_editor::wsl::resolve_symlink_here(path);
+        self.open_file_text_resolved(&resolved, preview, new, opened, origin);
+    }
+
+    fn open_file_text_resolved(
         &mut self,
         path: &Path,
         preview: bool,
@@ -430,6 +462,7 @@ impl App {
 
         self.make_room_for_editor();
         self.set_focus(Focus::Editor);
+        self.watch_document_dirs();
         self.note_recent_file();
         if let Some(active) = self.editor.active {
             self.queue_recent_file(active);
@@ -487,7 +520,7 @@ impl App {
     /// 在 `from`（文件或目录）移到 `to` 之后，同步更新各处的记录。
     ///
     /// 已打开的文档、`⌘P` 面板的最近文件、已关闭标签（`⇧⌘T`）的记录和后退前进历史都换成新路径；
-    /// `⌘P` 的文件表只更新 `from` 和 `to` 这两项；全局搜索结果重新搜索。
+    /// `⌘P` 的文件表只更新 `from` 和 `to` 这两项。全局搜索的结果涉及 `from` 时重新搜索。
     pub(in crate::app) fn paths_moved(
         &mut self,
         from: &Path,
@@ -495,9 +528,12 @@ impl App {
     ) {
         self.editor.moved_to(from, destination);
         let to = destination.path.as_path();
+        self.file_copies_moved(from, to);
+        self.reload_remote_configs(to);
         self.page_files_moved(from, to);
         self.debug_paths_moved(from, to);
         self.lsp_documents_changed();
+        self.watch_document_dirs();
         let relocate = |path: &mut PathBuf| {
             if let Ok(rest) = path.strip_prefix(from) {
                 *path = if rest.as_os_str().is_empty() {
@@ -523,7 +559,36 @@ impl App {
             self.update_state(move |state| state.move_places(&old, &new));
         }
         self.picker_touched(vec![from.to_path_buf(), to.to_path_buf()]);
-        self.files_changed_under_results();
+        self.result_paths_changed(&[from.to_path_buf()], false);
+    }
+
+    /// 在后台重新读取 `under` 之下已打开的远端文档适用的 `.editorconfig`，读完之前不写出文档。
+    fn reload_remote_configs(&mut self, under: &Path) {
+        if !winc_backend::is_remote(under) {
+            return;
+        }
+        let under = self.editor.document_path(under);
+        let moved: Vec<_> = (self.editor.documents.iter())
+            .filter_map(|doc| Some((doc.id, doc.path.clone()?)))
+            .filter(|(_, path)| path.starts_with(&under))
+            .collect();
+        if moved.is_empty() {
+            return;
+        }
+        let read = move || {
+            let config = |(id, path): (_, PathBuf)| (id, editorconfig::lookup(&path), path);
+            moved.into_iter().map(config).collect::<Vec<_>>()
+        };
+        self.file_work(&under, read, |app, configs| {
+            for (id, config, path) in configs {
+                if let Some(doc) = app.editor.document_mut(id)
+                    && doc.path.as_ref() == Some(&path)
+                {
+                    doc.editorconfig = config;
+                }
+            }
+            app.request_redraw();
+        });
     }
 
     /// 别的窗口把 `from` 移到了 `to`（在那里粘贴了本窗口中剪切的文件）：更新打开的文件、
@@ -655,6 +720,12 @@ impl App {
             }
             PlaceholderAction::OpenWithDefaultApp => self.open_with_default_app(&path),
             PlaceholderAction::Reveal => self.reveal_in_file_manager(&path),
+            PlaceholderAction::SearchMarketplace => {
+                if let Some(extension) = path.extension() {
+                    let query = extension.to_string_lossy().to_lowercase();
+                    self.open_settings_target(crate::winc::SettingsTarget::Marketplace(query));
+                }
+            }
             PlaceholderAction::OpenInBrowser
             | PlaceholderAction::RestartPlugin
             | PlaceholderAction::ShowPluginLog => {}
@@ -683,14 +754,16 @@ impl App {
     /// 在外部终端中打开 `path`。
     ///
     /// 目录打开它自己，文件打开它所在的目录；`path` 为 `None`（没有选中项，也没有打开的文件）
-    /// 时打开工作区的目录，没有工作区时打开环境变量 `HOME` 指定的主目录（未设置时为 `/`）。
+    /// 时打开工作区的目录，没有工作区时打开用户的主目录（找不到时为 `/`）。
     /// 终端程序由配置项 `terminal.external` 指定。基准测量和测试中不启动终端，只记录目录。
     pub(in crate::app) fn open_in_terminal(&mut self, path: Option<&Path>) {
         let dir = match path {
             Some(path) => self.folder_of(path),
             None => match self.editor.root() {
                 Some(root) => root.to_path_buf(),
-                None => std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from),
+                None => {
+                    crate::app::workspace::picker::home_dir().unwrap_or_else(|| PathBuf::from("/"))
+                }
             },
         };
         if self.open_in_builtin_terminal(&dir) {
@@ -1066,6 +1139,13 @@ impl App {
         }
     }
 
+    /// 切到当前窗格的最后一个标签页；没有标签页时不做处理。
+    pub(in crate::app) fn focus_last_tab(&mut self) {
+        if let Some(last) = self.editor.tab_count().checked_sub(1) {
+            self.activate_tab(last);
+        }
+    }
+
     /// 设置什么时候自动保存。
     pub(in crate::app) fn set_auto_save(&mut self, choice: AutoSave) {
         self.config.auto_save = Some(choice);
@@ -1087,8 +1167,11 @@ impl App {
             self.auto_save_active();
         }
 
+        // 有提示框等不能保存的情况时取消计时，不算作尝试过，情况结束后重新计时。
+        let waits = self.config.auto_save == Some(AutoSave::AfterDelay);
+        let blocked = !waits || self.auto_save_blocked();
         let watch = &mut self.auto_save_watch;
-        if self.config.auto_save != Some(AutoSave::AfterDelay) {
+        if blocked {
             watch.due = None;
             watch.pending.clear();
             return None;
@@ -1172,6 +1255,21 @@ impl App {
         }
     }
 
+    /// 窗口上是否有提示框、尚未答复的关闭询问，或已同意退出：此时不自动保存。
+    fn auto_save_blocked(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self
+            .window
+            .handle
+            .as_deref()
+            .is_some_and(crate::macos::has_sheet)
+        {
+            return true;
+        }
+        // 窗口内绘制的提示框与系统的提示框同样处理。
+        self.overlays.alert.is_some() || self.close_dialog_pending() || self.closing.quit_requested
+    }
+
     /// 开启「自动保存」时，保存 `ids` 中有修改的文档。
     ///
     /// 只保存有路径且可写的文档，跳过几种情况：不格式化，因为用户不在操作，不应产生额外改动；正在
@@ -1182,20 +1280,7 @@ impl App {
         if self.config.auto_save.unwrap_or_default() == AutoSave::Off {
             return;
         }
-        #[cfg(target_os = "macos")]
-        if self
-            .window
-            .handle
-            .as_deref()
-            .is_some_and(crate::macos::has_sheet)
-        {
-            return;
-        }
-        // 窗口内绘制的提示框，以及尚未答复的关闭询问，与系统的提示框同样处理。
-        if self.overlays.alert.is_some()
-            || self.close_dialog_pending()
-            || self.closing.quit_requested
-        {
+        if self.auto_save_blocked() {
             return;
         }
         for &id in ids {
@@ -1252,21 +1337,23 @@ impl App {
     /// 窗口重新获得焦点时检查外部修改。
     ///
     /// 所有已打开的文档都与磁盘比对，因为不在已打开目录中的文件不受监视。目录处于监视状态时，
-    /// 文件树和 `⌘P` 的文件表已经保持最新；没有监视（启动监视失败）时，重读文件树，并让
+    /// 文件树和 `⌘P` 的文件表已经保持最新。没有可靠的监视时，重读文件树，并让
     /// `⌘P` 的文件表在下次使用时于后台重新遍历。
     pub(in crate::app) fn check_disk(&mut self) {
         self.check_remote();
         self.sync_documents(|_| true);
-        self.git_rediscover();
+        let reading = self.git_rediscover();
         self.restart_exited_watcher();
+        self.check_user_config();
         self.check_user_snippets();
         // `.git` 在可靠监视范围内时，获焦期间的变化已由监视实时报告，只补查未被监视的仓库。
-        self.git_recheck_unwatched();
+        self.git_recheck_unwatched(reading);
         let live = self
             .disk
             .watcher
             .as_ref()
-            .is_some_and(winc_editor::Watcher::reliable);
+            .is_some_and(winc_editor::Watcher::reliable)
+            && (self.disk.extra_watchers.iter()).all(winc_editor::Watcher::reliable);
         if !live {
             self.rescan_tree(|_| {});
             self.overlays.picker.stale = true;

@@ -75,19 +75,9 @@ impl App {
         page.focus = Some(key.to_owned());
         page.view.choose(key, info.rendered, value);
         let plugin = (!page.detached()).then(|| page.plugin.clone());
-        if let (Some(id), Some(plugins)) = (info.id, self.plugins.as_mut()) {
+        if let Some(id) = info.id {
             let value = value.map_or(Json::Null, |at| Json::Number(f64::from(at)));
-            let persistent = plugins
-                .pages
-                .get(doc)
-                .is_some_and(|page| page.editing.persists(&id, false));
-            plugins.pages.queue_change(doc, id, "selected", value);
-            if persistent {
-                if let Some(page) = plugins.pages.get_mut(doc) {
-                    page.local_revision += 1;
-                }
-                self.page_modified(doc);
-            }
+            self.queue_page_selection(doc, id, value);
             if let Some(plugin) = plugin {
                 self.code_interacted(&plugin);
             }

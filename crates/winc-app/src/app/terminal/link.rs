@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use super::App;
 use super::helper::{bytes_path, reported_path};
-use super::locate::{locations, position, url_across};
+use super::locate::{location_across, position, url_across};
 use super::tab::{TermTab, cells_text, col_at, logical_text};
 use crate::app::NoticeKind;
 use crate::app::plugins::problems::char_column;
@@ -253,9 +253,7 @@ fn link_at(
         };
         return Some((start, end, target));
     }
-    let found = locations(text, true)
-        .into_iter()
-        .find(|l| (l.start..l.end).contains(&col))?;
+    let found = location_across(&rows, at, col, true)?;
     let plain = !found.path.contains(['/', '\\', '.']);
     if plain && !held {
         return None;
@@ -416,18 +414,25 @@ impl App {
                     );
                 }
             }
-            Target::File { path, .. } | Target::Problem { path, .. }
-                if reveal || self.is_folder(&path) =>
-            {
-                self.reveal_path(&path);
-            }
-            Target::File { path, line, col } => {
-                if let Some(line) = line {
-                    self.open_text_path(&path);
-                    self.jump_to(line - 1, col.unwrap_or(1) - 1, 0);
-                } else {
-                    self.open_path(&path);
+            Target::File { path, .. } | Target::Problem { path, .. } if reveal => {
+                let doc_path = self.editor.document_path(&path);
+                if self.path_in_workspace(&doc_path) {
+                    self.show_files();
+                    self.reveal_path(&doc_path);
                 }
+            }
+            Target::File {
+                path,
+                line: Some(line),
+                col,
+            } => {
+                self.open_text_path(&path);
+                self.jump_to(line - 1, col.unwrap_or(1) - 1, 0);
+            }
+            Target::File {
+                path, line: None, ..
+            } => {
+                self.open_terminal_path(path);
             }
             Target::Problem { path, line, col } => {
                 self.open_path_then(&path, move |app| {
@@ -440,6 +445,59 @@ impl App {
         }
         self.request_redraw();
         true
+    }
+
+    /// 打开终端链接指向的无行号路径：本机和已知类型的远端路径直接分发；未知类型的远端路径在
+    /// 后台线程检查是否为目录，避免阻塞界面线程。
+    fn open_terminal_path(&mut self, path: PathBuf) {
+        if !winc_backend::is_remote(&path) {
+            let is_dir = self.is_folder(&path);
+            self.open_terminal_resolved(path, is_dir);
+            return;
+        }
+        if let Some(is_dir) = self.known_folder(&path) {
+            self.open_terminal_resolved(path, is_dir);
+            return;
+        }
+        let Some(proxy) = self.link.proxy.clone() else {
+            self.open_terminal_resolved(path, false);
+            return;
+        };
+        let _ = std::thread::Builder::new()
+            .name("winc-terminal-link".into())
+            .spawn(move || {
+                let is_dir = winc_backend::fs::is_dir(&path);
+                let _ = proxy.send_event(crate::app::UserEvent::TerminalLinkResolved(path, is_dir));
+            });
+    }
+
+    /// 终端链接的远端类型检查完成后的分发：目录在工作区内定位、在工作区外打开文件夹；文件照常
+    /// 在编辑区打开。
+    pub(in crate::app) fn open_terminal_resolved(&mut self, path: PathBuf, is_dir: bool) {
+        if is_dir {
+            self.open_terminal_folder(&path);
+        } else {
+            self.open_path(&path);
+        }
+    }
+
+    /// `path` 是否落在当前打开的工作区任一根目录下。
+    fn path_in_workspace(&self, path: &Path) -> bool {
+        self.editor
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.folder_of(path).is_some())
+    }
+
+    /// 在当前工作区内定位目录 `path`，不在工作区内（或未打开工作区）时作为文件夹打开。
+    fn open_terminal_folder(&mut self, path: &Path) {
+        let doc_path = self.editor.document_path(path);
+        if self.path_in_workspace(&doc_path) {
+            self.show_files();
+            self.reveal_path(&doc_path);
+        } else {
+            self.open_folder(path);
+        }
     }
 }
 

@@ -4,7 +4,20 @@ use super::*;
 use crate::app::plugins::page_input::AnimButton;
 use crate::app::plugins::pages::{Anim, AnimState, MAX_BOX, Media};
 
-/// 登记可见或即将显示的尺寸。按物理像素绘制，限制高倍率屏幕上的缓冲区大小。
+/// 图片本帧的显示结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Shown {
+    /// 显示了这张图片，像素可能是其他尺寸的。
+    Current,
+    /// 这张图片还没有画好，显示了同一处的上一张图片。
+    Previous,
+    /// 还没有可以显示的像素。
+    Waiting,
+    /// 找不到图片、无法解码或超出本帧的像素额度。
+    Failed,
+}
+
+/// 登记可见或即将显示的尺寸。按物理像素绘制，限制高倍率屏幕上的缓冲区大小。`draw` 为假时只登记。
 pub(super) fn pixels(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -12,35 +25,48 @@ pub(super) fn pixels(
     rect: Rect,
     clip: Rect,
     draw: bool,
-) -> Option<bool> {
+) -> Shown {
     if rect.w <= 0.0 || rect.h <= 0.0 {
-        return Some(false);
+        return Shown::Waiting;
     }
     let scale = frame.scale().min(f32::from(MAX_BOX) / rect.w.max(rect.h));
     let side = |n: f32| (n * scale).round().max(1.0) as u32;
     let size = (side(rect.w), side(rect.h));
-    let path = app.request_page_pixels(source.0, source.1, size)?;
+    let Some((path, accepted)) = app.request_page_pixels(source.0, source.1, size) else {
+        return Shown::Failed;
+    };
     if !draw {
-        return Some(false);
+        return Shown::Waiting;
     }
-    let pixels = match app.page_image_slots()?.get(&path)? {
-        ImageSlot::Ready { pixels, .. } => pixels,
-        ImageSlot::Failed => return None,
-        ImageSlot::Loading => return Some(false),
+    let Some((px, current)) = app.page_pixels(source.0, path, size, accepted) else {
+        let failed = !accepted
+            || (app.page_image_slots())
+                .is_none_or(|slots| matches!(slots.get(&path), Some(ImageSlot::Failed)));
+        return if failed {
+            Shown::Failed
+        } else {
+            Shown::Waiting
+        };
     };
-    let exact = pixels.iter().find(|px| (px.width, px.height) == size);
-    let Some(px) = exact.or_else(|| pixels.first()) else {
-        return Some(false);
-    };
-    if exact.is_some() && scale == frame.scale() {
+    if (px.width, px.height) == size && scale == frame.scale() {
         frame.pixels((rect.x, rect.y), px.width, px.height, &px.rgba, clip);
     } else {
-        frame.pixels_scaled(rect, px.width, px.height, &px.rgba, clip);
+        let mut dest = rect;
+        if !current {
+            // 上一张图片的比例可能不同，在新的范围内等比显示。
+            let fit = (rect.w / px.width as f32).min(rect.h / px.height as f32);
+            (dest.w, dest.h) = (px.width as f32 * fit, px.height as f32 * fit);
+        }
+        frame.pixels_scaled(dest, px.width, px.height, &px.rgba, clip);
     }
-    Some(true)
+    if current {
+        Shown::Current
+    } else {
+        Shown::Previous
+    }
 }
 
-/// 图片和命中区域使用相同的裁剪范围。等待像素时返回假，不接受热点点击。
+/// 图片和命中区域使用相同的裁剪范围。等待像素时返回假，不接受热点点击。图片无法显示时才画替代文字。
 pub(super) fn draw(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -54,10 +80,14 @@ pub(super) fn draw(
         return true;
     }
     let ready = pixels(app, frame, (paint.doc, &media.source), rect, clip, true);
-    if ready != Some(true) {
-        let alt = clipped(&mut paint.labels, frame, &media.alt, app.fonts.ui, rect.w);
-        ui_text(frame, app, rect.x, rect, alt, app.palette.text_muted, clip);
-        return ready.is_none();
+    match ready {
+        Shown::Current => {}
+        Shown::Previous | Shown::Waiting => return false,
+        Shown::Failed => {
+            let alt = clipped(&mut paint.labels, frame, &media.alt, app.fonts.ui, rect.w);
+            ui_text(frame, app, rect.x, rect, alt, app.palette.text_muted, clip);
+            return true;
+        }
     }
     if !media.hotspots.is_empty() {
         let index = app.hits.page_images.len();
@@ -98,7 +128,9 @@ pub(super) fn animation(
         .cloned()
         .unwrap_or_else(|| AnimState::initial(anim));
     let image = Rect::new(rect.x, rect.y, width, rect.h - BUTTON_H - 4.0);
-    let ready = draw(app, frame, paint, &anim.frames[state.frame], image, scale);
+    let shown = &anim.frames[state.frame];
+    app.track_page_frame(paint.doc, key, &shown.source);
+    let ready = draw(app, frame, paint, shown, image, scale);
     app.schedule_animation(paint.doc, key, anim, ready);
     let mut ahead = state.clone();
     for _ in 0..2 {

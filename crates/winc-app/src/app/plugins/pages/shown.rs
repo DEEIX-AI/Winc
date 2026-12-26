@@ -1,9 +1,11 @@
 //! 页面在一个标签中的显示状态：用户在标签组中的选择，以及显示出来的可聚焦节点。
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::item_tree::TreeState;
 use super::media::{Anim, Repeat};
 use super::tree::{NodeKind, Nodes, PageNode, tabs_key};
 use super::{LinkTarget, PageAction, PageEvent, PageState, PluginPage, URL_KEY};
@@ -29,7 +31,29 @@ pub(crate) fn link_index(scope: u64, key: &str) -> Option<usize> {
     index.parse().ok()
 }
 
+/// 选项或标题的文字的散列，用于核对同一序号上的内容是否换过。
+pub(crate) fn text_mark(text: &str) -> u64 {
+    winc_typeset::memo_key(|hasher| std::hash::Hash::hash(text, hasher))
+}
+
+/// 标签组 `key` 的 `count` 个标题中，文字为 `title` 的标题的标识。插件给了标识的标签组只有一个标题
+/// 时，文字变化后仍是同一个标题。
+pub(crate) fn title_mark(key: &str, count: usize, title: &str) -> u64 {
+    if count == 1 && !key.starts_with(URL_KEY) {
+        return 0;
+    }
+    text_mark(title)
+}
+
 type LinkStops = HashMap<u64, Vec<(Arc<str>, Arc<str>)>>;
+
+/// 标签组第 `at` 个子节点显示的标题，没有标题时为它的序号。
+pub(crate) fn tab_title(titles: &[String], at: usize) -> Cow<'_, str> {
+    match titles.get(at).filter(|title| !title.trim().is_empty()) {
+        Some(title) => Cow::Borrowed(title),
+        None => Cow::Owned((at + 1).to_string()),
+    }
+}
 
 /// 用户在一个标签组中的选择。
 #[derive(Debug, Clone)]
@@ -138,8 +162,8 @@ impl AnimState {
     }
 }
 
-/// 滚动容器标识、可见节点标识及其相对视口的纵坐标。
-type ScrollAnchor = (Option<Arc<str>>, Arc<str>, f32);
+/// 滚动容器标识、可见节点标识、该节点为树形列表时其中可见的项，以及相对视口的纵坐标。
+type ScrollAnchor = (Option<Arc<str>>, Arc<str>, Option<Arc<str>>, f32);
 
 /// 将键盘交给输入框之前，必须先排出该输入框。
 #[derive(Debug, Clone)]
@@ -191,6 +215,8 @@ pub(crate) struct PageView {
     pub anims: HashMap<Arc<str>, AnimState>,
     /// 各标签组中用户的选择。
     choices: Vec<TabChoice>,
+    /// 内容中各树形列表的展开和选中状态，见 [`PluginPage::sync_trees`]。
+    pub trees: HashMap<Arc<str>, TreeState>,
     /// 显示状态的版本号，选择或折叠块的开合变化时加一，布局据此判断是否重排。
     pub revision: u64,
     /// 输入框高度或表格滚动位置变化后使上次绘制的命中范围失效。
@@ -467,6 +493,76 @@ impl PluginPage {
         found
     }
 
+    /// 当前可见子树中是否包含范围标识为 `scope` 的排版块（用于校验旧 `<details>` 命中）。
+    pub(crate) fn has_visible_scope(&self, scope: u64) -> bool {
+        let PageState::Ready(tree) = &self.state else {
+            return false;
+        };
+        any_node(
+            &tree.roots,
+            &mut Vec::new(),
+            Some(&self.view),
+            &mut |node, path| {
+                matches!(node.kind, NodeKind::Typeset(_)) && node.scope(path) == scope
+            },
+        )
+    }
+
+    /// 当前可见子树中是否仍包含目标地址为 `url` 的链接。
+    pub(crate) fn has_visible_url(&self, url: &str) -> bool {
+        let PageState::Ready(tree) = &self.state else {
+            return false;
+        };
+        any_node(
+            &tree.roots,
+            &mut Vec::new(),
+            Some(&self.view),
+            &mut |node, path| {
+                match &node.kind {
+                NodeKind::Link { url: Some(u), .. } => u == url,
+                NodeKind::Rich(rich) => node
+                    .linked
+                    .iter()
+                    .any(|&i| matches!(&rich.spans[i].style.link, Some(LinkTarget::Url(u)) if &**u == url)),
+                NodeKind::Typeset(_) => self
+                    .view
+                    .links
+                    .get(&node.scope(path))
+                    .is_some_and(|links| links.iter().any(|(_, u)| &**u == url)),
+                _ => false,
+            }
+            },
+        )
+    }
+
+    /// 标签组 `key` 显示出来时，返回第 `at` 个标题的标识。
+    pub(crate) fn tab_mark(&self, key: &str, at: u16) -> Option<u64> {
+        let PageState::Ready(tree) = &self.state else {
+            return None;
+        };
+        let mut found = None;
+        any_node(
+            &tree.roots,
+            &mut Vec::new(),
+            Some(&self.view),
+            &mut |node, path| {
+                let NodeKind::Tabs {
+                    titles, children, ..
+                } = &node.kind
+                else {
+                    return false;
+                };
+                if tabs_key(node.id.as_ref(), path) != key {
+                    return false;
+                }
+                let (at, count) = (usize::from(at), children.len());
+                found = (at < count).then(|| title_mark(key, count, &tab_title(titles, at)));
+                true
+            },
+        );
+        found
+    }
+
     /// 焦点键为 `key` 的显示出来的动画。
     pub(crate) fn anim_of(&self, key: &str) -> Option<Anim> {
         let PageState::Ready(tree) = &self.state else {
@@ -551,6 +647,9 @@ impl PluginPage {
             PageEvent::Activate(id) => tree
                 .visible(id, &self.view)
                 .is_some_and(|n| n.kind.activatable()),
+            PageEvent::ClickItem { id, item } | PageEvent::Expand { id, item, .. } => self
+                .item_tree(id)
+                .is_some_and(|items| items.find(item).is_some()),
             PageEvent::Click(id) if tree.contains(id) => {
                 matches!(self.action_of(id), Some(PageAction::Click(_)))
                     || tree
@@ -629,6 +728,8 @@ impl Stops<'_> {
                         | NodeKind::Link { url: None, .. }
                         | NodeKind::Input { .. }
                         | NodeKind::Control(..)
+                        | NodeKind::Tree(_)
+                        | NodeKind::Canvas(_)
                 ))
         {
             return;
@@ -663,6 +764,16 @@ impl Stops<'_> {
                             PageAction::Control,
                         ));
                     }
+                }
+            }
+            NodeKind::Canvas(_) => {
+                if let Some(id) = &node.id {
+                    self.list.push((id.clone(), PageAction::Canvas));
+                }
+            }
+            NodeKind::Tree(tree) if !tree.items.is_empty() => {
+                if let Some(id) = &node.id {
+                    self.list.push((id.clone(), PageAction::Tree));
                 }
             }
             NodeKind::Anim(_) => {

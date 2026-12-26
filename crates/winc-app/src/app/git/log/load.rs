@@ -122,7 +122,7 @@ impl App {
 
     /// 打开「转到提交号、分支或标签」对话框。
     pub(in crate::app) fn open_go_to_revision(&mut self) {
-        if self.git.root.is_none() {
+        if self.active_log_root().is_none() && self.git.root.is_none() {
             self.flash(t!("git-not-a-repository"));
             return;
         }
@@ -295,11 +295,12 @@ impl App {
             let selected = view.selected_key();
             view.reset();
             if active && let Some(key) = selected {
-                // HEAD 切换后旧提交可能不可达，恢复选择时最多读到上次已经加载的那一批。
+                // HEAD 切换、修改或变基后旧提交可能不可达，恢复选择时最多读到上次已经加载的
+                // 那一批。其他查询至少读 `LOG_SEEK_LIMIT` 个，上方多出许多新提交时仍能找到。
                 let limit = if view.query.branches.iter().any(|b| b == "HEAD") {
                     view.commits.len()
                 } else {
-                    usize::MAX
+                    view.commits.len().max(arrive::LOG_SEEK_LIMIT)
                 };
                 self.git.log.seek = Some((id, arrive::SeekTarget::Commit { key, limit }));
             }

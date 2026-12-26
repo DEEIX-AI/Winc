@@ -416,3 +416,201 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
     );
     delete_for_test(&dir).unwrap();
 }
+
+fn tree(items: Vec<Json>) -> Json {
+    node(
+        "tree",
+        &[("id", text("tree")), ("items", Json::Array(items))],
+    )
+}
+
+fn tree_item(id: &str, expanded: Option<bool>, items: Vec<Json>) -> Json {
+    let mut fields = vec![
+        ("id", text(id)),
+        ("text", text(id)),
+        ("items", Json::Array(items)),
+    ];
+    fields.extend(expanded.map(|value| ("expanded", Json::Bool(value))));
+    Json::object(fields)
+}
+
+fn tree_leaf(id: &str) -> Json {
+    tree_item(id, None, Vec::new())
+}
+
+/// 本帧列表中各行的标识和中心。
+fn tree_rows(app: &App) -> Vec<(String, (f32, f32))> {
+    (app.hits.plugin_page.iter().enumerate())
+        .filter_map(|(index, (rect, _))| {
+            let at = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+            let (_, _, item) = app.page_tree_row(index, at)?;
+            Some((item.to_string(), at))
+        })
+        .collect()
+}
+
+fn tree_ids(app: &App) -> Vec<String> {
+    tree_rows(app).into_iter().map(|(id, _)| id).collect()
+}
+
+/// 自上次调用以来发出的列表事件：方法、项的标识或选中的项、展开状态。
+fn tree_events(app: &mut App) -> Vec<String> {
+    app.flush_page_inputs();
+    (sent_messages(app).iter())
+        .filter_map(|message| {
+            let params = message.get("params")?;
+            let item = params.get("item").and_then(Json::as_str).unwrap_or("-");
+            match message.get("method")?.as_str()? {
+                "winc/click" => Some(format!("click {item}")),
+                "winc/change" => {
+                    let property = params.get("property")?.as_str()?;
+                    let value = params.get("value")?.compact();
+                    Some(format!("{property} {item} {value}"))
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// 重新渲染后按标识保留用户的展开和选中状态，插件给出与上次不同的取值时才改用新值。选中项
+/// 消失后改选上级并告知插件，内容有误的替换不改变列表。
+#[test]
+fn tree_state_follows_item_ids_across_renders() {
+    let (mut app, dir) = page_app("plugin-page-tree-state");
+    let groups = |a: Option<bool>, b: &[&str]| {
+        vec![
+            tree_item("a", a, vec![tree_leaf("x"), tree_leaf("y")]),
+            tree_item("b", None, b.iter().map(|id| tree_leaf(id)).collect()),
+        ]
+    };
+    render_nodes(&mut app, vec![tree(groups(Some(true), &["z"]))]);
+    paint(&mut app);
+    assert_eq!(tree_ids(&app), ["a", "x", "y", "b"]);
+    app.code_fake_sent("acme.a");
+
+    for id in ["a", "b", "z"] {
+        let rows = tree_rows(&app);
+        app.pointer.mouse = rows.iter().find(|(row, _)| row == id).unwrap().1;
+        app.on_mouse_down(MouseButton::Left);
+        app.on_mouse_up(MouseButton::Left);
+        paint(&mut app);
+    }
+    assert_eq!(tree_ids(&app), ["a", "b", "z"]);
+    assert_eq!(
+        tree_events(&mut app),
+        [
+            r#"selected - "a""#,
+            "expanded a false",
+            "click a",
+            r#"selected - "b""#,
+            "expanded b true",
+            "click b",
+            r#"selected - "z""#,
+            "click z",
+        ]
+    );
+
+    let mut items = groups(Some(true), &["new", "z"]);
+    items.reverse();
+    render_nodes(&mut app, vec![tree(items)]);
+    let repeated = tree_item("b", None, vec![tree_leaf("z"), tree_leaf("z")]);
+    update_node(&mut app, "tree", tree(vec![repeated]));
+    paint(&mut app);
+    assert_eq!(tree_ids(&app), ["b", "new", "z", "a"]);
+    assert!(tree_events(&mut app).is_empty());
+
+    update_node(&mut app, "tree", tree(groups(None, &["new"])));
+    paint(&mut app);
+    assert_eq!(tree_ids(&app), ["a", "b", "new"]);
+    assert_eq!(tree_events(&mut app), [r#"selected - "b""#]);
+
+    update_node(&mut app, "tree", tree(groups(Some(true), &["new"])));
+    paint(&mut app);
+    assert_eq!(tree_ids(&app), ["a", "x", "y", "b", "new"]);
+    assert!(tree_events(&mut app).is_empty());
+    delete_for_test(&dir).unwrap();
+}
+
+/// 按下之后插件重绘列表时，松开只作用于按下的那一项，不会落到移到指针下的另一项上。
+#[test]
+fn tree_click_never_lands_on_another_item() {
+    let (mut app, dir) = page_app("plugin-page-tree-press");
+    let show = |app: &mut App, ids: &[&str]| {
+        render_nodes(
+            app,
+            vec![tree(ids.iter().map(|id| tree_leaf(id)).collect())],
+        );
+        paint(app);
+    };
+    show(&mut app, &["x", "y"]);
+    app.code_fake_sent("acme.a");
+
+    app.pointer.mouse = tree_rows(&app)[1].1;
+    app.on_mouse_down(MouseButton::Left);
+    show(&mut app, &["x", "y", "z"]);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(tree_events(&mut app), [r#"selected - "y""#, "click y"]);
+
+    app.on_mouse_down(MouseButton::Left);
+    show(&mut app, &["w", "x", "y"]);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(tree_events(&mut app).is_empty());
+    delete_for_test(&dir).unwrap();
+}
+
+/// 按住期间插件更新页面时，松开仍点击按下的控件，不点击已换掉、禁用或移到指针下的控件。
+#[test]
+fn page_clicks_follow_the_pressed_control_across_updates() {
+    let (mut app, dir) = page_app("plugin-page-click-update");
+    let button = |id: &str, off: bool| {
+        let fields = [("id", text(id)), ("disabled", Json::Bool(off))];
+        node("button", &[&fields[..], &[("text", text("Run"))]].concat())
+    };
+    let tabs = |titles: [&str; 2]| {
+        let child = node("text", &[("text", text("body"))]);
+        let fields = [
+            ("id", text("tabs")),
+            ("titles", Json::Array(titles.map(text).to_vec())),
+            ("children", Json::Array(vec![child.clone(), child])),
+        ];
+        node("tabs", &fields)
+    };
+    let stream = node("text", &[("text", text("more"))]);
+    // 前后的内容、按下的命中范围、松开后发出的消息。
+    let run = || button("run", false);
+    let cases = [
+        (run(), vec![run(), stream], 0, Some("winc/click")),
+        (run(), vec![button("run", true)], 0, None),
+        (run(), vec![button("other", false)], 0, None),
+        (
+            tabs(["a", "b"]),
+            vec![tabs(["a", "b"]), run()],
+            1,
+            Some("winc/change"),
+        ),
+        (tabs(["a", "b"]), vec![tabs(["b", "c"])], 1, None),
+    ];
+    for (at, (before, after, index, expected)) in cases.into_iter().enumerate() {
+        for redrawn in [false, true] {
+            render_nodes(&mut app, vec![before.clone()]);
+            paint(&mut app);
+            let rect = app.hits.plugin_page[index].0;
+            app.pointer.mouse = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+            app.code_fake_sent("acme.a");
+            app.on_mouse_down(MouseButton::Left);
+            render_nodes(&mut app, after.clone());
+            if redrawn {
+                paint(&mut app);
+            }
+            app.on_mouse_up(MouseButton::Left);
+            app.flush_page_inputs();
+            let messages = sent_messages(&mut app);
+            let method = (messages.iter())
+                .filter_map(|message| message.get("method")?.as_str())
+                .find(|name| matches!(*name, "winc/click" | "winc/change"));
+            assert_eq!(method, expected, "case {at}, redrawn {redrawn}");
+        }
+    }
+    delete_for_test(&dir).unwrap();
+}

@@ -9,7 +9,7 @@ use completion::Hint;
 mod display;
 mod edit;
 mod fields;
-pub use edit::{Backup, Saved, move_server_options, server_settings_span};
+pub use edit::{Backup, CommandConflict, Saved, move_server_options, server_settings_span};
 mod plugins;
 mod proxy;
 mod remote_host;
@@ -32,7 +32,7 @@ pub use display::{
     BackgroundFit, BracketGuides, CursorStyle, RenderWhitespace, SmoothCaret, SplitPosition,
     TextWidth,
 };
-pub use fields::set_settings_sections;
+pub use fields::add_settings_sections;
 pub use plugins::plugins_dir;
 pub use remote_host::{ForwardPort, RemoteHost};
 pub use transfer::{Imported, export_config, import_config};
@@ -228,6 +228,9 @@ pub struct Config {
     pub highlight_active_bracket_pair: Option<bool>,
     /// 差异单栏显示：新旧内容上下排列，默认为否（左右并排）。
     pub diff_inline: Option<bool>,
+    /// 并排的差异在每处改动较短的一侧留空，使未更改的行左右始终在同一排，默认为否（只在视口中线
+    /// 附近对齐）；单栏显示时不起作用。
+    pub diff_align_unchanged: Option<bool>,
     /// 差异中较长的未更改内容折叠为一行，默认为是，关闭后差异打开时就是全部展开的。
     pub diff_collapse_unchanged: Option<bool>,
     /// 差异按缩进启发式切分纯新增/纯删除，默认为是（与 `git diff --indent-heuristic` 一致）。
@@ -241,6 +244,8 @@ pub struct Config {
     pub full_tab_names: Option<bool>,
     /// 在标签栏最左侧显示后退和前进按钮，默认为是。
     pub tab_bar_navigation: Option<bool>,
+    /// 在编辑器标签页上显示关闭按钮，默认为是。
+    pub tab_action_close_visibility: Option<bool>,
     /// 双击编辑器的标签时关闭该标签，不再用于保留预览标签，默认为否。
     pub close_tab_on_double_click: Option<bool>,
     /// 单击当前标签时开始重命名其文件，默认为是，关闭后仍可在标签菜单中选择「重命名…」。
@@ -489,6 +494,10 @@ pub struct Config {
     pub network_proxy_ai: Option<bool>,
     /// 是否在光标所在行的末尾淡淡地显示最后修改这一行的作者、时间和提交说明，默认为是。
     pub git_inline_blame: Option<bool>,
+    /// 鼠标悬停在行尾追溯信息上弹出提交详情卡片的延迟（毫秒），默认见
+    /// [`Config::GIT_INLINE_BLAME_HOVER_DELAY`]，可用范围见
+    /// [`Config::GIT_INLINE_BLAME_HOVER_DELAY_RANGE`]。
+    pub git_inline_blame_hover_delay: Option<u64>,
     /// 是否在提交视图的更改下方列出最近的提交和提交图，默认为否。
     pub git_commit_history: Option<bool>,
     /// 是否在提交视图中显示各文件和各组的增删行数，默认为是。
@@ -514,6 +523,9 @@ pub struct Config {
     /// 在打开的目录下查找仓库的层数，默认见 [`Config::REPOSITORY_SCAN_DEPTH`]，可用范围见
     /// [`Config::REPOSITORY_SCAN_DEPTH_RANGE`]。
     pub repository_scan_depth: Option<usize>,
+    /// 忽略的 Git 仓库路径（`git.ignoredRepositories`），支持绝对路径和 `.gitignore` 写法的相对模式；
+    /// 项目配置中的规则追加在用户配置之后。
+    pub git_ignored_repositories: Vec<String>,
     /// 新建工作树的存放目录，按仓库分开：`<目录>/<仓库名>/<分支名>`。
     ///
     /// 开头的 `~/` 指仓库所在系统（本机或 WSL 发行版）中用户的主目录，相对路径相对于主工作树。
@@ -570,15 +582,18 @@ pub struct Config {
     pub format_commands: BTreeMap<String, String>,
     /// 保存时先修复（在格式化之前），默认为否。
     pub fix_on_save: Option<bool>,
+    /// 保存时由语言服务器整理导入（在修复之后、格式化之前），默认为否。
+    pub organize_imports_on_save: Option<bool>,
     /// 各语言的修复命令，键是语言的 id。
     ///
     /// 没写的语言自动选择工具，值为 [`NO_TOOL`] 的语言不修复。
     pub fix_commands: BTreeMap<String, String>,
-    /// 是否启用语言服务器模块（为打开的文件提供语言服务器），默认为否。
+    /// 是否启用语言服务器。没有写明时，有插件或设置提供服务器即启用。
     pub lsp_enabled: Option<bool>,
     /// 是否启用插件模块，默认为否。
     pub plugins_enabled: Option<bool>,
-    /// 是否启用调试模块，默认为否。调试在终端中运行程序，须同时启用终端模块。
+    /// 是否启用调试。没有写明时，有插件或设置提供调试适配器即启用。调试在终端中运行程序，须同时启用
+    /// 终端模块。
     pub debug_enabled: Option<bool>,
     /// 各调试适配器在本机的命令，键是调试配置中 `type` 的值。
     pub debug_adapters: BTreeMap<String, String>,
@@ -784,7 +799,8 @@ impl TreeSortOrder {
 /// 复制路径时用的分隔符。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PathSeparator {
-    /// 保持路径原有的分隔符：本机路径用系统的写法，远端和 WSL 路径用 `/`。
+    /// 保持路径原有的分隔符：本机的路径和 Windows 主机上的绝对路径用系统的写法，其他远端和 WSL
+    /// 路径用 `/`。
     #[default]
     Auto,
     /// 全部写成 `/`。
@@ -1047,6 +1063,10 @@ impl Config {
     ///
     /// 超出范围的值在读入时忽略并报告；上限取自调参，更长的等待与服务失去响应无异。
     pub const AI_TIMEOUT_RANGE: std::ops::RangeInclusive<f32> = 10.0..=600.0;
+    /// 行尾 Git Blame 悬浮卡片显示延迟的默认值（毫秒）。
+    pub const GIT_INLINE_BLAME_HOVER_DELAY: u64 = 900;
+    /// 行尾 Git Blame 悬浮卡片显示延迟的合法范围（毫秒）。
+    pub const GIT_INLINE_BLAME_HOVER_DELAY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=5000.0;
     /// 语言服务器初始化握手的默认最长等待时间（秒）。
     pub const LSP_INITIALIZE_TIMEOUT: u64 = 15;
     /// 语言服务器初始化超时秒数的合法范围（5 到 600 秒）。
@@ -1372,6 +1392,7 @@ impl Config {
     /// # Errors
     ///
     /// 原文件无法读取、命令编辑与磁盘上的修改冲突、备份失败、目录创建失败或写入失败时返回错误。
+    /// 命令编辑的冲突可由 [`CommandConflict::of`] 取出。
     pub fn save_to(&self, path: &Path, base: &Config) -> std::io::Result<Saved> {
         let old = match std::fs::read(path) {
             Ok(bytes) => bytes,
@@ -1393,7 +1414,8 @@ impl Config {
                 } else {
                     source
                 };
-                let edited = edit::prepare_command_save(self, base, root, source)?;
+                let edited = edit::prepare_command_save(self, base, root, source)
+                    .map_err(|e| edit::CommandConflict::wrap(&e, source))?;
                 let servers = if edited.is_none() {
                     edit::merge_lsp_server_settings(self, base, root)?
                 } else {

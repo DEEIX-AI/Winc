@@ -184,3 +184,38 @@ fn go_to_definition_beside_keeps_call_site_pane_and_updates_side_pane() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 无 LSP 时按关联语言收敛项目定义搜索，跳过游戏场景等无关文本资产文件（#2864）。
+#[test]
+fn definition_search_scopes_to_related_languages_and_skips_unrelated_assets() {
+    let dir = sample_folder("def-csharp-scope");
+    let player = dir.join("Player.cs");
+    let enemy = dir.join("Enemy.cs");
+    let scene = dir.join("Main.unity");
+    std::fs::write(
+        &player,
+        "class Player {\n    Enemy target;\n    MonoBehaviour owner;\n}\n",
+    )
+    .unwrap();
+    std::fs::write(&enemy, "class Enemy {}\n").unwrap();
+    std::fs::write(&scene, "class Enemy {}\nclass MonoBehaviour {}\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.open_path(&player);
+
+    // 1. 项目内有 C# 定义时直接跳到 `.cs`，不列出 `.unity` 资产文件中的同名文本。
+    caret_on(&mut app, "Enemy", 0);
+    app.go_to_definition();
+    app.poll_definitions();
+    assert_eq!(active_name(&app), "Enemy.cs");
+
+    // 2. 引擎外部类在 `.cs` 中无定义时，同样跳过 `.unity` 资产文件，不会误跳到场景文件。
+    app.open_path(&player);
+    caret_on(&mut app, "MonoBehaviour", 0);
+    app.go_to_definition();
+    app.poll_definitions();
+    assert_eq!(active_name(&app), "Player.cs");
+    assert!(app.overlays.picker.places().is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

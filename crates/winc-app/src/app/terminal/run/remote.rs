@@ -57,7 +57,7 @@ fn posix(at: &Location, config: &RunConfig) -> String {
     };
     let shell = (own.as_deref().and_then(program_path))
         .map_or_else(|| fallback.to_owned(), |shell| single_quoted(&shell));
-    let words = host_env::posix_env_words(&at.target, &config.env);
+    let words = host_env::posix_env_words(&at.target, &config.env, true);
     let env = match words.is_empty() {
         true => String::new(),
         false => format!("env{words} "),
@@ -75,7 +75,7 @@ fn windows_dir(at: &Location) -> Option<String> {
 /// 登录 shell 为 PowerShell 时的远端命令：先设置变量（见 [`host_env::powershell_env`]），再用
 /// `Set-Location` 进入目录，最后是命令行，由登录的 PowerShell 直接执行。
 fn powershell(at: &Location, config: &RunConfig) -> String {
-    let env = host_env::powershell_env(&at.target, &config.env);
+    let env = host_env::powershell_env(&at.target, &config.env, true);
     let line = command_line(config, ShellKind::PowerShell);
     match windows_dir(at) {
         Some(dir) => {

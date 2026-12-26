@@ -6,6 +6,7 @@ mod code_asks;
 mod code_edit;
 mod code_host;
 mod code_nodes;
+mod code_notes;
 mod commands;
 mod community;
 mod confirm;
@@ -21,6 +22,8 @@ mod key_when;
 mod lifecycle;
 mod overflow;
 mod page;
+mod palette;
+mod pickers;
 #[cfg(unix)] // 用 `sh` 作为一定能在 `PATH` 中找到的程序
 mod requires;
 mod runs;

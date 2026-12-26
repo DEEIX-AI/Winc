@@ -51,6 +51,14 @@ pub enum ContextVariable {
     GitTag,
     /// Git 菜单所指的储藏，例如 `stash@{0}`。
     GitStash,
+    /// 快速打开面板中来源前缀之后的输入。
+    PickerQuery,
+    /// 快速打开面板中选中项的值。
+    PickerValue,
+    /// 快速打开面板中选中项的文字。
+    PickerLabel,
+    /// 快速打开面板中选中项的说明。
+    PickerDetail,
 }
 
 impl ContextVariable {
@@ -64,6 +72,14 @@ impl ContextVariable {
 }
 
 impl ContextVariable {
+    /// 是否为只有快速打开面板的来源提供的变量。
+    pub fn is_picker(self) -> bool {
+        matches!(
+            self,
+            Self::PickerQuery | Self::PickerValue | Self::PickerLabel | Self::PickerDetail
+        )
+    }
+
     /// 是否是光标或选区的行列号：需要当前文件已在编辑器中打开，不要求选中文本。
     pub fn is_position(self) -> bool {
         matches!(
@@ -126,6 +142,10 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
                 "git:branch" => ContextVariable::GitBranch,
                 "git:tag" => ContextVariable::GitTag,
                 "git:stash" => ContextVariable::GitStash,
+                "picker:query" => ContextVariable::PickerQuery,
+                "picker:value" => ContextVariable::PickerValue,
+                "picker:label" => ContextVariable::PickerLabel,
+                "picker:detail" => ContextVariable::PickerDetail,
                 _ => {
                     let reference = if let Some(key) = name.strip_prefix("setting:") {
                         Reference::Setting(key)
@@ -140,6 +160,7 @@ pub fn references(mut text: &str) -> impl Iterator<Item = (&str, Option<Referenc
                         || name.starts_with("host:")
                         || name.starts_with("plugin:")
                         || name.starts_with("git:")
+                        || name.starts_with("picker:")
                     {
                         Reference::Unknown(name)
                     } else {
@@ -267,6 +288,10 @@ pub(super) fn variable_name(variable: ContextVariable) -> &'static str {
         ContextVariable::GitBranch => "git:branch",
         ContextVariable::GitTag => "git:tag",
         ContextVariable::GitStash => "git:stash",
+        ContextVariable::PickerQuery => "picker:query",
+        ContextVariable::PickerValue => "picker:value",
+        ContextVariable::PickerLabel => "picker:label",
+        ContextVariable::PickerDetail => "picker:detail",
     }
 }
 

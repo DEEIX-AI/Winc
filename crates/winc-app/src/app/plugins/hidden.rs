@@ -159,6 +159,7 @@ pub(super) fn blocked(
     if !manifest.compatible {
         return Some(Blocked::Incompatible);
     }
+    let global_set = global.contains_key(&manifest.id);
     let global = global.get(&manifest.id).copied().unwrap_or(false);
     let requested = project.and_then(|project| {
         let active = project.active.get(&manifest.id)?;
@@ -169,10 +170,13 @@ pub(super) fn blocked(
     if !global && !loading && !matches!(requested, Some((_, true))) {
         return Some(Blocked::Off);
     }
+    // 官方插件自动安装时的批准只用于其工具，不能直接放行项目的启用请求。
+    let tools_only_approval = official::provides(plugin, state) && !global_set;
     let key = plugin.approval_key(&manifest.id);
-    if state
-        .plugin_grants(key, &manifest.version, &manifest.permissions)
-        .is_none()
+    if tools_only_approval
+        || state
+            .plugin_grants(key, &manifest.version, &manifest.permissions)
+            .is_none()
     {
         return Some(Blocked::NotApproved);
     }
@@ -293,7 +297,11 @@ fn clause_text(clause: Clause, when: &When, languages: &[&winc_syntax::Language]
 }
 
 /// 返回命令不能运行的原因 `need` 的说明。`command` 为该命令，`languages` 为可用的语言。
-fn need_text(need: Need, command: &PluginCommand, languages: &[&winc_syntax::Language]) -> String {
+pub(super) fn need_text(
+    need: Need,
+    command: &PluginCommand,
+    languages: &[&winc_syntax::Language],
+) -> String {
     match need {
         Need::Git => t!("settings-plugin-hidden-git").to_owned(),
         Need::File => t!("settings-plugin-hidden-file").to_owned(),

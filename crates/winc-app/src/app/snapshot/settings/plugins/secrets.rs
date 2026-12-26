@@ -8,8 +8,8 @@ use crate::app::plugins::secrets::{self, DOTS};
 use crate::credentials;
 use winc_layout::PluginInputPart;
 
-const TOKEN: Setting = Setting::PluginValue(0, 0, SettingType::Secret);
-const SPARE: Setting = Setting::PluginValue(0, 2, SettingType::Secret);
+const TOKEN: Setting = Setting::PluginValue(0, 0, SettingType::Secret, SettingsPage::Plugins);
+const SPARE: Setting = Setting::PluginValue(0, 2, SettingType::Secret, SettingsPage::Plugins);
 
 /// 在 `dir` 中安装并启用标识为 `id` 的插件：两项机密设置、一项普通设置、一项机密输入，命令
 /// `check` 在环境变量中引用设置，命令 `login` 引用输入。

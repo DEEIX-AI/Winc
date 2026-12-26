@@ -49,6 +49,11 @@ impl App {
         self.current_session()?.python.clone()
     }
 
+    /// 用户为打开的这组目录选择的语言 `language` 的解释器，只有 Python 的解释器可以选择。
+    pub(in crate::app) fn chosen_interpreter(&self, language: &str) -> Option<PathBuf> {
+        self.chosen_python().filter(|_| language == "python")
+    }
+
     /// 为打开的这组目录选择解释器 `python`，`None` 表示自动选择；写入现场。
     pub(in crate::app) fn choose_python(&mut self, python: Option<PathBuf>) {
         let Some(key) = self.session_key() else {

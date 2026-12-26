@@ -1,6 +1,7 @@
 //! 各区域的点击：全局搜索面板、设置浮层、快速打开、输入框、文件树、编辑区。
 
 use super::*;
+use crate::app::diff::SelectUnit;
 use crate::app::editor::definition::PlacesKind;
 use winc_layout::PanelButton;
 
@@ -46,6 +47,10 @@ impl App {
                 return None;
             }
             return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
+        }
+
+        if let Some(index) = self.section_header_at(x, y) {
+            return Some(Hover::Section(index));
         }
 
         // 提交视图：输入框之外按绘制时记下的位置找。
@@ -555,6 +560,10 @@ impl App {
             self.click_outline(x, y);
             return true;
         }
+        if let Some(index) = self.section_header_at(x, y) {
+            self.toggle_section(index);
+            return true;
+        }
 
         if self.commit_shown() && y >= self.panel_rect().y {
             if self.on_sidebar_splitter(x, y) {
@@ -844,18 +853,23 @@ impl App {
                 self.start_column_select(x, y);
                 return;
             }
+            if count > 1 {
+                self.add_selection_at(pos, SelectUnit::of(count));
+                return;
+            }
             // 添加光标可能滚动视图，按下处的行列在此之前换算。
             let columns = Self::alt_drag_selects_columns()
                 .then(|| self.line_at_units(x.max(l.text.x), y))
                 .flatten();
-            if count == 1 {
-                let before = self.editor.active().map(|d| d.selections().0.len());
-                self.toggle_cursor(pos);
-                // 点在已有的光标上是移除，不继续拖动。
-                let added = self.editor.active().map(|d| d.selections().0.len()) > before;
-                if added && columns.is_none() {
-                    self.start_text_drag(Drag::AddSelect { origin: pos });
-                }
+            let before = self.editor.active().map(|d| d.selections().0.len());
+            self.toggle_cursor(pos);
+            // 点在已有的光标上是移除，不继续拖动。
+            let added = self.editor.active().map(|d| d.selections().0.len()) > before;
+            if added && columns.is_none() {
+                self.start_text_drag(Drag::AddSelect {
+                    unit: SelectUnit::Char,
+                    origin: (pos, pos),
+                });
             }
             if let Some(anchor) = columns {
                 self.start_text_drag(Drag::ColumnClick {

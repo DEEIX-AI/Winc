@@ -107,6 +107,7 @@ impl App {
             self.disk.loads.then.push((id, then));
         }
         self.load_active_in_background();
+        self.watch_document_dirs();
     }
 
     /// 当前标签尚未读取、也没有正在进行的读取时，交给后台读取。

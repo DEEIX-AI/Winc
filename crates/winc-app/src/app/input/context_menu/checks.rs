@@ -76,6 +76,9 @@ impl App {
         if let MenuCommand::ShowTab(i) = command {
             return Some(self.editor.active == Some(i));
         }
+        if let MenuCommand::ShowTableSheet(i) = command {
+            return Some(self.active_table().is_some_and(|v| v.sheet == i));
+        }
         if let MenuCommand::DebugSelect(i) = command {
             return Some(self.debug_choice(&self.debug_choices()) == Some(i));
         }
@@ -236,6 +239,9 @@ impl App {
                     .is_some_and(|(choice, _)| *choice == current)
             }
             MenuCommand::NamedTheme(dark, i) => self.theme_slot(dark) == i,
+            MenuCommand::PluginCategory(category) => {
+                self.settings.listed.plugin_category == category
+            }
             MenuCommand::PluginChoice(index) => match target {
                 Some(MenuTarget::PluginChoice(row)) => self
                     .plugin_setting(*row)
@@ -348,6 +354,7 @@ impl App {
                 })
             }
             MenuCommand::SplitPreviewPosition(position) => self.split_position() == position,
+            MenuCommand::ToggleOutline => self.config.outline != Some(false),
             MenuCommand::OutlinePosition(position) => {
                 self.config.outline_position.unwrap_or_default() == position
             }

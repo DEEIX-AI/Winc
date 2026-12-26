@@ -1,5 +1,6 @@
 //! 插件页面上的输入框：键盘焦点、按键、改动的合并发送与提交。
 
+use winc_config::Json;
 use winit::event::KeyEvent;
 
 use super::super::pages::{MAX_CODE_TEXT, PageField, controls::InputKind};
@@ -256,6 +257,8 @@ impl App {
             match home {
                 Focus::SidebarPage => self.on_key_sidebar_page(event),
                 Focus::PanelPage => self.on_key_panel_page(event),
+                Focus::DockPage => self.on_key_dock_page(event),
+                Focus::SectionPage(doc) => self.on_key_section_page(doc, event),
                 _ => self.on_key_editor(&EditorKey::of(event), cmd),
             }
             return;
@@ -282,6 +285,7 @@ impl App {
         if !matches!(key, Key::Named(NamedKey::Escape)) {
             self.page_interaction(Some(doc));
         }
+        self.set_page_keyboard(true);
         if self.ink_typing(doc) {
             match key {
                 Key::Named(NamedKey::Escape) => {
@@ -506,6 +510,7 @@ impl App {
             return;
         };
         page.sync_view();
+        let moved = page.sync_trees();
         if let Some(Reveal::Field(id, _)) = &page.view.reveal
             && page.action_of(id) != Some(PageAction::Field)
         {
@@ -520,6 +525,10 @@ impl App {
         }
         if typing && page.focused_input().is_none() && !self.ink_typing(doc) {
             self.leave_page_field(doc);
+        }
+        for (id, item) in moved {
+            let item = item.map_or(Json::Null, |item| Json::String(item.to_string()));
+            self.queue_page_selection(doc, id, item);
         }
     }
 }

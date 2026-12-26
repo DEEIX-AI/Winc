@@ -76,6 +76,11 @@ impl App {
                     );
                 }
             }
+            MenuTarget::PluginNotes(notes) => {
+                if let MenuCommand::PageOption(index) = command {
+                    self.plugin_note_chosen(&notes, index);
+                }
+            }
             MenuTarget::PageSelect(doc, id, options, _) => {
                 if let MenuCommand::PageOption(index) = command {
                     self.choose_page_option(doc, &id, &options, index);
@@ -239,12 +244,12 @@ impl App {
                 MenuCommand::MoveOutline(position) => self.set_outline_position(position),
                 _ => {}
             },
-            MenuTarget::OutlineHeader => {
-                if let MenuCommand::MoveOutline(position) = command {
-                    self.set_outline_position(position);
-                }
-            }
-            MenuTarget::TerminalTab(id) => {
+            MenuTarget::OutlineHeader | MenuTarget::SectionHeader => match command {
+                MenuCommand::MoveOutline(position) => self.set_outline_position(position),
+                MenuCommand::ToggleOutline => self.toggle_outline_setting(),
+                _ => {}
+            },
+            MenuTarget::TerminalTab(id, pane) => {
                 let Some(index) = self.activate_terminal_menu_target(id) else {
                     return;
                 };
@@ -263,6 +268,7 @@ impl App {
                         self.move_terminal_to_other_dock();
                     }
                     MenuCommand::MoveTerminalToEditor => self.move_terminal_to_editor(),
+                    MenuCommand::CloseTerminal if pane => self.close_terminal_pane(),
                     MenuCommand::CloseTerminal => self.close_terminal_tab_shown(index),
                     MenuCommand::CloseOtherTerminals => self.close_other_terminal_tabs(id),
                     _ => {}
@@ -656,13 +662,6 @@ impl App {
                 self.settings_choose_tool(tool_setting(task, id), command)
             }
             MenuTarget::LspServer(id, slot) => self.settings_choose_lsp(id, slot, command),
-            MenuTarget::AddLspLanguage => {
-                if let MenuCommand::Language(i) = command
-                    && let Some(&language) = self.editor.languages().get(i)
-                {
-                    self.settings_add_lsp_language(language);
-                }
-            }
             MenuTarget::Keymap => match command {
                 MenuCommand::KeymapPreset(preset) => self.set_keymap_preset(preset),
                 MenuCommand::ImportKeymap(i) => self.import_keymap(i),
@@ -763,6 +762,11 @@ impl App {
                     self.activate_tab(i);
                 }
             }
+            MenuTarget::TableSheets => {
+                if let MenuCommand::ShowTableSheet(i) = command {
+                    self.select_table_sheet(i);
+                }
+            }
             MenuTarget::Lsp(id) => {
                 self.run_lsp_command(command, id);
             }
@@ -782,6 +786,7 @@ impl App {
                 _ => {}
             },
             MenuTarget::InstallPlugin
+            | MenuTarget::PluginCategory
             | MenuTarget::Plugin(_)
             | MenuTarget::CommunityPlugin(_)
             | MenuTarget::PluginChoice(_)
@@ -985,15 +990,7 @@ impl App {
     pub(super) fn activate_terminal_menu_target(&mut self, id: u16) -> Option<usize> {
         let group = self.terminal.group_of(id)?;
         self.focus_terminal_group(group);
-        let index = self
-            .terminal
-            .tabs
-            .iter()
-            .position(|tab| tab.panes().any(|pane| pane.id == id))?;
-        let tab = &self.terminal.tabs[index];
-        let pane = tab.pane_index(id)?;
-        self.select_terminal_pane(index, pane);
-        Some(index)
+        self.select_terminal_id(id)
     }
 
     fn run_terminal_command(&mut self, command: MenuCommand, block: Option<u32>) {
@@ -1097,6 +1094,7 @@ impl App {
             MenuCommand::CompareWithBranch => {
                 self.open_compare_branch_picker(root.to_path_buf());
             }
+            MenuCommand::OpenInNewWindow => self.new_window(Some(root.to_path_buf())),
             MenuCommand::Reveal => self.reveal_in_file_manager(root),
             MenuCommand::OpenInTerminal => self.open_in_terminal(Some(root)),
             MenuCommand::CopyPath => self.copy_path(root, false),
@@ -1184,6 +1182,7 @@ impl App {
             }
             MenuCommand::Close => self.close_tabs(selection()),
             MenuCommand::MoveToNewWindow => self.move_tabs_to_new_window(&selection()),
+            MenuCommand::CopyToNewWindow => self.copy_tabs_to_new_window(&selection()),
             MenuCommand::MoveToOtherWindow => self.move_tabs_to_other_window(&selection()),
             MenuCommand::SplitRight | MenuCommand::SplitDown => {
                 self.activate_tab(index);

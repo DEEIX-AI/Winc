@@ -36,7 +36,8 @@ pub fn reveal_label() -> &'static str {
 ///
 /// # Errors
 ///
-/// 无法启动系统的打开命令（`open`、`rundll32`、`xdg-open`）时返回 `io::Error`。
+/// 无法启动系统的打开命令（`open`、`xdg-open`）或创建后台线程时返回 `io::Error`。Windows 上没有
+/// 对应的应用或文件不存在时由系统提示。
 pub fn open_with_default_app(path: &Path) -> io::Result<()> {
     // 交给本机的程序，只接受本机路径：远端主机上的文件无法由本机的程序打开。
     winc_backend::ensure_local(path)?;
@@ -49,14 +50,20 @@ pub fn open_with_default_app(path: &Path) -> io::Result<()> {
     if cfg!(target_os = "macos") {
         spawn(Command::new("open").arg(path))
     } else if cfg!(windows) {
-        // 不经过 `cmd /C start`：`cmd` 会解释参数中的 `&`、`|`、`%`，网址或文件名中的这些
-        // 字符可以拼出另一条命令。`url.dll` 的 `FileProtocolHandler` 按默认应用打开网址和文件，
-        // 参数原样交给它，不再经过任何解释。
-        spawn(
-            Command::new("rundll32.exe")
-                .arg("url.dll,FileProtocolHandler")
-                .arg(path),
-        )
+        #[cfg(windows)]
+        if !cfg!(test) {
+            // 不经过 `cmd /C start`：`cmd` 会解释参数中的 `&`、`|`、`%`，网址或文件名中的这些
+            // 字符可以拼出另一条命令。外壳的接口原样接收网址和文件的路径，不再经过任何解释。
+            let path = path.to_path_buf();
+            std::thread::Builder::new()
+                .name("winc-open".to_owned())
+                .spawn(move || {
+                    if let Err(e) = crate::windows::shell_open(&path, None) {
+                        eprintln!("winc: 无法用默认应用打开：{e}");
+                    }
+                })?;
+        }
+        Ok(())
     } else {
         spawn(Command::new("xdg-open").arg(path))
     }
@@ -420,11 +427,14 @@ pub fn trash_many(
         if !local_batch.is_empty() {
             match crate::windows::move_all_to_recycle_bin(&local_batch) {
                 Ok(()) => results.extend(local_batch.into_iter().map(|p| (p, Ok(())))),
-                Err(e) => {
-                    if let Some(first) = local_batch.into_iter().next() {
-                        results.push((first, Err(e)));
-                    }
-                }
+                // 系统只返回一个错误：已不在原处的项算移走了，其余各项都报这个错误。
+                Err(e) => results.extend(local_batch.into_iter().map(|path| {
+                    let result = match is_gone(&path) {
+                        true => Ok(()),
+                        false => Err(io::Error::new(e.kind(), e.to_string())),
+                    };
+                    (path, result)
+                })),
             }
         }
         return results;
@@ -503,16 +513,21 @@ fn show_items(path: &Path) -> zbus::Result<()> {
 
 /// 未指定终端程序时依次尝试的终端程序名。
 ///
-/// 顺序即优先级：先是发行版设置的默认终端（Debian 系的替代项），再是各桌面环境自带的，
-/// 最后是 X 自带的。取第一个在环境变量 `PATH` 的目录中存在可执行文件的项；数量由这些候选项
-/// 决定。
-const TERMINALS: [&str; 6] = [
+/// 顺序即优先级：先是发行版设置的默认终端（Debian 系的替代项），再是各桌面环境自带的和 X
+/// 自带的，最后是其他常见的终端。取第一个在环境变量 `PATH` 的目录中存在可执行文件的项。数量由
+/// 这些候选项决定。
+const TERMINALS: [&str; 11] = [
     "x-terminal-emulator",
     "gnome-terminal",
     "konsole",
     "xfce4-terminal",
     "mate-terminal",
     "xterm",
+    "ptyxis",
+    "kitty",
+    "alacritty",
+    "foot",
+    "ghostty",
 ];
 
 /// `path` 所在的位置是否没有废纸篓，删除后无法恢复：远端主机上的路径，以及 Windows
@@ -567,7 +582,21 @@ pub fn open_terminal(dir: &Path, app: Option<&str>) -> io::Result<()> {
                     .map(str::to_owned)
             })
             .unwrap_or_else(|| TERMINALS[0].to_owned());
-        spawn(Command::new(app).current_dir(dir))
+        let mut command = Command::new(&app);
+        command.current_dir(dir);
+        // 这两个程序由已经运行的实例打开窗口，不使用新进程的工作目录，目录须以参数给出。
+        match Path::new(&app).file_name().and_then(|name| name.to_str()) {
+            Some("ptyxis") => {
+                command.args(["--new-window", "-d"]).arg(dir);
+            }
+            Some("ghostty") => {
+                let mut option = std::ffi::OsString::from("--working-directory=");
+                option.push(dir);
+                command.arg(option);
+            }
+            _ => {}
+        }
+        spawn(&mut command)
     }
 }
 

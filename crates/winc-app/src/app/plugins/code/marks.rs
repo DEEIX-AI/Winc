@@ -23,8 +23,8 @@ pub(super) const MAX_PER_MESSAGE: usize = 10_000;
 pub(super) const MAX_FILE_MARKS: usize = 100_000;
 
 /// 一个文件的标记。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::app) enum FileMark {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum FileMark {
     /// 与 Git 状态相同的改动。
     Change(Change),
     /// 不受版本管理，文件树中用淡色绘制，其下的各项同样处理。
@@ -32,7 +32,7 @@ pub(in crate::app) enum FileMark {
 }
 
 /// 读取文件标记的种类。
-fn file_kind(kind: &str) -> Option<FileMark> {
+pub(super) fn file_kind(kind: &str) -> Option<FileMark> {
     let change = match kind {
         "added" => Change::Added,
         "modified" => Change::Modified,
@@ -94,11 +94,7 @@ pub(super) fn set_file_marks(params: &Json) -> Result<Inbound, Reason> {
             Ok((read_file_ref(mark, METHOD, Some("marks"))?, kind))
         })
         .collect::<Result<Vec<_>, Reason>>()?;
-    let replace = match params.get("replace") {
-        None | Some(Json::Null) => false,
-        Some(Json::Bool(replace)) => *replace,
-        Some(_) => return Err(bad("replace")),
-    };
+    let replace = messages::optional_bool(params, METHOD, "replace")?.unwrap_or(false);
     Ok(Inbound::SetFileMarks(FileMarksUpdate { marks, replace }))
 }
 

@@ -118,7 +118,7 @@ impl EditorState {
             index,
             mark,
             input,
-            paint: Default::default(),
+            layout: Default::default(),
         }));
     }
     fn finish(&mut self, mut d: DragInk) -> bool {
@@ -491,6 +491,9 @@ impl App {
             .page_at(pos.0, pos.1)
             .or_else(|| self.docked_page_at(pos.0, pos.1));
         let view = doc.and_then(|doc| self.under(doc, pos));
+        if self.canvas_takes_touch() {
+            return true;
+        }
         let Some(v) = self.views_mut() else {
             return false;
         };
@@ -524,6 +527,11 @@ impl App {
         let Some(view) = self.active_view(doc) else {
             return false;
         };
+        self.ink_step(view, redo)
+    }
+
+    /// 撤销或重做视图 `view` 中的一步批注，视图没有批注会话时返回 `false`。
+    fn ink_step(&mut self, view: u64, redo: bool) -> bool {
         let Some(e) = self.ink_mut(view) else {
             return false;
         };
@@ -575,6 +583,16 @@ impl App {
         b: Button,
         anchor: Option<Rect>,
     ) {
+        let zoom = match b {
+            Button::ZoomOut => Some(Some(false)),
+            Button::ZoomReset => Some(None),
+            Button::ZoomIn => Some(Some(true)),
+            _ => None,
+        };
+        if let Some(up) = zoom {
+            self.zoom_view(view, up, None);
+            return;
+        }
         if self.page_request_pending(doc) && matches!(b, Button::Save | Button::Revert) {
             return;
         }
@@ -609,7 +627,7 @@ impl App {
         }
         match b {
             Button::Undo | Button::Redo => {
-                self.ink_history(b == Button::Redo);
+                self.ink_step(view, b == Button::Redo);
             }
             Button::Save => self.save_page(doc, None, None),
             Button::Revert if e.bar.confirm.is_some() => {

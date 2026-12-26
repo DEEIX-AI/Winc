@@ -849,3 +849,60 @@ fn log_image_diff_keeps_the_old_preview_when_the_new_image_is_corrupt() {
     assert!(view.editable_path(0).is_none() && view.editable_path(1).is_none());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn single_file_window_can_open_git_file_history_without_opening_folder() {
+    let root = search_folder("git-single-file-history");
+    if !make_repo(&root) {
+        return;
+    }
+    let file = root.join("src/example.rs");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "fn one() {}\n").unwrap();
+    git_in(&root, &["add", "src/example.rs"]);
+    git_in(&root, &["commit", "-qm", "first example"]);
+    fs::write(&file, "fn two() {}\n").unwrap();
+    git_in(&root, &["add", "src/example.rs"]);
+    git_in(&root, &["commit", "-qm", "second example"]);
+
+    let mut app = blank_app(false);
+    app.settings_toggle(Setting::GitModule);
+    app.open_path(&file);
+    assert!(app.editor.root().is_none());
+    assert!(app.git.root.is_none());
+
+    app.git_current_file_history();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        app.poll_log();
+        if let Some(view) = app.log_view()
+            && !view.commits.is_empty()
+        {
+            assert_eq!(view.commits[0].subject, "second example");
+            assert!(view.commits.iter().any(|c| c.subject == "first example"));
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "single-file history did not load"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(app.editor.root().is_none());
+    assert!(app.git.root.is_none());
+    assert!(app.git.repositories.is_empty());
+
+    // 仓库外单独打开的文件仍提示不在 Git 仓库中。
+    let outside_dir = search_folder("git-single-file-outside");
+    let outside_file = outside_dir.join("plain.txt");
+    fs::write(&outside_file, "hello\n").unwrap();
+    let mut outside = blank_app(false);
+    outside.settings_toggle(Setting::GitModule);
+    outside.open_path(&outside_file);
+    outside.git_current_file_history();
+    assert!(outside.log_view().is_none());
+    assert!(outside.status.message.is_some());
+
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&outside_dir);
+}

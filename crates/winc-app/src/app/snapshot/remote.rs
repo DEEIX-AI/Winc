@@ -723,3 +723,45 @@ fn files_copied_in_a_remote_tree_are_pasted_there() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(stale.parent().unwrap());
 }
+
+#[test]
+fn remote_ssh_host_is_shown_in_status_bar_left_pill() {
+    let _connections = remote_test();
+    let base = search_folder("remote-status-ip");
+    let dir = base.join("root");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let target = loopback("root@124.221.42.97");
+    let root = winc_backend::virtual_path(&target, dir.as_os_str().as_bytes());
+    let mut app = blank_app(false);
+    app.config.remote_enabled = Some(true);
+    app.open_folder(&root);
+    app.open_path(&root.join("main.rs"));
+    paint(&mut app);
+
+    let (badge, troubled) = app.remote_status_badge().expect("remote status badge");
+    assert_eq!(badge, "SSH: root@124.221.42.97");
+    assert!(!troubled);
+    assert_eq!(app.project_name().as_deref(), Some("root"));
+    assert_eq!(
+        crate::app::git::worktree::remote_kind_tag(&root),
+        Some("[SSH]")
+    );
+    assert_eq!(app.crumbs()[0].name, "root");
+
+    let (rect, _) = app
+        .hits
+        .status
+        .iter()
+        .find(|(_, item)| *item == crate::app::StatusItem::Remote)
+        .expect("remote pill hit rect");
+    assert!(
+        rect.x < app.layout.status.x + 40.0,
+        "pill at left: {rect:?}"
+    );
+    assert!(rect.w > 120.0, "pill wide enough for full IP: {rect:?}");
+
+    remote::disconnect(&target);
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -33,7 +33,11 @@ impl App {
             && self.plugins.is_some()
             && matches!(
                 self.focus,
-                Focus::Editor | Focus::SidebarPage | Focus::PanelPage
+                Focus::Editor
+                    | Focus::SidebarPage
+                    | Focus::PanelPage
+                    | Focus::DockPage
+                    | Focus::SectionPage(_)
             )
             && let Some(doc) = self.keyboard_page()
         {
@@ -47,7 +51,11 @@ impl App {
             && self.plugins.is_some()
             && matches!(
                 self.focus,
-                Focus::Editor | Focus::SidebarPage | Focus::PanelPage
+                Focus::Editor
+                    | Focus::SidebarPage
+                    | Focus::PanelPage
+                    | Focus::DockPage
+                    | Focus::SectionPage(_)
             )
             && self.ink_history(action == Redo)
         {
@@ -132,6 +140,7 @@ impl App {
             Settings => self.open_settings(),
             ExportSettings => self.pick(Pick::ExportSettings),
             OpenConfigFile => self.open_global_config(),
+            OpenProjectConfigFile => self.open_project_config(),
             ImportSettings => self.pick(Pick::ImportSettings),
             ReleaseNotes => self.open_release_notes(crate::release_notes::Scope::All),
             RecentNotices => self.open_notice_history(),
@@ -206,6 +215,7 @@ impl App {
             MoveToSplitRight => self.move_to_split(Axis::Row),
             MoveToSplitDown => self.move_to_split(Axis::Column),
             MoveToNewWindow => self.move_tabs_to_new_window(&self.tab_selection()),
+            CopyToNewWindow => self.copy_tabs_to_new_window(&self.tab_selection()),
             MoveToOtherWindow => self.move_tabs_to_other_window(&self.tab_selection()),
             Unsplit => self.unsplit_editor(),
             NextPane => self.cycle_pane(true),
@@ -228,6 +238,7 @@ impl App {
                     self.focus_tab_number(index);
                 }
             }
+            SelectLastTab => self.focus_last_tab(),
             SwitchTab => self.switch_tab(true),
             SwitchTabBack => self.switch_tab(false),
             CloseFolder => self.close_folder(),
@@ -602,7 +613,7 @@ impl App {
             ToggleSidebar => self.toggle_sidebar(),
             CollapseAllFolders => self.run_tree_tool(winc_layout::TreeTool::CollapseAll),
             FocusSidebar => self.focus_sidebar(),
-            ShowFiles => self.show_files(),
+            ShowFiles => self.toggle_files(),
             IncreaseFontSize => self.step_font_size(Some(true)),
             DecreaseFontSize => self.step_font_size(Some(false)),
             ResetFontSize => self.step_font_size(None),
@@ -934,6 +945,7 @@ impl App {
             Action::ToggleProblems if !self.lsp_problems_enabled() => return false,
             Action::RunConfiguration
             | Action::EditProjectSnippets
+            | Action::OpenProjectConfigFile
             | Action::CollapseAllFolders
             | Action::NewFileInCurrentFolder
             | Action::NewFileInRoot
@@ -1079,7 +1091,11 @@ impl App {
             action if action.markdown_only() && !self.markdown_keys() => return false,
             Action::EditRunConfigurations if self.editor.root().is_none() => return false,
             Action::StartDebugging if !self.can_start_debugging() => return false,
-            Action::StopDebugging if !self.debugging() && !self.debug_building() => return false,
+            Action::StopDebugging
+                if !self.debugging() && !self.debug_building() && !self.debug_waiting() =>
+            {
+                return false;
+            }
             Action::RestartDebugging
                 if !self.debugging()
                     || self.debug_building()
@@ -1108,7 +1124,7 @@ impl App {
                 return false;
             }
             Action::MoveToOtherWindow if !self.link.shared.others() => return false,
-            Action::MoveToNewWindow | Action::MoveToOtherWindow
+            Action::MoveToNewWindow | Action::CopyToNewWindow | Action::MoveToOtherWindow
                 if !self
                     .editor
                     .active()

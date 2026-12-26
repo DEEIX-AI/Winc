@@ -77,7 +77,7 @@ pub(super) fn draw_arrow(
         return;
     }
     let lh = app.fonts.line_height;
-    let pad = crate::app::diff::DIFF_GUTTER_PAD;
+    let pad = crate::app::diff::diff_fold_pad(view.is_unified());
     let x = if view.is_unified() {
         if side == LEFT {
             pane.gutter.x

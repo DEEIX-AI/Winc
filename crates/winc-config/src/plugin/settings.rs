@@ -12,7 +12,7 @@ use super::issue::{
     Expected, Issue, Reason, optional_bool, optional_choice, optional_string, quoted, required,
     string, strings, text_field, unknown_keys,
 };
-use super::keys::{SETTING_FIELDS, SETTING_TYPES};
+use super::keys::{SETTING_FIELDS, SETTING_PAGES, SETTING_TYPES};
 
 pub(crate) fn valid_key(key: &str) -> bool {
     key.as_bytes().split_first().is_some_and(|(first, rest)| {
@@ -73,6 +73,8 @@ pub struct Setting {
     pub flag: Option<Flag>,
     /// 选项设置打开菜单时列出候选值的方式，没有声明时只有 `options`。
     pub discover: Option<Discover>,
+    /// 是否同时列在设置的语言服务器页中。
+    pub lsp_page: bool,
 }
 
 impl Setting {
@@ -129,6 +131,7 @@ impl Setting {
             Some(_) if kind != SettingType::Choice => return Err(not_for("discover")),
             _ => Discover::parse(item, false)?,
         };
+        let lsp_page = optional_choice(item, "page", SETTING_PAGES)?.is_some();
         let default = match (kind, item.get("default")) {
             (SettingType::Secret, None) => Json::String(String::new()),
             (SettingType::Choice, None) if discover.is_some() => Json::String(String::new()),
@@ -163,6 +166,7 @@ impl Setting {
             extensions,
             flag,
             discover,
+            lsp_page,
         };
         if !setting.is_secret() {
             setting

@@ -81,6 +81,7 @@ impl NodeKind {
             Self::DocumentView(spec) => spec.tools.as_deref().map_or(0, |list| {
                 32 + size_of_val(list) + list.iter().map(|t| t.bytes()).sum::<usize>()
             }),
+            Self::Canvas(spec) => spec.label.as_ref().map_or(0, |label| 16 + label.len()),
             Self::Button { text, tooltip, .. } => {
                 text.capacity() + tooltip.as_ref().map_or(0, String::capacity)
             }
@@ -106,6 +107,7 @@ impl NodeKind {
                         _ => 0,
                     }
             }
+            Self::Tree(tree) => tree.bytes(),
             _ => 0,
         }
     }

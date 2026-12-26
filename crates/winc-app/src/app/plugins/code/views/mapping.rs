@@ -3,15 +3,16 @@
 use super::*;
 use crate::app::preview::markdown::text_line;
 
+/// 页面上的位置，坐标使用页面单位。
 #[derive(Clone, Copy)]
-struct Point {
+pub(super) struct Point {
     index: usize,
     x: f64,
     y: f64,
 }
 
 impl Point {
-    fn read(v: &Json) -> Option<Self> {
+    pub(super) fn read(v: &Json) -> Option<Self> {
         let coord = |key| v.get(key)?.as_number().filter(|n| (0.0..=SIDE).contains(n));
         Some(Self {
             index: messages::integer(v.get("index"), 0., PAGES as f64 - 1.)? as usize,
@@ -20,13 +21,13 @@ impl Point {
         })
     }
 
-    fn valid(self, book: &Book) -> bool {
+    pub(super) fn valid(self, book: &Book) -> bool {
         book.pages
             .get(self.index)
             .is_some_and(|page| self.x <= page.width && self.y <= page.height)
     }
 
-    fn offset(self, port: &Port, book: &Book) -> f64 {
+    pub(super) fn offset(self, port: &Port, book: &Book) -> f64 {
         port.top(book, self.index) + self.y * port.scale
     }
 }
@@ -79,6 +80,8 @@ pub(super) struct Mapping {
     next: Option<Instant>,
     current: u64,
     last: Option<(f64, f32, f32)>,
+    /// 两侧最近一次对应或单独滚动预览时的编辑区行号，更换快照后保留。
+    row: Option<f64>,
     anchors: Vec<(f64, Point)>,
     clicked: Option<Point>,
     cursor: Option<usize>,
@@ -86,7 +89,7 @@ pub(super) struct Mapping {
 }
 
 impl Mapping {
-    /// 快照失效时丢弃对应关系，保留滚动频率限制。
+    /// 快照失效时丢弃对应关系，保留滚动频率限制和编辑区行号。
     pub fn reset(&mut self) {
         self.pending = None;
         self.current = 0;
@@ -295,7 +298,10 @@ impl Mount {
             map.current = 0;
             map.pending = None;
         }
+        // 更换快照不算滚动，编辑区行号未变时预览留在原处。
+        let still = previous.is_none() && map.row == Some(row);
         if previous != Some(state)
+            && !still
             && app.layout.split.w > 0.
             && !map.pending.is_some_and(|q| q.jump)
         {
@@ -303,12 +309,14 @@ impl Mount {
             map.pending = None;
             let source = previous.is_none_or(|(old, _, max)| old != row || max != port.max);
             let max = app.max_scroll_line();
+            let (first, last) = port.ends(book);
             if source {
+                map.row = None;
                 let line = text_line(doc, row);
                 let offset = if row <= 0. {
-                    Some(0.)
+                    Some(first)
                 } else if row >= max {
-                    Some(f64::from(port.max))
+                    Some(last)
                 } else {
                     map.interpolate(port, book, true, line.into())
                 };
@@ -322,10 +330,11 @@ impl Mount {
                     map.last = previous;
                     return;
                 }
+                map.row = Some(row);
                 map.clicked = None;
-                let line = if y <= 0. {
+                let line = if y <= first as f32 {
                     Some(0.)
-                } else if y >= port.max {
+                } else if y >= last as f32 {
                     Some(f64::from(text_line(doc, max)))
                 } else {
                     map.interpolate(port, book, false, port.y)
@@ -367,6 +376,10 @@ impl Mount {
                 .set_offset(&self.id, y as f32, self.port.max, false);
         }
         self.remember(app);
+        // 预览跟随编辑区时，更换快照后仍重新对齐。
+        if let Some(l) = &mut self.live {
+            l.map.row = None;
+        }
     }
 
     fn remember(&mut self, app: &mut App) {
@@ -374,6 +387,7 @@ impl Mount {
             && let Some(d) = app.editor.active()
         {
             l.map.last = Some((d.scroll_line, self.port.y as f32, self.port.max));
+            l.map.row = Some(d.scroll_line);
             l.map.cursor = Some(d.selection.head);
         }
         app.request_redraw();

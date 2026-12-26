@@ -54,11 +54,10 @@ impl App {
             side,
             range: (pos, pos),
         });
-        let share = self.diff.split_share;
-        let parts = diff_parts(self.layout.editor, view, self.metrics.cell, share);
-        let visible = f64::from(parts.body.h / self.fonts.line_height);
+        let visible =
+            f64::from(diff_body_height(self.layout.editor, view) / self.fonts.line_height);
         let row = row as f64;
-        let top = if view.is_unified() {
+        let top = if view.shares_scroll() {
             view.pos_of(side, row) - depth
         } else {
             view.pos_of_top(side, (row - depth).max(0.0), visible)
@@ -82,14 +81,13 @@ impl App {
         let tab_width = self.editor.active_tab_width();
         let lh = self.fonts.line_height;
         let editor = self.layout.editor;
-        let cell = self.metrics.cell;
         let Some(view) = self.editor.documents[index].diff.as_deref_mut() else {
             return 0.0;
         };
         if view.collapses() {
             return 0.0;
         }
-        let body = diff_parts(editor, view, cell, self.diff.split_share).body.h / lh;
+        let body = diff_body_height(editor, view) / lh;
         let max = sticky_limit(body as usize);
         let own = view.side_mut(side).scope_depth(line, tab_width).min(max);
         if view.is_unified() {
@@ -97,9 +95,14 @@ impl App {
         }
         let other = if side == LEFT { RIGHT } else { LEFT };
         let visible = f64::from(body);
-        let row = view.row_of(side, line) as f64 - own as f64;
-        let top = view.side_scroll(other, view.pos_of_top(side, row.max(0.0), visible), visible);
-        let beside = view.line_at(other, (top + own as f64).floor() as usize);
+        let row = view.row_of(side, line) as f64;
+        let beside = if view.is_aligned() {
+            view.row_at(other, view.pos_of(side, row))
+        } else {
+            let top = view.pos_of_top(side, (row - own as f64).max(0.0), visible);
+            view.side_scroll(other, top, visible) + own as f64
+        };
+        let beside = view.line_at(other, beside.floor() as usize);
         let deeper = beside.map_or(0, |l| view.side_mut(other).scope_depth(l, tab_width));
         own.max(deeper.min(max)) as f64
     }

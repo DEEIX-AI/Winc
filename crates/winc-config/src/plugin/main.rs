@@ -13,7 +13,7 @@ use super::issue::{
     Expected, Issue, Reason, Report, optional_bool, optional_choice, required, text_field,
     unknown_keys,
 };
-use super::keys::{COMPLETION_FIELDS, MAIN_FIELDS, PAGE_FIELDS, PAGE_PLACES};
+use super::keys::{COMPLETION_FIELDS, FORMATTING_FIELDS, MAIN_FIELDS, PAGE_FIELDS, PAGE_PLACES};
 use super::scope::Scope;
 use super::snippets::split_owned;
 use super::{
@@ -31,7 +31,7 @@ pub const MAX_DOCUMENT_LANGUAGES: usize = 64;
 /// `main.completion.triggerCharacters` 最多列出的字符数。
 pub const MAX_COMPLETION_TRIGGERS: usize = 16;
 
-/// 单个页面的 `opens` 最多列出的文件名模式数。
+/// 单个页面的 `opens` 和 `main.documentPatterns` 各自最多列出的文件名模式数。
 pub const MAX_PAGE_OPENS: usize = 32;
 
 /// 插件的主进程。
@@ -45,12 +45,28 @@ pub struct MainProcess {
     pub files: Vec<PathBuf>,
     /// 进程可运行的系统。
     pub platforms: Platforms,
-    /// 进程跟踪的文本文档的语言标识，`*` 表示所有语言。为空时不跟踪文档。
+    /// 进程跟踪的文本文档的语言标识，`*` 表示所有语言。为空时不按语言跟踪文档。
     pub documents: Vec<String>,
+    /// 限定所跟踪文档的文件名模式。`documents` 为空时跟踪符合模式的所有文档，为空时不限文件名。
+    pub document_patterns: Vec<String>,
     /// 按系统与架构声明的预编译程序，没有声明时为空。
     pub binaries: Vec<BinaryEntry>,
     /// 进程参与补全列表的声明，没有声明时为 `None`。
     pub completion: Option<CompletionSpec>,
+    /// 进程格式化文档的声明，没有声明时为 `None`。
+    pub formatting: Option<FormattingSpec>,
+    /// 编辑器新建工作树后是否启动进程来通知它。
+    pub worktrees: bool,
+    /// 同一插件在其他窗口发来消息时是否启动进程来接收。
+    pub messages: bool,
+}
+
+/// 主进程格式化文档的方式。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormattingSpec {
+    /// 由进程格式化的文档语言标识，`*` 表示所有语言。进程同时跟踪这些文档，与写在
+    /// `documents` 中相同。
+    pub languages: Vec<String>,
 }
 
 /// 主进程对补全列表的参与方式。
@@ -87,8 +103,12 @@ pub struct Page {
     pub preview: Option<Preview>,
     /// 是否显示在侧栏。
     pub sidebar: bool,
+    /// 是否作为收缩栏显示在文件视图底部。
+    pub section: bool,
     /// 是否显示在编辑区右边的面板。
     pub panel: bool,
+    /// 是否作为标签显示在终端所在的停靠栏中。
+    pub dock: bool,
     /// 侧栏视图切换中的图标。
     pub icon: Option<ButtonIcon>,
 }
@@ -108,6 +128,7 @@ pub(super) fn read(
         settings: &[],
         inputs: &[],
         problem_patterns: &[],
+        picker: false,
     };
     let mut notes = Vec::new();
     let parsed = MainProcess::parse(item, &scope, &mut notes);
@@ -159,6 +180,9 @@ impl MainProcess {
             ("commands", Json::object(commands)),
             ("documents", patterns(&self.documents)),
         ];
+        if !self.document_patterns.is_empty() {
+            fields.push(("documentPatterns", patterns(&self.document_patterns)));
+        }
         if let Some(completion) = &self.completion {
             fields.push((
                 "completion",
@@ -171,6 +195,18 @@ impl MainProcess {
                     ("transform", Json::Bool(completion.transform)),
                 ]),
             ));
+        }
+        if let Some(formatting) = &self.formatting {
+            fields.push((
+                "formatting",
+                Json::object([("languages", patterns(&formatting.languages))]),
+            ));
+        }
+        if self.worktrees {
+            fields.push(("worktrees", Json::Bool(true)));
+        }
+        if self.messages {
+            fields.push(("messages", Json::Bool(true)));
         }
         if !auto_pages.is_empty() {
             fields.push(("pages", Json::object(auto_pages)));
@@ -230,9 +266,15 @@ impl MainProcess {
             line
         };
         let documents = read_documents(item).map_err(|issue| issue.at("documents"))?;
+        let document_patterns =
+            read_patterns(item, "documentPatterns").map_err(|i| i.at("documentPatterns"))?;
         let binaries = binaries::read(item, platforms, notes).map_err(|i| i.at("binaries"))?;
         let completion = read_completion(item, notes).map_err(|i| i.at("completion"))?;
+        let formatting = read_formatting(item, notes).map_err(|i| i.at("formatting"))?;
+        let worktrees = optional_bool(item, "worktrees")?.unwrap_or_default();
+        let messages = optional_bool(item, "messages")?.unwrap_or_default();
         if let Some(spec) = &completion
+            && (!documents.is_empty() || document_patterns.is_empty())
             && !documents.iter().any(|lang| lang == "*")
             && let Some((index, missing)) = spec
                 .languages
@@ -251,8 +293,12 @@ impl MainProcess {
             files: read_files(item).map_err(|issue| issue.at("files"))?,
             platforms,
             documents,
+            document_patterns,
             binaries,
             completion,
+            formatting,
+            worktrees,
+            messages,
         })
     }
 
@@ -317,24 +363,39 @@ fn read_languages(value: &Json) -> Result<Vec<String>, Issue> {
     Ok(languages)
 }
 
-/// 读取 `main.completion`，没有时为 `None`。`languages` 必须写出且不为空。
-fn read_completion(item: &Json, notes: &mut Vec<Issue>) -> Result<Option<CompletionSpec>, Issue> {
-    let Some(value) = item.get("completion") else {
+/// 读取声明了非空 `languages` 的 `main.<key>` 对象，没有时返回 `None`。
+fn read_language_section<'a>(
+    item: &'a Json,
+    key: &'static str,
+    fields: &'static [&'static str],
+    notes: &mut Vec<Issue>,
+) -> Result<Option<(&'a Json, Vec<String>)>, Issue> {
+    let Some(value) = item.get(key) else {
         return Ok(None);
     };
     if value.as_object().is_none() {
         return Err(Reason::Type(Expected::Object).into());
     }
     notes.extend(
-        unknown_keys(value, COMPLETION_FIELDS)
+        unknown_keys(value, fields)
             .into_iter()
-            .map(|issue| issue.at("completion")),
+            .map(|issue| issue.at(key)),
     );
     let languages =
         read_languages(required(value, "languages")?).map_err(|issue| issue.at("languages"))?;
     if languages.is_empty() {
         return Err(Issue::from(Reason::Empty).at("languages"));
     }
+    Ok(Some((value, languages)))
+}
+
+/// 读取 `main.completion`，没有时为 `None`。`languages` 必须写出且不为空。
+fn read_completion(item: &Json, notes: &mut Vec<Issue>) -> Result<Option<CompletionSpec>, Issue> {
+    let Some((value, languages)) =
+        read_language_section(item, "completion", COMPLETION_FIELDS, notes)?
+    else {
+        return Ok(None);
+    };
     let trigger_characters = read_triggers(value).map_err(|issue| issue.at("triggerCharacters"))?;
     let transform = optional_bool(value, "transform")?.unwrap_or_default();
     Ok(Some(CompletionSpec {
@@ -342,6 +403,15 @@ fn read_completion(item: &Json, notes: &mut Vec<Issue>) -> Result<Option<Complet
         trigger_characters,
         transform,
     }))
+}
+
+/// 读取 `main.formatting`，没有时为 `None`。`languages` 必须写出且不为空。
+fn read_formatting(item: &Json, notes: &mut Vec<Issue>) -> Result<Option<FormattingSpec>, Issue> {
+    let Some((_, languages)) = read_language_section(item, "formatting", FORMATTING_FIELDS, notes)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(FormattingSpec { languages }))
 }
 
 /// 读取 `main.completion.triggerCharacters`：每项恰为一个字符，重复的项只保留一次。没有时为空。
@@ -582,7 +652,9 @@ impl Page {
         let opens = read_patterns(item, "opens").map_err(|issue| issue.at("opens"))?;
         let place = optional_choice(item, "where", PAGE_PLACES)?;
         let sidebar = place == Some("sidebar");
+        let section = place == Some("section");
         let panel = place == Some("panel");
+        let dock = place == Some("dock");
         let preview = match (place, item.get("preview")) {
             (Some("preview"), Some(value)) => {
                 Some(read_preview(value, notes).map_err(|i| i.at("preview"))?)
@@ -591,7 +663,7 @@ impl Page {
             (_, Some(_)) => return Err(Issue::from(Reason::Exclusive("where")).at("preview")),
             _ => None,
         };
-        if (sidebar || panel || preview.is_some()) && !opens.is_empty() {
+        if (sidebar || section || panel || dock || preview.is_some()) && !opens.is_empty() {
             return Err(Issue::from(Reason::Exclusive("where")).at("opens"));
         }
         let icon = (item.get("icon").map(button_icon).transpose()).map_err(|i| i.at("icon"))?;
@@ -601,7 +673,9 @@ impl Page {
             opens,
             preview,
             sidebar,
+            section,
             panel,
+            dock,
             icon,
         })
     }
@@ -725,16 +799,23 @@ pub(super) struct Own<'a> {
     pub main: bool,
     /// 本插件有效的页面。
     pub pages: &'a [Page],
+    /// 本插件有效的快速打开来源。
+    pub pickers: &'a [super::PickerProvider],
 }
 
 impl Own<'_> {
-    /// 检查 `page:` 与 `main:` 目标指向本插件，页面已声明，主进程有效。其他目标不检查。
+    /// 检查 `page:`、`main:` 与 `picker:` 目标指向本插件，页面和来源已声明，主进程有效。
+    /// 其他目标不检查。
     pub fn check(&self, target: &KeybindingTarget) -> Result<(), Issue> {
         let fail = |reason: Reason| Err(Issue::from(reason).at("command"));
         match target {
             KeybindingTarget::Page(id) => match self.local(id, "page:") {
                 Some(page) if self.pages.iter().any(|each| each.id == page) => Ok(()),
                 _ => fail(Reason::UnknownPage(id.clone())),
+            },
+            KeybindingTarget::Picker(id) => match self.local(id, "picker:") {
+                Some(picker) if self.pickers.iter().any(|each| each.id == picker) => Ok(()),
+                _ => fail(Reason::UnknownPicker(id.clone())),
             },
             KeybindingTarget::Main(id) => match self.local(id, "main:") {
                 None => fail(Reason::UnknownMain(id.clone())),

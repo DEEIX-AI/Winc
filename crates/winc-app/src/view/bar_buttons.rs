@@ -42,14 +42,14 @@ fn draw_more(app: &App, frame: &mut Frame<'_>, bar: ButtonLocation, rect: Rect, 
     icons::more(frame, center(rect), color, rect.intersect(clip));
 }
 
-pub(super) fn draw_toolbar(app: &App, frame: &mut Frame<'_>) {
+pub(in crate::view) fn draw_toolbar(app: &App, frame: &mut Frame<'_>) {
     let bar = app.layout.plugin_toolbar;
-    if bar.h <= 0.0 {
+    if bar.w <= 0.0 || bar.h <= 0.0 {
         return;
     }
-    let line = Rect::new(bar.x, bar.y, bar.w, 1.0_f32.min(bar.h));
-    frame.rect(line, app.palette.separator);
-    draw_placed_buttons(app, frame, ButtonLocation::Toolbar, bar);
+    let clip = app.layout.top_bar;
+    frame.rect_clipped(bar, RADIUS_TAB, app.palette.hover, clip);
+    draw_placed_buttons(app, frame, ButtonLocation::Toolbar, clip);
 }
 
 /// 返回文件树标题行上全部插件按钮占的宽度，含各按钮右侧的间隔。

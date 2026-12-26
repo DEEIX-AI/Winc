@@ -9,10 +9,12 @@ pub(super) struct Live {
     pub doc: DocumentId,
     /// 已进入进程写入队列的当前版本。
     pub delivered: Option<u64>,
-    /// 最近一次已发出排版请求的版本。
-    pub attempted: Option<u64>,
+    /// 最近一次已发出排版请求的版本和排版编号。
+    pub attempted: Option<(u64, u64)>,
     /// 正在显示的快照对应的源版本。
     pub published: Option<u64>,
+    /// 正在显示的快照对应的排版编号。
+    layout_revision: u64,
     /// 当前版本的位置映射。
     pub map: mapping::Mapping,
     error: Option<Failure>,
@@ -31,9 +33,15 @@ impl Live {
             delivered: None,
             attempted: None,
             published: None,
+            layout_revision: 0,
             map: Default::default(),
             error: None,
         }
+    }
+
+    /// 退回到正在显示的快照，版本或排版编号仍有差异时重新请求。
+    pub fn retry(&mut self) {
+        self.attempted = self.published.map(|r| (r, self.layout_revision));
     }
 }
 
@@ -130,6 +138,7 @@ impl Failure {
                         message,
                         code: None,
                         tags: Default::default(),
+                        data: None,
                     },
                 })
             })
@@ -208,11 +217,15 @@ impl Mount {
         }
     }
 
-    /// 替换快照时清除旧文字的几何信息和选择范围。
-    pub(super) fn publish(&mut self, app: &mut App, j: &Job, cache: &mut Cache) {
+    /// 替换快照时清除旧文字的几何信息和选择范围，`next` 为新版本的页面。
+    ///
+    /// 尚未替换的旧画面继续保留，没有完整显示过的版本不会代替它。
+    pub(super) fn publish(&mut self, app: &mut App, j: &Job, cache: &mut Cache, next: &Book) {
         self.clear_diagnostics(app);
-        let Some(l) = &mut self.live else { return };
-        if self.book.is_some() {
+        if self.live.is_none() {
+            return;
+        }
+        if let Some(book) = &self.book {
             app.code_send(
                 &self.plugin,
                 "winc/releaseView",
@@ -221,32 +234,36 @@ impl Mount {
                     ("snapshot", number(self.snapshot)),
                 ]),
             );
-            let mut retained = false;
             for port in
                 std::iter::once(&mut self.port).chain(self.parked.iter_mut().map(|p| &mut p.1))
             {
-                if let Some(tile) = port
-                    .fallback
-                    .take()
-                    .and_then(|scene| scene.iter().find_map(|s| s.0))
-                {
-                    cache.forget(tile.snapshot);
+                let scene = std::mem::take(&mut port.scene);
+                if let Some(old) = &mut port.fallback {
+                    old.restart();
+                } else if port.shown && scene.iter().any(|s| s.0.is_some()) {
+                    port.fallback = Some(tiles::Held::new(scene, port));
                 }
-                if port.shown && port.scene.iter().any(|s| s.0.is_some()) {
-                    port.fallback = Some(std::mem::take(&mut port.scene));
-                    retained = true;
+                // 未改变的页面的图块已经迁移到新版本，旧画面随之改用新的编号。
+                let scene = port.fallback.iter_mut().flat_map(|old| &mut old.scene);
+                for tile in scene.filter_map(|s| s.0.as_mut()) {
+                    if tile.snapshot == self.snapshot
+                        && let Some(index) = book.unchanged(next, tile.index)
+                    {
+                        (tile.snapshot, tile.index) = (j.snapshot, index);
+                    }
                 }
                 port.visible.clear();
                 port.link = None;
                 port.jump = None;
                 port.area.w = 0.;
             }
-            if !retained {
-                cache.forget(self.snapshot);
-            }
+            cache.discard(|t| t.snapshot == self.snapshot && !self.holds(t));
         }
-        l.published = j.revision;
-        l.map.reset();
+        if let Some(l) = &mut self.live {
+            l.published = j.revision;
+            l.layout_revision = j.layout_revision;
+            l.map.reset();
+        }
         self.snapshot = j.snapshot;
         self.raster = Raster::default();
         self.text = Default::default();
@@ -282,7 +299,7 @@ impl Mount {
             self.failed = false;
             self.retry = None;
             l.delivered = delivered;
-            l.attempted = l.published;
+            l.retry();
             l.map.reset();
             for job in jobs.iter_mut().filter(|j| {
                 j.view == self.view && !j.cancelled && matches!(j.kind, Kind::Layout | Kind::Map(_))

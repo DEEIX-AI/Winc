@@ -5,7 +5,7 @@ default-members = ["crates/winc"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.91"
 publish = false
 license = "GPL-3.0-or-later"
 repository = "https://github.com/DEEIX-AI/Winc"
@@ -63,13 +63,15 @@ ignore = "0.4"
 libc = "0.2"
 # 终端的 VT 序列切分（VT 解析状态机），只有辅助进程 winc-pty 用到。
 vte = { version = "0.15", default-features = false, features = ["std"] }
+# 目录监视。Windows 上各 crate 单独声明版本 9：缓冲区溢出时版本 8 不报告丢失了通知。macOS 上
+# 版本 9 为每个监视的目录占用多个文件描述符，因此其他系统使用版本 8。
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 # 语言服务器登记的文件监视模式（LSP 的 glob）；本来就在依赖树里（`ignore` 使用它）。
 globset = { version = "0.4", default-features = false }
 # 不是 UTF-8 的文件（GBK、Big5、Shift JIS、UTF-16……）的编解码和按内容猜编码。
 encoding_rs = "0.8"
 chardetng = "0.1"
-# 图片预览：PNG、JPEG、GIF、WebP 的解码，纯 Rust，各平台一样
+# 图片预览：PNG、JPEG、GIF、WebP、TIFF 的解码，纯 Rust，各平台一样
 # （BMP、ICO 自己解，SVG 用 zeno 画）。
 # macOS 上要缩小的 JPEG 例外，交给系统的 ImageIO 按目标大小解码
 # （winc-preview 的 src/image/imageio.rs）。
@@ -77,6 +79,7 @@ png = "0.18"
 zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
 gif = { version = "0.14", default-features = false, features = ["std"] }
 image-webp = "0.2"
+tiff = "0.11"
 # SVG 预览：XML 解析；路径光栅化用渲染层也在用的 zeno。
 roxmltree = "0.20"
 # Markdown 预览：CommonMark 加 GitHub 的扩展（表格、任务列表、删除线），纯 Rust 实现，解析速度快；

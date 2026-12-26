@@ -22,7 +22,7 @@ impl App {
             }
             PageTabIcon::File(name) => {
                 let pos = (center.0 - icons::FILE_WIDTH / 2.0, center.1);
-                draw_file_icon(frame, &self.palette, pos, name, clip);
+                draw_file_icon(frame, self, pos, name, clip);
             }
         }
     }
@@ -439,7 +439,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
                 app.draw_page_tab_symbol(frame, symbol, c, p.text_muted, clip);
                 icon.0 + icons::FILE_WIDTH + 7.0
             } else {
-                draw_file_icon(frame, p, icon, &ghost.icon, clip) + 7.0
+                draw_file_icon(frame, app, icon, &ghost.icon, clip) + 7.0
             };
             let color = if ghost.active { p.text } else { p.text_muted };
             ui_text(frame, app, text_x, tab, &ghost.name, color, clip);
@@ -586,6 +586,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         );
     }
     app.hits.tabs = hits;
+    crate::view::bar_buttons::draw_toolbar(app, frame);
     draw_preview_button(app, frame);
     crate::view::bar_buttons::draw_placed_buttons(
         app,
@@ -721,13 +722,14 @@ fn draw_tab(
         app.draw_page_tab_icon(frame, doc, c, p.text_muted, view);
         icon.0 + icons::FILE_WIDTH + 7.0
     } else {
-        draw_file_icon(frame, p, icon, &tab_icon_name(doc), view) + 7.0
+        draw_file_icon(frame, app, icon, &tab_icon_name(doc), view) + 7.0
     };
     let plain = if (active && !behind) || marked {
         p.text
     } else {
         p.text_muted
     };
+    let show_close = app.tab_close_button_visible();
     let close = tab_close(tab);
     if let Some((_, field)) = rename.as_mut().filter(|(id, _)| *id == doc.id) {
         let field_rect = Rect::new(cx, tab.y + 2.0, (close.x - 4.0 - cx).max(0.0), tab.h - 4.0);
@@ -762,7 +764,7 @@ fn draw_tab(
             );
         }
     }
-    if doc.is_dirty() && !hovered {
+    if doc.is_dirty() && (!hovered || (!show_close && !doc.is_pinned())) {
         let dot = Rect::new(close.x + 5.0, close.y + 5.0, 6.0, 6.0);
         frame.rect_clipped(dot, 3.0, p.modified_dot, view);
     } else if doc.is_pinned() {
@@ -773,7 +775,7 @@ fn draw_tab(
         }
         let color = if on { p.text_muted } else { p.text_dim };
         icons::pin(frame, center(close), color, view);
-    } else if hovered || active {
+    } else if show_close && (hovered || active) {
         draw_tab_close(
             frame,
             p,

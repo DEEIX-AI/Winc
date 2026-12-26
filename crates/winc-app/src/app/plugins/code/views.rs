@@ -1,12 +1,17 @@
 //! 文档视图由标签、节点和进程代次共同持有，按可见范围请求不可变快照。
 
 mod annotations;
+mod canvas;
 mod geometry;
 mod gesture;
 mod objects;
 mod paint;
 use annotations::EditorState;
-pub(crate) use annotations::{Button, Tool, Toolbar};
+pub(crate) use annotations::{Button, PALETTE, Tool, Toolbar};
+pub(crate) use canvas::CanvasSpec;
+pub(super) use canvas::{
+    capability as canvas_capability, declaration as canvas_declaration, redraw as canvas_redraw,
+};
 use objects::{Layer, Mark};
 mod input;
 pub(super) mod live;
@@ -47,6 +52,8 @@ const GRACE_SECONDS: u64 = 120;
 const INCOMPLETE: &str = "{\"incomplete\":true}\n";
 const JOURNAL_BYTES: usize = saving::MAX_CHECKPOINT - INCOMPLETE.len();
 const HIDDEN_SECONDS: u64 = 300;
+/// 嵌入页面的视图高度的下限和上限。
+const HEIGHTS: (u64, u64) = (96, 4096);
 
 fn number(n: u64) -> Json {
     Json::Number(n as f64)
@@ -59,6 +66,23 @@ fn includes(v: &Json, name: &str) -> bool {
         .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(name)))
 }
 
+/// 可以显示文档视图和画布的位置。
+fn placements() -> Json {
+    Json::Array(
+        ["tab", "sidebar", "section", "panel", "dock", "preview"]
+            .map(string)
+            .to_vec(),
+    )
+}
+
+/// 读取嵌入高度，没有声明时为 `Some(None)`，超出范围时为 `None`。
+fn height(v: &Json) -> Option<Option<u16>> {
+    match v.get("height") {
+        None => Some(None),
+        h => messages::integer(h, HEIGHTS.0 as f64, HEIGHTS.1 as f64).map(|h| Some(h as u16)),
+    }
+}
+
 /// 协商文档视图的显示位置、图层、批注编辑与源位置映射能力。
 pub(super) fn capability() -> Json {
     let features = vec![
@@ -69,15 +93,7 @@ pub(super) fn capability() -> Json {
     ];
     Json::object([
         ("version", number(1)),
-        (
-            "placements",
-            Json::Array(vec![
-                string("tab"),
-                string("sidebar"),
-                string("panel"),
-                string("preview"),
-            ]),
-        ),
+        ("placements", placements()),
         ("features", Json::Array(features)),
         (
             "formats",
@@ -137,13 +153,14 @@ pub(super) fn declaration(
         }
     }
     let has = |name| v.get("features").is_some_and(|v| includes(v, name));
-    let height = match v.get("height") {
-        None => None,
-        h => Some(messages::integer(h, 96., 4096.)? as u16),
-    };
+    let height = height(v)?;
     let parallel = match v.get("maxTileRequests") {
         None => PARALLEL,
         n => messages::integer(n, 1., messages::MAX_INTEGER)?.min(PARALLEL.into()) as u8,
+    };
+    let layout_revision = match v.get("layoutRevision") {
+        None => 0,
+        n => messages::integer(n, 0., messages::MAX_INTEGER)?,
     };
     let tools = match v.get("tools") {
         Some(list) if has("annotations") => Tool::read(list, icon)?,
@@ -154,6 +171,7 @@ pub(super) fn declaration(
         file,
         height,
         parallel,
+        layout_revision,
         text: has("text"),
         links: has("links"),
         source_map: has("sourceMap"),
@@ -242,6 +260,7 @@ enum Kind {
     Objects(usize, u64, usize),
     Edit(u64, u64),
     Revert(u64, u64),
+    Frame(canvas::Shot),
 }
 
 enum Stage {
@@ -253,6 +272,7 @@ enum Stage {
 struct Job {
     snapshot: u64,
     revision: Option<u64>,
+    layout_revision: u64,
     token: u64,
     view: u64,
     plugin: Arc<str>,
@@ -290,6 +310,11 @@ pub(super) struct Views {
     drag: Option<input::Gesture>,
     pressure: Option<f64>,
     ink: paint::Cache,
+    canvases: Vec<canvas::Canvas>,
+    /// 正在拖动的画布。
+    pressed: Option<u64>,
+    /// 当前触控板手势所属的页面和画布，以及手势是否用于缩放。
+    wheel: Option<(DocumentId, u64, bool)>,
 }
 
 impl std::fmt::Debug for Views {
@@ -441,6 +466,7 @@ impl Views {
     }
     /// 发布成功后立即标记已替换的节点，后续同名节点不能复用旧会话。
     pub(super) fn reconcile(&mut self, page: &PluginPage) {
+        self.reconcile_canvases(page);
         self.saved_ports.retain(|(doc, id), _| {
             *doc != page.doc
                 || matches!(&page.state,PageState::Ready(tree) if tree.find(id).is_some())
@@ -458,6 +484,13 @@ impl Views {
                     e.bar.active = tools.iter().position(|t| t.kind == active).unwrap_or(0);
                     e.bar.focus = None;
                     e.bar.tools = tools.clone();
+                }
+                // 新的排版编号解除容量限制和失败状态，忙碌时的重试间隔不变。
+                if m.live.is_some() && m.spec.layout_revision != spec.layout_revision {
+                    m.failed = false;
+                    if matches!(m.retry, Some(Retry::Capacity)) {
+                        m.retry = None;
+                    }
                 }
                 m.spec = spec.clone();
             }
@@ -483,6 +516,9 @@ impl Default for Views {
             drag: None,
             pressure: None,
             ink: Default::default(),
+            canvases: Vec::new(),
+            pressed: None,
+            wheel: None,
         }
     }
 }
@@ -502,8 +538,8 @@ pub(crate) enum Status {
 
 /// 一次裁剪绘制中的纸张、图块或文字标记。
 pub(crate) enum Paint<'a> {
-    /// 纸张。
-    Page,
+    /// 纸张，或者尚未绘制图块的图片。
+    Page { picture: bool },
     /// 不可变像素。
     Pixels(&'a winc_preview::image::Pixels),
     /// 选区、普通匹配或当前匹配。
@@ -512,6 +548,8 @@ pub(crate) enum Paint<'a> {
 
 impl App {
     /// 切换窗格时同步页面滚动条和文档的命中区域，侧栏始终使用同一视口。
+    ///
+    /// 文档首次进入窗格时沿用原窗格的阅读位置和缩放。前台窗格没有该文档的标签时视口不变。
     pub(in crate::app) fn select_document_pane(&mut self) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
@@ -521,20 +559,30 @@ impl App {
         };
         let panes = &self.editor.panes;
         for m in &mut views.mounts {
-            if m.pane == panes.focused || m.retired {
+            if m.pane == panes.focused && m.parked.is_empty() || m.retired {
                 continue;
             }
             let Some(page) = plugins.pages.get_mut(m.doc).filter(|p| !p.docked()) else {
                 continue;
             };
+            // 预览页面自身没有标签，以源文档的标签为准。
+            let tab = page.preview.as_ref().map_or(m.doc, |source| source.doc);
+            let here = self.editor.tabs().iter().any(|doc| doc.id == tab);
+            let behind =
+                |pane| (panes.others.iter()).any(|p| p.id == pane && p.tabs.contains(&tab));
+            // 窗格失去标签后，其视口随之丢弃。
+            m.parked
+                .retain(|&(id, _)| here && id == panes.focused || behind(id));
+            if !here || m.pane == panes.focused {
+                continue;
+            }
             m.port.offset = page.view.offset(&m.id, f32::MAX, false);
             let next = m
                 .parked
                 .iter()
                 .position(|(id, _)| *id == panes.focused)
-                .map(|i| m.parked.swap_remove(i).1)
-                .unwrap_or_default();
-            if panes.tree.contains(m.pane) {
+                .map_or_else(|| m.port.copied(), |i| m.parked.swap_remove(i).1);
+            if behind(m.pane) {
                 m.parked
                     .push((m.pane, std::mem::replace(&mut m.port, next)));
             } else {
@@ -550,9 +598,10 @@ impl App {
         }
     }
 
-    /// 仅在存在文档视图时按窗格判定触摸目标。
+    /// 仅在存在文档视图或画布时按窗格判定触摸目标。
     pub(in crate::app) fn has_document_views(&self) -> bool {
-        self.views().is_some_and(|v| !v.mounts.is_empty())
+        self.views()
+            .is_some_and(|v| !v.mounts.is_empty() || !v.canvases.is_empty())
     }
 
     fn views(&self) -> Option<&Views> {
@@ -694,33 +743,45 @@ impl App {
         } else {
             m.port.max
         };
-        m.port.sync(book, area, page.view.offset(id, max, false));
+        let bar = self.layout.search;
+        let over = bar.intersect(area);
+        // 查找条只画在前台窗格中。
+        let covered = if !self.panes.drawing_background && over.w > 0. && over.h > 0. {
+            bar.bottom() - area.y
+        } else {
+            0.
+        };
+        let head = spec.height.is_none();
+        m.port.sync(
+            book,
+            area,
+            page.view.offset(id, max, false),
+            (covered, head),
+        );
         let scroll = m.port.y as f32;
         let max = m.port.max;
         page.view.sync_offset(id, scroll, max, false);
+        let picture = book.picture;
+        let mut put = |r, p: Option<&winc_preview::image::Pixels>| {
+            draw(r, p.map_or(Paint::Page { picture }, Paint::Pixels))
+        };
         let replacing = m.port.fallback.is_some();
         m.raster(&mut views.cache, |_, r, p| {
             if !replacing {
-                draw(r, p.map_or(Paint::Page, Paint::Pixels))
+                put(r, p)
             }
         });
         m.visible.extend_from_slice(&m.port.visible);
         m.raster.collect();
-        if let Some(scene) = &m.port.fallback {
-            if m.port.scene.iter().all(|s| s.0.is_none())
-                && m.raster.failed.is_empty()
-                && !m.raster.local.is_empty()
-            {
-                views.cache.replay(scene, draw);
+        if let Some(mut old) = m.port.fallback.take() {
+            let shift = old.follow(&m.port);
+            if old.wait(&m.raster, m.port.scene.iter().any(|s| s.0.is_some())) {
+                views.cache.replay(&old.scene, shift, put);
+                m.port.fallback = Some(old);
                 return Some((scroll, max, Status::Ready));
             }
-            if let Some(t) = scene.iter().find_map(|s| s.0)
-                && m.parked.iter().all(|(_, p)| p.fallback.is_none())
-            {
-                views.cache.forget(t.snapshot);
-            }
-            m.port.fallback = None;
-            views.cache.replay(&m.port.scene, &mut draw);
+            m.release(&old, &mut views.cache);
+            views.cache.replay(&m.port.scene, (0., 0.), put);
         }
         m.highlights(&mut views.layers, |r, a, b| draw(r, Paint::Mark(a, b)));
         Some((

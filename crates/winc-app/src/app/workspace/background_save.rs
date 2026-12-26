@@ -8,15 +8,16 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
 
-use winc_editor::{SaveJob, Saved};
+use winc_editor::{SaveFormat, SaveJob, Saved};
 
 use super::*;
 
-/// 后台保存完成的结果：文档、成功时是否不提示、保存结果。
+/// 后台保存完成的结果：文档、成功时是否不提示、保存结果、发起保存时的格式。
 type Done = (
     DocumentId,
     bool,
     Saved,
+    Option<SaveFormat>,
     Option<Box<crate::app::settings::diagnostics::Checked>>,
     Option<ropey::Rope>,
 );
@@ -30,6 +31,8 @@ pub(crate) struct BackgroundSaves {
     pub(in crate::app) running: HashSet<DocumentId>,
     /// 保存期间又请求保存的文档，以及那次请求是否不提示：本次保存完成后再保存一次。
     pub(in crate::app) again: HashMap<DocumentId, bool>,
+    /// 保存后才有对应文件的文档：写成后把新文件加入文件树和文件表。
+    pub(in crate::app) creating: HashSet<DocumentId>,
     results: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
 }
 
@@ -38,6 +41,7 @@ impl Default for BackgroundSaves {
         Self {
             running: HashSet::new(),
             again: HashMap::new(),
+            creating: HashSet::new(),
             results: mpsc::channel(),
         }
     }
@@ -67,8 +71,16 @@ impl App {
         let sender = self.disk.saves.results.0.clone();
         let snapshot = self.config_snapshot(id);
         let text = self.saving_text(id);
+        let format = self.editor.document(id).map(|doc| doc.save_format());
         let save = move || {
-            let _ = sender.send((id, quiet, job.run(), snapshot.map(|s| s.check()), text));
+            let _ = sender.send((
+                id,
+                quiet,
+                job.run(),
+                format,
+                snapshot.map(|s| s.check()),
+                text,
+            ));
         };
         // 远端的文件与改名、移动、删除在同一个线程上按顺序执行。
         let remote = (self.editor.document(id))
@@ -104,8 +116,9 @@ impl App {
 
     /// `pending` 为真期间等待后台保存完成并逐个收取。
     ///
-    /// 只剩远端的保存、而那些主机的连接都已中断或没有响应时不再等：网络停滞时保存不会返回，
-    /// 界面和退出不能一直等下去。没有写完的文档仍是未保存的，退出时仍然写入备份。
+    /// 只剩远端的保存、而那些主机都已断开、没有响应或迟迟没有写完时不再等：网络停滞或主机的
+    /// 磁盘没有响应时保存不会返回，界面和退出不能一直等下去。没有写完的文档仍是未保存的，退出时
+    /// 仍然写入备份。
     fn wait_while_saving(&mut self, pending: impl Fn(&App) -> bool) {
         while pending(self) {
             match self.disk.saves.results.1.recv_timeout(STALL_CHECK) {
@@ -117,7 +130,7 @@ impl App {
         }
     }
 
-    /// 是否正在后台保存的文档都在连接已中断或没有响应的远端主机上。
+    /// 是否正在后台保存的文档都在连接已中断、没有响应或迟迟没有写完保存的远端主机上。
     fn saves_stalled(&self) -> bool {
         use winc_backend::remote;
         self.disk.saves.running.iter().all(|id| {
@@ -126,11 +139,13 @@ impl App {
                 .document(*id)
                 .and_then(|doc| doc.path.as_deref());
             let target = path.and_then(winc_backend::locate).map(|at| at.target);
-            target.is_some_and(|t| !remote::is_connected(&t) || remote::is_stalled(&t))
+            target.is_some_and(|t| {
+                !remote::is_connected(&t) || remote::is_stalled(&t) || remote::is_save_overdue(&t)
+            })
         })
     }
 
-    fn saved_in_background(&mut self, (id, quiet, saved, checked, text): Done) {
+    fn saved_in_background(&mut self, (id, quiet, saved, format, checked, text): Done) {
         self.disk.saves.running.remove(&id);
         let Some(doc) = self.editor.document_mut(id) else {
             return;
@@ -156,28 +171,42 @@ impl App {
                 }
                 self.snippet_file_saved(id);
                 self.theme_file_saved(id);
+                self.search_dialog_file_saved(id);
+                let created = self.disk.saves.creating.remove(&id);
                 if let Some(path) = &path
-                    && self
-                        .editor
-                        .workspace
-                        .as_ref()
-                        .is_some_and(|ws| ws.listing().metadata())
+                    && (created
+                        || self
+                            .editor
+                            .workspace
+                            .as_ref()
+                            .is_some_and(|ws| ws.listing().metadata()))
                 {
                     self.rescan_tree_paths(std::slice::from_ref(path));
+                }
+                if created && let Some(path) = &path {
+                    self.picker_touched(vec![path.clone()]);
                 }
                 self.run_plugins_after_save(id);
                 self.request_redraw();
             }
+            // 自动保存发现远端的文件已被删除：没有写入，按已删除的文件提示。
+            Err(_) if quiet && doc.is_deleted_on_disk() => self.auto_save(&[id]),
             Err(e) => self.save_failed(id, &name, &e),
         }
         // 后台保存期间没有同步磁盘：现在补一次，期间其他程序确实修改过就报冲突。
         if let Some(path) = path {
             self.sync_documents(|p| p == path);
         }
-        if let Some(quiet) = self.disk.saves.again.remove(&id)
-            && self.editor.document(id).is_some_and(|d| d.is_dirty())
+        // 自动保存期间用户要求过保存：内容没有再改也写一次，整理光标所在的行并提示已保存。
+        // 保存期间换了编码时同样再写一次，写出的内容才是新的编码。
+        if let Some(again) = self.disk.saves.again.remove(&id)
+            && (self.editor.document(id)).is_some_and(|d| {
+                d.is_dirty()
+                    || (quiet && !again)
+                    || format.is_some_and(|f| !f.same_encoding(&d.save_format()))
+            })
         {
-            self.write_document_with(id, None, quiet, true);
+            self.write_document_with(id, None, again, true);
         }
     }
 
@@ -276,6 +305,7 @@ impl App {
         let snapshot = self.config_snapshot(id);
         let owner = crate::elevated::Owner::of(self.window.handle.as_deref());
         let text = self.saving_text(id);
+        let format = self.editor.document(id).map(|doc| doc.save_format());
         self.spawn_blocking_then(UserEvent::Saved, move || {
             let result = crate::elevated::write(&copy, handed.target(), owner);
             let _ = winc_backend::fs::remove_all(&dir);
@@ -283,6 +313,7 @@ impl App {
                 id,
                 false,
                 handed.finish(result),
+                format,
                 snapshot.map(|s| s.check()),
                 text,
             ));

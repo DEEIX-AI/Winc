@@ -26,10 +26,11 @@ impl FieldPaint {
             + bytes(&view.rows)
             + bytes(&view.ends)
             + view.measured.as_ref().map_or(0, |(s, _)| s.capacity())
-            + self
-                .tokens
-                .as_ref()
-                .map_or(0, |(_, _, kinds)| kinds.get().map_or(0, bytes))
+            + self.tokens.as_ref().map_or(0, |tokens| {
+                tokens.text.capacity()
+                    + bytes(&tokens.interim)
+                    + tokens.result.get().map_or(0, bytes)
+            })
             + self.lines.as_ref().map_or(0, |l| {
                 size_of::<FieldLines>()
                     + l.wrap.display.capacity()
@@ -89,6 +90,7 @@ impl PageRow {
                     + t.links.len() * 96
             }
             RowKind::TabStrip { titles, .. } => bytes(titles),
+            RowKind::Tree(_, rows) => rows.bytes(),
             _ => 0,
         }
     }
@@ -135,28 +137,27 @@ impl PageLayout {
         });
     }
 
-    fn trim_fields(&mut self, mut available: usize) {
-        if self.details <= available {
-            return;
-        }
+    /// 着色结果由后台任务写入，缓存在两帧之间仍会变大，因此每次按当前容量重新结算。
+    /// 返回后 `details` 不超过 `available`。
+    fn trim_fields(&mut self, available: usize) {
         if let Some(id) = &self.typing
             && let Some(index) = self.resident.iter().position(|v| v == id)
         {
             self.resident.swap(0, index);
         }
+        self.details = 0;
         self.resident.retain(|id| {
             let Some(field) = self.wraps.get_mut(&**id) else {
                 return false;
             };
             let bytes = field.bytes();
-            if bytes <= available {
-                available -= bytes;
+            if bytes <= available - self.details {
+                self.details += bytes;
                 return true;
             }
             if field.lines.as_ref().is_some_and(|l| l.preedit.is_some()) {
                 self.key.revision = 0;
             }
-            self.details -= bytes;
             field.release();
             false
         });
@@ -235,7 +236,7 @@ impl PageLayouts {
                 let fb = layout.clear_frozen();
                 base = base.saturating_sub(fb);
             }
-            layout.trim_fields(allowance.saturating_sub(base));
+            layout.trim_fields(allowance.saturating_sub(base).min(fields));
             let charge = base + layout.details;
             if charge > *allowance {
                 if layout.drawn {

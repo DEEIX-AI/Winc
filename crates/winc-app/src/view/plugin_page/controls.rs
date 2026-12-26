@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::plugins::pages::controls::{Caption, HIGH, Scale, SelectKind, Thumbs, Widget};
+use crate::app::plugins::pages::text_mark;
 use crate::icons::Direction;
 use crate::plugin_page::{COMPACT_CHEVRON, COMPACT_GAP, COMPACT_ICON, COMPACT_PAD};
 use crate::view::controls::{popup_text, segment_track};
@@ -96,7 +97,7 @@ pub(super) fn draw(
     let clip = rect.intersect(paint.area);
     let p = app.palette.clone();
     let focused = paint.focused(id);
-    let high = paint.focus.as_deref().and_then(|s| s.strip_suffix(HIGH)) == Some(id);
+    let high = paint.ring_key().and_then(|s| s.strip_suffix(HIGH)) == Some(id);
     let widget = paint.controls.patches.get(id).unwrap_or(widget);
     let mut ring = rect;
     let mut focus = focused;
@@ -218,7 +219,7 @@ pub(super) fn draw(
                     caption,
                     id,
                     slot,
-                    HitKind::Option(i as u16),
+                    HitKind::Option(i as u16, text_mark(option)),
                     None,
                 );
                 let inner = slot.intersect(clip);

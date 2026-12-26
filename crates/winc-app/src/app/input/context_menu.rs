@@ -108,10 +108,14 @@ pub enum MenuButton {
     Bar(BarButtonId),
     /// 插件列表顶部的「添加插件」。
     AddPlugin,
+    /// 插件列表顶部的分类筛选按钮。
+    PluginCategory,
     /// 插件设置页标题行的「⋯」，参数为安装列表中的序号。
     PluginMenu(usize),
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」。
     TabList,
+    /// 表格预览底栏最左侧的「全部表」列表图标按钮。
+    TableSheets,
     /// 编辑区有终端时标签栏的「+」：新建文件或终端。
     NewTab,
     /// 查找条或全局搜索的搜索历史下拉按钮（`true` 为全局搜索）。
@@ -181,6 +185,8 @@ pub enum MenuCommand {
     PluginGrant(usize, bool),
     /// 选择一项插件设置值。
     PluginChoice(usize),
+    /// 插件列表筛选的分类，`None` 为全部分类。
+    PluginCategory(Option<winc_config::plugin::Category>),
     /// 带 `discover` 的选项菜单中的一项。
     PluginPick(usize),
     /// 「打开方式」子菜单中的一项：0 为文本编辑器，其余为打开该文件的第几个插件页面（从 1 起）。
@@ -291,6 +297,8 @@ pub enum MenuCommand {
     RevealInTree,
     /// 标签列表：切换到指定标签，参数为 `documents` 的下标。
     ShowTab(usize),
+    /// 表格预览底栏「全部表」菜单：切换到指定工作表/数据表，参数为 `sheets` 的下标。
+    ShowTableSheet(usize),
     /// LaTeX 编译的错误列表：打开出错的文件并跳到那一行，参数为第几个错误。
     LatexProblem(usize),
     /// 启动当前文档的语言服务器。
@@ -307,6 +315,8 @@ pub enum MenuCommand {
     LspLogOf(usize),
     /// 列出所有运行中服务器的诊断。
     LspProblems,
+    /// 安装提供此语言的服务器的官方插件。
+    LspInstallPlugin,
     /// 停用此项目的语言服务器：停止服务器并清除启用记录，再次打开时重新询问。
     LspRevoke,
     /// 不再为此项目显示语言服务器启动提示。
@@ -353,6 +363,8 @@ pub enum MenuCommand {
     OpenInNewWindow,
     /// 标签菜单：把标签连同未保存的修改移到新窗口。
     MoveToNewWindow,
+    /// 标签菜单：在新窗口中打开标签副本，保留原窗口中的标签。
+    CopyToNewWindow,
     /// 将选中的标签移到另一个已打开的窗口。
     MoveToOtherWindow,
     OpenFolder,
@@ -523,6 +535,8 @@ pub enum MenuCommand {
     OutlinePosition(winc_config::OutlinePosition),
     /// 大纲标题行、大纲标签菜单中的一项：把大纲移到文件树下方或某个辅助栏。
     MoveOutline(winc_config::OutlinePosition),
+    /// 大纲、插件收缩栏标题行菜单中的一项：显示或关闭大纲。
+    ToggleOutline,
     /// 辅助标签菜单中的一项：把这个辅助标签移到右侧（`true`）或下方的辅助栏。
     MoveAuxTabs(bool),
     /// 设置中终端「位置」菜单的一项：`true` 为右侧，`false` 为底部。
@@ -560,9 +574,9 @@ pub enum MenuCommand {
     ToolRemove,
     /// 停用这种语言的工具或语言服务器。
     ToolDisable,
-    /// 设置中某种语言的语言服务器：内置服务器，参数为 [`winc_lsp::SERVERS`] 中的序号（从 0 起）。
+    /// 设置中某种语言的语言服务器：参数为 `App::lsp_choices` 中从 0 起的序号。
     LspServerChoice(usize),
-    /// 设置中某种语言的语言服务器：删除配置的命令，恢复按内置顺序选取。
+    /// 设置中某种语言的语言服务器：删除配置的命令，恢复按插件声明的顺序选取。
     LspDefault,
     /// 设置中某种语言的语言服务器：添加一个与主服务器同时运行的服务器。
     LspAddServer,
@@ -637,6 +651,10 @@ pub enum MenuCommand {
     GitCommitFile,
     /// 提交视图里的文件：回滚这一个文件（先确认）。
     GitRollbackFile,
+    /// 提交视图里的冲突文件：整份采用当前（`Ours`）或传入（`Theirs`）版本并标记为已解决（先确认）。
+    GitResolveConflict(winc_editor::git::ConflictSide),
+    /// 提交视图里的冲突文件：将冲突标记已清除的文件直接标记为已解决（`git add`）。
+    GitMarkResolved,
     /// 提交视图：储藏选中的文件（先输入说明）。
     GitStashFiles,
     /// 提交视图、文件树：把未跟踪的文件或目录按给定的范围加入 `.gitignore` 或
@@ -956,6 +974,7 @@ impl MenuCommand {
             MenuCommand::MoveToSplitRight => Action::MoveToSplitRight,
             MenuCommand::MoveToSplitDown => Action::MoveToSplitDown,
             MenuCommand::MoveToNewWindow => Action::MoveToNewWindow,
+            MenuCommand::CopyToNewWindow => Action::CopyToNewWindow,
             MenuCommand::MoveToOtherWindow => Action::MoveToOtherWindow,
             MenuCommand::ReadOnly(_) => Action::ToggleReadOnly,
             MenuCommand::ReadOnlyAll(_) => Action::ToggleReadOnlyAll,

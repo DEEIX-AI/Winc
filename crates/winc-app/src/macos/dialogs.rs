@@ -307,10 +307,10 @@ pub fn popup_menu(
     // SAFETY: `menu` 是刚创建的有效 NSMenu，`fill_menu` 返回的打勾项由它持有；调用方在主线程
     // 上调用（winit 只在主线程派发事件）。
     unsafe {
+        let () = msg_send![&*menu, setMinimumWidth: place.min_width];
         let checked = fill_menu(&menu, items, &target);
         let positioning = checked.filter(|_| place.at_checked);
         let mut at = place.at;
-        let () = msg_send![&*menu, setMinimumWidth: place.min_width];
         if place.right_aligned || place.above.is_some() {
             let size: CGSize = msg_send![&*menu, size];
             if place.right_aligned {
@@ -396,8 +396,72 @@ unsafe fn fill_menu(
                 checked = Some(entry);
             }
         }
+        // macOS 14.4+ 的 CocoaMenu 计算带 `setSubtitle:` 菜单项（尤其是全员带副标题的子菜单，
+        // 如「将分支重置到此提交」）的固有宽度存在缺陷，未设 `minimumWidth` 时面板会塌陷到约 30pt。
+        // 按系统菜单字体实测标题与副标题宽度设置最小宽度，避免被截断，同时不影响更宽时的自然展开。
+        if subtitles && items.iter().flatten().any(|item| item.subtitle.is_some()) {
+            let current: f64 = msg_send![menu, minimumWidth];
+            let needed = subtitle_menu_min_width(items);
+            if needed > current {
+                let () = msg_send![menu, setMinimumWidth: needed];
+            }
+        }
     }
     checked
+}
+
+/// 按系统菜单字体估算含副标题菜单所需的最小宽度（AppKit 点），上限 480pt。
+fn subtitle_menu_min_width(items: &[Option<MenuItem<'_>>]) -> f64 {
+    let any_checked = items.iter().flatten().any(|item| item.checked);
+    // 左留白（含勾选列时更宽）+ 右留白，贴合 macOS 14+ 菜单项内边距。
+    let base_pad = if any_checked { 48.0 } else { 36.0 };
+    // SAFETY: `NSFont`、`NSDictionary`、`NSString::sizeWithAttributes:` 为公开且线程安全的 AppKit API。
+    unsafe {
+        let title_font: *mut AnyObject = msg_send![class!(NSFont), menuFontOfSize: 0.0f64];
+        let subtitle_font: *mut AnyObject = msg_send![class!(NSFont), menuFontOfSize: 12.0f64];
+        let Some(font_key) = ns_string("NSFont") else {
+            return 0.0;
+        };
+        let attrs = |font: *mut AnyObject| -> Option<Retained<AnyObject>> {
+            let font = font.as_ref()?;
+            let dict: *mut AnyObject = msg_send![
+                class!(NSDictionary),
+                dictionaryWithObject: font,
+                forKey: &*font_key
+            ];
+            Retained::retain(dict)
+        };
+        let title_attrs = attrs(title_font);
+        let subtitle_attrs = attrs(subtitle_font);
+        let measure = |text: &str, attrs: Option<&AnyObject>| -> f64 {
+            let (Some(text), Some(attrs)) = (ns_string(text), attrs) else {
+                return 0.0;
+            };
+            let size: CGSize = msg_send![&*text, sizeWithAttributes: attrs];
+            size.width
+        };
+
+        let mut max_w: f64 = 0.0;
+        for item in items.iter().flatten() {
+            let icon_w = item
+                .icon
+                .as_ref()
+                .map_or(0.0, |icon| f64::from(icon.size.0) + 6.0);
+            let title_w = measure(item.title, title_attrs.as_deref());
+            let sub_w = item
+                .subtitle
+                .map_or(0.0, |sub| measure(sub, subtitle_attrs.as_deref()));
+            let tail_w = if !item.submenu.is_empty() {
+                22.0
+            } else if !item.key.is_empty() {
+                28.0 + measure(item.key, title_attrs.as_deref())
+            } else {
+                0.0
+            };
+            max_w = max_w.max(base_pad + icon_w + title_w.max(sub_w) + tail_w);
+        }
+        max_w.ceil().min(480.0)
+    }
 }
 
 /// 为菜单项 `entry` 设置图标 `icon`；图标转换失败时菜单项只有文字。

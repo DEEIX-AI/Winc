@@ -27,6 +27,7 @@ impl Action {
             | Settings
             | ExportSettings
             | OpenConfigFile
+            | OpenProjectConfigFile
             | ImportSettings
             | ReleaseNotes
             | RecentNotices
@@ -70,6 +71,7 @@ impl Action {
             | FocusTab7
             | FocusTab8
             | FocusTab9
+            | SelectLastTab
             | SwitchTab
             | SwitchTabBack
             | CloseFolder
@@ -388,6 +390,7 @@ impl Action {
             | MoveToSplitRight
             | MoveToSplitDown
             | MoveToNewWindow
+            | CopyToNewWindow
             | MoveToOtherWindow
             | Unsplit
             | NextPane

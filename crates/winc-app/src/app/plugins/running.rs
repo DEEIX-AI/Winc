@@ -145,6 +145,17 @@ impl App {
         installed_id(catalog.plugins.get(index)?).map(str::to_owned)
     }
 
+    /// 返回插件列表中第 `index` 个插件的标识，被同标识的其他插件取代的插件为 `None`。
+    pub(in crate::app) fn own_plugin_id(&self, index: usize) -> Option<&str> {
+        let catalog = self.plugins.as_ref()?.catalog.as_ref()?;
+        installed_id(
+            catalog
+                .plugins
+                .get(index)
+                .filter(|each| each.owns_values())?,
+        )
+    }
+
     /// 按正在运行的命令和输出记录重新列出各插件设置页「后台命令」一组的内容。
     pub(in crate::app) fn refresh_plugin_runs(&mut self) {
         let catalog = self

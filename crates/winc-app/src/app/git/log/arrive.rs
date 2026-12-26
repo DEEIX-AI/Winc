@@ -83,6 +83,13 @@ impl App {
     pub(in crate::app) fn poll_log(&mut self) {
         while let Ok(loaded) = self.git.log.results.1.try_recv() {
             match loaded {
+                Loaded::HistoryRoot { path, lines, root } => {
+                    match root {
+                        Some(root) => self.open_history_in(root, path, lines),
+                        None => self.flash_no_history_repository(),
+                    }
+                    self.request_redraw();
+                }
                 Loaded::Choices { cancel, result } => {
                     if !cancel.is_cancelled() {
                         self.log_choices_arrived(result);

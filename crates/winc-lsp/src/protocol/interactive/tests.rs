@@ -34,3 +34,29 @@ fn workspace_edits_preserve_versions_and_resources() {
     assert_eq!(edit.documents.len(), 1);
     assert_eq!(edit.documents[0].edits[0].new_text, "x");
 }
+
+/// `"edit": null` 按缺失处理且不丢弃整份列表。`source.fixAll` 必须带明确的 `kind`，保存时应用的
+/// 操作必须类别相符且带编辑。
+#[test]
+fn code_actions_handle_null_edit_and_require_explicit_fix_all_kind() {
+    let value = Value::parse(
+        r#"[
+            {"title":"Unrelated","edit":{"changes":{"file:///tmp/a.rs":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"newText":"x"}]}}},
+            {"title":"Resolve later","kind":"source.fixAll.lint","edit":null,"data":1},
+            {"title":"Command only","kind":"quickfix","edit":null,"command":{"title":"Run","command":"demo.run"}},
+            {"title":"Sort by command","kind":"source.organizeImports","command":{"title":"Sort","command":"demo.sort"}}
+        ]"#,
+    )
+    .unwrap();
+    let actions = code_actions(value).unwrap();
+    assert_eq!(actions.len(), 4);
+    assert!(!actions[0].edits_within("source.fixAll", true));
+    assert!(actions[1].edit.is_none());
+    assert!(actions[1].needs_resolve());
+    assert!(actions[1].edits_within("source.fixAll", true));
+    assert!(!actions[1].edits_within("source.fixAll", false));
+    assert!(actions[2].edit.is_none());
+    assert_eq!(actions[2].command.as_ref().unwrap().name, "demo.run");
+    // 类别不符或只有命令的操作不能作为整理导入应用。
+    assert!(!(actions.iter()).any(|a| a.edits_within("source.organizeImports", true)));
+}

@@ -430,6 +430,7 @@ impl State {
         self.file_page_defaults = other.file_page_defaults.clone();
         self.preview_defaults = other.preview_defaults.clone();
         self.file_pages_off = other.file_pages_off.clone();
+        self.language_plugins = other.language_plugins.clone();
     }
 
     /// 返回此版本和权限声明已获批准的权限子集。
@@ -616,6 +617,7 @@ impl State {
             || self.plugin_sources != other.plugin_sources
             || self.plugin_trees != other.plugin_trees
             || self.plugin_updates != other.plugin_updates
+            || self.language_plugins != other.language_plugins
     }
 }
 

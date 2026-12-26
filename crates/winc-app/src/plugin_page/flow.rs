@@ -8,9 +8,11 @@ use std::sync::Arc;
 use cpui_render::Font;
 
 use super::code::{code_line, code_runs};
-use super::rich::lay_rich;
+use super::rich::{TONE_PAD, lay_rich};
 use super::*;
-use crate::app::plugins::pages::{MAX_BOX, NodeKind, Nodes, PageNode, link_key, tabs_key};
+use crate::app::plugins::pages::{
+    MAX_BOX, NodeKind, Nodes, PageNode, link_key, tab_title, tabs_key, title_mark,
+};
 use winc_theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W, DIALOG_FIELD_H};
 
 /// 同一排相邻两个按钮之间的间距（逻辑像素）。
@@ -134,6 +136,7 @@ fn key_walk(
             key_walk(&children[at], path, view, images, hasher);
             path.pop();
         }
+        NodeKind::Tree(_) => item_tree::state_key(node, view).hash(hasher),
         NodeKind::Control(_, Widget::Select { compact: true, .. }) => {
             node.id
                 .as_ref()
@@ -194,6 +197,8 @@ pub(super) struct Flow<'a> {
     pub(super) grows: bool,
     /// 正在排的节点所在的纵排容器是否让子节点横向居中。
     pub(super) center: bool,
+    /// 正在排的节点是横排中按自身内容定宽的一个时，该横排的宽度。
+    pub(super) row: Option<f32>,
 }
 
 impl Flow<'_> {
@@ -395,7 +400,9 @@ impl Flow<'_> {
                     .min(x + width - left)
                     .max(1.0);
                 path.push(at as u16);
+                self.row = self.widths[base + at].map(|_| width);
                 let h = self.node(&nodes[at], path, (left, top, w), rows);
+                self.row = None;
                 path.pop();
                 tallest = tallest.max(h);
                 left += w + gap;
@@ -528,6 +535,14 @@ impl Flow<'_> {
                     width,
                 )
             }
+            NodeKind::Canvas(spec) => {
+                let Some(id) = &node.id else { return 0.0 };
+                (
+                    RowKind::Canvas(id.clone(), spec.clone()),
+                    f32::from(spec.height.unwrap_or(1)),
+                    width,
+                )
+            }
             NodeKind::Heading(text) => {
                 let Some(lines) = self.lines(node, text, width, heading) else {
                     return 0.0;
@@ -563,6 +578,13 @@ impl Flow<'_> {
                     return 0.0;
                 };
                 let h = lines.height(size);
+                // 居中时段落按最宽一行的宽度排放，带色调的段落再加上两侧的内边距。
+                let width = if self.center {
+                    let pad = if lines.tone.is_some() { TONE_PAD } else { 0.0 };
+                    (lines.widest() + 2.0 * pad).ceil().clamp(1.0, width)
+                } else {
+                    width
+                };
                 (RowKind::Rich(lines), h, width)
             }
             NodeKind::Code { text, language } => {
@@ -649,7 +671,7 @@ impl Flow<'_> {
                 let kind = RowKind::Control {
                     id: id.clone(),
                     caption: caption.clone(),
-                    label: self.label_width(caption, w),
+                    label: self.label_width(caption, width),
                     widget: widget.clone(),
                     columns,
                 };
@@ -685,6 +707,13 @@ impl Flow<'_> {
                     images: *images,
                 };
                 (kind, h, width)
+            }
+            NodeKind::Tree(tree) => {
+                let Some(id) = &node.id else { return 0.0 };
+                let full = x == 0.0 && width == self.width;
+                let rows = TreeRows::new(tree, self.view.trees.get(id), full);
+                let h = rows.height();
+                (RowKind::Tree(id.clone(), rows), h, width)
             }
             NodeKind::Separator => (RowKind::Separator, 1.0, width),
             NodeKind::Media(media) => {
@@ -768,6 +797,14 @@ impl Flow<'_> {
                 if let Some(level) = level {
                     self.route[level] = 0;
                 }
+                let full = pad == 0.0
+                    && nested.iter().any(|row| {
+                        matches!(
+                            &row.kind,
+                            RowKind::Tree(_, TreeRows { full: true, .. })
+                                | RowKind::Container { full: true, .. }
+                        )
+                    });
                 let content = Laid {
                     widths: Vec::new(),
                     anchors: Vec::new(),
@@ -801,6 +838,7 @@ impl Flow<'_> {
                         card: *card,
                         pad,
                         backdrop,
+                        full,
                         content: Arc::new(content),
                     },
                     height,
@@ -850,10 +888,7 @@ impl Flow<'_> {
         }
         let key: Arc<str> = Arc::from(&*tabs_key(node.id.as_ref(), path));
         let open = self.view.open_child(&key, *accordion, *selected, count);
-        let title = |at: usize| match titles.get(at).filter(|title| !title.trim().is_empty()) {
-            Some(title) => title.clone(),
-            None => (at + 1).to_string(),
-        };
+        let title = |at: usize| tab_title(titles, at).into_owned();
         let mut top = y;
         if *accordion {
             let cursor = open
@@ -863,10 +898,12 @@ impl Flow<'_> {
                 if at > 0 {
                     top += HEAD_GAP;
                 }
+                let title = title(at);
                 let kind = RowKind::AccordionHead {
                     key: Arc::clone(&key),
                     index: at as u16,
-                    title: title(at),
+                    mark: title_mark(&key, count, &title),
+                    title,
                     open: open == Some(at),
                     cursor: cursor == at,
                 };
@@ -899,6 +936,7 @@ impl Flow<'_> {
                 (left, line) = (0.0, line + TAB_H);
             }
             list.push(TabTitle {
+                mark: title_mark(&key, count, &text),
                 text,
                 x: left,
                 y: line,
