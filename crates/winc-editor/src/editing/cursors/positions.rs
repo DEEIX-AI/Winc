@@ -28,14 +28,20 @@ pub(super) fn scope_of(command: &Command, all: &[Selection]) -> Scope {
 
 /// 按行操作的一组选区执行完 `transaction` 后，组内选区 `selection` 的新位置。
 ///
-/// 移动行、复制行整块平移，组内各选区移动同样的距离；删除行后都落到删除处；其余命令（缩进、
+/// 移动行、复制行时组内位置随整块移动；删除行后都落到删除处；其余命令（缩进、
 /// 切换行注释等）按修改逐处映射。同一行的几个光标合并行后都落到两段文本相接处。
 fn member_after(command: &Command, selection: Selection, transaction: &Transaction) -> Selection {
     match command {
         Command::MoveLines { .. } | Command::CopyLines { .. } => {
-            // 整块的终点可能被限制在文本末尾之内，起点不会。
+            // 块末的换行符可能改变长度，恰好选到其后的端点跟随整块的终点。
             let delta = transaction.after.anchor as isize - transaction.before.anchor as isize;
-            let moved = |pos: usize| pos.saturating_add_signed(delta);
+            let moved = |pos: usize| {
+                if pos == transaction.before.head {
+                    transaction.after.head
+                } else {
+                    pos.saturating_add_signed(delta)
+                }
+            };
             Selection::new(moved(selection.anchor), moved(selection.head))
         }
         Command::DeleteLine => transaction.after,

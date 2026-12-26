@@ -798,7 +798,7 @@ impl Document {
             self.selection = if members.len() == 1 || joined {
                 selections[members.start]
             } else {
-                self.line_span(selections[members.clone()].iter().copied())
+                self.line_span(selections[members.clone()].iter().copied(), &command)
             };
             let piece;
             let command = match &pieces {
@@ -1003,18 +1003,26 @@ impl Document {
         (pieces.len() == count && count > 1).then_some(pieces)
     }
 
-    /// 返回覆盖 `selections` 所在各行的选区：从第一行行首到最后一行行尾，最后一行是空行时到
-    /// 它的下一行行首。
+    /// 返回覆盖 `selections` 所在各行的选区。移动或复制行时包含末尾的换行符，使事务能记录
+    /// 该边界的新位置，供组内选区使用。
     ///
     /// 不能直接从最前一处选到最后一处：最后一个光标在行首时，按行操作会把那一行当作没选中。空行
     /// 的行尾就是行首，同样不能作为终点。
-    fn line_span(&self, selections: impl Iterator<Item = Selection>) -> Selection {
+    fn line_span(
+        &self,
+        selections: impl Iterator<Item = Selection>,
+        command: &Command,
+    ) -> Selection {
         let (first, last) = selections.fold((usize::MAX, 0), |(a, b), s| {
             let (first, last) = selected_lines(&self.text, s);
             (a.min(first), b.max(last))
         });
-        let end = if self.text.line_len(last) == 0 && last + 1 < self.text.line_count() {
-            self.text.line_start(last + 1)
+        let end = if matches!(
+            command,
+            Command::MoveLines { .. } | Command::CopyLines { .. }
+        ) || self.text.line_len(last) == 0
+        {
+            self.text.line_span(last).end
         } else {
             self.text.line_end(last)
         };

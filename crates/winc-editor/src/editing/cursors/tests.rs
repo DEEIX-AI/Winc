@@ -136,6 +136,39 @@ fn line_commands_run_once_per_group_of_lines() {
 }
 
 #[test]
+fn whole_line_selections_follow_the_new_line_ending() {
+    let mut d = doc("A\r\nB\nC", &[0]);
+    d.selection = Selection::new(0, 3);
+    run(&mut d, Command::MoveLines { down: true });
+    run(&mut d, Command::Insert("X".into()));
+    assert_eq!(text(&d), "B\r\nXC");
+
+    // 反向选区从 LF 移到 CRLF 时，锚点应落在完整的换行符之后。
+    for (command, expected) in [
+        (Command::MoveLines { down: false }, Selection::new(3, 0)),
+        (Command::CopyLines { down: false }, Selection::new(6, 3)),
+    ] {
+        let mut d = doc("B\r\nA\nC", &[0]);
+        d.line_ending = winc_core::LineEnding::CrLf;
+        d.selection = Selection::new(5, 3);
+        run(&mut d, command);
+        assert_eq!(d.selection, expected);
+    }
+}
+
+#[test]
+fn moving_a_group_keeps_the_last_selection_out_of_the_next_line() {
+    let mut d = doc("A\nB\r\nC\nD", &[0]);
+    d.set_selections(vec![Selection::point(0), Selection::new(5, 2)], 1);
+    run(&mut d, Command::MoveLines { down: true });
+    assert_eq!(text(&d), "C\r\nA\nB\nD");
+    assert_eq!(
+        d.selections(),
+        (vec![Selection::point(3), Selection::new(7, 5)], 1)
+    );
+}
+
+#[test]
 fn cursors_are_capped_at_the_limit() {
     // 两万行全选后 `⇧⌥I`：只保留 [`MAX_CURSORS`] 个，记下舍弃过，取出后清除。
     let content = "x\n".repeat(20_000);
