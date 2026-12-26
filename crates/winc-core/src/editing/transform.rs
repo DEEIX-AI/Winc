@@ -6,7 +6,7 @@
 use crate::editing::edit::{Change, EditKind, Transaction, selected_lines, shift_selection};
 use crate::editing::movement;
 use crate::editing::selection::Selection;
-use crate::text::{Line, Lines};
+use crate::text::Lines;
 
 mod json;
 mod remove_lines;
@@ -507,8 +507,13 @@ pub fn jump_to_bracket(
 /// 返回扩大选区（`⌃⇧⌘→`）后的选区；已经是整个文件时返回 `None`。
 ///
 /// 依次扩大到光标所在的词、引号内的字符串、括号内的内容、所在的行和整个文件。字符串与括号各分
-/// 不含、含两侧符号两级，行分不含缩进、整行、含换行符三级。只按文本写法判断，不依赖语言服务。
-pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selection> {
+/// 不含、含两侧符号两级，行分不含缩进、整行、含换行符三级。`quoted` 判断第几行第几列是否位于注释
+/// 或字符串中，其中的括号只与同样位于其中的括号配对。
+pub fn expand_selection(
+    text: &impl Lines,
+    selection: Selection,
+    mut quoted: impl FnMut(usize, usize) -> bool,
+) -> Option<Selection> {
     let (from, to) = (selection.from(), selection.to());
     let wider = |&(a, b): &(usize, usize)| a <= from && to <= b && (a, b) != (from, to);
 
@@ -540,18 +545,40 @@ pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selec
     // 括号对只有不宽于其余候选中最窄的一个时才会选中，更远处不必查找。
     let width = (candidates.iter().filter(|c| wider(c))).map(|&(a, b)| b - a);
     let width = width.min()?;
-    // 选区在字符串内时，字符串内的括号对优先，其余的括号对不计字符串内的括号。
-    let quoted = (strings.first()).filter(|&&(a, b)| a <= from && to <= b);
-    let pair = quoted
+    // 选区在注释内时，另外查找注释内的括号对。
+    let (line, col) = text.pos_to_line_col(from);
+    let at = col.min(
+        text.line_content(line)
+            .slice()
+            .len_chars()
+            .saturating_sub(1),
+    );
+    let commented = quoted(line, at)
+        .then(|| brackets_around(text, from, to, width, |line, col| !quoted(line, col)))
+        .flatten();
+    // 选区在字符串内时，字符串内的括号对优先，其余的括号对不计字符串和注释内的括号。
+    let string = (strings.first()).filter(|&&(a, b)| a <= from && to <= b);
+    let pair = string
         .and_then(|&(a, b)| {
-            brackets_around(text, from, to, width.min(b - a))
+            brackets_around(text, from, to, width.min(b - a), |_, _| false)
                 .filter(|&(open, close)| a <= open && close < b)
         })
-        .or_else(|| brackets_around(&Unquoted(text), from, to, width));
-    let inside = pair.map(|(open, close)| (open + 1, close));
-    let whole = pair.map(|(open, close)| (open, close + 1));
+        .or_else(|| {
+            // 最近一次读取的行及其中的字符串。
+            let mut read = (usize::MAX, Vec::new());
+            brackets_around(text, from, to, width, |line, col| {
+                if read.0 != line {
+                    let chars: Vec<char> = text.line_content(line).slice().chars().collect();
+                    read = (line, strings_in(&chars));
+                }
+                let next = read.1.partition_point(|&(_, close)| close <= col);
+                (read.1.get(next)).is_some_and(|&(open, _)| open <= col) || quoted(line, col)
+            })
+        });
+    let pairs = commented.into_iter().chain(pair);
+    let pairs = pairs.flat_map(|(open, close)| [(open + 1, close), (open, close + 1)]);
     // 宽度相同时排在前面的优先。
-    candidates.splice(inner..inner, inside.into_iter().chain(whole));
+    candidates.splice(inner..inner, pairs);
 
     // 在所有比当前选区更宽的候选中取最窄的一个。
     candidates
@@ -561,63 +588,22 @@ pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selec
         .map(|(a, b)| Selection::new(a, b))
 }
 
-/// 字符串内的括号换成空格的文本，位置与原文相同。字符串的判断同 [`strings_in`]。
-struct Unquoted<'a, L>(&'a L);
-
-impl<L: Lines> Lines for Unquoted<'_, L> {
-    fn line_count(&self) -> usize {
-        self.0.line_count()
-    }
-
-    fn line_start(&self, line: usize) -> usize {
-        self.0.line_start(line)
-    }
-
-    fn line_of(&self, pos: usize) -> usize {
-        self.0.line_of(pos)
-    }
-
-    fn line_content(&self, line: usize) -> Line<'_> {
-        let content = self.0.line_content(line);
-        let slice = content.slice();
-        if !slice.chars().any(|c| matches!(c, '"' | '\'' | '`')) {
-            return content;
-        }
-        let mut chars: Vec<char> = slice.chars().collect();
-        for (open, close) in strings_in(&chars) {
-            for c in &mut chars[open..close] {
-                if matches!(c, '(' | ')' | '[' | ']' | '{' | '}') {
-                    *c = ' ';
-                }
-            }
-        }
-        Line::Owned(chars.into_iter().collect())
-    }
-
-    fn substring(&self, from: usize, to: usize) -> String {
-        self.0.substring(from, to)
-    }
-
-    fn end_pos(&self) -> usize {
-        self.0.end_pos()
-    }
-}
-
 /// 返回包住 `from..to` 的最内层括号对中两个括号的位置，括号之间超过 `width` 个字符的括号对可能
-/// 不返回。
+/// 不返回。`skip` 返回 `true` 的括号不计。
 fn brackets_around(
     text: &impl Lines,
     from: usize,
     to: usize,
     width: usize,
+    mut skip: impl FnMut(usize, usize) -> bool,
 ) -> Option<(usize, usize)> {
     // 括号对的左括号不早于此处。
     let floor = to.saturating_sub(width.saturating_add(1));
     // 从左括号到右括号的字符数，每行另计 1。
-    let (pair, missed) = scan_brackets(text, (from, to), floor, width.saturating_add(4));
+    let (pair, missed) = scan_brackets(text, (from, to), floor, width.saturating_add(4), &mut skip);
     if missed && pair.is_some() {
         // 途中有左括号在限度内没有配对：它可能与更远处的括号配对，此时不再向外查找。
-        return scan_brackets(text, (from, to), 0, SCAN_LIMIT).0;
+        return scan_brackets(text, (from, to), 0, SCAN_LIMIT, &mut skip).0;
     }
     pair
 }
@@ -632,14 +618,15 @@ fn scan_brackets(
     (from, to): (usize, usize),
     floor: usize,
     limit: usize,
+    skip: &mut impl FnMut(usize, usize) -> bool,
 ) -> (Option<(usize, usize)>, bool) {
     let mut at = from;
     let mut budget = SCAN_LIMIT;
     let mut missed = false;
-    while let Some(open) = enclosing_open(text, at, floor, |_, _| false) {
+    while let Some(open) = enclosing_open(text, at, floor, &mut *skip) {
         at = open;
-        let found = movement::matching_bracket(text, open + 1, budget.min(limit));
-        // `matching_bracket` 先看左边、再看右边的字符：`open` 本身没有配对（括号还没写完）时，
+        let found = movement::matching_code_bracket(text, open + 1, budget.min(limit), &mut *skip);
+        // `matching_code_bracket` 先看左边、再看右边的字符：`open` 本身没有配对（括号还没写完）时，
         // 该函数会改用右边紧邻的括号，配出来的不是 `open` 这一对，跳过它继续向外找。
         if limit < budget && found.is_none_or(|(first, _)| first != open) {
             missed = true;

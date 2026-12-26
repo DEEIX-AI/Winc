@@ -168,3 +168,27 @@ fn brackets_in_comments_and_strings_do_not_pair_with_code() {
     doc.execute(Command::JumpToBracket, 10, 4);
     assert_eq!(doc.selection.head, close);
 }
+
+/// 扩大选区时，注释中的括号只与注释中的括号配对。
+#[test]
+fn expand_selection_keeps_comment_brackets_apart_from_code() {
+    let steps = |text: &str, at| {
+        let mut doc = doc("a.rs", text, at);
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            doc.execute(Command::ExpandSelection, 10, 4);
+            seen.push(
+                doc.text()
+                    .rope()
+                    .unwrap()
+                    .slice(doc.selection.range())
+                    .to_string(),
+            );
+        }
+        seen
+    };
+    let call = ["/* ) */", "(/* ) */)", "foo(/* ) */)"];
+    assert_eq!(steps("foo(/* ) */)", 6), call);
+    assert_eq!(steps("f(// )\n)", 4)[..2], ["// )\n", "(// )\n)"]);
+    assert_eq!(steps("f(/* (a b) */)", 9), ["b", "a b", "(a b)"]);
+}

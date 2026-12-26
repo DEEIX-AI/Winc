@@ -665,6 +665,8 @@ impl App {
     /// 窗口获得或失去焦点时的处理：光标闪烁、检查磁盘上的改动、自动保存等。
     pub(in crate::app) fn focus_changed(&mut self, focused: bool) {
         self.window.focused = focused;
+        // 其他窗口可能改过候选窗的位置，下一帧重新设置。
+        self.ime.last_area = None;
         if !focused && self.plugins.is_some() {
             self.page_interaction(None);
             self.report_page_focus();
@@ -1068,6 +1070,9 @@ impl App {
             UserEvent::ImageReady => self.poll_images(),
             // 帧由定时处理统一接收，暂停期间无需重绘。
             UserEvent::GifReady => {}
+            // 输入法的消息由定时处理统一接收。
+            #[cfg(all(unix, not(target_os = "macos")))]
+            UserEvent::InputMethod => {}
             UserEvent::Terminal => self.poll_terminal(),
         }
     }

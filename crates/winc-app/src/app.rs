@@ -250,6 +250,9 @@ pub enum UserEvent {
     /// Windows 顶栏标签区空白处双击，开启 `editor.newFileOnDoubleClick` 时新建未命名文件。
     #[cfg(windows)]
     TitleBarNewFile,
+    /// X11 输入法的消息已到达（见 `crate::x11::xim`）。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    InputMethod,
     /// Linux 上桌面的窗口按钮排布变了，参数是新的排布（见 `crate::gnome`）。
     #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     WindowControlsChanged(WindowControls),

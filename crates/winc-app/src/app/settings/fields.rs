@@ -32,6 +32,7 @@ impl App {
             None if setting == Setting::EditorRulers => rulers_text(&self.config.editor_rulers),
             None if setting == Setting::FilesExclude => exclude_text(&self.config.files_exclude),
             None if setting.is_plain_text() => plain_text(&mut self.config, setting).clone(),
+            None if setting.is_font_weight() => Some(self.setting_value(setting).0),
             None if setting.is_ai_header() => self.ai_header_value(setting),
             None if setting.is_host_setting() => self.host_value(setting),
             None => self.font_setting(setting).clone(),
@@ -184,6 +185,16 @@ impl App {
                 self.save_config();
                 if self.debug_enabled() != enabled {
                     self.debug_module_changed();
+                }
+            }
+            // 不是数字或超出范围时保留原来的字重。
+            None if setting.is_font_weight() => {
+                self.settings_cancel_field();
+                let weight = value
+                    .and_then(|text| text.parse::<f32>().ok())
+                    .filter(|weight| Config::FONT_WEIGHT_RANGE.contains(weight));
+                if let Some(weight) = weight {
+                    self.set_font_weight(setting, weight.round() as u16);
                 }
             }
             None if setting == Setting::EditorRulers => self.settings_commit_rulers(value),

@@ -182,6 +182,8 @@ fn convert(
             } else {
                 variable(language, source, &span)
             }
+        } else if jsx && kind == L::Property && state.jsx.in_tag() {
+            Some(TokenKind::Attribute)
         } else if markup {
             state.markup.color(language, source, &span, kind)
         } else {

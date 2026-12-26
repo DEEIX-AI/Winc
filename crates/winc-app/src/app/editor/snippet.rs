@@ -5,6 +5,7 @@ mod variables;
 
 use std::ops::Range;
 
+use ropey::Rope;
 use winc_core::{Change, EditKind, Selection, Transaction, text::Lines};
 use winc_editor::DocumentId;
 use winc_editor::snippet::{Snippet, Stop};
@@ -92,10 +93,12 @@ impl App {
             .map(|change| (change, None))
             .collect();
         for (i, &selection) in selections.iter().enumerate() {
-            let span = if i == primary {
-                span.clone().unwrap_or_else(|| selection.range())
-            } else {
-                selection.range()
+            let span = match &span {
+                Some(span) if i == primary => span.clone(),
+                Some(span) if selection.is_empty() => {
+                    peer_span(rope, doc.selection.head, span, selection.head)
+                }
+                _ => selection.range(),
             };
             let removed = rope.get_slice(span.clone())?.to_string();
             let line = rope.char_to_line(span.start);
@@ -445,13 +448,6 @@ impl App {
         self.snippet_reveal();
     }
 
-    /// 文档 `id` 是否正在填写片段的制表位。
-    pub(in crate::app) fn snippet_active(&self, id: DocumentId) -> bool {
-        self.snippet
-            .as_ref()
-            .is_some_and(|session| session.doc == id)
-    }
-
     /// 返回当前绘制文档的活动制表位范围。
     pub(crate) fn snippet_highlights(&self, id: DocumentId) -> impl Iterator<Item = &Range<usize>> {
         self.snippet
@@ -462,6 +458,26 @@ impl App {
             .flat_map(Level::stops)
             .map(|stop| &stop.range)
     }
+}
+
+/// 主光标 `main` 处替换范围 `span` 时，返回另一个光标 `at` 处对应的替换范围。
+///
+/// 光标前、后要替换的文字分别与主光标处相同时才计入范围，不同的一侧不替换。
+pub(in crate::app) fn peer_span(
+    rope: &Rope,
+    main: usize,
+    span: &Range<usize>,
+    at: usize,
+) -> Range<usize> {
+    let same = |from: Range<usize>, to: Range<usize>| {
+        let from = rope.get_slice(from);
+        from.is_some() && from == rope.get_slice(to)
+    };
+    let start = (at + span.start).checked_sub(main);
+    let start = start.filter(|&start| same(span.start..main, start..at));
+    let end = (at + span.end).checked_sub(main);
+    let end = end.filter(|&end| same(main..span.end, at..end));
+    start.unwrap_or(at)..end.unwrap_or(at)
 }
 
 impl Session {

@@ -1366,8 +1366,8 @@ impl App {
     }
 
     /// 处理 `↩` 或空格：输入框进入编辑，开关切换，格式化命令、「添加语言…」「排除的语言」弹出菜单，
-    /// 数值项和主题项向前一步（等同 `→`），版本号复制到剪贴板，链接在浏览器中打开，搜索项把焦点移到
-    /// 搜索框。
+    /// 字重进入编辑，其他数值项和主题项向前一步（等同 `→`），版本号复制到剪贴板，链接在浏览器中
+    /// 打开，搜索项把焦点移到搜索框。
     pub(super) fn settings_activate(&mut self) {
         self.settings.keyboard = true;
         let setting = self.settings.selected;
@@ -1402,6 +1402,7 @@ impl App {
         }
         match setting.control() {
             SettingControl::Font => self.settings_start_editing(setting),
+            _ if setting.is_font_weight() => self.settings_start_editing(setting),
             SettingControl::Switch => self.settings_toggle(setting),
             SettingControl::Command
             | SettingControl::Action
