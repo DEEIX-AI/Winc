@@ -782,17 +782,19 @@ pub(crate) fn quote(arg: &str) -> String {
 
 /// 返回 `CREATE_UNICODE_ENVIRONMENT` 要的环境块。
 ///
-/// `名=值` 各以 NUL 结尾，按名字（不分大小写）排序，最后再一个 NUL。
+/// `名=值` 各以 NUL 结尾，按名字（不分大小写）排序，最后再一个 NUL。值只取到第一个 NUL：其后的
+/// 文字会成为没有 `=` 的一项，环境块因此无效，进程无法启动。
 fn environment_block(env: &[(Vec<u8>, Vec<u8>)]) -> Vec<u16> {
     let mut pairs: Vec<(String, String)> = env
         .iter()
         .map(|(k, v)| {
+            let end = v.iter().position(|&b| b == 0).unwrap_or(v.len());
             (
                 String::from_utf8_lossy(k).into_owned(),
-                String::from_utf8_lossy(v).into_owned(),
+                String::from_utf8_lossy(&v[..end]).into_owned(),
             )
         })
-        .filter(|(k, _)| !k.is_empty() && !k.contains('='))
+        .filter(|(k, _)| !k.is_empty() && !k.contains(['=', '\0']))
         .collect();
     pairs.sort_by_key(|(k, _)| k.to_uppercase());
     let mut block: Vec<u16> = Vec::new();
