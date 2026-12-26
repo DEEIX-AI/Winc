@@ -24,8 +24,8 @@ pub enum CloseRequest {
     CloseWindow,
     /// 切换到另一个目录：关闭所有标签，再打开该目录。
     Switch(PathBuf),
-    /// 关闭目录，回到开始页。
-    CloseFolder,
+    /// 关闭目录，回到开始页。指定主机时在关闭完成后断开连接。
+    CloseFolder(Option<winc_backend::Target>),
 }
 
 /// 提示框上被点击的按钮。
@@ -302,12 +302,21 @@ impl App {
 
     /// 关闭目录（项目名菜单中的「关闭目录」）：先记录它的现场，再关闭所有标签和终端，回到开始页。
     pub(in crate::app) fn close_folder(&mut self) {
+        self.request_folder_close(None);
+    }
+
+    /// 同 [`Self::close_folder`]，关闭完成后断开到 `disconnect` 的连接，中途取消时保留连接。
+    pub(in crate::app) fn request_folder_close(
+        &mut self,
+        disconnect: Option<winc_backend::Target>,
+    ) {
         if self.editor.workspace.is_none() {
             return;
         }
         self.remember_session();
-        if !self.confirm_terminal_quit(CloseRequest::CloseFolder) {
-            self.request_close(CloseRequest::CloseFolder);
+        let request = CloseRequest::CloseFolder(disconnect);
+        if !self.confirm_terminal_quit(request.clone()) {
+            self.request_close(request);
         }
     }
 
@@ -748,7 +757,7 @@ impl App {
                 CloseRequest::Tabs(pane, ids) => {
                     ids.contains(&d.id) && !Self::tab_survives(&self.editor, *pane, d.id)
                 }
-                CloseRequest::CloseFolder => !self.closing.keep.contains(&d.id),
+                CloseRequest::CloseFolder(_) => !self.closing.keep.contains(&d.id),
                 CloseRequest::Quit | CloseRequest::CloseWindow | CloseRequest::Switch(_) => true,
             })
             .map(|d| (d.id, self.close_revision(d)))
@@ -804,7 +813,7 @@ impl App {
             .map(|d| d.name().into_owned())
             .collect();
         // 关闭目录时，未命名的文档可以留在窗口里，不必保存。
-        let keeps = prompt.request == Some(CloseRequest::CloseFolder)
+        let keeps = matches!(prompt.request, Some(CloseRequest::CloseFolder(_)))
             && (prompt.dirty.iter())
                 .any(|&(id, _)| self.editor.document(id).is_some_and(is_unsaved_untitled));
 
@@ -900,7 +909,7 @@ impl App {
     ///
     /// 在真正关闭之前不改动任何文档和备份，中途取消时一切照旧。
     fn keep_untitled(&mut self, mut prompt: SavePrompt) {
-        if prompt.request != Some(CloseRequest::CloseFolder) {
+        if !matches!(prompt.request, Some(CloseRequest::CloseFolder(_))) {
             return;
         }
         let (keep, dirty): (Vec<_>, Vec<_>) = (prompt.dirty.iter().copied())
@@ -1030,7 +1039,7 @@ impl App {
             self.closing.saved.clear();
             self.closing.discarded.clear();
         }
-        let keep = if request == CloseRequest::CloseFolder {
+        let keep = if matches!(request, CloseRequest::CloseFolder(_)) {
             std::mem::take(&mut self.closing.keep)
         } else {
             self.closing.keep.clear();
@@ -1060,12 +1069,15 @@ impl App {
                 self.close_all_terminal_tabs();
                 self.open_folder_now(&folder);
             }
-            CloseRequest::CloseFolder => {
+            CloseRequest::CloseFolder(disconnect) => {
                 self.remove_tabs_except(&keep);
                 self.close_all_terminal_tabs();
                 self.set_terminal_open(false);
                 self.drop_closed_backups();
                 self.close_folder_now();
+                if let Some(target) = disconnect {
+                    winc_backend::remote::disconnect(&target);
+                }
             }
         }
         self.relayout();
@@ -1083,6 +1095,9 @@ impl App {
         self.stage_closed_workspace();
         self.close_all_terminal_tabs();
         self.remove_all_tabs();
+        // 窗口隐藏前释放最后一份预览并结束渲染线程。
+        self.advance_markdown();
+        self.advance_pdf();
         self.close_sidebar_pages();
         self.discard_debugging();
         if self.editor.workspace.is_some() {
@@ -1219,8 +1234,7 @@ impl App {
             self.http.responses.remove(&doc.id);
             self.cancel_load(doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
-            self.preview.markdown.forget(doc.id);
-            self.preview.latex.forget(doc.id);
+            self.forget_previews(doc.id);
             self.forget_plugin_page(doc.id);
             self.refresh_closed(std::slice::from_ref(&doc));
         }
@@ -1274,8 +1288,7 @@ impl App {
             self.panels.global.result_editors.remove(&doc.id);
             self.cancel_load(doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
-            self.preview.markdown.forget(doc.id);
-            self.preview.latex.forget(doc.id);
+            self.forget_previews(doc.id);
             self.forget_plugin_page(doc.id);
         }
         self.bars.search.current = None;

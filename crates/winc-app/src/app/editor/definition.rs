@@ -478,11 +478,7 @@ impl App {
         };
         let language = doc.highlighter.language();
         let scope = usages::function_scope(text, language, &blocks, line);
-        let found: Vec<(usize, usize)> = filter
-            .occurrences(text)
-            .into_iter()
-            .filter(|&(at, _)| scope.is_none_or(|(start, end)| (start..=end).contains(&at)))
-            .collect();
+        let found = filter.occurrences(text, scope);
         let keep = filter.usages(language, text, &found);
         let path = doc.path.clone().unwrap_or_default();
         let relative = self.relative_name();

@@ -54,9 +54,10 @@ impl Entry {
         let edit = doc.byte_span_since(self.revision)?;
         let kept = rope.try_byte_to_line(edit.new.start).ok()?;
         let delta = rope.len_lines() as isize - self.lines as isize;
-        if delta != 0 && doc.byte_edit_since(self.revision).is_none() {
-            return None;
+        if delta == 0 {
+            return Some(Cow::Borrowed(&self.blocks));
         }
+        doc.byte_edit_since(self.revision)?;
         let shift = |line: usize| line.saturating_add_signed(delta);
         let mut blocks: Vec<Block> = (self.blocks.iter())
             .filter_map(|&block| {

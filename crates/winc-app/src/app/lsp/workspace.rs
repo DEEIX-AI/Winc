@@ -12,8 +12,8 @@ use super::*;
 pub(super) enum AfterEdit {
     /// 重命名修改本身就是全部操作，附带编辑所依据的各文档版本。
     Rename(Vec<(DocumentId, u64)>),
-    /// 修改完成后可执行一个服务器命令。
-    Action(Option<ServerCommand>),
+    /// 修改完成后可执行一个服务器命令，附带查询操作时的文档版本。
+    Action(Option<ServerCommand>, actions::Revisions),
     /// 将成功或失败发回服务器，附带中心分配的编辑请求编号。
     Reply(u64),
 }
@@ -142,6 +142,11 @@ impl App {
         after: &AfterEdit,
     ) -> Option<(PositionEncoding, Vec<OpenEdit>, Vec<Unopened>)> {
         let confine_root = matches!(after, AfterEdit::Reply(_));
+        let revisions = match after {
+            AfterEdit::Rename(synced) => Some(synced.as_slice()),
+            AfterEdit::Action(_, queried) => Some(queried.as_ref()),
+            AfterEdit::Reply(_) => None,
+        };
         if edit.resource_operations || self.editor.all_locked() {
             return None;
         }
@@ -204,8 +209,8 @@ impl App {
                     None => item.version.is_some() || doc.is_dirty(),
                 };
                 // 等待应答期间的修改已经发给服务器，不带版本的编辑按发出请求时的版本核对。
-                let edited = match after {
-                    AfterEdit::Rename(synced) if item.version.is_none() => {
+                let edited = match revisions {
+                    Some(synced) if item.version.is_none() => {
                         (synced.iter().find(|(id, _)| *id == doc.id))
                             .map_or(doc.is_dirty(), |&(_, revision)| revision != doc.revision)
                     }
@@ -259,7 +264,7 @@ impl App {
             hub.borrow_mut().reply_edit(&key, ticket, outcome);
         } else if !applied {
             self.hint_at_name(t!("lsp-edit-failed"));
-        } else if let AfterEdit::Action(Some(command)) = after {
+        } else if let AfterEdit::Action(Some(command), _) = after {
             self.execute_lsp_action(wake, command);
         }
     }

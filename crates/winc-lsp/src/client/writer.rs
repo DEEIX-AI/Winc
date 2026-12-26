@@ -342,6 +342,15 @@ pub(super) fn run(
         };
 
         out.clear();
+        // 服务器收到工作区编辑的应答后即认为各文档已含该编辑，重命名、命令等请求的结果也涉及
+        // 其他文档，因此先发出全部待同步的全文。
+        let mut flush_all = || -> io::Result<()> {
+            for (uri, change) in full.drain() {
+                write_full(&mut output, &mut out, &uri, change)?;
+            }
+            out.clear();
+            Ok(())
+        };
         match input {
             Input::Closed(result) => {
                 if let Err(error) = result {
@@ -414,12 +423,7 @@ pub(super) fn run(
             Input::Watched(message) if !stopping && caps.is_some() => out = message,
             Input::Configure if !stopping && caps.is_some() => configuration(&mut out, shared),
             Input::EditReply(id, result) if !exit_sent => {
-                // 服务器收到应答后即认为文档已含该编辑。编辑可能涉及多个文档，
-                // 因此先发出全部待同步的全文。
-                for (uri, change) in full.drain() {
-                    write_full(&mut output, &mut out, &uri, change)?;
-                }
-                out.clear();
+                flush_all()?;
                 interactive::edit_reply(&mut out, id, result);
             }
             Input::Cancel(id) if !stopping => {
@@ -438,10 +442,7 @@ pub(super) fn run(
                     pending.sent = true;
                     let uri = pending.uri.clone();
                     drop(state);
-                    if let Some(change) = full.remove(&uri) {
-                        write_full(&mut output, &mut out, &uri, change)?;
-                        out.clear();
-                    }
+                    flush_all()?;
                     encode_request(&mut out, id, &uri, request);
                 } else if let Some(pending) = state.pending.remove(&id) {
                     let empty = state.pending.is_empty();

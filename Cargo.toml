@@ -41,7 +41,8 @@ cpui-icons = "0.4.1"
 # 行号会和编译器、git、grep 报的对不上（C 和 Python 源码里常见分页符 FF）。
 ropey = { version = "1.6", default-features = false, features = ["simd", "cr_lines"] }
 unicode-segmentation = "1"
-# 泰文、老挝文、高棉文、缅甸文的词边界（Markdown 预览按词折行）。词典随程序发布，约 1.1 MB。
+# 泰文、老挝文、高棉文、缅甸文的词边界（Markdown 预览按词折行）；仅非 macOS 平台使用
+# （macOS 直接调用系统 CoreFoundation 的 CFStringTokenizer，不嵌入词典）。
 icu_segmenter = { version = "2", default-features = false, features = ["compiled_data"] }
 unicode-width = "0.2"
 winit = "0.30"
@@ -81,11 +82,13 @@ gif = { version = "0.14", default-features = false, features = ["std"] }
 image-webp = "0.2"
 tiff = "0.11"
 # SVG 预览：XML 解析；路径光栅化用渲染层也在用的 zeno。
-roxmltree = "0.20"
+roxmltree = { version = "0.20", default-features = false, features = ["std"] }
 # Markdown 预览：CommonMark 加 GitHub 的扩展（表格、任务列表、删除线），纯 Rust 实现，解析速度快；
 # 不要默认的 HTML 输出和命令行参数解析。
 pulldown-cmark = { version = "0.13", default-features = false }
 zeno = "0.3"
+# 读 zip（xlsx）及解压构建期压缩的内嵌文本（语言包、插件结构说明）；png 已使用同一版本，不多出新 crate。
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 # 界面文案的多语言：Fluent 消息格式（含各语言的复数规则），语言标签按 BCP 47 解析。
 fluent-bundle = "0.16"
 unic-langid = "0.9"
@@ -137,11 +140,36 @@ panic = "abort"
 [profile.release.package."*"]
 opt-level = "s"
 
-# 应用层按体积优化（二进制小约 0.7 MB）：其中是事件处理、命令、布局和各界面的绘制；逐像素合成、
-# 文本存储、语法高亮、查找在各自的 crate 中，级别不变。可执行文件单独在 `winc` crate 中：
-# 链接时优化的流程由可执行 crate 的级别决定，该 crate 设为 `"s"` 时二进制反而增大。
+# 应用层、编辑器逻辑与界面布局按体积优化；语言服务（`winc-lsp`）保持 2 避免大项目大响应解码降速，
+# 预览解析（`winc-preview`）取 `"s"` 兼顾体积与实时预览流畅度。逐像素合成、文本存储、语法高亮、
+# 查找和终端仿真在各自的 crate 中保持 2。可执行文件单独在 `winc` crate 中：链接时优化的流程由
+# 可执行 crate 的级别决定，该 crate 保持为 2。
 [profile.release.package.winc-app]
+opt-level = "z"
+
+[profile.release.package.winc-backend]
+opt-level = "z"
+
+[profile.release.package.winc-config]
+opt-level = "z"
+
+[profile.release.package.winc-editor]
+opt-level = "z"
+
+[profile.release.package.winc-keymap]
+opt-level = "z"
+
+[profile.release.package.winc-layout]
+opt-level = "z"
+
+[profile.release.package.winc-preview]
 opt-level = "s"
+
+[profile.release.package.winc-theme]
+opt-level = "z"
+
+[profile.release.package.winc-vim]
+opt-level = "z"
 
 # 渲染层：逐像素合成、字形光栅化每帧都经过它。
 [profile.release.package.cpui-render]

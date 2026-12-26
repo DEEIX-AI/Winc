@@ -484,6 +484,16 @@ impl App {
         self.request_redraw();
     }
 
+    /// 表单对话框的键盘焦点是否在输入框上。
+    pub(in crate::app) fn dialog_text_focused(&self) -> bool {
+        self.overlays.form_dialog.as_ref().is_some_and(|d| {
+            matches!(
+                d.focus,
+                DialogPart::Branch | DialogPart::Second | DialogPart::Third
+            )
+        })
+    }
+
     /// 关闭表单对话框，焦点还给打开之前的地方。
     pub(in crate::app) fn close_form_dialog(&mut self) {
         if self.picker_chooses_form_base() {

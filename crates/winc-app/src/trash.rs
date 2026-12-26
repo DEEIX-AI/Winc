@@ -109,12 +109,22 @@ pub(crate) fn trash_into(trash: &Path, path: &Path, private: bool) -> io::Result
         encode_path(path),
         local_now()
     );
+    // 在文件名限长 255 字节的文件系统上为记录的扩展名和重名序号留出位置。
+    const NAME_BYTES: usize = 255 - ".trashinfo".len();
     for n in 1.. {
-        let candidate = if n == 1 {
-            name.clone()
+        let number = if n == 1 {
+            String::new()
         } else {
-            format!("{stem} {n}{extension}")
+            format!(" {n}")
         };
+        let limit = NAME_BYTES - number.len();
+        let (stem, extension) = if extension.len() < limit {
+            (stem.as_str(), extension.as_str())
+        } else {
+            (name.as_str(), "")
+        };
+        let stem = &stem[..stem.floor_char_boundary(limit - extension.len())];
+        let candidate = format!("{stem}{number}{extension}");
         let record = info.join(format!("{candidate}.trashinfo"));
         let target = files.join(&candidate);
         let mut file = match fs::OpenOptions::new()

@@ -834,7 +834,11 @@ pub fn shortcut(action: Action) -> Option<String> {
     // 键盘上的键优先：菜单和提示里写的是按键，鼠标键（如后退键）只在没有按键时写出。
     let table = current();
     let bound = |b: &&Binding| b.action == action;
-    let key = (table.iter().filter(bound)).find(|b| !b.first.key.is_mouse());
+    // 编辑命令在终端中另有专用的键时，写在编辑区中有效的键。
+    let edits = action.group() == Group::Edit;
+    let key = (table.iter().filter(bound))
+        .filter(|b| !b.first.key.is_mouse())
+        .min_by_key(|b| edits && b.when == When::Terminal);
     key.or_else(|| table.iter().find(bound))
         .map(|b| b.label(Os::CURRENT))
 }

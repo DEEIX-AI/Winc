@@ -90,7 +90,7 @@ struct MinimapRows {
 struct RowsKey {
     document: winc_editor::DocumentId,
     columns: usize,
-    tab_width: usize,
+    rule: text::CellRule,
     language: &'static str,
     delimiter: Option<char>,
     /// 自动换行的（断行宽度，Tab 宽度）：改变时各行的分段随之改变。
@@ -133,6 +133,8 @@ impl MinimapRows {
 /// 一行的着色范围及各显示段的绘制内容。
 struct CachedRow {
     revision: u64,
+    /// 折行时的字符数上限和内联提示版本，未折行时为 `None`。
+    wrap: Option<(usize, u64)>,
     context: Option<TokenContext>,
     tokens: Box<[Token]>,
     /// 表格的行首所在的引号内字段，见 `Document::open_field`。
@@ -181,7 +183,7 @@ pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     let row_height = app.layout.minimap_row_height;
     let shown = app.layout.minimap_visible_rows();
     let doc = &mut app.editor.documents[index];
-    let tab_width = doc.tab_width(app.editor.tab_width).max(1);
+    let rule = doc.cell_rule(app.editor.tab_width.max(1));
     let segments = doc.folds().segments(first, shown, doc.text().line_count());
     let delimiter = doc.delimiter();
     if delimiter.is_none()
@@ -256,7 +258,7 @@ pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         RowsKey {
             document: doc.id,
             columns,
-            tab_width,
+            rule,
             language: language.id,
             delimiter,
             wrap: doc.wrap_width(),
@@ -315,7 +317,17 @@ pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
             }
             let mut context = doc.highlighter.token_context(line);
             let open = doc.open_field(line);
-            let row = rows.rows.get_mut(&line);
+            let row_count = doc.rows_of(line);
+            let wrapped = row_count > 1;
+            let wrap = wrapped.then(|| {
+                let epoch = if doc.inlay_gaps(line).is_empty() {
+                    0
+                } else {
+                    doc.inlay_epoch()
+                };
+                (doc.wrap_limit_of(line), epoch)
+            });
+            let row = rows.rows.get_mut(&line).filter(|row| row.wrap == wrap);
             if let Some(row) = row.as_ref()
                 && row.revision == doc.revision
                 && (delimiter.is_some()
@@ -324,8 +336,6 @@ pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
                 paint(frame, &row.parts, top);
                 continue;
             }
-            let row_count = doc.rows_of(line);
-            let wrapped = row_count > 1;
             let visible_range = wrapped.then(|| {
                 (
                     first.saturating_sub(top).min(row_count - 1),
@@ -335,6 +345,7 @@ pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
             let mut window_range = visible_range;
             if let Some((from, to)) = visible_range
                 && !rows.window_parts.is_empty()
+                && doc.wrap_limit_of(line) == usize::MAX
             {
                 let mut miss: Option<(usize, usize)> = None;
                 for part in from..to {
@@ -476,7 +487,7 @@ pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
                 glyphs(
                     (line_chars, &tokens),
                     segment,
-                    doc.cell_rule(tab_width).with_advance(text::Advance::GRID),
+                    rule.with_advance(text::Advance::GRID),
                     columns,
                     |glyph| {
                         row_glyphs.push(glyph);
@@ -515,6 +526,7 @@ pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
                     line,
                     CachedRow {
                         revision: doc.revision,
+                        wrap,
                         context,
                         open,
                         tokens: if delimiter.is_none() {

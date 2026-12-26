@@ -34,8 +34,8 @@ pub(super) struct InlayState {
     due: Option<Instant>,
     /// 最近一次失败的请求。
     failures: Failures,
-    /// 最近一次获取详情的提示及当时的文档版本；同一提示只获取一次。
-    resolving: Option<(InlaySpot, u64)>,
+    /// 最近一次获取详情的提示及当时的文档版本和提示变化计数。
+    resolving: Option<(InlaySpot, u64, u64)>,
 }
 
 impl InlayState {
@@ -260,8 +260,11 @@ impl App {
         let Some(doc) = self.editor.document(spot.doc) else {
             return true;
         };
-        let asked = (spot, doc.revision);
-        if !hint.resolvable() || self.lsp.inlays.resolving == Some(asked) {
+        let asked = (spot, doc.revision, doc.inlay_epoch());
+        if inlay.revision != doc.revision
+            || !hint.resolvable()
+            || self.lsp.inlays.resolving == Some(asked)
+        {
             return true;
         }
         let key = self
@@ -291,7 +294,9 @@ impl App {
         let Some(doc) = self.editor.document_mut(spot.doc) else {
             return;
         };
-        if doc.resolve_inlay(spot.line, spot.nth, hint) && self.pointer.hover == Hover::Inlay(spot)
+        if self.lsp.inlays.resolving == Some((spot, doc.revision, doc.inlay_epoch()))
+            && doc.resolve_inlay(spot.line, spot.nth, hint)
+            && self.pointer.hover == Hover::Inlay(spot)
         {
             let (x, y) = self.mouse();
             self.lsp_inlay_tip(x, y);

@@ -76,7 +76,7 @@ impl App {
         let sender = tab.results.0.clone();
         self.spawn_then(UserEvent::GitCombined, move || {
             let (ids, paths): (Vec<_>, Vec<_>) = sections.into_iter().unzip();
-            let found = winc_backend::fs::metadata_many(&paths).into_iter();
+            let found = winc_backend::fs::symlink_metadata_many(&paths).into_iter();
             let stamps = found.map(|meta| meta.ok().map(stamp_of));
             let _ = sender.send(Arrival::Checked(ids.into_iter().zip(stamps).collect()));
         });

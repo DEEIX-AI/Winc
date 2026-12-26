@@ -589,8 +589,8 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
 ///
 /// 只给出文件时不打开其所在的目录；带位置的目标（`文件:行` 等）选中该处。
 /// 不存在的文件打开为新文件，保存时才写入磁盘（见 [`Editor::open_tab_or_new`]）。
-/// 大文件只开标签不读取，留给窗口在后台读取（见 [`App::load_at_launch`]）。临时打开（`--wait`、
-/// `-`）时不接受目录。远端的目标（`ssh://`）跳过：连接之后才能打开，见 [`cli::remote_open`]。
+/// 普通启动时先开标签，恢复现场中的编码和书签后再读取。临时打开（`--wait`、`-`）时不接受
+/// 目录，直接读取小文件。远端的目标（`ssh://`）在连接之后打开，见 [`cli::remote_open`]。
 fn open_launch_targets(editor: &mut Editor, args: &cli::Args, wait_for_pages: bool) -> Opened {
     let mut problems = Vec::new();
     let mut jumps = Vec::new();
@@ -661,7 +661,7 @@ fn open_launch_targets(editor: &mut Editor, args: &cli::Args, wait_for_pages: bo
         {
             files.push(path);
         }
-        if winc_editor::opens_as_large(&target_path) {
+        if !args.one_off() || winc_editor::opens_as_large(&target_path) {
             if let Some(pos) = target.pos {
                 jumps.push((editor.documents[index].id, pos));
             }

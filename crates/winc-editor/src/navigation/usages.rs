@@ -140,13 +140,14 @@ impl Filter {
         same && !joined_before && !joined_after
     }
 
-    /// 返回 `text` 中这个名字出现的全部位置（行号，列号，均从 0 起），用于只在当前文件内查找的
-    /// 局部变量；尚未剔除注释、字符串和定义，交给 [`Filter::usages`] 判断。
-    pub fn occurrences(&self, text: &Rope) -> Vec<(usize, usize)> {
+    /// 返回局部变量在所在函数中的位置（行号和列号均从 0 起），范围未知时查找全文。
+    /// 注释、字符串和定义交给 [`Filter::usages`] 判断。
+    pub fn occurrences(&self, text: &Rope, scope: Option<(usize, usize)>) -> Vec<(usize, usize)> {
         let mut found = Vec::new();
         let mut chars = Vec::new();
         let first = self.name[0];
-        for (line, slice) in text.lines().enumerate() {
+        let (start, end) = scope.unwrap_or((0, text.len_lines() - 1));
+        for (line, slice) in (start..=end).zip(text.lines_at(start)) {
             chars.clear();
             chars.extend(slice.chars().filter(|&c| c != '\n' && c != '\r'));
             for col in 0..chars.len() {

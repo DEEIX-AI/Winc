@@ -7,7 +7,7 @@ use winc_editor::git::VersionContent;
 
 use super::*;
 use crate::app::git::diffs::{
-    checked_text, optional_worktree_text, submodule_line, submodule_side,
+    checked_text, optional_worktree_text, submodule_line, submodule_side, worktree_bytes,
 };
 use crate::app::git::image;
 use crate::app::git::merge::MergeReview;
@@ -117,8 +117,12 @@ pub(in crate::app) fn revision_text(
 }
 
 /// 读取工作区中的文件 `path` 的文字；限制同 [`revision_text`]。读取磁盘，应在后台线程调用。
-pub(in crate::app) fn worktree_text(path: &Path, name: &str) -> Result<(String, Encoding), String> {
-    let bytes = winc_backend::fs::read(path)
+pub(in crate::app) fn worktree_text(
+    path: &Path,
+    name: &str,
+    link: bool,
+) -> Result<(String, Encoding), String> {
+    let bytes = worktree_bytes(path, link)
         .map_err(|e| t!("git-read-file-failed", name = name, error = e.to_string()))?;
     checked_text(&bytes, name, None)
 }
@@ -326,28 +330,33 @@ pub(super) fn local_diff(
     path: &Path,
     indent_heuristic: bool,
 ) -> Result<DiffView, String> {
-    if winc_preview::image::is_image(path) || winc_preview::image::is_image(from) {
+    let metadata = winc_backend::fs::symlink_metadata(path);
+    let link = metadata.as_ref().is_ok_and(|m| m.is_symlink());
+    if !link && (winc_preview::image::is_image(path) || winc_preview::image::is_image(from)) {
         return Ok(image_local_diff(git, root, rev, from, path));
     }
     let name = winc_editor::display_name(path).into_owned();
     let old = revision_text(git, (root, rev, from), &name, &Cancel::default());
     if !matches!(old, Ok(Some(_)))
-        && (old.is_err() || winc_backend::fs::is_dir(path))
+        && (old.is_err() || metadata.is_ok_and(|m| m.is_dir()))
         && let Some(view) = local_submodule_diff(git, root, (rev, from), path, &name)?
     {
         return Ok(view);
     }
     let old = old?;
-    let (new, encoding) = optional_worktree_text(path, &name)?.unzip();
+    let (new, encoding) = optional_worktree_text(path, &name, link)?.unzip();
     let language = winc_syntax::detect(&name);
     let old_title = revision_title(Some(rev), old.is_some());
     let (new_title, editable) = match &new {
-        Some(_) => (t!("git-diff-side-worktree"), Some(path.to_path_buf())),
+        Some(_) => (
+            t!("git-diff-side-worktree"),
+            (!link).then(|| path.to_path_buf()),
+        ),
         None => (t!("git-diff-side-worktree-deleted"), None),
     };
     let mut right = DiffSide::new(new_title, new.as_deref().unwrap_or(""), editable, language)
         .with_missing(new.is_none());
-    if let Some(encoding) = encoding {
+    if !link && let Some(encoding) = encoding {
         right = right.with_blame(BlameSource::worktree(root, path, encoding));
     }
     let mut view = DiffView::new_with(

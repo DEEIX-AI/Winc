@@ -941,6 +941,15 @@ impl App {
                 return matches!(self.focus, Focus::Editor | Focus::Picker)
                     && self.diff_source_path().is_some();
             }
+            // 对话框沿用搜索面板的键位，但它的结果不能替换，按键不作用于侧栏中的结果。
+            Action::ReplaceAllInFiles
+                if matches!(
+                    self.focus,
+                    Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude
+                ) =>
+            {
+                return false;
+            }
             Action::GitFocusChanges if self.git.root.is_none() => return false,
             Action::ToggleProblems if !self.lsp_problems_enabled() => return false,
             Action::RunConfiguration

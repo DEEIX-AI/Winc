@@ -410,8 +410,14 @@ fn opener_of(close: char) -> Option<char> {
 /// `None`。
 ///
 /// 按行倒序扫描，不逐字符调用 `char_at`：大文件的每一行都要从磁盘读取并解码，逐字符调用会为
-/// 每个字符重新读取并解码所在行。每行的换行符同样计入 `SCAN_LIMIT` 的字符预算。
-fn enclosing_open(text: &impl Lines, pos: usize, floor: usize) -> Option<usize> {
+/// 每个字符重新读取并解码所在行。每行的换行符同样计入 `SCAN_LIMIT` 的字符预算。`quoted` 返回
+/// `true` 的括号不计。
+fn enclosing_open(
+    text: &impl Lines,
+    pos: usize,
+    floor: usize,
+    mut quoted: impl FnMut(usize, usize) -> bool,
+) -> Option<usize> {
     let mut closers: Vec<char> = Vec::new();
     let mut budget = SCAN_LIMIT;
     let (line, col) = text.pos_to_line_col(pos);
@@ -431,9 +437,12 @@ fn enclosing_open(text: &impl Lines, pos: usize, floor: usize) -> Option<usize> 
             if start + i < floor {
                 return None;
             }
+            if !matches!(c, '(' | '[' | '{' | ')' | ']' | '}') || quoted(l, i) {
+                continue;
+            }
             if opener_of(c).is_some() {
                 closers.push(c);
-            } else if matches!(c, '(' | '[' | '{') {
+            } else {
                 match closers.last() {
                     Some(&close) if opener_of(close) == Some(c) => {
                         closers.pop();
@@ -453,9 +462,15 @@ fn enclosing_open(text: &impl Lines, pos: usize, floor: usize) -> Option<usize> 
 /// 返回「转到括号」（`⇧⌘\`）的目标位置；找不到括号时返回 `None`。
 ///
 /// 光标紧邻括号时跳到配对的括号之前；不紧邻时跳到包住光标的左括号；外面没有括号时跳到之后的
-/// 第一个括号。
-pub fn jump_to_bracket(text: &impl Lines, pos: usize) -> Option<usize> {
-    if let Some((open, close)) = movement::matching_bracket(text, pos, SCAN_LIMIT) {
+/// 第一个括号。`quoted` 判断第几行第几列的括号是否位于注释或字符串中，这些括号不与代码中的括号
+/// 配对，也不会从别处跳到它们。
+pub fn jump_to_bracket(
+    text: &impl Lines,
+    pos: usize,
+    mut quoted: impl FnMut(usize, usize) -> bool,
+) -> Option<usize> {
+    let pair = movement::matching_code_bracket(text, pos, SCAN_LIMIT, &mut quoted);
+    if let Some((open, close)) = pair {
         let target = if pos == open || pos == open + 1 {
             close
         } else {
@@ -464,7 +479,7 @@ pub fn jump_to_bracket(text: &impl Lines, pos: usize) -> Option<usize> {
         // 空括号 `{}` 之间：光标两侧都紧邻括号，目标会与当前位置重合，此时改为跳到左括号。
         return Some(if target == pos { open } else { target });
     }
-    if let Some(open) = enclosing_open(text, pos, 0) {
+    if let Some(open) = enclosing_open(text, pos, 0, &mut quoted) {
         return Some(open);
     }
     // 向后查找同样按行读取，理由与 `enclosing_open` 相同。
@@ -481,7 +496,7 @@ pub fn jump_to_bracket(text: &impl Lines, pos: usize) -> Option<usize> {
         };
         for (i, c) in slice.chars_at(skip).enumerate() {
             budget = budget.checked_sub(1)?;
-            if matches!(c, '(' | '[' | '{' | ')' | ']' | '}') {
+            if matches!(c, '(' | '[' | '{' | ')' | ']' | '}') && !quoted(l, skip + i) {
                 return Some(text.line_start(l) + skip + i);
             }
         }
@@ -621,7 +636,7 @@ fn scan_brackets(
     let mut at = from;
     let mut budget = SCAN_LIMIT;
     let mut missed = false;
-    while let Some(open) = enclosing_open(text, at, floor) {
+    while let Some(open) = enclosing_open(text, at, floor, |_, _| false) {
         at = open;
         let found = movement::matching_bracket(text, open + 1, budget.min(limit));
         // `matching_bracket` 先看左边、再看右边的字符：`open` 本身没有配对（括号还没写完）时，

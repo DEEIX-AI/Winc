@@ -940,6 +940,25 @@ fn detect(line: &str, tokens: &[Token], tab_width: usize) -> (Box<[RawBracket]>,
     (out.into_boxed_slice(), excluded.into_boxed_slice())
 }
 
+impl Highlighter {
+    /// 返回一个函数，判断第几行第几列的括号是否位于注释或字符串中，所在的行按需分析。
+    pub fn quoted_brackets<'a>(
+        &'a mut self,
+        text: &'a impl Lines,
+    ) -> impl FnMut(usize, usize) -> bool + 'a {
+        let mut tokens = Vec::new();
+        let mut read = None;
+        move |line, col| {
+            if read != Some(line) {
+                self.tokens_for(text, line, &mut tokens, limn_cache::Read::Brackets);
+                read = Some(line);
+            }
+            let at = tokens.partition_point(|token| token.end <= col);
+            (tokens.get(at)).is_some_and(|token| token.start <= col && is_quoted(token.kind))
+        }
+    }
+}
+
 /// 类别为 `kind` 的 token 中的括号不参与配对。
 fn is_quoted(kind: TokenKind) -> bool {
     matches!(

@@ -1258,9 +1258,18 @@ impl Config {
             let old = old.and_then(Json::as_object);
             // 没有修改、新位置上也没有的项按从旧位置读入的值写出。
             let moved = |field: &Field| {
-                let root = root.filter(|_| !changed(field))?;
-                moved_from(root, name, field.key)?;
-                (field.write)(self)
+                let old = moved_from(root?, name, field.key)?;
+                if changed(field) {
+                    return None;
+                }
+                let mut disk = Config::default();
+                (field.read)(
+                    &mut disk,
+                    old,
+                    field.key,
+                    &mut problem::Pending::default().root(),
+                );
+                Some((field.write)(&disk).unwrap_or_else(|| old.clone()))
             };
             let mut items: Vec<(&str, Json)> = fields
                 .iter()
@@ -1371,6 +1380,7 @@ impl Config {
         self.ai_api_key.is_some()
             || !self.ai_headers.is_empty()
             || self.network_proxy.is_some()
+            || !self.remote_env.is_empty()
             || command_env(&self.lsp_commands)
             || self.lsp_servers.values().any(|server| {
                 !server.env.is_empty()

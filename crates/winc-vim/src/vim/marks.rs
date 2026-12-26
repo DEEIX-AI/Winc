@@ -102,6 +102,9 @@ impl Vim {
             self.shown = None;
             let pos = host.selection().head.min(host.text().end_pos());
             self.settle(host, pos);
+        } else {
+            // 宿主在按键处理结束之后才跳转，此前的修改会作用于跳转之前的位置。
+            self.handed_over = true;
         }
     }
 

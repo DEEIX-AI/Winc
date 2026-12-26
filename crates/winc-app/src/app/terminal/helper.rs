@@ -515,7 +515,11 @@ impl App {
                 .settling
                 .is_some_and(|(_, at)| now >= at + RESIZE_SETTLE);
             if moving || !(changed && quiet || settled) {
-                let at = tab.settling.map_or(now, |(_, at)| at);
+                let at = if moving {
+                    now
+                } else {
+                    tab.settling.map_or(now, |(_, at)| at)
+                };
                 due = earliest(due, Some(at + RESIZE_SETTLE));
                 return;
             }
@@ -837,6 +841,11 @@ impl App {
                 tab.instance = instance;
                 tab.slack = slack;
                 tab.name = start.label;
+                let dir = start.entry.working_directory();
+                let host = winc_backend::locate(&dir).map(|at| at.target);
+                tab.set_host_shown(host.is_some() && host != open_host);
+                tab.set_remote_target(host);
+                tab.cwd = os_bytes(dir.as_os_str());
                 tab.run = Some(start.entry);
                 match old {
                     Some((at, old)) => {
@@ -1151,8 +1160,9 @@ impl App {
                         winc_i18n::t!("terminal-start-failed", program = program, error = error)
                     }
                 };
+                self.advance_compound_run(id, 1);
                 // 只是这个终端起不来（shell 不存在等）：说一声，其他标签和新开的终端不受影响。
-                if let Some((index, gone)) = t.remove_terminal(id) {
+                if let Some((index, gone)) = self.terminal.remove_terminal(id) {
                     self.forget_terminal_tab(id);
                     let t = &mut self.terminal;
                     if gone && (t.active > index || t.active >= t.tabs.len()) {

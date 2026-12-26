@@ -108,11 +108,11 @@ pub(super) enum Feature {
         index: usize,
     },
     /// 光标处可用的代码操作。
-    Actions,
+    Actions(actions::Revisions),
     /// 诊断卡片位置（字符偏移）上的代码操作，不要求光标未动。
-    CardActions(usize),
+    CardActions(usize, actions::Revisions),
     /// 延迟解析单项操作。
-    ResolveAction,
+    ResolveAction(actions::Revisions),
     /// 验证和提交符号名称。
     Rename,
     /// 查询名称的可编辑范围。
@@ -176,9 +176,9 @@ impl Feature {
             }
             Self::ResolveSnippet(_) => Lane::ResolveSnippet,
             Self::CompletionDoc { .. } => Lane::CompletionDoc,
-            Self::Actions => Lane::Actions,
-            Self::CardActions(_) => Lane::CardActions,
-            Self::ResolveAction => Lane::ResolveAction,
+            Self::Actions(_) => Lane::Actions,
+            Self::CardActions(..) => Lane::CardActions,
+            Self::ResolveAction(_) => Lane::ResolveAction,
             Self::PrepareRename | Self::Rename => Lane::Rename,
             Self::Highlights { .. } => Lane::Highlights,
             Self::LinkedEditing => Lane::Linked,
@@ -209,7 +209,7 @@ impl Feature {
     /// 返回未指定服务器时请求的分派方式。
     fn mode(&self) -> Mode {
         match self {
-            Self::Completion | Self::Actions | Self::CardActions(_) | Self::InlayHints(_) => {
+            Self::Completion | Self::Actions(_) | Self::CardActions(..) | Self::InlayHints(_) => {
                 Mode::All
             }
             Self::Hover => Mode::Stream,
@@ -760,8 +760,13 @@ impl App {
         }
         if let Some((rest, make)) = &pending.retry
             && unanswered(&pending.feature, &result)
-            && (self.editor.document(pending.doc))
-                .is_some_and(|doc| doc.revision == pending.revision)
+            && let Some(doc) = self.editor.document(pending.doc)
+            && doc.revision == pending.revision
+            && (doc.selection == pending.selection
+                || !matches!(
+                    pending.feature,
+                    Feature::Navigate { .. } | Feature::Signature
+                ))
         {
             let mode = Mode::One { retry: true };
             let feature = pending.feature.clone();
@@ -820,9 +825,9 @@ impl App {
             self.lsp_inlays_result(&pending, parts);
             return;
         }
-        if let Feature::CardActions(at) = pending.feature {
+        if let Feature::CardActions(at, revisions) = pending.feature {
             let key = (pending.doc, pending.revision, at);
-            self.lsp_card_actions_result(key, code_actions(parts));
+            self.lsp_card_actions_result(key, code_actions(parts, revisions));
             return;
         }
         let completion =
@@ -846,7 +851,7 @@ impl App {
                     .collect();
                 self.lsp_completion_result(lists);
             }
-            Feature::Actions => self.lsp_actions_result(code_actions(parts)),
+            Feature::Actions(revisions) => self.lsp_actions_result(code_actions(parts, revisions)),
             _ => {}
         }
     }
@@ -904,7 +909,7 @@ impl App {
                 return;
             }
             // 卡片位置与光标无关，由卡片的查询依据核对。
-            Feature::CardActions(at) => {
+            Feature::CardActions(at, revisions) => {
                 let place = (pending.doc, pending.revision, at);
                 let parts = vec![Part {
                     key,
@@ -912,7 +917,7 @@ impl App {
                     encoding,
                     result,
                 }];
-                self.lsp_card_actions_result(place, code_actions(parts));
+                self.lsp_card_actions_result(place, code_actions(parts, revisions));
                 return;
             }
             // 主编辑已经插入，附加修改映射过此后的输入，不要求版本和选区未变。
@@ -1020,7 +1025,7 @@ impl App {
             | Feature::SemanticRange(_)
             | Feature::Symbols
             | Feature::Folding
-            | Feature::CardActions(_)
+            | Feature::CardActions(..)
             | Feature::ResolveCompletion(_)
             | Feature::ResolveSnippet(_)
             | Feature::CompletionDoc { .. }
@@ -1045,20 +1050,20 @@ impl App {
                     self.lsp_linked_result(encoding, linked);
                 }
             }
-            Feature::Actions => {
+            Feature::Actions(revisions) => {
                 let parts = vec![Part {
                     key,
                     wake,
                     encoding,
                     result,
                 }];
-                self.lsp_actions_result(code_actions(parts));
+                self.lsp_actions_result(code_actions(parts, revisions));
             }
-            Feature::ResolveAction => {
+            Feature::ResolveAction(revisions) => {
                 if let Ok(Response::Interactive(InteractiveResponse::ResolvedAction(action))) =
                     result
                 {
-                    self.apply_lsp_action(wake, *action);
+                    self.apply_lsp_action(wake, *action, revisions);
                 } else {
                     self.hint_at_name(t!("lsp-edit-failed"));
                 }
@@ -1129,7 +1134,7 @@ fn unanswered(feature: &Feature, result: &Result<Response, RequestError>) -> boo
 }
 
 /// 把各服务器的代码操作按顺序合在一起，每项带有给出它的服务器此次运行的唤醒标识。
-fn code_actions(parts: Vec<Part>) -> Vec<(u64, winc_lsp::CodeAction)> {
+fn code_actions(parts: Vec<Part>, revisions: actions::Revisions) -> actions::Found {
     let actions = parts.into_iter().flat_map(|part| {
         let actions = match part.result {
             Ok(Response::Interactive(InteractiveResponse::Actions(actions))) => actions,
@@ -1137,5 +1142,8 @@ fn code_actions(parts: Vec<Part>) -> Vec<(u64, winc_lsp::CodeAction)> {
         };
         actions.into_iter().map(move |action| (part.wake, action))
     });
-    actions.collect()
+    actions::Found {
+        items: actions.collect(),
+        revisions,
+    }
 }

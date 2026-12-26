@@ -442,7 +442,7 @@ fn read_table_sheet(pager: &Pager<'_>, schema: &TableSchema) -> Result<Sheet, St
             }
             rows.end_row();
             data_rows += 1;
-            true
+            !rows.full
         },
     )?;
 
@@ -569,7 +569,7 @@ impl<'a> Value<'a> {
     }
 }
 
-/// 按 SQLite 记录格式解码一条载荷。
+/// 按 SQLite 记录格式解码一条载荷，至多取前 `MAX_COLUMNS + 1` 列。
 fn decode_record<'a>(payload: &'a [u8], encoding: Encoding) -> Option<Vec<Value<'a>>> {
     let (header_size, mut header_pos) = read_varint(payload)?;
     let header_size = usize::try_from(header_size).ok()?;
@@ -578,7 +578,7 @@ fn decode_record<'a>(payload: &'a [u8], encoding: Encoding) -> Option<Vec<Value<
     }
 
     let mut serial_types = Vec::new();
-    while header_pos < header_size {
+    while header_pos < header_size && serial_types.len() <= MAX_COLUMNS {
         let (st, n) = read_varint(&payload[header_pos..header_size])?;
         if st < 0 {
             return None;

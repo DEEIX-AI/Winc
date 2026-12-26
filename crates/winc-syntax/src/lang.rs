@@ -724,9 +724,12 @@ fn mode_line(line: &str) -> Option<&'static Language> {
 fn shebang(line: &str) -> Option<&'static Language> {
     let mut words = line.strip_prefix("#!")?.split_whitespace();
     let mut program = words.next()?.rsplit('/').next()?;
-    // `#!/usr/bin/env -S python3 -u`：`env` 之后第一个不是选项的参数才是解释器。
+    // 跳过 `env` 的选项和环境变量赋值，按解释器的文件名识别语言。
     if program == "env" {
-        program = words.find(|w| !w.starts_with('-'))?;
+        program = words
+            .find(|w| !w.starts_with('-') && !w.contains('='))?
+            .rsplit('/')
+            .next()?;
     }
     let name = program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
     languages()

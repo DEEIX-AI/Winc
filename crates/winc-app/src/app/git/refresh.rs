@@ -77,6 +77,20 @@ impl App {
                 next = Some(due);
             }
         }
+        if let Some((due, _)) = &self.git.summaries_due {
+            if now < *due {
+                next = Some(next.map_or(*due, |n| n.min(*due)));
+            } else if let Some((_, changed)) = self.git.summaries_due.take() {
+                let others = self
+                    .git
+                    .repositories
+                    .iter()
+                    .filter(|r| Some(*r) != self.git.root.as_ref() && changed.contains(*r))
+                    .cloned()
+                    .collect();
+                self.git_reread_summaries(others);
+            }
+        }
         if let Some(due) = self.git.log_reload_due {
             if now >= due {
                 self.git.log_reload_due = None;

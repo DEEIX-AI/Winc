@@ -291,6 +291,11 @@ pub(super) struct FileWatch {
 }
 
 impl FileWatch {
+    /// 服务器所在主机是否为 Windows。
+    pub(super) fn windows(&self) -> bool {
+        remote::windows(self.remote.as_deref())
+    }
+
     /// 为服务器准备监视，此时尚不监视任何目录。`uri` 为服务器根目录的 URI，`root` 为本机上的
     /// 根目录，服务器在远端主机 `remote` 上时改用 `uri` 中的路径。
     pub(super) fn new(

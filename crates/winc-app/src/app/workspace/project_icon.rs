@@ -222,6 +222,19 @@ fn remove_project_icons(root: &Path, keep: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// 把 `bytes` 保存为目录 `root` 下的 `.winc/<name>`，写好之后才移除其他格式的旧图标。
+fn save_project_icon(root: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    let options = winc_backend::fs::SaveOptions {
+        in_memory: true,
+        ..Default::default()
+    };
+    winc_backend::fs::save(root.join(".winc").join(name), &options, |out| {
+        out.write_all(bytes)
+    })
+    .map_err(|error| error.to_string())?;
+    remove_project_icons(root, Some(name))
+}
+
 /// 把 `source` 作为项目 `root` 的图标保存到 `.winc/icon.<扩展名>`，并移除其他格式的旧图标。
 fn write_project_icon(root: &Path, source: &Path) -> Result<(), String> {
     let ext = source
@@ -234,12 +247,7 @@ fn write_project_icon(root: &Path, source: &Path) -> Result<(), String> {
         .map(|_| ())
         .map_err(|error| t!("preview-image-decode-failed", error = error))?;
     let bytes = winc_backend::fs::read(source).map_err(|error| error.to_string())?;
-    let dir = root.join(".winc");
-    winc_backend::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    let target = format!("icon.{ext}");
-    remove_project_icons(root, Some(&target))?;
-    winc_backend::fs::write(dir.join(&target), bytes).map_err(|error| error.to_string())?;
-    Ok(())
+    save_project_icon(root, &format!("icon.{ext}"), &bytes)
 }
 
 /// 把 `picture` 渲染为方形 `size`×`size` 的像素，按比例居中放入并裁出圆角。
@@ -542,11 +550,7 @@ impl App {
         let (bg, fg) = self.palette.badges[dialog.color % winc_config::BADGE_COLORS];
         let svg = builtin_icon_svg(icon, bg, fg);
         self.run_project_icon_task(move |root| {
-            let dir = root.join(".winc");
-            winc_backend::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-            remove_project_icons(&root, Some("icon.svg"))?;
-            winc_backend::fs::write(dir.join("icon.svg"), svg.as_bytes())
-                .map_err(|error| error.to_string())
+            save_project_icon(&root, "icon.svg", svg.as_bytes())
         });
         self.request_redraw();
     }

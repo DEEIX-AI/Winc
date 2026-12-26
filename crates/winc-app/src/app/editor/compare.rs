@@ -429,9 +429,10 @@ fn comparison_text(
     name: &str,
     buffer: Option<(Rope, u64, Encoding)>,
 ) -> Result<(String, Option<u64>, Encoding), String> {
-    match buffer {
+    let link = winc_backend::fs::is_symlink(path);
+    match buffer.filter(|_| !link) {
         Some((rope, revision, encoding)) => Ok((rope.to_string(), Some(revision), encoding)),
-        None => worktree_text(path, name).map(|(text, encoding)| (text, None, encoding)),
+        None => worktree_text(path, name, link).map(|(text, encoding)| (text, None, encoding)),
     }
 }
 

@@ -119,8 +119,8 @@ impl App {
 
     /// 返回面板结果列表中的元素 `hit`（合并列表的序号）对应的行。
     pub(crate) fn workspace_symbol_row(&self, hit: usize) -> Option<Row<'_>> {
-        let (_, symbol) = self.lsp.workspace_symbols.item(hit)?;
-        let path = match self.lsp_uri_path(&symbol.uri) {
+        let (source, symbol) = self.lsp.workspace_symbols.item(hit)?;
+        let path = match winc_editor::shell::lsp_path(&source.key.root, &symbol.uri) {
             Some(path) => winc_editor::display_path(&path, self.editor.root()),
             None => symbol.uri.clone(),
         };
@@ -356,7 +356,7 @@ impl App {
         self.close_picker();
         let source = self.lsp_source(wake);
         let Some(range) = symbol.range else {
-            if let Some(path) = self.lsp_uri_path(&symbol.uri) {
+            if let Some(path) = self.lsp_source_path(source.as_ref(), &symbol.uri) {
                 self.open_lsp_path_then(&path, source, |app| app.jump_to(0, 0, 0));
             }
             return;

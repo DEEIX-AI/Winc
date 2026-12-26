@@ -19,6 +19,11 @@ pub use paragraph::{is_blank_line, paragraph_edge, paragraph_line};
 /// 字符数。
 const GRAPHEME_WINDOW: usize = 64;
 
+/// 按扩展字素簇依次返回文本切片。
+pub fn graphemes(text: &str) -> impl Iterator<Item = &str> {
+    text.graphemes(true)
+}
+
 /// 返回 `pos` 向左移动一个字素后的位置。
 ///
 /// 在行首时返回上一行行末，在文本开头时返回 0。只检查 `pos` 之前至多 `GRAPHEME_WINDOW` 个
@@ -380,6 +385,18 @@ pub fn smart_home(text: &impl Lines, pos: usize) -> usize {
 /// 依次检查光标左侧和右侧的字符，只认 `()`、`[]`、`{}` 三种，不区分字符串和注释中的括号。
 /// 向前或向后最多扫描 `limit` 个字符，超出时返回 `None`。
 pub fn matching_bracket(text: &impl Lines, pos: usize, limit: usize) -> Option<(usize, usize)> {
+    matching_code_bracket(text, pos, limit, |_, _| false)
+}
+
+/// 同 [`matching_bracket`]，但注释和字符串中的括号只与同样位于其中的括号配对。
+///
+/// `quoted` 判断第几行第几列的括号是否位于注释或字符串中。
+pub fn matching_code_bracket(
+    text: &impl Lines,
+    pos: usize,
+    limit: usize,
+    mut quoted: impl FnMut(usize, usize) -> bool,
+) -> Option<(usize, usize)> {
     let (line, col) = text.pos_to_line_col(pos);
     let content = text.line_content(line);
     let slice = content.slice();
@@ -396,11 +413,13 @@ pub fn matching_bracket(text: &impl Lines, pos: usize, limit: usize) -> Option<(
             _ => continue,
         };
         let base = text.line_start(line);
+        let start_quoted = quoted(line, at);
+        let counts = |line, col| quoted(line, col) == start_quoted;
 
         let found = if forward {
-            scan_forward(text, line, at, open, close, limit)
+            scan_forward(text, (line, at), (open, close), limit, counts)
         } else {
-            scan_backward(text, line, at, open, close, limit)
+            scan_backward(text, (line, at), (open, close), limit, counts)
         };
 
         if let Some(other) = found {
@@ -415,14 +434,13 @@ pub fn matching_bracket(text: &impl Lines, pos: usize, limit: usize) -> Option<(
 /// 返回从第 `line` 行第 `col` 列的左括号向后找到的配对右括号的位置。
 ///
 /// 最多扫描 `limit` 个字符，每行的换行符也算一个，因此空行同样消耗预算；超出或找不到时返回
-/// `None`。
+/// `None`。`counts` 判断一处括号是否参与配对。
 fn scan_forward(
     text: &impl Lines,
-    line: usize,
-    col: usize,
-    open: char,
-    close: char,
+    (line, col): (usize, usize),
+    (open, close): (char, char),
     limit: usize,
+    mut counts: impl FnMut(usize, usize) -> bool,
 ) -> Option<usize> {
     let (mut depth, mut budget) = (0i32, limit);
 
@@ -433,7 +451,10 @@ fn scan_forward(
 
         for (i, c) in content.slice().chars_at(skip).enumerate() {
             budget = budget.checked_sub(1)?;
-            depth += i32::from(c == open) - i32::from(c == close);
+            if (c != open && c != close) || !counts(l, skip + i) {
+                continue;
+            }
+            depth += if c == open { 1 } else { -1 };
 
             if depth == 0 {
                 return Some(text.line_start(l) + skip + i);
@@ -446,14 +467,13 @@ fn scan_forward(
 
 /// 返回从第 `line` 行第 `col` 列的右括号向前找到的配对左括号的位置。
 ///
-/// 预算与 [`scan_forward`] 相同，超出或找不到时返回 `None`。
+/// 预算和 `counts` 与 [`scan_forward`] 相同，超出或找不到时返回 `None`。
 fn scan_backward(
     text: &impl Lines,
-    line: usize,
-    col: usize,
-    open: char,
-    close: char,
+    (line, col): (usize, usize),
+    (open, close): (char, char),
     limit: usize,
+    mut counts: impl FnMut(usize, usize) -> bool,
 ) -> Option<usize> {
     let (mut depth, mut budget) = (0i32, limit);
 
@@ -469,7 +489,10 @@ fn scan_backward(
 
         for (i, c) in slice.chars_at(end).reversed().enumerate() {
             budget = budget.checked_sub(1)?;
-            depth += i32::from(c == close) - i32::from(c == open);
+            if (c != open && c != close) || !counts(l, end - 1 - i) {
+                continue;
+            }
+            depth += if c == close { 1 } else { -1 };
 
             if depth == 0 {
                 return Some(text.line_start(l) + end - 1 - i);

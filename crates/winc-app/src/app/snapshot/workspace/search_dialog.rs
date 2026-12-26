@@ -1,6 +1,8 @@
 //! 在文件中查找的对话框和底部面板「搜索」标签的测试：搜索、选择、打开、移动和改变大小、
 //! 按设置打开、放进底部面板、文件掩码和范围、预览的缓存、结果列表的滚动条。
 
+use winc_keymap::Action;
+
 use super::*;
 
 /// 换了查询而新的结果还没到时，列表留着上一次的结果（淡色），新的结果到了再换上并回到第一条。
@@ -34,6 +36,18 @@ fn old_results_stay_until_new_ones_arrive() {
     assert!(app.search_dialog.hits.len() < before);
     assert_eq!(app.search_dialog.selected, 0);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 焦点在对话框中时，「在文件中全部替换」不作用于侧栏中另一次搜索的结果。
+#[test]
+fn replace_all_in_files_ignores_the_search_dialog() {
+    let mut app = blank_app(false);
+    app.set_focus(Focus::GlobalReplace);
+    assert!(app.action_available(Action::ReplaceAllInFiles));
+    for focus in [Focus::SearchDialog, Focus::SearchMask, Focus::SearchExclude] {
+        app.set_focus(focus);
+        assert!(!app.run_action(Action::ReplaceAllInFiles));
+    }
 }
 
 /// 当前文件查找（含无工作区的未命名文档）可直接停靠到底部「搜索」面板，并支持复制全部匹配行

@@ -15,13 +15,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
+use std::time::Instant;
 
 use winc_search::Probe;
 
 use crate::background;
 use crate::workspace::listing::probe_remote;
 use crate::workspace::tree::{folder_prefixes, is_listed_file, walker};
-use crate::workspace::watch::Changes;
+use crate::workspace::watch::{Changes, rest_after};
 
 /// 索引收录的最大文件数（个，取自调参）。
 ///
@@ -283,8 +284,14 @@ pub struct FileIndex {
     receiver: Option<Receiver<Option<Patched>>>,
     /// 后台更新时确认已不存在的文件和目录，由 [`Self::take_missing`] 取走。
     missing: Vec<PathBuf>,
-    /// 后台忙碌时收到的变化，后台完成后再处理。
-    queued: Vec<PathBuf>,
+    /// 后台忙碌或间隔期间收到的变化，之后再处理。
+    queued: HashSet<PathBuf>,
+    /// 后台这一次按路径更新的开始时刻。
+    started: Option<Instant>,
+    /// 在此时刻之前不处理 `queued`（见 [`rest_after`]），`eager` 为真时不等。
+    rest: Option<Instant>,
+    /// 文件表正在使用，变化要立即处理。
+    eager: bool,
     /// 后台忙碌时收到的变化超过 [`MAX_QUEUED`]：不再逐个记录，后台完成后整个重新遍历。
     rewalk: bool,
     /// 后台每完成一项工作调用一次，唤醒界面线程来取结果。
@@ -367,6 +374,7 @@ impl FileIndex {
         } else {
             background::spawn
         };
+        self.started = matches!(job, Job::Patch(_)).then(Instant::now);
         spawn(Box::new(move || {
             let files = match job {
                 Job::Walk => Some(Patched {
@@ -414,6 +422,7 @@ impl FileIndex {
     /// 重新列出结果。
     pub fn poll(&mut self) -> bool {
         let Some(receiver) = &self.receiver else {
+            self.apply_queued(Instant::now(), self.eager);
             return false;
         };
 
@@ -442,14 +451,31 @@ impl FileIndex {
             Err(TryRecvError::Disconnected) => false,
         };
         self.receiver = None;
+        let took = self.started.take().map(|started| started.elapsed());
+        self.rest = took.and_then(rest_after).map(|rest| Instant::now() + rest);
 
+        self.apply_queued(Instant::now(), self.eager);
+        changed
+    }
+
+    /// 间隔已过或 `eager` 为真时把暂存的变化交给后台处理，返回仍要等到的时刻。
+    pub fn apply_queued(&mut self, now: Instant, eager: bool) -> Option<Instant> {
+        if self.receiver.is_some() {
+            return None;
+        }
         if std::mem::take(&mut self.rewalk) {
             self.start(Job::Walk);
-        } else if !self.queued.is_empty() {
-            let paths = std::mem::take(&mut self.queued);
-            self.start(Job::Patch(paths));
+            return None;
         }
-        changed
+        if self.queued.is_empty() {
+            return None;
+        }
+        if let Some(rest) = self.rest.filter(|rest| !eager && now < *rest) {
+            return Some(rest);
+        }
+        let paths = std::mem::take(&mut self.queued).into_iter().collect();
+        self.start(Job::Patch(paths));
+        None
     }
 
     /// 处理目录中的变化（由 [`crate::Watcher`] 送来）：在后台按变化的路径更新文件表，不整个
@@ -495,14 +521,17 @@ impl FileIndex {
         if changes.paths.is_empty() {
             return false;
         }
-        if self.receiver.is_some() {
+        self.eager = eager_rewalk;
+        let now = Instant::now();
+        let resting = !eager_rewalk && self.rest.is_some_and(|rest| now < rest);
+        if self.receiver.is_some() || resting || !self.queued.is_empty() {
             // 后台正在遍历或更新：等它完成后再处理这些变化，因为它开始之后发生的变化不一定被看到。
             // 遍历大目录需要数秒，期间持续有程序写文件（安装依赖、编译）时暂存的路径数会
             // 迅速超过 `MAX_QUEUED`，不如完成后整个重新遍历。
             if !self.rewalk {
                 self.queued.extend(changes.paths);
                 if self.queued.len() > MAX_QUEUED {
-                    self.queued = Vec::new();
+                    self.queued.clear();
                     if !eager_rewalk {
                         self.rewalk = false;
                         return true;
@@ -510,15 +539,16 @@ impl FileIndex {
                     self.rewalk = true;
                 }
             }
+            self.apply_queued(now, eager_rewalk);
         } else {
             self.start(Job::Patch(changes.paths));
         }
         false
     }
 
-    /// 索引是否已经就绪（要么建好了，要么原本就不需要建）。
+    /// 索引是否已经就绪（要么建好了，要么原本就不需要建），且没有暂存的变化。
     pub fn is_ready(&self) -> bool {
-        self.receiver.is_none()
+        self.receiver.is_none() && self.queued.is_empty()
     }
 
     /// 停止后台任务（换了工作区或关闭窗口时调用）。

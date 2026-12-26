@@ -455,6 +455,10 @@ impl Host for TestHost {
         self.margin
     }
 
+    fn prepare_query(&mut self, query: &Query) -> bool {
+        fancy_regex::Regex::new(&query.regex).is_ok()
+    }
+
     fn find(&mut self, query: &Query, from: usize, forward: bool) -> Option<(usize, usize)> {
         let matches = self.matches(query);
         if forward {

@@ -106,12 +106,16 @@ pub fn spawn(task: impl FnOnce() + Send + 'static) {
 /// 等待网络、提交前的钩子运行测试、格式化工具长时间不返回），放进线程池会占住池中的线程，
 /// 读文件、保存、备份等任务只能排队。无法创建线程时（系统资源耗尽）改交线程池执行。
 pub fn spawn_blocking(task: impl FnOnce() + Send + 'static) {
+    spawn_blocking_task(Box::new(task));
+}
+
+fn spawn_blocking_task(task: Task) {
     fn take(slot: &Mutex<Option<Task>>) -> Option<Task> {
         slot.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 
     // `Builder::spawn` 失败时会丢弃传入的闭包：任务放在共享的槽里，失败后取回交给线程池。
-    let slot = Arc::new(Mutex::new(Some(Box::new(task) as Task)));
+    let slot = Arc::new(Mutex::new(Some(task)));
     let theirs = Arc::clone(&slot);
     let spawned = thread::Builder::new()
         .name("winc-blocking".into())

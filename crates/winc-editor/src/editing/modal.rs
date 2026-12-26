@@ -4,7 +4,7 @@
 //! [`Document::apply`]，并提供按文本行之外的单位（已折叠的区域、显示行）查询位置的方法。
 
 use std::collections::VecDeque;
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 use std::time::{Duration, Instant};
 
 use winc_core::edit::EditKind;
@@ -138,8 +138,7 @@ impl ModalPattern {
         started: Instant,
     ) -> Option<Vec<(usize, usize)>> {
         let start = text.line_start(line);
-        let (haystack, len) = self.haystack(text, line);
-        let mut chars = CharCursor::default();
+        let (haystack, len, mut chars) = self.haystack(text, line, start);
         let mut found = Vec::new();
         let mut from = 0;
         while let Ok(Some((s, e))) = self.pattern.find_at(&haystack, from) {
@@ -166,19 +165,25 @@ impl ModalPattern {
         Some(found)
     }
 
-    /// 返回匹配第 `line` 行时查找的文字与该行自身的字节数：跨行的模式连同之后的若干行。
-    fn haystack(&self, text: &Content, line: usize) -> (String, usize) {
+    /// 返回查找的文字、首行的字节数和换算文档位置所需的行首偏移。
+    fn haystack(&self, text: &Content, line: usize, start: usize) -> (String, usize, CharCursor) {
         let content = text.line_content(line);
         let mut haystack = content.slice().to_string();
         let len = haystack.len();
-        if self.multiline {
-            let last = (line + FIND_LINES).min(text.line_count().saturating_sub(1));
-            for next in line + 1..=last {
+        let mut chars = CharCursor::default();
+        if self.multiline && line + 1 < text.line_count() {
+            text.visit_lines(line + 1, usize::MAX, |next, pos, part| {
                 haystack.push('\n');
-                haystack.push_str(&text.line_content(next).slice().to_string());
-            }
+                chars.following.push((haystack.len(), pos - start));
+                haystack.push_str(part);
+                if next == line + FIND_LINES {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            });
         }
-        (haystack, len)
+        (haystack, len, chars)
     }
 
     /// 返回 `from` 所在的行上起点不小于字符偏移 `from` 的第一处匹配及其各分组的位置区间。
@@ -194,12 +199,12 @@ impl ModalPattern {
         let start = text.line_start(line);
         let key = (revision, line, self.multiline);
         if held.as_ref().is_none_or(|held| held.key != key) {
-            let (haystack, len) = self.haystack(text, line);
+            let (haystack, len, chars) = self.haystack(text, line, start);
             *held = Some(ModalLine {
                 key,
                 haystack,
                 len,
-                chars: CharCursor::default(),
+                chars,
             });
         }
         let ModalLine {
@@ -225,16 +230,23 @@ impl ModalPattern {
 }
 
 /// 一段文字中字节偏移与字符偏移的一组对应：换算只计上一次位置与新位置之间的字符。
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Default)]
 struct CharCursor {
     byte: usize,
     char: usize,
+    /// 后续各行在查找文字中的字节偏移和在原文中的相对字符偏移。
+    following: Vec<(usize, usize)>,
 }
 
 impl CharCursor {
     /// 移到 `text` 的字节偏移 `byte`，返回其字符偏移，超出时取文字的末尾。
     fn at_byte(&mut self, text: &str, byte: usize) -> usize {
         let byte = byte.min(text.len());
+        let line = self.following.partition_point(|&(at, _)| at <= byte);
+        if line > 0 {
+            let (at, pos) = self.following[line - 1];
+            return pos + text[at..byte].chars().count();
+        }
         if byte >= self.byte {
             self.char += text[self.byte..byte].chars().count();
         } else {
@@ -247,7 +259,8 @@ impl CharCursor {
     /// 移到 `text` 的字符偏移 `char`，返回其字节偏移，超出时取文字的末尾。
     fn at_char(&mut self, text: &str, char: usize) -> usize {
         if char < self.char {
-            *self = Self::default();
+            self.byte = 0;
+            self.char = 0;
         }
         let rest = &text[self.byte..];
         let ahead = rest.char_indices().nth(char - self.char);

@@ -561,7 +561,16 @@ pub fn open_terminal(dir: &Path, app: Option<&str>) -> io::Result<()> {
     } else if cfg!(windows) {
         let (args, cwd) = windows_terminal(dir, app);
         let mut command = Command::new("cmd");
-        command.args(["/C", "start", ""]).args(args);
+        command.args(["/C", "start", ""]);
+        // 标准库只给含空白的参数加引号，`cmd` 会把引号外的 `&` 等字符当作命令分隔符。
+        for arg in args {
+            #[cfg(windows)]
+            if arg.contains(['&', '|', '<', '>', '^', '(', ')']) {
+                std::os::windows::process::CommandExt::raw_arg(&mut command, format!("\"{arg}\""));
+                continue;
+            }
+            command.arg(arg);
+        }
         if let Some(cwd) = cwd {
             command.current_dir(cwd);
         }

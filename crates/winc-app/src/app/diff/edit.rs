@@ -435,8 +435,7 @@ impl App {
         let Some(path) = view.editable_path(read.side).map(Path::to_owned) else {
             return;
         };
-        let text = &view.side(read.side).text;
-        let shown = view.file_pair.as_ref().map(|_| text.clone());
+        let text = view.side(read.side).text.clone();
         let line_col = |pos: usize| {
             let pos = pos.min(text.len_chars());
             let line = text.char_to_line(pos);
@@ -446,11 +445,17 @@ impl App {
         let Some(source) = self.diff_source(&path, true) else {
             return;
         };
-        if let Some(shown) = shown
-            && self.editor.documents[source].text().rope() != Some(&shown)
+        if self.editor.documents[source]
+            .text()
+            .rope()
+            .is_none_or(|loaded| !loaded.is_instance(&text) && loaded != &text)
         {
             if let Some(index) = self.editor.active {
+                if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
+                    view.read_selection = None;
+                }
                 self.sync_file_pair(index, true);
+                self.sync_diff(index, false);
             }
             self.flash(t!("editor-compare-changed"));
             return;
@@ -516,6 +521,10 @@ impl App {
         let Some(view) = self.editor.documents[index].diff.as_deref() else {
             return;
         };
+        if !replaces_hunks(view) {
+            self.flash(t!("git-diff-none-at-caret"));
+            return;
+        }
         let (Some(path), Some(h)) = (view.new.path.clone(), view.hunks.get(hunk).cloned()) else {
             return;
         };
@@ -627,8 +636,11 @@ impl App {
     /// 返回右侧光标所在改动的序号；光标不在右侧或不在改动上时为 `None`。
     pub(in crate::app) fn diff_caret_hunk(&self) -> Option<usize> {
         let index = self.editor.active?;
-        let line = self.diff_caret_line(index)?;
         let view = self.editor.documents[index].diff.as_deref()?;
+        if !replaces_hunks(view) {
+            return None;
+        }
+        let line = self.diff_caret_line(index)?;
         view.hunks
             .iter()
             .position(|h| h.new.contains(&line) || (h.new.is_empty() && h.new.start == line))

@@ -406,3 +406,42 @@ fn resolve_conflicts_handles_content_and_modify_delete_sides() {
     assert!(!del_theirs.exists());
     let _ = remove_repo(&dir);
 }
+
+/// `git restore` 为恢复目录中的文件，会直接删除占用目录位置的文件，包括被忽略的文件。
+#[test]
+fn rollback_spares_a_file_where_a_folder_belongs() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let dir = crate::test_util::scratch("git-rollback-in-the-way");
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    init_repo(&root);
+    set_identity(&root, "t", "t@t");
+    fixtures::append_config(&root, "[core]\n\tautocrlf = false\n");
+    let run = |args: &[&str]| {
+        let done = fixture_command(&root).args(args).output().unwrap();
+        assert!(done.status.success(), "{args:?}");
+    };
+    let folder = root.join("foo");
+    let file = folder.join("bar");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(&file, "tracked\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-qm", "init"]);
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::write(&folder, "precious\n").unwrap();
+    std::fs::write(root.join(".git/info/exclude"), "/foo\n").unwrap();
+
+    let restored = std::slice::from_ref(&file);
+    assert!(git.rollback(&root, restored, &[]).is_err());
+    assert!(git.discard_unstaged(&root, restored).is_err());
+    assert_eq!(std::fs::read_to_string(&folder).unwrap(), "precious\n");
+
+    // 改名为上级目录的文件本身在清单中，可以回滚。
+    run(&["add", "-f", "foo"]);
+    git.rollback(&root, &[folder.clone(), file.clone()], &[])
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "tracked\n");
+
+    let _ = remove_repo(&root);
+}

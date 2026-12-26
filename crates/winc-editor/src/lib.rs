@@ -71,7 +71,7 @@ pub use workspace::tree::{
     FolderLinks, Listing, Workspace, copy_entry, create_at, list_dir, list_dir_with, move_at,
     natural_cmp, rename_at, segment_name, sort_entries,
 };
-pub use workspace::watch::{Changes, Watcher};
+pub use workspace::watch::{Changes, Watcher, rest_after};
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -729,7 +729,7 @@ impl Editor {
     /// 文本、未保存的修改、撤销记录、光标和书签随文档保留。
     pub fn adopt_document(&mut self, mut document: Document) -> usize {
         document.id = self.allocate_id();
-        document.parked = document::Parked::default();
+        document.detach_window();
         document.detach_all_lsp();
         document.detach_plugins();
         self.insert_document(document)
@@ -1109,6 +1109,7 @@ impl Editor {
             .as_ref()
             .zip(tree_from.file_name())
             .map(|(parent, name)| parent.join(name));
+        Document::detach_replaced(&mut self.documents, &from, &to);
         for doc in &mut self.documents {
             doc.moved_under(
                 &from,
@@ -1127,19 +1128,16 @@ impl Editor {
                 }
             }
         }
-        let moved: Vec<(PathBuf, PathBuf)> = self
-            .bookmarks
-            .keys()
-            .filter_map(|old| Some((old.clone(), rebase(old, &from, &to)?)))
-            .collect();
+        let relocated = |old: &PathBuf| rebase(old, &from, &to).map(|new| (old.clone(), new));
+        let moved: Vec<_> = self.bookmarks.keys().filter_map(relocated).collect();
         for (old, new) in moved {
             if let Some(marks) = self.bookmarks.remove(&old) {
                 self.bookmarks.insert(new, marks);
             }
         }
-        let moved: Vec<PathBuf> = self.folds.keys().cloned().collect();
-        for old in moved {
-            if let (Some(new), Some(folds)) = (rebase(&old, &from, &to), self.folds.remove(&old)) {
+        let moved: Vec<_> = self.folds.keys().filter_map(relocated).collect();
+        for (old, new) in moved {
+            if let Some(folds) = self.folds.remove(&old) {
                 self.folds.insert(new, folds);
             }
         }
@@ -1482,15 +1480,18 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
 /// 返回规范化后的绝对路径，解析符号链接（例如 macOS 上 `/var` 解析为 `/private/var`）。
 ///
 /// 文件不存在时，规范化其所在目录并保留原文件名，使占位标签的路径也能与已有路径比较；
-/// 所在目录同样无法规范化时返回原路径。
+/// 所在目录同样无法规范化时返回原路径，只去掉 Windows 上不必要的 `\\?\` 前缀，与文件建立之后的
+/// 写法一致。
 pub fn canonical_path(path: &Path) -> PathBuf {
     if let Ok(canonical) = winc_config::files::canonicalize(path) {
         return canonical;
     }
 
     match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => winc_config::files::canonicalize(parent)
-            .map_or_else(|_| path.to_path_buf(), |parent| parent.join(name)),
+        (Some(parent), Some(name)) => winc_config::files::canonicalize(parent).map_or_else(
+            |_| winc_config::files::simplify_verbatim(path.to_path_buf()),
+            |parent| parent.join(name),
+        ),
         _ => path.to_path_buf(),
     }
 }

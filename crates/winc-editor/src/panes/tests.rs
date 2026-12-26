@@ -43,6 +43,35 @@ fn views_kept_by_other_panes_move_with_edits() {
 }
 
 #[test]
+fn typing_after_reload_does_not_replace_the_other_panes_old_selection() {
+    use winc_backend::fs;
+    let dir = crate::test_util::scratch("split-reload");
+    let path = dir.join("split.txt");
+    fs::write(&path, "a\nold\n").unwrap();
+    let mut editor = Editor::default();
+    editor.open(&path);
+    let first = editor.panes.focused;
+    let doc = editor.active_mut().unwrap();
+    doc.selection = Selection::new(2, 5);
+    doc.ensure_wrap(Some(8), 4);
+    editor.split(Axis::Row).unwrap();
+
+    fs::write(&path, "much longer first line\nnew\n").unwrap();
+    let doc = editor.active_mut().unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), crate::DiskChange::Reloaded);
+    editor.focus_pane(first);
+    let doc = editor.active_mut().unwrap();
+    doc.ensure_wrap(Some(8), 4);
+    assert!(doc.folds().rows_of(0) > 1);
+    doc.execute(Command::Insert("!".into()), 10, 4);
+    assert_eq!(
+        doc.text_range(0, usize::MAX).unwrap(),
+        "much longer first line\nnew!\n"
+    );
+    fs::remove_all(dir).unwrap();
+}
+
+#[test]
 fn tabs_open_in_the_focused_pane_and_closing_keeps_documents_shown_elsewhere() {
     let mut editor = editor();
     editor.active = Some(0);

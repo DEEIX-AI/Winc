@@ -639,13 +639,17 @@ impl Document {
         self.inlay_epoch
     }
 
-    /// 内联提示或颜色色块有变化：重新断开 `lines` 范围内的行，缓存的行宽随版本号之外的显示变化
-    /// 失效。
-    pub(super) fn inlays_changed(&mut self, lines: Range<usize>) {
-        let inlays = Some(&self.inlays);
-        let last = lines.end.saturating_sub(1).max(lines.start);
-        (self.parked).edit_wraps(&self.text, (lines.start, last, last), (&self.whole, inlays));
-        (self.folds).rewrap_lines(&self.text, lines, &self.whole, inlays);
+    /// 内联提示或颜色色块有变化时重新断开相关行，并使缓存的行宽失效。
+    pub(super) fn inlays_changed(&mut self, mut lines: Vec<usize>) {
+        lines.sort_unstable();
+        self.folds.edit_inlays(
+            &self.text,
+            &lines,
+            &self.whole,
+            &mut self.parked,
+            &self.inlays,
+        );
+        self.folds.refresh();
         self.invalidate_pending_wrap();
         self.inlay_epoch += 1;
     }

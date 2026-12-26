@@ -19,7 +19,7 @@ use super::{
 pub(super) fn session_json(session: &Session) -> Json {
     let path = |p: &PathBuf| Json::String(p.to_string_lossy().into_owned());
     let tab = |tab: &Tab| match tab {
-        Tab::File(file) => path(file),
+        Tab::File(file) => crate::files::tab_path_json(file),
         Tab::Untitled(name) => Json::object(vec![("untitled", Json::String(name.clone()))]),
     };
     let mut items = vec![("files", Json::Array(session.tabs.iter().map(tab).collect()))];
@@ -364,11 +364,11 @@ pub(super) fn read_session(
     })
 }
 
-/// 读出现场中的一个标签：已保存的文件写成路径字符串，未保存过的新文件写成
+/// 读出现场中的一个标签，已保存的文件记录路径，未保存过的新文件写成
 /// `{"untitled": 备份文件名}`。
 fn read_tab(value: &Json) -> Option<Tab> {
-    if let Some(path) = value.as_str() {
-        return (!path.is_empty()).then(|| Tab::File(PathBuf::from(path)));
+    if let Some(path) = crate::files::read_tab_path(value) {
+        return Some(Tab::File(path));
     }
     let name = value.as_object()?.get("untitled")?.as_str()?;
     (!name.is_empty()).then(|| Tab::Untitled(name.to_owned()))

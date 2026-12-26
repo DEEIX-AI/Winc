@@ -157,3 +157,14 @@ fn fold_ranges_include_block_and_consecutive_line_comments() {
     assert_eq!(pairs, vec![(0, 2), (4, 7), (5, 6)]);
     assert_eq!(doc.block_starts(0..source.lines().count(), 4), [0, 4, 5]);
 }
+
+#[test]
+fn brackets_in_comments_and_strings_do_not_pair_with_code() {
+    let text = "fn f() {\n    if a {\n        // if b {\n        g(\"}\");\n    }\n}\n";
+    let open = text.find("a {").unwrap() + 2;
+    let close = text.find("    }\n").unwrap() + 4;
+    let mut doc = doc("a.rs", text, open + 1);
+    assert_eq!(doc.matching_bracket(1000), Some((open, close)));
+    doc.execute(Command::JumpToBracket, 10, 4);
+    assert_eq!(doc.selection.head, close);
+}

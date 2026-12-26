@@ -55,13 +55,13 @@ pub(super) fn connecting_to(host: &Target) -> bool {
 /// 端口转发随之停止。
 /// 返回弱引用，供只属于这条连接的后台任务使用，不延长连接的寿命。
 pub fn register(target: Target, connection: Connection) -> std::sync::Weak<Connection> {
-    forward::stop_forwards(Some(&target));
     if let Some(host) = target.ssh_target() {
         let _ = connection.link.ssh_host.set(host);
     }
     let connection = Arc::new(connection);
     let registered = Arc::downgrade(&connection);
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    forward::stop_forwards(Some(&target));
     let replaced = connections
         .get_or_insert_with(HashMap::new)
         .insert(target, connection);
@@ -78,8 +78,8 @@ pub fn register(target: Target, connection: Connection) -> std::sync::Weak<Conne
 /// 不等待断开完成。正在进行的请求随后以 [`io::ErrorKind::BrokenPipe`] 结束，远端仍在运行的
 /// 命令被强制结束。
 pub fn disconnect(target: &Target) {
-    forward::stop_forwards(Some(target));
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    forward::stop_forwards(Some(target));
     let removed = connections.as_mut().and_then(|all| all.remove(target));
     CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
     drop(connections);
@@ -90,8 +90,8 @@ pub fn disconnect(target: &Target) {
 
 /// 断开全部连接；其余同 [`disconnect`]。
 pub fn disconnect_all() {
-    forward::stop_forwards(None);
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    forward::stop_forwards(None);
     let removed = connections.take();
     CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
     drop(connections);

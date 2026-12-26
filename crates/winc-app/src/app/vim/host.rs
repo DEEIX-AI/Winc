@@ -299,11 +299,20 @@ impl Host for DocHost<'_> {
         }
     }
 
-    fn find(&mut self, query: &Query, from: usize, forward: bool) -> Option<(usize, usize)> {
-        self.compiled(query)?;
+    fn prepare_query(&mut self, query: &Query) -> bool {
+        if self.compiled(query).is_none() {
+            return false;
+        }
         let highlight = Deferred::Highlight(query.clone());
         if !self.deferred.contains(&highlight) {
             self.deferred.push(highlight);
+        }
+        true
+    }
+
+    fn find(&mut self, query: &Query, from: usize, forward: bool) -> Option<(usize, usize)> {
+        if !self.prepare_query(query) {
+            return None;
         }
         let (_, pattern) = self.pattern.as_ref()?;
         self.doc.find_modal(pattern, from, forward)

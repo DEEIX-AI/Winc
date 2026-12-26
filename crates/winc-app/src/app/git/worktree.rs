@@ -524,8 +524,8 @@ impl App {
             | Then::History(_)
             | Then::Warn(_)
             | Then::RenamedBranch(..) => return,
-            Then::ResolvedConflicts(root, paths) => {
-                self.sync_resolved_conflict_docs(&paths);
+            Then::ResolvedConflicts(root, docs) => {
+                self.sync_resolved_conflict_docs(&docs);
                 if self.git.root.as_deref() != Some(root.as_path()) {
                     self.git_read_summaries();
                     return;
@@ -705,9 +705,8 @@ impl App {
             return;
         }
         // 远端主机上的目录留给下面的 `git worktree remove --force` 删除。
-        if !winc_backend::is_remote(path)
-            && let Err(e) = (self.trash)(path)
-        {
+        let remote = winc_backend::is_remote(path);
+        if !remote && let Err(e) = (self.trash)(path) {
             let error = e.to_string();
             self.notify(
                 NoticeKind::Error,
@@ -722,7 +721,13 @@ impl App {
                 root,
                 &["worktree", "remove", "--force", "--end-of-options", &target],
             )
-            .map_err(|e| t!("git-worktree-remove-record-failed", error = e))?;
+            .map_err(|e| {
+                if remote {
+                    e
+                } else {
+                    t!("git-worktree-remove-record-failed", error = e)
+                }
+            })?;
             let Some(branch) = branch else {
                 return Ok((String::new(), Then::Refresh));
             };
@@ -733,8 +738,15 @@ impl App {
                 }
                 Err(e) => {
                     let b = branch.as_str();
-                    let error = t!("git-worktree-branch-delete-failed", branch = b, error = e);
-                    Err(error)
+                    Err(if remote {
+                        t!(
+                            "git-worktree-branch-delete-failed-remote",
+                            branch = b,
+                            error = e
+                        )
+                    } else {
+                        t!("git-worktree-branch-delete-failed", branch = b, error = e)
+                    })
                 }
             }
         });

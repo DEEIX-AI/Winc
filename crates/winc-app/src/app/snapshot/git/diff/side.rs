@@ -219,6 +219,38 @@ fn undoing_a_diff_hunk_in_a_closed_user_config_uses_its_save_policy() {
 }
 
 #[test]
+fn closed_new_file_diff_keeps_the_file_and_rejects_a_stale_selection() {
+    use winc_backend::fs;
+    use winc_editor::diff_view::{DiffSide, DiffView, RIGHT, ReadSelection};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = winc_editor::canonical_path(dir.path()).join("new.txt");
+    let shown = "right a\nright b\n";
+    fs::write(&path, shown).unwrap();
+    let language = winc_syntax::detect("new.txt");
+    let mut view = DiffView::new(
+        DiffSide::new("HEAD", "", None, language).with_missing(true),
+        DiffSide::new("worktree", shown, Some(path.clone()), language),
+    );
+    view.read_selection = Some(ReadSelection {
+        side: RIGHT,
+        range: (0, 5),
+    });
+    let mut app = blank_app(false);
+    app.show_compare("new.txt", view);
+    assert_eq!(app.diff_caret_hunk(), None);
+    app.revert_diff_hunk(0);
+    assert_eq!(fs::read_to_string(&path).unwrap(), shown);
+
+    let changed = "first\nright a\nright b\n";
+    fs::write(&path, changed).unwrap();
+    app.diff_edit_text("X");
+    let source = app.file_compare_document(&path).unwrap();
+    assert_eq!(source.text().rope().unwrap().to_string(), changed);
+    assert!(!source.is_dirty());
+}
+
+#[test]
 fn deferred_revert_requires_the_same_diff_after_loading() {
     use crate::app::diff::DeferredRevert;
     use winc_editor::diff_view::{DiffSide, DiffView};

@@ -16,7 +16,7 @@ use crate::app::plugins::code::completion::{
 #[derive(Clone)]
 pub(super) enum Source {
     /// 语言服务器及其位置编码。
-    Server(ServerKey, PositionEncoding),
+    Server(Rc<ServerKey>, PositionEncoding),
     /// 代码插件，值为插件标识。
     Plugin(Arc<str>),
 }
@@ -509,18 +509,21 @@ impl App {
             cursor: asked.cursor,
             reply,
         });
-        let merged = (self.lsp.completion.list.as_ref()).map(|list| list.cursor == asked.cursor);
-        match merged {
-            Some(true) => {
+        match &self.lsp.completion.list {
+            Some(list) if list.cursor == asked.cursor => {
                 let row = self.selected_completion_row();
                 self.merge_plugin_items();
                 self.show_completion_rows(current);
                 self.restore_completion_row(row);
             }
-            Some(false) => {}
-            None => {
+            Some(list) if list.has_lsp || list.cursor.revision >= asked.cursor.revision => {}
+            // 继续输入后重新询问的应答替换只有插件候选的旧列表，用户移动过的选中行保持选中。
+            _ => {
+                let moved = self.preview.markdown.suggest.selected > 0;
+                let row = moved.then(|| self.selected_completion_row()).flatten();
                 self.open_plugin_list(&asked);
                 self.show_completion_rows(current);
+                self.restore_completion_row(row);
             }
         }
     }
@@ -606,6 +609,9 @@ impl App {
         if offers.is_empty() {
             return;
         }
+        // 并入候选会改变下标，旧序号的说明应答不再适用。
+        completion.serial += 1;
+        list.serial = completion.serial;
         let mut slots = take_slots(list);
         slots.retain(|slot| match &slot.source {
             Source::Plugin(name) => !offers.iter().any(|offer| offer.plugin == *name),

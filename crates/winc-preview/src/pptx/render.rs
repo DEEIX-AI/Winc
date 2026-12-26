@@ -194,6 +194,7 @@ pub(super) fn render_slide_svg(input: &mut SlideRenderInput<'_>) -> String {
         defs: String::new(),
         body: String::new(),
         next_id: 1,
+        active_drawings: Vec::new(),
         images: input.images,
     };
 
@@ -301,6 +302,7 @@ pub(super) struct SvgBuilder<'a> {
     defs: String,
     body: String,
     next_id: usize,
+    active_drawings: Vec<String>,
     images: &'a mut ImageCache,
 }
 
@@ -368,7 +370,7 @@ impl SvgBuilder<'_> {
                     self.draw_shape(node, rels, slide_bg, flipped);
                 }
                 "pic" => self.draw_picture(node, rels),
-                "graphicFrame" => self.draw_graphic_frame(node, rels, slide_bg),
+                "graphicFrame" => self.draw_graphic_frame(node, rels, slide_bg, depth),
                 "grpSp" => self.draw_group(node, rels, slide_bg, skip_placeholders, flipped, depth),
                 "AlternateContent" => {
                     let pick = child(node, "Fallback").or_else(|| child(node, "Choice"));
@@ -751,6 +753,7 @@ impl SvgBuilder<'_> {
         frame: Node<'_, '_>,
         rels: &HashMap<String, (String, String)>,
         slide_bg: Rgba,
+        depth: usize,
     ) {
         let Some(xfrm) = child(frame, "xfrm").and_then(BoxTransform::parse) else {
             return;
@@ -775,7 +778,7 @@ impl SvgBuilder<'_> {
             return;
         }
         if let Some(rel_ids) = child(data, "relIds") {
-            self.draw_smart_art(rel_ids, rels, xfrm, slide_bg);
+            self.draw_smart_art(rel_ids, rels, xfrm, slide_bg, depth);
         }
     }
 
@@ -920,11 +923,16 @@ impl SvgBuilder<'_> {
         rels: &HashMap<String, (String, String)>,
         xfrm: BoxTransform,
         slide_bg: Rgba,
+        depth: usize,
     ) {
         // 先检查关系中是否有预渲染的 diagramDrawing。
         if let Some((_, drawing_path)) = rels
             .values()
             .find(|(kind, _)| kind.ends_with("/diagramDrawing"))
+            && !self
+                .active_drawings
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(drawing_path))
             && let Ok(Some(bytes)) = part(self.archive, drawing_path)
             && let Ok(doc) = parse(&bytes, drawing_path)
             && let Some(sp_tree) = child(doc.root_element(), "spTree")
@@ -935,7 +943,16 @@ impl SvgBuilder<'_> {
                 "<g transform=\"translate({:.2} {:.2})\">",
                 xfrm.x, xfrm.y
             );
-            self.walk_tree(sp_tree, &draw_rels, slide_bg, false, (false, false), 1);
+            self.active_drawings.push(drawing_path.clone());
+            self.walk_tree(
+                sp_tree,
+                &draw_rels,
+                slide_bg,
+                false,
+                (false, false),
+                depth + 1,
+            );
+            self.active_drawings.pop();
             self.body.push_str("</g>");
             return;
         }

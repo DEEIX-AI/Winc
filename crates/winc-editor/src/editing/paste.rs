@@ -352,13 +352,6 @@ fn copy_one(
     })?;
     let name = winc_backend::carry_name(name, source, dir);
 
-    if meta.is_dir() && inside(dir, source) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            t!("editor-paste-into-itself"),
-        ));
-    }
-
     let target = free_path(dir, &name, meta.is_dir(), naming);
     match skips {
         Some(skips) => download_item(source, &target, copy_symlink, copying, skips)?,
@@ -415,12 +408,12 @@ fn same(a: &Path, b: &Path) -> bool {
 ///
 /// 两边都能解析成真实路径时按真实路径比较（`/tmp` 与 `/private/tmp` 视为同一处），否则按
 /// 字面比较。
-fn inside(path: &Path, dir: &Path) -> bool {
+pub(crate) fn inside(path: &Path, dir: &Path) -> bool {
     match (
         winc_config::files::canonicalize(path),
         winc_config::files::canonicalize(dir),
     ) {
-        (Ok(path), Ok(dir)) => path.starts_with(dir),
+        (Ok(path), Ok(dir)) => winc_backend::fs::path_inside(&path, &dir),
         _ => path.starts_with(dir),
     }
 }
@@ -436,13 +429,16 @@ fn copy_symlink(from: &Path, to: &Path) -> io::Result<()> {
     winc_backend::fs::copy_symlink(from, to)
 }
 
-/// 其他平台上创建符号链接需要额外权限，复制链接指向的内容。
-///
-/// 本机上指向目录的链接复制链接本身：目录中的链接可能指回上级目录，复制内容不会结束。
+/// 在同一台远端 Unix 主机上由主机复制链接。Windows 上创建文件链接需要额外权限，
+/// 复制链接指向的内容。同一主机上指向目录的链接复制链接本身，避免递归复制。
 #[cfg(not(unix))]
 fn copy_symlink(from: &Path, to: &Path) -> io::Result<()> {
-    let local = !winc_backend::is_remote(from) && !winc_backend::is_remote(to);
-    if local && winc_backend::fs::metadata(from).is_ok_and(|meta| meta.is_dir()) {
+    if crate::host::same_host(from, to)
+        && (winc_backend::locate(from)
+            .and_then(|at| winc_backend::remote::host(&at.target))
+            .is_some_and(|host| !host.is_windows())
+            || winc_backend::fs::metadata(from).is_ok_and(|meta| meta.is_dir()))
+    {
         return winc_backend::fs::copy_symlink(from, to);
     }
     winc_backend::fs::copy(from, to).map(drop)

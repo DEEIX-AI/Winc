@@ -452,6 +452,9 @@ impl BoxTransform {
         let y = attr(off, "y")?.parse::<f32>().ok()? / EMU_PER_PT;
         let w = attr(ext, "cx")?.parse::<f32>().ok()? / EMU_PER_PT;
         let h = attr(ext, "cy")?.parse::<f32>().ok()? / EMU_PER_PT;
+        if !w.is_finite() || !h.is_finite() || w < 0.0 || h < 0.0 {
+            return None;
+        }
         let rot_deg = attr(xfrm, "rot")
             .and_then(|v| v.parse::<f32>().ok())
             .map(|r| r / 60_000.0)

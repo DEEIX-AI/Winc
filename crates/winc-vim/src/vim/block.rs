@@ -93,13 +93,13 @@ pub(super) fn rows_of<H: Host>(host: &H, block: Block) -> Vec<Row> {
     (block.first..=block.last)
         .map(|line| {
             let start = text.line_start(line);
-            let end = text.line_end(line);
             let content = text.line_content(line);
+            let slice = content.slice();
             let (mut cell, mut pos) = (0, start);
             let (mut from, mut to) = (None, None);
             let mut behind = Behind::default();
-            if content.slice().chunks().all(str::is_ascii) {
-                for c in content.slice().chars() {
+            if slice.chunks().all(str::is_ascii) {
+                for c in slice.chars() {
                     if cell >= block.left && from.is_none() {
                         from = Some(pos);
                     }
@@ -111,7 +111,8 @@ pub(super) fn rows_of<H: Host>(host: &H, block: Block) -> Vec<Row> {
                     pos += 1;
                 }
             } else {
-                while pos < end {
+                let line = std::borrow::Cow::from(slice);
+                for grapheme in movement::graphemes(&line) {
                     if cell >= block.left && from.is_none() {
                         from = Some(pos);
                     }
@@ -119,11 +120,10 @@ pub(super) fn rows_of<H: Host>(host: &H, block: Block) -> Vec<Row> {
                         to = Some(pos);
                         break;
                     }
-                    let next = movement::next_grapheme(text, pos).max(pos + 1).min(end);
-                    for c in text.substring(pos, next).chars() {
+                    for c in grapheme.chars() {
                         cell += behind.cells(c, cell, tab_width);
+                        pos += 1;
                     }
-                    pos = next;
                 }
             }
             let short = cell < block.left;
@@ -673,7 +673,6 @@ impl Vim {
                 appended.push_str(&ending);
                 appended.push_str(&" ".repeat(column));
                 appended.push_str(&body(true));
-                after = text.line_end(last) + grown + appended.chars().count();
                 continue;
             }
             let end = text.line_end(target);
@@ -701,6 +700,7 @@ impl Vim {
         // 位置靠后的修改先应用；新行接在最后一行之后。
         changes.reverse();
         if !appended.is_empty() {
+            after = text.line_end(last) + grown + appended.chars().count();
             changes.insert(
                 0,
                 Change {

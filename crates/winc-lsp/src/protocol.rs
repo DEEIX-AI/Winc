@@ -451,19 +451,19 @@ fn list<'a, T>(value: Value<'a>, mut decode: impl FnMut(Value<'a>) -> Option<T>)
 }
 
 /// 解码服务器对一个文档发布的全部诊断及可选的协议文档版本。
-pub(crate) fn diagnostics(value: Value<'_>) -> Option<Diagnostics> {
+pub(crate) fn diagnostics(value: Value<'_>, windows: bool) -> Option<Diagnostics> {
     Some(Diagnostics {
-        uri: crate::server::canonical_uri(&value.field("uri")?.text()?),
+        uri: crate::server::canonical_uri(&value.field("uri")?.text()?, windows),
         version: value.field("version").and_then(Value::number),
         items: list(value.field("diagnostics")?, diagnostic)?,
     })
 }
 
 /// 解码文档标识和未启用的代码范围。
-pub(crate) fn inactive_regions(value: Value<'_>) -> Option<InactiveRegions> {
+pub(crate) fn inactive_regions(value: Value<'_>, windows: bool) -> Option<InactiveRegions> {
     let doc = value.field("textDocument")?;
     Some(InactiveRegions {
-        uri: crate::server::canonical_uri(&doc.field("uri")?.text()?),
+        uri: crate::server::canonical_uri(&doc.field("uri")?.text()?, windows),
         version: doc.field("version").and_then(Value::number),
         regions: list(value.field("regions")?, range)?,
     })
@@ -545,14 +545,14 @@ pub(crate) fn log(value: Value<'_>, show: bool) -> Option<LogMessage> {
 }
 
 /// 解码显示文档请求的参数。缺少 URI 时返回 `None`，无法解码的选区按没有选区处理。
-pub(crate) fn show_document(value: Value<'_>) -> Option<ShowDocument> {
+pub(crate) fn show_document(value: Value<'_>, windows: bool) -> Option<ShowDocument> {
     let uri = value.field("uri")?.text()?;
     let external = value.field("external").is_some_and(Value::is_true);
     Some(ShowDocument {
         uri: if external {
             uri
         } else {
-            crate::server::canonical_uri(&uri)
+            crate::server::canonical_uri(&uri, windows)
         },
         external,
         take_focus: value.field("takeFocus").is_some_and(Value::is_true),

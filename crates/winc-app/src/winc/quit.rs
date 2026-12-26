@@ -111,12 +111,12 @@ impl Winc {
                     return false;
                 }
                 quitting.inboxes = None;
-                // 同意之后又有修改的窗口：撤回它的同意，重新询问。
-                let edited = self.windows.iter_mut().find(|slot| {
-                    slot.app.closing.quit_requested
-                        && slot.app.unsaved_on_quit() != slot.app.closing.approved
+                // 询问期间新开的窗口和同意后又有修改的窗口都要确认。
+                let pending = self.windows.iter_mut().find(|slot| {
+                    !slot.app.closing.quit_requested
+                        || slot.app.unsaved_on_quit() != slot.app.closing.approved
                 });
-                let Some(slot) = edited else {
+                let Some(slot) = pending else {
                     if let Some(slot) = self.windows.first_mut() {
                         slot.app.stop_all_lsp();
                     }
@@ -158,7 +158,7 @@ impl Winc {
     /// 记下各窗口退出时的现场并写入磁盘。
     pub(super) fn record_exit(&mut self) {
         // 当前窗口最后记现场：下次启动打开的是它的目录（`State::last`）。
-        let active = self.active_key();
+        let active = self.active_editor_key();
         self.windows.sort_by_key(|slot| Some(slot.key) == active);
         for slot in &mut self.windows {
             slot.app.prepare_exit();
@@ -269,7 +269,7 @@ impl Winc {
                 reopen
                     && !slot.app.is_settings_window()
                     && !slot.app.window.hidden
-                    && slot.app.session_key().is_none()
+                    && slot.app.session_path().is_none()
             })
             .count();
         let mark = (active, reopen, standalone_count);

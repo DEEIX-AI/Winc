@@ -181,6 +181,17 @@ impl App {
         self.drop_file_at(path, x, y);
     }
 
+    /// 处理在窗口客户区 `at` 处（系统逻辑像素）松手的各个文件或目录，规则见
+    /// [`Self::drop_file_at`]。
+    #[cfg(windows)]
+    pub(in crate::app) fn drop_files(&mut self, paths: &[PathBuf], at: (f32, f32)) {
+        self.end_file_hover();
+        let (x, y) = (at.0 / self.zoom(), at.1 / self.zoom());
+        for path in paths {
+            self.drop_file_at(path, x, y);
+        }
+    }
+
     /// 处理在 (`x`, `y`) 处放下的外部文件或目录 `path`，按 [`Self::drop_zone`] 的结果选择处理方式。
     ///
     /// 可以加为附加目录的目录先按设置询问或添加（见 [`App::drop_folder`]）。
@@ -231,7 +242,7 @@ impl App {
             return;
         };
         if path.parent() != Some(dir.as_path()) {
-            self.copy_entries_into(vec![path.to_path_buf()], dir);
+            self.queue_dropped_copy(path.to_path_buf(), dir);
             return;
         }
         ws.reveal(path);

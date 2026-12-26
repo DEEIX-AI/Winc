@@ -6,6 +6,7 @@ use super::*;
 
 use crate::app::scroll::set_scroll_line;
 use winc_editor::Command;
+use winc_editor::diff_view::DiffSide;
 
 impl App {
     /// 只读差异光标跳到配对括号；返回是否处理了命令。
@@ -13,7 +14,8 @@ impl App {
         let Some(index) = self.editor.active else {
             return false;
         };
-        let Some(view) = self.editor.documents[index].diff.as_deref() else {
+        let tab_width = self.editor.active_tab_width();
+        let Some(view) = self.editor.documents[index].diff.as_deref_mut() else {
             return false;
         };
         if view.editing.is_some() {
@@ -22,12 +24,15 @@ impl App {
         let Some((side, pos)) = view.read_caret() else {
             return false;
         };
-        let text = &view.side(side).text;
-        let Some(target) = winc_core::transform::jump_to_bracket(text, pos) else {
+        let DiffSide {
+            text, highlighter, ..
+        } = view.side_mut(side);
+        let quoted = highlighter.quoted_brackets(text);
+        let Some(target) = winc_core::transform::jump_to_bracket(text, pos, quoted) else {
             return true;
         };
         let (line, col) = text.pos_to_line_col(target);
-        let units = view.row_x_units(side, line, col, self.editor.active_tab_width());
+        let units = view.row_x_units(side, line, col, tab_width);
         let Some(view) = self.editor.documents[index].diff.as_deref_mut() else {
             return true;
         };

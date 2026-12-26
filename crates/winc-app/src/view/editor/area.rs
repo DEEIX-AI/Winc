@@ -58,13 +58,21 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     let doc = &mut app.editor.documents[index];
     let scroll = drawn_scroll_line(doc.scroll_line, lh);
     let first_row = scroll.floor().max(0.0) as usize;
-    // 动画中变化的行仅收起了一部分，因此下方额外绘制与这些行数量相同的行。
-    let rows = (layout.text.h / app.fonts.line_height).ceil() as usize
-        + 1
-        + motion_ref.map_or(0, |m| m.rows.len());
-    let mut segments = doc
-        .folds()
-        .segments(first_row, rows, doc.text().line_count());
+    let rows = (layout.text.h / lh).ceil() as usize + 1;
+    let count = doc.text().line_count();
+    let mut segments = doc.folds().segments(first_row, rows, count);
+    if let Some(m) = motion_ref {
+        // 动画中已收起的整行不绘制：先取块内露出的行，再取块之后移入视口的行。
+        let hidden = hidden / lh;
+        let skip = hidden as usize;
+        let shown = rows.min(m.rows.end.saturating_sub(first_row + skip));
+        let after = m.rows.end.max(first_row + skip);
+        let end = first_row + rows + hidden.ceil() as usize;
+        segments = doc.folds().segments(first_row, shown, count);
+        if after < end {
+            segments.extend(doc.folds().segments(after, end - after, count));
+        }
+    }
     // 颜色色块改变所在行的宽度：有变化时按新的断行重新确定可见的行，新进入视口的行再扫描一次。折叠
     // 动画中的折叠状态是临时换入的，不在其上重新断行，动画结束后再扫描。
     let swatches = app.config.color_decorators != Some(false);
@@ -374,6 +382,9 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         app.hits.long_lines = scratch.long_hits;
         app.hits.inline_blame = scratch.inline_blame_hit;
         app.hits.http_runs = scratch.http_hits;
+        for (rect, _) in &mut scratch.note_hits {
+            *rect = rect.intersect(layout.editor);
+        }
         app.hits.plugin_notes = scratch.note_hits;
     }
     draw_sticky(app, frame, index);
@@ -907,7 +918,7 @@ impl Screen<'_> {
             return;
         }
         let editor = self.editor;
-        let height = self.lh * self.doc.line_breaks(line).rows() as f32;
+        let height = self.lh * self.doc.rows_of(line) as f32;
         let row = Rect::new(editor.x + 6.0, self.row_y(line), editor.w - 12.0, height);
         let color = self.app.palette.warning;
         frame.rect_clipped(row, RADIUS_ROW, color.alpha(color.a * 0.2), editor);

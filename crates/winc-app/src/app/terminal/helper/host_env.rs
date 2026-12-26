@@ -77,7 +77,7 @@ pub(in crate::app::terminal) fn powershell_env(
     extra: &[(String, String)],
     tty: bool,
 ) -> String {
-    let quote = |text: &str| format!("'{}'", text.replace('\'', "''"));
+    let quote = |text: &str| format!("'{}'", super::super::run::powershell_single(text));
     let host = remote::env(target);
     let mut line = String::new();
     if tty

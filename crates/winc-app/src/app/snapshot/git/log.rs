@@ -906,3 +906,114 @@ fn single_file_window_can_open_git_file_history_without_opening_folder() {
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&outside_dir);
 }
+
+/// 回归：日志面板隐藏期间发生提交或切分支时只标脏、不在后台重跑 `git log`，重新打开面板后立即刷新。
+#[test]
+fn hidden_log_defers_reload_until_reopened() {
+    let Some((mut app, root)) = git_app("git-log-hidden-defer", false) else {
+        return;
+    };
+    app.git.panel.docked = true;
+    app.git_show_log();
+    paint(&mut app);
+    let initial_gen = app.log_view().unwrap().generation();
+    let initial_oid = app.log_view().unwrap().commits[0].oid.clone();
+
+    app.hide_git_panel();
+    git_in(
+        &root,
+        &["commit", "-q", "--allow-empty", "-m", "隐藏期间新提交"],
+    );
+    app.git_refresh();
+    paint(&mut app);
+    // 面板隐藏期间 `reload_logs` 只标脏，不触发重新读取。
+    assert_eq!(app.log_view().unwrap().generation(), initial_gen);
+    assert_eq!(app.log_view().unwrap().commits[0].oid, initial_oid);
+
+    // 重新打开面板后立刻触发刷新并显示最新提交。
+    app.toggle_git_panel();
+    paint(&mut app);
+    let view = app.log_view().unwrap();
+    assert!(view.generation() > initial_gen);
+    assert_eq!(view.commits[0].subject, "隐藏期间新提交");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// 回归：多仓库来回切换时直接恢复最近缓存的默认日志视图（无需重跑 `git log`），
+/// 离开期间若有新提交则在后台状态刷新发现变化后自动重拉。
+#[test]
+fn switching_repositories_restores_cached_log_and_reloads_on_ref_change() {
+    let Some((mut app, root_a)) = git_app("git-log-repo-cache-a", false) else {
+        return;
+    };
+    git_in(
+        &root_a,
+        &["commit", "-q", "--allow-empty", "-m", "repo-a-1"],
+    );
+    git_in(&root_a, &["tag", "v1"]);
+
+    let root_b = search_folder("git-log-repo-cache-b");
+    if !make_repo(&root_b) {
+        let _ = fs::remove_dir_all(&root_a);
+        return;
+    }
+    git_in(
+        &root_b,
+        &["commit", "-q", "--allow-empty", "-m", "repo-b-1"],
+    );
+
+    app.git_refresh();
+    app.git_show_log();
+    paint(&mut app);
+    assert_eq!(app.log_view().unwrap().commits[0].subject, "repo-a-1");
+
+    // 切换到仓库 B 并加载完成。
+    app.git_set_root(Some(root_b.clone()));
+    paint(&mut app);
+    assert_eq!(app.log_view().unwrap().commits[0].subject, "repo-b-1");
+
+    // 切回仓库 A：未轮询后台即应命中缓存恢复提交且未启动新抓取。
+    app.git_set_root(Some(root_a.clone()));
+    let restored = app.log_view().unwrap();
+    assert_eq!(restored.root.as_deref(), Some(root_a.as_path()));
+    assert!(!restored.is_loading());
+    assert_eq!(restored.commits[0].subject, "repo-a-1");
+    let gen_after_restore = restored.generation();
+
+    // 后台状态与引用刷新完成后，因仓库 A 未发生变化，不应触发多余重拉。
+    paint(&mut app);
+    assert_eq!(app.log_view().unwrap().generation(), gen_after_restore);
+
+    // 再次切到 B，离开期间在 A 上产生新提交，切回 A 后状态刷新应自动重拉出最新提交。
+    app.git_set_root(Some(root_b.clone()));
+    paint(&mut app);
+    git_in(
+        &root_a,
+        &["commit", "-q", "--allow-empty", "-m", "repo-a-2"],
+    );
+    app.git_set_root(Some(root_a.clone()));
+    paint(&mut app);
+    let updated = app.log_view().unwrap();
+    assert_eq!(updated.commits[0].subject, "repo-a-2");
+
+    // 隐藏面板期间在 A 上产生新提交（标脏）后再切仓往返，不得将已过期的脏视图写入缓存。
+    app.git.panel.docked = true;
+    app.hide_git_panel();
+    git_in(
+        &root_a,
+        &["commit", "-q", "--allow-empty", "-m", "repo-a-3"],
+    );
+    app.git_refresh();
+    paint(&mut app);
+    app.git_set_root(Some(root_b.clone()));
+    paint(&mut app);
+    app.git_set_root(Some(root_a.clone()));
+    paint(&mut app);
+    app.toggle_git_panel();
+    paint(&mut app);
+    assert_eq!(app.log_view().unwrap().commits[0].subject, "repo-a-3");
+
+    let _ = fs::remove_dir_all(&root_a);
+    let _ = fs::remove_dir_all(&root_b);
+}

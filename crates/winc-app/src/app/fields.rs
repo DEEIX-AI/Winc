@@ -160,6 +160,11 @@ impl App {
         self.request_redraw();
     }
 
+    /// 把 `text` 写入剪贴板并返回是否成功，失败时提示。
+    pub(super) fn try_copy_text(&mut self, text: String) -> bool {
+        self.set_clipboard_code(text, None, false)
+    }
+
     /// 复制输入框中选中的文字；`cut` 为 `true` 时同时删除选中的文字。
     pub(super) fn copy_field(&mut self, cut: bool) {
         let Some(text) = self
@@ -171,9 +176,7 @@ impl App {
             return;
         };
 
-        self.set_clipboard(text, false);
-
-        if cut {
+        if self.try_copy_text(text) && cut {
             self.edit_field(|f| f.delete(Unit::Char, false));
         }
     }

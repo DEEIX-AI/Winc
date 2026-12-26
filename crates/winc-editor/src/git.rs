@@ -44,6 +44,7 @@ pub use discover::{
     repository_presence, scan_repositories,
 };
 mod history;
+pub use history::has_commit_graph;
 mod hosts;
 pub use hosts::{address_host, remote_host, remote_hosts};
 mod identity;

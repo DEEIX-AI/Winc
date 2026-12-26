@@ -178,7 +178,9 @@ impl Deck {
                 if let Some(id) = rel_attr(sld_id, "id")
                     && let Some((_, target)) = pres_rels.get(id)
                     && seen.insert(target.clone())
-                    && archive.read(target).is_some()
+                    && archive
+                        .names()
+                        .any(|name| name.eq_ignore_ascii_case(target))
                 {
                     slide_paths.push(target.clone());
                 }

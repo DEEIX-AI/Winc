@@ -408,6 +408,12 @@ impl App {
             }
             CommunityAction::Open(plugin) => plugin,
         };
+        let listed = &self.settings.listed;
+        if listed.plugins_filtered() && !listed.installed_matches.contains(&plugin) {
+            self.settings.plugin_query.set_text("");
+            self.settings.listed.plugin_category = None;
+            self.plugin_search_changed();
+        }
         self.settings.listed.selected_installed = plugin;
         self.settings.listed.installed_detail_tab = if self
             .settings

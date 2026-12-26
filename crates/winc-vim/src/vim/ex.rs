@@ -330,6 +330,9 @@ impl Vim {
                     Action::Redo
                 };
                 self.act(shared, host, with_register(None), action, None);
+                if self.failed {
+                    return Err(Failed);
+                }
             }
             _ => self.ex_app(host, line, given, args)?,
         }
@@ -602,6 +605,7 @@ impl Vim {
             }
             // 只能写入当前的文件再关闭，也只能关闭当前的标签。
             Cmd::WriteQuit => path.is_some(),
+            Cmd::Quit => given.is_some(),
             Cmd::BufferDelete | Cmd::TabClose => path.is_some() || given.is_some(),
             _ => false,
         };
@@ -609,9 +613,9 @@ impl Vim {
             return self.fail(host, Message::Unsupported);
         }
         // 范围或参数给出的数。
-        let amount = given
-            .map(|span| span.last)
-            .or_else(|| ex::number(args).map(|(amount, _)| amount));
+        let amount = given.map(|span| span.last).or_else(|| {
+            ex::number(args).and_then(|(amount, rest)| rest.is_empty().then_some(amount))
+        });
         let step = isize::try_from(amount.unwrap_or(1)).unwrap_or(isize::MAX);
         let quit = |write| AppCommand::Quit { write, force };
         let command = match line.cmd {
@@ -646,11 +650,28 @@ impl Vim {
             Cmd::Help => AppCommand::Help,
             _ => return self.fail(host, Message::BadCommand),
         };
-        if host.app(command) {
+        if self.hand_over(host, command) {
             Ok(())
         } else {
             self.fail(host, Message::Unsupported)
         }
+    }
+
+    /// 把命令交给宿主，返回宿主是否接受。
+    ///
+    /// 宿主在按键处理结束之后才执行，其间的修改会写入保存的文件或作用于切换之前的文档，因此之后
+    /// 不再修改文本。宏与映射中单独的保存命令不受此限制，保存的是全部按键执行之后的文本。
+    pub(super) fn hand_over(&mut self, host: &mut impl Host, command: AppCommand) -> bool {
+        self.handed_over |= match command {
+            AppCommand::Write { path: None, .. } | AppCommand::WriteAll => !self.ex_last,
+            AppCommand::NoHighlight
+            | AppCommand::List(_)
+            | AppCommand::Help
+            | AppCommand::Hover
+            | AppCommand::SearchFiles => false,
+            _ => true,
+        };
+        host.app(command)
     }
 }
 

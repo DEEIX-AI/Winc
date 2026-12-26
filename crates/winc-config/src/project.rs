@@ -242,10 +242,12 @@ fn folders_value(entries: &[Entry]) -> String {
 
 /// 在顶层对象中把 `folders` 的值换成 `value`；没有这一项时加在对象开头。
 fn replace_folders(text: &str, value: &str) -> String {
-    match folders_span(text) {
+    let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
+    let root = skip_blank(text.as_bytes(), bom);
+    match folders_span(text, root) {
         Some((start, end)) => format!("{}{value}{}", &text[..start], &text[end..]),
         None => {
-            let open = text.find('{').map_or(0, |at| at + 1);
+            let open = text[root..].find('{').map_or(0, |at| root + at + 1);
             let rest = text[open..].trim_start();
             let comma = if rest.starts_with('}') { "" } else { "," };
             format!(
@@ -257,11 +259,9 @@ fn replace_folders(text: &str, value: &str) -> String {
     }
 }
 
-/// 返回顶层对象中 `folders` 的值在 `text` 中的字节范围；没有这一项时返回 `None`。
-fn folders_span(text: &str) -> Option<(usize, usize)> {
+/// 返回从 `at` 开始的顶层对象中 `folders` 的值在 `text` 中的字节范围，没有这一项时返回 `None`。
+fn folders_span(text: &str, mut at: usize) -> Option<(usize, usize)> {
     let bytes = text.as_bytes();
-    let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
-    let mut at = skip_blank(bytes, bom);
     if bytes.get(at) != Some(&b'{') {
         return None;
     }

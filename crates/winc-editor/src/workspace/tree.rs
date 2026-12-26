@@ -1154,6 +1154,13 @@ pub fn create_at(
 /// `\`、`..\` 和盘符在 `join` 之后会指到 `base` 之外，按 `/` 检查名字发现不了。
 fn below(base: &Path, path: &Path) -> Option<usize> {
     let rest = path.strip_prefix(base).ok()?;
+    if let Some(at) = winc_backend::locate(path)
+        && at.path.contains(&b'\\')
+        && winc_backend::remote::host(&at.target)
+            .is_some_and(winc_backend::remote::Host::is_windows)
+    {
+        return None;
+    }
     let mut depth = 0;
     for part in rest.components() {
         if !matches!(part, std::path::Component::Normal(_)) {
@@ -1338,7 +1345,7 @@ pub fn copy_entry(
 /// 名」……，直到找到未被占用的名字。
 ///
 /// 以 `.` 开头、没有扩展名的名字（`.env`）整个当作名字。
-fn free_name(dir: &Path, name: &Path) -> PathBuf {
+pub(super) fn free_name(dir: &Path, name: &Path) -> PathBuf {
     let first = dir.join(name);
     if !occupied(&first) {
         return first;

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use winc_editor::DocumentId;
 use winc_editor::git::{Branch, BranchDeleted, Carried, Git, Operation, Remote, Stash};
 use winc_i18n::t;
 
@@ -215,8 +216,8 @@ pub(super) enum Then {
     ConfirmForceDelete(String, bool),
     /// 重命名分支完成：把收藏记录从旧分支名迁移到新分支名。
     RenamedBranch(String, String),
-    /// 解决了冲突文件：同步这些路径在编辑器中已打开的文档与三栏视图，并刷新所属仓库状态。
-    ResolvedConflicts(PathBuf, Vec<PathBuf>),
+    /// 冲突解决后按操作开始时的文档标识、版本和路径同步标签，并刷新所属仓库状态。
+    ResolvedConflicts(PathBuf, Vec<(DocumentId, u64, PathBuf)>),
 }
 
 /// 一次操作的结果。
@@ -753,10 +754,14 @@ impl App {
         self.git_operate(
             t!("git-op-checkout", name = local.as_str()),
             move |git, root| {
-                let stashed = stash_changes(git, root, &message)?;
+                let (stashed, pushed) = stash_changes(git, root, &message);
+                pushed.map_err(|error| match stashed {
+                    Some(_) => t!("git-switch-failed-stashed", error = error),
+                    None => error,
+                })?;
                 run_switch(git, root, &branch.name, &local, track).map_err(|error| {
-                    if stashed {
-                        restored_error(git, root, &error)
+                    if let Some(oid) = stashed {
+                        restored_error(git, root, &oid, &error)
                     } else {
                         error
                     }
@@ -776,14 +781,19 @@ impl App {
             let Err(refused) = run_switch(git, root, &branch.name, &local, track) else {
                 return Ok((String::new(), Then::Nothing));
             };
-            // 储藏失败（例如合并未完成）或没有可储藏的内容时，报告的仍是切换失败的原因。
-            if !stash_changes(git, root, &message).unwrap_or(false) {
+            // 没有生成储藏（例如合并未完成、没有可储藏的内容）时，报告的仍是切换失败的原因。
+            let (stashed, pushed) = stash_changes(git, root, &message);
+            let Some(oid) = stashed else {
                 return Err(refused);
-            }
+            };
+            pushed.map_err(|error| t!("git-switch-failed-stashed", error = error))?;
             run_switch(git, root, &branch.name, &local, track)
-                .map_err(|error| restored_error(git, root, &error))?;
-            let Err(error) = git.restore_stash(root) else {
-                return Ok((String::new(), Then::Nothing));
+                .map_err(|error| restored_error(git, root, &oid, &error))?;
+            let error = match git.restore_stash(root, &oid) {
+                Ok(warning) => {
+                    return Ok((String::new(), warning.map_or(Then::Nothing, Then::Warn)));
+                }
+                Err(error) => error,
             };
             // 恢复失败不一定有冲突：未跟踪的文件在新分支上已存在时，git 不写冲突标记。
             let conflicted = git.has_unmerged(root);
@@ -1329,14 +1339,21 @@ fn stash_args(message: &str) -> [&str; 5] {
     ["stash", "push", "--include-untracked", "--message", message]
 }
 
-/// 储藏工作区和暂存区里的改动（含未跟踪的文件），返回是否新建了储藏。
+/// 储藏工作区和暂存区里的改动（含未跟踪的文件），返回新储藏的提交号和 `stash push` 的结果。
 ///
-/// 没有可储藏的内容时 `stash push` 同样成功，因此比较储藏的顶端：没有新建储藏时，调用方不能
-/// 执行 `stash pop`，否则恢复的是无关的旧储藏。
-fn stash_changes(git: &Git, root: &Path, message: &str) -> Result<bool, String> {
+/// 没有可储藏的内容时 `stash push` 同样成功，储藏顶端不变时不恢复。写入储藏之后清理工作区失败时
+/// 既有新储藏，也有错误。
+fn stash_changes(
+    git: &Git,
+    root: &Path,
+    message: &str,
+) -> (Option<String>, Result<String, String>) {
     let before = git.stash_tip(root);
-    git.operate(root, &stash_args(message))?;
-    Ok(git.stash_tip(root) != before)
+    let pushed = git.operate(root, &stash_args(message));
+    let stashed = git
+        .stash_tip(root)
+        .filter(|oid| Some(oid) != before.as_ref());
+    (stashed, pushed)
 }
 
 /// 切换到本地分支 `local`；`track` 时新建跟踪远程分支 `name` 的本地分支。远程分支写作
@@ -1379,9 +1396,10 @@ pub(super) fn keep_changes<T>(
 }
 
 /// 切换失败后恢复储藏，返回写明更改位置的错误。
-fn restored_error(git: &Git, root: &Path, error: &str) -> String {
-    match git.restore_stash(root) {
-        Ok(_) => t!("git-switch-failed-restored", error = error),
+fn restored_error(git: &Git, root: &Path, oid: &str, error: &str) -> String {
+    match git.restore_stash(root, oid) {
+        Ok(None) => t!("git-switch-failed-restored", error = error),
+        Ok(Some(warning)) => format!("{error}\n{warning}"),
         Err(_) => t!("git-switch-failed-stashed", error = error),
     }
 }

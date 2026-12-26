@@ -98,6 +98,15 @@ impl App {
         }
     }
 
+    /// 结束连接对话框，不触发用户取消时的操作。
+    pub(super) fn finish_connect_dialog(&mut self) {
+        self.remote.form = None;
+        self.connect_dialog_steps_aside();
+        if self.remote.stepping {
+            self.close_form_dialog();
+        }
+    }
+
     /// 是否正在连接远端主机，以打开目录 `folder`。
     pub(crate) fn connecting_to(&self, folder: &Path) -> bool {
         let Some(target) = &self.remote.connecting else {
@@ -119,10 +128,7 @@ impl App {
         let Some(target) = target else {
             return;
         };
-        // 已提示过：关闭目录的过程中不再弹出连接中断的提示。
-        self.remote.lost = true;
-        self.close_folder();
-        remote::disconnect(&target);
+        self.request_folder_close(Some(target));
     }
 
     /// 关闭 SSH 远程模块时调用：断开全部非 WSL 的远端连接（WSL 为本机子系统，不受该开关影响）。

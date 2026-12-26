@@ -21,7 +21,7 @@ pub struct Changelist {
     pub id: u32,
     /// 用户设定的列表名称。
     pub name: String,
-    /// 归属该列表的文件路径（相对仓库根目录）。
+    /// 归属该列表的文件路径（相对仓库根目录），按路径排序。
     pub files: Vec<PathBuf>,
 }
 
@@ -65,7 +65,12 @@ impl RepoChangelists {
     pub fn owner(&self, rel: &Path) -> Option<u32> {
         self.lists
             .iter()
-            .find(|list| list.files.iter().any(|path| path == rel))
+            .find(|list| {
+                let files = &list.files;
+                files
+                    .binary_search_by(|path| path.as_path().cmp(rel))
+                    .is_ok()
+            })
             .map(|list| list.id)
     }
 
@@ -163,6 +168,7 @@ impl RepoChangelists {
                     list.files.push(rel.clone());
                 }
             }
+            list.files.sort_unstable();
         }
     }
 
@@ -264,6 +270,7 @@ fn read_repo_changelists(object: &BTreeMap<String, Json>) -> RepoChangelists {
                     }
                 }
             }
+            files.sort_unstable();
             lists.push(Changelist {
                 id,
                 name: name.to_owned(),

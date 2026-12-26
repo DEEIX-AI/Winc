@@ -145,7 +145,8 @@ macro_rules! path_separator_field {
 }
 
 /// 配置文件中的各节（顶层值为对象的键）和其中的设置，按写出的顺序排列。
-pub(super) const SECTIONS: &[(&str, &[Field])] = &[
+/// 三张表使用静态存储，让解析和补全共用各字段的读写函数。
+pub(super) static SECTIONS: &[(&str, &[Field])] = &[
     ("editor", EDITOR),
     ("ui", UI),
     ("tree", TREE),
@@ -166,7 +167,7 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
     ("plugins", super::plugins::PLUGINS),
 ];
 
-pub(super) const PROJECT_SECTIONS: &[(&str, &[Field])] = &[
+pub(super) static PROJECT_SECTIONS: &[(&str, &[Field])] = &[
     ("format", FORMAT),
     ("files", FILES),
     ("git", PROJECT_GIT),
@@ -180,7 +181,7 @@ pub(super) fn user_only(key: &str) -> bool {
 }
 
 /// 顶层的单值设置，写在各节之后。
-pub(super) const TOP_LEVEL: &[Field] = &[
+pub(super) static TOP_LEVEL: &[Field] = &[
     Field {
         key: "theme",
         hint: Hint::String,

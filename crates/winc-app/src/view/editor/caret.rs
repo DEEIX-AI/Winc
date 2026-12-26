@@ -744,11 +744,12 @@ pub(in crate::view) fn caret_bar(app: &App, frame: &mut Frame<'_>, x: f32, y: f3
 ///
 /// 结果按（文档、版本号、光标位置）缓存：在大文件中向前查找需要读取多行，光标不动时无需每帧重算。
 pub(super) fn matching_brace(app: &mut App, index: usize) -> Option<(usize, usize)> {
-    let doc = &app.editor.documents[index];
+    let doc = &mut app.editor.documents[index];
     let key = BraceKey {
         doc: doc.id,
         revision: doc.revision,
         head: doc.selection.head,
+        syntax: doc.highlighter.syntax_revision(),
     };
 
     let pane = app.editor.panes.focused;
@@ -758,7 +759,7 @@ pub(super) fn matching_brace(app: &mut App, index: usize) -> Option<(usize, usiz
         return found;
     }
 
-    let found = movement::matching_bracket(doc.text(), doc.selection.head, BRACE_SCAN_LIMIT);
+    let found = doc.matching_bracket(BRACE_SCAN_LIMIT);
     app.caches.brace_cache.insert(pane, (key, found));
     found
 }

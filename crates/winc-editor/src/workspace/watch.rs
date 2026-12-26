@@ -12,6 +12,7 @@ mod distro;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use notify::event::EventKind;
 use notify::{ErrorKind, RecommendedWatcher, RecursiveMode, Watcher as _};
@@ -23,6 +24,14 @@ pub(crate) use distro::{Helper, Report};
 /// 超过该数量时不再逐个记录，改为重新扫描整个目录（切换分支、`npm install` 等一次改动成千上万个
 /// 文件的情况）。该值取自调参。
 const MAX_PATHS: usize = 4096;
+
+/// 处理一批目录变化用了 `took` 之后到处理下一批之前的间隔，用时很短时不间隔。
+///
+/// 其他程序可以在几十秒内持续修改同一个目录。目录中文件很多时每批都要重新列出全部文件，间隔取
+/// 用时的 9 倍（最长 2 秒），使其最多占用一个核心的十分之一左右。
+pub fn rest_after(took: Duration) -> Option<Duration> {
+    (took >= Duration::from_millis(5)).then(|| (took * 9).min(Duration::from_secs(2)))
+}
 
 /// 一批累积的文件系统变化。
 #[derive(Debug, Default, PartialEq, Eq)]

@@ -34,7 +34,7 @@ use std::sync::Arc;
 
 use ropey::RopeSlice;
 use winc_core::text::{self, Columns, MAX_LINE_BYTES, MAX_LINE_CHARS};
-use winc_core::{Indent, Lines, Selection, movement};
+use winc_core::{Indent, Lines, Selection};
 use winc_editor::PictureState;
 use winc_editor::Unsupported;
 use winc_i18n::t;

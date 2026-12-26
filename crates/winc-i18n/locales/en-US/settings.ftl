@@ -917,6 +917,7 @@ settings-plugin-secret-not-set = Not set
 settings-plugin-secret-unavailable = The system credential store isn’t available.
 settings-plugin-secret-clear = Clear
 settings-plugin-secret-save-failed = Couldn’t save “{ $title }” to the system credential store.
+settings-plugin-secret-clear-failed = Couldn’t remove all stored credentials for “{ $title }”.
 settings-plugin-enable = Turn On { $name }?
 settings-plugin-enable-button = Turn On
 settings-plugin-permission-detail = These permissions apply to requests on this machine and the workspace SSH host. Programs run with your account and can read and change any file you can.

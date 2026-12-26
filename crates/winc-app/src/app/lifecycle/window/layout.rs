@@ -36,6 +36,19 @@ impl App {
             self.close_picker();
             return;
         }
+        // 插件和 Git 的对话框关闭后焦点回到查找对话框，其间查找对话框不关闭。
+        if self.search_dialog.open
+            && !matches!(
+                self.focus,
+                Focus::SearchDialog
+                    | Focus::SearchMask
+                    | Focus::SearchExclude
+                    | Focus::PluginInput
+                    | Focus::Dialog
+            )
+        {
+            self.close_search_dialog();
+        }
         if self.bars.goto_input.is_some() && self.focus != Focus::Prompt {
             self.bars.goto_input = None;
             // 焦点移到了别处（例如点了编辑区）：停在预览的位置，不再滚回去。

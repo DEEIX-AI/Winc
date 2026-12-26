@@ -902,6 +902,7 @@ settings-plugin-secret-not-set = 未设置
 settings-plugin-secret-unavailable = 系统凭据存储不可用。
 settings-plugin-secret-clear = 清除
 settings-plugin-secret-save-failed = 无法将「{ $title }」保存到系统凭据存储。
+settings-plugin-secret-clear-failed = 无法从系统凭据存储中清除「{ $title }」的全部凭据。
 settings-plugin-enable = 要开启「{ $name }」吗？
 settings-plugin-enable-button = 开启
 settings-plugin-permission-detail = 以下权限适用于本机和工作区 SSH 主机上的请求。程序以当前用户的身份运行，可以读写当前用户能访问的任何文件。

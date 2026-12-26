@@ -582,9 +582,6 @@ impl App {
                 };
                 (Some(warning), tools)
             }
-            Some(Ok(_)) if configured.is_some_and(|c| Plan::reads_file_from_disk(c)) => {
-                (Some(t!("format-tool-reads-disk").to_owned()), Vec::new())
-            }
             Some(Ok(plan)) => match self.tool_installed(&plan, chosen) {
                 Some(false) => {
                     let tool = plan.tool().into_owned();

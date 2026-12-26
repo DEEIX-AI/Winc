@@ -1275,8 +1275,9 @@ impl Document {
 
     /// 把文本整体换成 `text`，换行风格记为 `line_ending`，并重置依赖原文位置的状态。
     ///
-    /// 不改动撤销记录、选区、编码和磁盘信息，由调用方处理。
+    /// 不改动撤销记录、当前窗格的选区、编码和磁盘信息，由调用方处理。
     pub(crate) fn replace_text(&mut self, text: Content, line_ending: LineEnding) {
+        self.parked.replace_text(&self.text, &text);
         self.text = text;
         self.reset_run_text();
         self.reset_lsp_text();

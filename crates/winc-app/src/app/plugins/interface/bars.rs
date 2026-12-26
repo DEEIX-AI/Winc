@@ -44,6 +44,8 @@ pub(in crate::app) struct WindowInterface {
     pub(super) large_selection: Option<LargeSelection>,
     pub(super) selection_requested: Option<SelectionKey>,
     pub(super) root_requested: Option<(PathBuf, Instant)>,
+    /// 根目录检查期间或间隔内又有变化，之后再检查一次。
+    pub(super) root_pending: bool,
     /// 最近一次检查根目录时使用的路径模式。
     pub(super) root_patterns: BTreeSet<String>,
     /// 最近一次检查根目录时是否读取了仓库远程地址中的主机。

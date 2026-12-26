@@ -77,13 +77,14 @@ impl PlaceState {
 /// 离开一个仓库时记下的内容，见 `GitState::kept`。
 pub(super) struct KeptRefs {
     pub(super) branches: Vec<Branch>,
+    pub(super) tags: Vec<String>,
     pub(super) stashes: Vec<Stash>,
     pub(super) worktrees: Vec<Worktree>,
     pub(super) last: Option<LastCommit>,
 }
 
 impl App {
-    /// 切换到一个仓库后恢复离开时记下的分支、储藏、工作树和上一次提交；
+    /// 切换到一个仓库后恢复离开时记下的分支、标签、储藏、工作树和上一次提交；
     /// 未记录过的仓库使用后台读到的工作树。
     pub(super) fn restore_kept_refs(&mut self) {
         let Some(root) = self.git.root.clone() else {
@@ -93,6 +94,7 @@ impl App {
         self.git.generation += 1;
         if let Some(kept) = self.git.kept.remove(&root) {
             self.git.branches = kept.branches;
+            self.git.tags = kept.tags;
             self.git.refs_version += 1;
             self.git.stashes = kept.stashes;
             self.git.worktrees = kept.worktrees;

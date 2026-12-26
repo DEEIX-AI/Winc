@@ -15,8 +15,10 @@ impl Git {
     ///
     /// # Errors
     ///
-    /// `git` 报错时返回它的说明。
+    /// 某个文件占用了 `paths` 中路径的上级目录位置、且自身不在 `paths` 中时，以及 `git` 报错时返回
+    /// 原因。
     pub fn discard_unstaged(&self, root: &Path, paths: &[PathBuf]) -> Result<(), String> {
+        keep_files_in_the_way(root, paths)?;
         self.restore_worktree(root, None, paths)
     }
 
@@ -59,7 +61,8 @@ impl Git {
     ///
     /// # Errors
     ///
-    /// `git` 报错时返回它的说明。
+    /// 某个文件占用了 `paths` 中路径的上级目录位置、且自身不在 `paths` 中时返回原因，此时不做任何
+    /// 更改；`git` 报错时返回它的说明。
     pub fn rollback(
         &self,
         root: &Path,
@@ -67,6 +70,7 @@ impl Git {
         added: &[PathBuf],
     ) -> Result<(), String> {
         self.require_trust(root)?;
+        keep_files_in_the_way(root, paths)?;
         let cancel = Cancel::default();
         if !added.is_empty() {
             let sparse = self.sparse(root).then_some("--sparse");
@@ -258,6 +262,36 @@ impl Git {
             }
         }
         Ok(said)
+    }
+
+    /// 把已删除的文件 `paths` 移出暂存区。原来的路径上已是目录时，其中的文件不随之暂存。磁盘上又有
+    /// 该文件时同 [`Git::stage`]。
+    ///
+    /// # Errors
+    ///
+    /// 路径不在仓库内，或同 [`Git::stage`]。
+    pub fn stage_deletions(&self, root: &Path, paths: &[PathBuf]) -> Result<(), String> {
+        let (mut gone, mut present) = (Vec::new(), Vec::new());
+        let found = winc_backend::fs::symlink_metadata_many(paths);
+        for (path, metadata) in paths.iter().zip(found) {
+            let absent = match metadata {
+                Ok(metadata) => metadata.is_dir(),
+                Err(e) => winc_backend::fs::is_absent(&e),
+            };
+            if absent {
+                gone.push(slash_path(root, path)?);
+            } else {
+                present.push(path.clone());
+            }
+        }
+        if !present.is_empty() {
+            self.stage(root, &present)?;
+        }
+        if !gone.is_empty() {
+            let args = ["update-index", "--force-remove", "-z", "--stdin"];
+            self.operate_fed(root, &args, nul_separated(&gone))?;
+        }
+        Ok(())
     }
 
     /// 把子模块 `paths` 的工作区更新为父仓库暂存区记录的 gitlink 提交
@@ -511,11 +545,17 @@ impl Git {
 
     /// 是否工作区里的文件 `path` 与暂存区中的内容相同；`git` 运行失败时按不同处理。
     pub fn matches_index(&self, root: &Path, path: &Path) -> bool {
+        let Ok(relative) = slash_path(root, path) else {
+            return false;
+        };
         let mut command = self.command(root);
-        command.args(["diff", "--name-only", "--no-ext-diff"]);
-        command.arg("--ignore-submodules=dirty").arg("--").arg(path);
+        command.args(["--literal-pathspecs", "diff", "--quiet", "--no-ext-diff"]);
+        command
+            .arg("--ignore-submodules=dirty")
+            .arg("--")
+            .arg(relative);
         self.run(&mut command, STATUS_TIMEOUT, &Cancel::default())
-            .is_ok_and(|names| names.trim_ascii().is_empty())
+            .is_ok()
     }
 
     /// 把 `content` 登记为文件 `path` 在暂存区中的内容，工作区里的文件不变。
@@ -764,6 +804,31 @@ impl Git {
             Ok(stdout) => String::from_utf8_lossy(&stdout).trim_end().to_owned(),
             Err(_) => String::new(),
         }
+    }
+}
+
+/// 确认仓库 `root` 中恢复 `paths` 不会删除清单以外的文件：某个上级目录位置上是文件或符号链接时，
+/// `git restore` 直接删除它，包括被忽略的文件。按磁盘内容判断，不依赖 `git status` 的列表。
+///
+/// 逐项访问磁盘，应在后台线程调用。
+fn keep_files_in_the_way(root: &Path, paths: &[PathBuf]) -> Result<(), String> {
+    let restored: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    let parents: HashSet<&Path> = (paths.iter())
+        .flat_map(|path| path.ancestors().skip(1))
+        .filter(|at| *at != root && at.starts_with(root) && !restored.contains(at))
+        .collect();
+    let parents: Vec<&Path> = parents.into_iter().collect();
+    let found = winc_backend::fs::symlink_metadata_many(&parents);
+    let blocking = (parents.iter().zip(found))
+        .filter(|(_, info)| info.as_ref().is_ok_and(|info| !info.is_dir()))
+        .map(|(at, _)| *at)
+        .min();
+    match blocking {
+        Some(at) => Err(winc_i18n::t!(
+            "git-restore-occupied",
+            name = crate::display_name(at)
+        )),
+        None => Ok(()),
     }
 }
 

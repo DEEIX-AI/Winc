@@ -7,8 +7,6 @@ use std::fmt::Debug;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::server::upper_drive;
-
 /// 远端主机上的监视报告的一项内容。
 #[derive(Debug)]
 pub enum RemoteChange {
@@ -64,13 +62,10 @@ pub(super) fn windows(remote: Option<&dyn RemoteFiles>) -> bool {
 
 /// 返回服务器给出的文件 URI 对应的路径，无法换算时返回 `None`。
 pub(super) fn path(remote: Option<&dyn RemoteFiles>, uri: &str) -> Option<PathBuf> {
-    let Some(remote) = remote else {
+    if remote.is_none() {
         return crate::file_path(uri);
-    };
-    let mut bytes = crate::uri_path(uri)?;
-    if remote.windows() {
-        upper_drive(&mut bytes);
     }
+    let bytes = crate::uri_path(uri)?;
     Some(PathBuf::from(String::from_utf8(bytes).ok()?))
 }
 

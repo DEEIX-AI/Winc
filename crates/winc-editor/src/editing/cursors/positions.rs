@@ -44,6 +44,28 @@ fn member_after(command: &Command, selection: Selection, transaction: &Transacti
     }
 }
 
+/// 缩进和切换注释的修改从前往后排列。选区之前的修改只累计位移，选区内及边界上的逐处映射。
+fn shift_line_members(selections: &mut [Selection], mut changes: &[Change]) {
+    let mut delta = 0isize;
+    for selection in selections {
+        while let Some((change, rest)) = changes.split_first() {
+            let removed = change.removed.chars().count();
+            if change.start + removed >= selection.from().saturating_add_signed(delta) {
+                break;
+            }
+            delta += change.inserted.chars().count() as isize - removed as isize;
+            changes = rest;
+        }
+        *selection = offset(*selection, delta);
+        for change in changes {
+            if change.start > selection.to() {
+                break;
+            }
+            *selection = shift_selection(*selection, std::slice::from_ref(change));
+        }
+    }
+}
+
 /// 一次多光标编辑中各选区的当前位置。
 ///
 /// 每应用一处修改，修改之后的选区都要移动。逐个映射是「选区数 × 修改处数」次，上万个光标时每键入
@@ -96,6 +118,13 @@ impl Positions {
         };
         if members.len() == 1 {
             self.selections[members.start] = transaction.after;
+        } else if !self.unordered
+            && matches!(
+                command,
+                Command::IndentLines | Command::Outdent | Command::ToggleComment
+            )
+        {
+            shift_line_members(&mut self.selections[members], changes);
         } else {
             for selection in &mut self.selections[members] {
                 *selection = member_after(command, *selection, transaction);

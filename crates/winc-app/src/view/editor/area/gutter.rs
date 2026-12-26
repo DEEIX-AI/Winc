@@ -176,6 +176,7 @@ impl Screen<'_> {
             GUTTER_PADDING,
             self.lh,
         )
+        .intersect(self.gutter)
     }
 
     /// 返回本行书签的中心：行号左侧的空白处，开着逐行追溯时在那一栏右边。
@@ -204,6 +205,7 @@ impl Screen<'_> {
             GUTTER_PADDING,
             self.lh,
         )
+        .intersect(self.gutter)
     }
 
     /// `.http` 文件中请求行的发送按钮，位于书签的位置（该行有书签时不画），位置记入 `hits`。
@@ -252,7 +254,7 @@ impl Screen<'_> {
             }
             None => icons::play_solid(frame, center, p.git_added, gutter),
         }
-        hits.push((button, row.line));
+        hits.push((button.intersect(gutter), row.line));
     }
 
     /// 折叠箭头：已折叠的行、鼠标在行号栏上时可折叠的行，以及动画中转动的那一个。

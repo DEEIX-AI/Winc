@@ -16,8 +16,8 @@ gif.workspace = true
 image-webp.workspace = true
 tiff.workspace = true
 roxmltree.workspace = true
-# 读 xlsx（zip 压缩包）中 deflate 压缩的文件；png 已经用到同一版本，不多出新的 crate。
-miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+# 读 xlsx（zip 压缩包）中 deflate 压缩的文件；与工作区共用同一版本，不多出新的 crate。
+miniz_oxide.workspace = true
 pulldown-cmark.workspace = true
 zeno.workspace = true
 encoding_rs.workspace = true

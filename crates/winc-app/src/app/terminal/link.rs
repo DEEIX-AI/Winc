@@ -278,7 +278,7 @@ fn link_at(
             }),
         }
         .or_else(|| root.map(Path::to_path_buf))?;
-        winc_backend::join(&cwd, &found.path)
+        winc_backend::join(&cwd, path.to_str()?)
     };
     exists(
         &path,

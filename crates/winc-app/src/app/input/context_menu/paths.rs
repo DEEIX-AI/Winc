@@ -83,8 +83,9 @@ impl App {
             return;
         }
 
-        self.set_clipboard(lines.join("\n"), false);
-        self.flash(notice);
+        if self.try_copy_text(lines.join("\n")) {
+            self.flash(notice);
+        }
     }
 
     /// 复制代码引用：路径加行号，如 `src/app.rs:12`；选了几行时是 `src/app.rs:12-18`，选区停在
@@ -116,8 +117,10 @@ impl App {
         } else {
             format!("{path}:{}", first + 1)
         };
-        self.flash(t!("menu-copied-reference", reference = reference.as_str()));
-        self.set_clipboard(reference, false);
+        let notice = t!("menu-copied-reference", reference = reference.as_str());
+        if self.try_copy_text(reference) {
+            self.flash(notice);
+        }
     }
 
     /// 返回差异 `view` 中的选区对应的文件，以及第一行和最后一行。
@@ -259,7 +262,7 @@ impl App {
         match renamed {
             Ok(target) => {
                 self.renamed_on_disk(path, &target);
-                if self.name_input_holds_focus() {
+                if self.name_input_resumable() {
                     self.set_focus(Focus::Tree);
                 }
                 if let Some(index) = self.editor.workspace.as_ref().and_then(|w| w.selected) {
@@ -267,7 +270,7 @@ impl App {
                 }
             }
             // 焦点已移到别处：放弃这次输入，只提示原因。
-            Err(e) if !self.name_input_holds_focus() => self.flash(e.to_string()),
+            Err(e) if !self.name_input_resumable() => self.flash(e.to_string()),
             Err(e) => {
                 entry.error = Some(e.to_string());
                 self.panels.name_input = Some(entry);
@@ -312,9 +315,12 @@ impl App {
         }
 
         // 远端主机上和 WSL 发行版中的文件同样不经过废纸篓。
-        let permanent = permanent || crate::system::has_no_trash(&paths[0], cfg!(windows));
+        let no_trash = |path: &PathBuf| crate::system::has_no_trash(path, cfg!(windows));
+        let permanent = permanent || paths.iter().all(no_trash);
+        // 只有一部分不经过废纸篓时，也按无法恢复询问。
+        let unrecoverable = permanent || paths.iter().any(no_trash);
         if self.window.handle.is_some() {
-            let (message, detail, button) = self.delete_prompt(&paths, permanent);
+            let (message, detail, button) = self.delete_prompt(&paths, unrecoverable);
             self.show_confirm(&message, &detail, &button, move |ok| {
                 ok.then(|| UserEvent::Delete(paths.clone(), permanent))
             });
@@ -469,6 +475,10 @@ impl App {
             });
         }
 
+        let permanent = permanent
+            || deleted
+                .iter()
+                .any(|p| crate::system::has_no_trash(p, cfg!(windows)));
         let message = match deleted.as_slice() {
             [path] if permanent => t!(
                 "common-deleted-item",

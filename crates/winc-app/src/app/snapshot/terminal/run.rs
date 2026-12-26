@@ -96,7 +96,7 @@ fn approval_covers_only_the_same_content() {
     let entry = app.run.current().unwrap().clone();
     let config = entry.config.clone();
     assert!(!app.state.command_approved(&key, &config.approval()));
-    app.approved_run(entry);
+    app.approved_run(entry.clone(), vec![vec![entry]]);
     assert!(app.state.command_approved(&key, &config.approval()));
     assert_eq!(app.terminal.tabs.len(), 1);
     let changed = winc_config::RunConfig {

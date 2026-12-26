@@ -41,3 +41,31 @@ fn unmarked_conflicts_are_not_committed_without_asking() {
         assert!(!app.git.commit.busy && !app.git.commit.pending());
     }
 }
+
+/// 恢复已删除的文件会删除占用原处的其他文件，这些文件没有选中时不能回滚。
+#[test]
+fn rollback_spares_unselected_files_in_the_way() {
+    let root = std::env::temp_dir().join("winc-rollback-occupied");
+    let at = |name: &str| root.join(name);
+    let status = Status {
+        entries: vec![Entry {
+            path: at("a/new"),
+            from: None,
+            staged: None,
+            unstaged: Some(Change::Untracked),
+            is_dir: false,
+            is_submodule: false,
+        }],
+        ignored: vec![at("build"), at("old")],
+        ..Status::default()
+    };
+    let occupied = |wanted: &[&str], target: &str| {
+        let wanted: Vec<PathBuf> = wanted.iter().map(|name| at(name)).collect();
+        occupied_by(&status, &wanted.iter().collect(), [&*at(target)].into())
+    };
+    assert_eq!(occupied(&["a"], "a"), Some(at("a/new")));
+    assert_eq!(occupied(&["a", "a/new"], "a"), None);
+    assert_eq!(occupied(&["a/new/b"], "a/new/b"), Some(at("a/new")));
+    assert_eq!(occupied(&["renamed"], "old"), Some(at("old")));
+    assert_eq!(occupied(&["build/x"], "build/x"), None);
+}

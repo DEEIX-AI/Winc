@@ -37,6 +37,8 @@ pub enum NoticeKey {
     ProjectFile,
     /// 隐藏状态栏时改为提示的状态栏消息：与状态栏中一样只有一条，新消息替换旧消息。
     Flash,
+    /// 正在为本地仓库建立 Git `commit-graph` 索引。
+    GitCommitGraph,
 }
 
 /// 当前宽度和字号下各行在说明中的字节范围。
