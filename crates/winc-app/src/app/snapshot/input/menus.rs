@@ -424,7 +424,7 @@ fn a_binary_file_can_be_reopened_with_an_encoding() {
     use winc_editor::encoding::CHOICES;
     let dir = sample_folder("reopen-binary-menu");
     let path = dir.join("wide.txt");
-    let wide: Vec<u8> = "中文 ok\n"
+    let wide: Vec<u8> = "中文文件内容\n"
         .encode_utf16()
         .flat_map(u16::to_le_bytes)
         .collect();
@@ -448,7 +448,7 @@ fn a_binary_file_can_be_reopened_with_an_encoding() {
     app.run_status_command(MenuCommand::ReopenEncoding(le), id);
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.encoding, Encoding::Utf16Le);
-    assert_eq!(doc.text().rope().unwrap().to_string(), "中文 ok\n");
+    assert_eq!(doc.text().rope().unwrap().to_string(), "中文文件内容\n");
     assert!(doc.readonly_reason().is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
