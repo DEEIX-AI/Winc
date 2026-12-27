@@ -269,6 +269,7 @@ config-plugin-unknown-command = { $key } is { $value }, which is neither a built
 config-plugin-unknown-install = { $key } is { $value }, which is not a command of this plugin
 config-plugin-unknown-dialog = { $key } is { $value }, which isn’t a dialog of this plugin
 config-plugin-unknown-page = { $key } is { $value }, which isn’t a page of this plugin
+config-plugin-not-dock-page = { $key } is { $value }, which isn’t a page shown in the terminal dock
 config-plugin-unknown-main = { $key } is { $value }, which isn’t an action of this plugin
 config-plugin-shadows-builtin = { $key } is { $value }, which runs this plugin’s own command instead of the built-in command of the same name. Rename the plugin command to run the built-in
 config-plugin-dialog-target = { $key } is { $value }, but a dialog button can only run a command

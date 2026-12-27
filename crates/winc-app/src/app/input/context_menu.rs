@@ -349,6 +349,8 @@ pub enum MenuCommand {
     DebugSelect(usize),
     /// 用第几个 shell 新建终端。
     NewTerminalShell(usize),
+    /// 用第几个插件终端入口新建终端。
+    NewPluginTerminal(usize),
     /// 终端面板「+」菜单：选一台 SSH 主机，在其上新建终端。
     NewSshTerminal,
     /// 打开运行配置文件。

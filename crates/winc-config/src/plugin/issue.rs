@@ -286,7 +286,7 @@ impl Report {
 fn entry_name(field: &str, item: &Json) -> Option<String> {
     let object = item.as_object()?;
     let key = match field {
-        "commands" | "dialogs" | "pages" => "id",
+        "commands" | "dialogs" | "pages" | "terminals" => "id",
         "languages" if object.contains_key("id") => "id",
         "languageServers" if object.contains_key("languages") => "command",
         "languages" | "languageServers" | "formatters" | "fixers" => "language",
@@ -541,6 +541,8 @@ pub(crate) enum Reason {
     MainVariable(String),
     /// 目标不是本插件的页面。
     UnknownPage(String),
+    /// 终端入口引用的页面不是显示在终端停靠栏中的页面。
+    NotDockPage(String),
     /// 目标不是本插件的主进程动作。
     UnknownMain(String),
     /// 条目数超过上限，值为上限。
@@ -1221,6 +1223,13 @@ impl Reason {
             Self::UnknownPage(value) => {
                 t!(
                     "config-plugin-unknown-page",
+                    key = key,
+                    value = quoted(value)
+                )
+            }
+            Self::NotDockPage(value) => {
+                t!(
+                    "config-plugin-not-dock-page",
                     key = key,
                     value = quoted(value)
                 )

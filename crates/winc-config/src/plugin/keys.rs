@@ -77,6 +77,7 @@ pub const CONTRIBUTION_FIELDS: &[&str] = &[
     "buttons",
     "dialogs",
     "pages",
+    "terminals",
     "pickerProviders",
 ];
 
@@ -488,6 +489,9 @@ pub const PAGE_FIELDS: &[&str] = &["id", "title", "opens", "where", "icon", "pre
 
 /// 页面 `where` 的取值。
 pub const PAGE_PLACES: &[&str] = &["tab", "sidebar", "section", "panel", "dock", "preview"];
+
+/// 终端入口条目的键。
+pub const TERMINAL_FIELDS: &[&str] = &["id", "title", "command", "page", "default"];
 
 /// `platforms` 中的系统名称。
 pub const PLATFORM_NAMES: &[&str] = &["macos", "linux", "windows"];

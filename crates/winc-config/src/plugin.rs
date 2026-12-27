@@ -40,6 +40,7 @@ mod scope;
 mod server;
 mod settings;
 mod snippets;
+mod terminals;
 mod variables;
 mod when;
 
@@ -92,6 +93,7 @@ pub use snippets::{
     Keybinding, KeybindingTarget, SnippetEdit, SnippetFile, SnippetOverride, SnippetSpec,
     add_snippet, parse_snippet_overrides, parse_snippets,
 };
+pub use terminals::{MAX_TERMINALS, Terminal};
 pub use variables::{
     ContextVariable, Reference, ShellSpot, references, shell_forbidden, shell_spots, shell_words,
     substitute, tool_command, whole_reference, written,
@@ -163,6 +165,8 @@ pub struct Plugin {
     pub pages: Vec<Page>,
     /// 快速打开面板的来源。
     pub pickers: Vec<PickerProvider>,
+    /// 终端入口，可列在终端面板的「+」菜单中或设为默认入口。
+    pub terminals: Vec<Terminal>,
     /// 被忽略的清单项及其原因。
     pub problems: Vec<String>,
 }
@@ -350,6 +354,7 @@ impl Plugin {
                 main: None,
                 pages: Vec::new(),
                 pickers: Vec::new(),
+                terminals: Vec::new(),
                 problems: Vec::new(),
             });
         }
@@ -424,6 +429,7 @@ impl Plugin {
             main: None,
             pages: Vec::new(),
             pickers: Vec::new(),
+            terminals: Vec::new(),
             problems: Vec::new(),
         };
         plugin.main = match main::read(root, &plugin, report) {
@@ -603,6 +609,7 @@ impl Plugin {
         // 运行命令或打开对话框的条目在命令与对话框之后读取，以便识别指向无效条目的目标。
         let dialogs = dialogs::parse_all(contributes, (&scope, &self.id), report);
         let pages = main::parse_pages(contributes, self.main.is_some(), report);
+        let terminals = terminals::parse_all(contributes, &pages, report);
         let pickers = pickers::parse_all(contributes, &scope, report);
         let invalid = report.invalid_names();
         let plugin = self.id.as_str();
@@ -649,6 +656,7 @@ impl Plugin {
         self.dialogs = dialogs;
         self.pages = pages;
         self.pickers = pickers;
+        self.terminals = terminals;
         self.qualify_local_commands();
     }
 

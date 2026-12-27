@@ -78,10 +78,29 @@ pub(in crate::app) struct Contributions {
     pub(super) input_plugins: Vec<PluginInputGroup>,
     /// 快速打开面板的来源，各来源选中一项后运行的命令在 `commands` 中，标识相同。
     pub(in crate::app) pickers: Vec<super::pickers::PickerSource>,
+    /// 插件声明的终端入口，按插件在安装列表中的顺序和入口在清单中的顺序排列。
+    pub(in crate::app) terminals: Vec<PluginTerminal>,
     pub(super) snippets: SnippetIndex,
     pub(super) reads_selection: bool,
     pub(super) on_save: Vec<super::save_commands::OnSaveCommand>,
     pub(super) editor: super::editor_defaults::EditorTable,
+}
+
+/// 插件贡献的一个终端入口（`contributes.terminals`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app) struct PluginTerminal {
+    /// 所属插件标识。
+    pub(in crate::app) plugin: String,
+    /// 插件的显示名称。
+    pub(in crate::app) source: Arc<str>,
+    /// 菜单和标签上显示的名字。
+    pub(in crate::app) title: String,
+    /// 在终端标签中运行的命令行；页面入口为 `None`。
+    pub(in crate::app) command: Option<String>,
+    /// 在终端停靠栏中打开的页面；命令行入口为 `None`。
+    pub(in crate::app) page: Option<String>,
+    /// 是否作为「+」的默认入口。多个入口声明时只保留第一个。
+    pub(in crate::app) default: bool,
 }
 
 /// 声明了可记住输入的已启用插件。
@@ -618,6 +637,42 @@ impl Contributions {
                     {
                         out.code_keys.push((index, row, target));
                     }
+                }
+            }
+            for terminal in &plugin.terminals {
+                let default = terminal.default && !out.terminals.iter().any(|each| each.default);
+                if let Some(command) = &terminal.command {
+                    let argv = crate::app::terminal::shells::command_words(command);
+                    let allowed = argv.first().is_some_and(|program| {
+                        plugin::permits_direct(grants, program, &argv[1..], cfg!(windows))
+                    });
+                    if !allowed {
+                        problems.push(uncovered("terminals", command));
+                        continue;
+                    }
+                    out.terminals.push(PluginTerminal {
+                        plugin: plugin.id.clone(),
+                        source: Arc::clone(&source),
+                        title: terminal.title.clone(),
+                        command: Some(command.clone()),
+                        page: None,
+                        default,
+                    });
+                } else if let Some(page) = &terminal.page {
+                    let docked = out.code.get(&plugin.id).is_some_and(|code| {
+                        code.pages.iter().any(|each| each.dock && each.id == *page)
+                    });
+                    if !docked {
+                        continue;
+                    }
+                    out.terminals.push(PluginTerminal {
+                        plugin: plugin.id.clone(),
+                        source: Arc::clone(&source),
+                        title: terminal.title.clone(),
+                        command: None,
+                        page: Some(page.clone()),
+                        default,
+                    });
                 }
             }
             for theme in &installed.assets.themes {

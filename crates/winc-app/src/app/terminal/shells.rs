@@ -34,7 +34,7 @@ pub(crate) struct ShellChoice {
 /// 引号去掉。
 ///
 /// 反斜杠不作转义，Windows 路径中的 `\` 原样保留。
-pub(super) fn command_words(command: &str) -> Vec<String> {
+pub(crate) fn command_words(command: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
     // `started`：当前词已经开始，空的引号 `""` 也算一个词。
@@ -433,10 +433,54 @@ impl App {
         }
     }
 
-    /// 「+」右边的菜单是否显示：能选的 shell 不止一个，或远程模块开着（菜单里有「在 SSH 主机上
-    /// 新建终端」）。
+    /// 插件贡献的终端入口，按 [`Contributions::terminals`] 的顺序排列。
+    pub(in crate::app) fn plugin_terminals(&self) -> &[crate::app::plugins::PluginTerminal] {
+        self.contributions()
+            .map_or(&[], |all| all.terminals.as_slice())
+    }
+
+    /// 「+」右边的菜单是否显示：能选的 shell 不止一个、有插件终端入口，或远程模块开着（菜单里
+    /// 有「在 SSH 主机上新建终端」）。
     pub(crate) fn terminal_menu_shown(&self) -> bool {
-        self.terminal_menu_shells().len() > 1 || self.remote_enabled()
+        self.terminal_menu_shells().len() > 1
+            || !self.plugin_terminals().is_empty()
+            || self.remote_enabled()
+    }
+
+    /// 插件声明为默认的新终端入口，有多个时取第一个。
+    fn default_plugin_terminal(&self) -> Option<crate::app::plugins::PluginTerminal> {
+        (self.contributions()?.terminals.iter())
+            .find(|entry| entry.default)
+            .cloned()
+    }
+
+    /// 打开插件终端入口 `entry`：命令行入口新建终端标签，页面入口打开终端停靠栏中的页面。
+    fn open_plugin_terminal_entry(&mut self, entry: crate::app::plugins::PluginTerminal) {
+        match (entry.command, entry.page) {
+            (Some(command), _) => self.new_terminal_tab_with(Vec::new(), Some(command)),
+            (None, Some(page)) => self.show_plugin_dock_page(&entry.plugin, &page),
+            _ => {}
+        }
+    }
+
+    /// 用「+」按钮或新建终端快捷操作新建终端：有插件声明的默认入口时打开它，否则新建默认
+    /// shell 的终端标签。
+    pub(in crate::app) fn new_terminal_tab_or_plugin(&mut self) {
+        match self.default_plugin_terminal() {
+            Some(entry) => self.open_plugin_terminal_entry(entry),
+            None => self.new_terminal_tab(),
+        }
+    }
+
+    /// 用第 `index` 个插件终端入口打开终端。
+    pub(in crate::app) fn new_plugin_terminal(&mut self, index: usize) {
+        let entry = self
+            .contributions()
+            .and_then(|all| all.terminals.get(index))
+            .cloned();
+        if let Some(entry) = entry {
+            self.open_plugin_terminal_entry(entry);
+        }
     }
 
     /// 打开辅助栏右上角的「⋯」更多菜单。

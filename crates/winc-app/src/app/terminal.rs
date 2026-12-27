@@ -835,7 +835,7 @@ impl App {
             self.blur_terminal_tab();
             self.rotate_terminal_group(group);
         }
-        self.new_terminal_tab();
+        self.new_terminal_tab_or_plugin();
     }
 
     /// 新建一个终端标签。

@@ -288,6 +288,21 @@ impl App {
                     tooltip: None,
                 }
             }
+            MenuCommand::NewPluginTerminal(i) => {
+                let terminal = self.plugin_terminals().get(i);
+                MenuLabel {
+                    title: terminal
+                        .map(|entry| entry.title.clone())
+                        .unwrap_or_default(),
+                    subtitle: terminal.and_then(|entry| {
+                        entry
+                            .command
+                            .clone()
+                            .or_else(|| Some(entry.source.to_string()))
+                    }),
+                    tooltip: None,
+                }
+            }
             MenuCommand::PickTerminal(index, pane) => {
                 let Some(tab) = self.terminal.tabs.get(index) else {
                     return MenuLabel::plain("");

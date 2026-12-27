@@ -1517,6 +1517,14 @@
           "items": {
             "$ref": "#/$defs/pickerProvider"
           }
+        },
+        "terminals": {
+          "description": "Terminal launchers listed in the terminal panel's + menu. A command entry opens a terminal tab running the command line; a page entry opens a dock page of the same plugin. An entry with default true replaces the shell that the + button and the New Terminal action open. Command entries need a process permission like plugin commands.",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/terminal"
+          }
         }
       }
     },
@@ -1841,6 +1849,60 @@
               "$ref": "#/$defs/builtinIcon"
             }
           ]
+        }
+      }
+    },
+    "terminal": {
+      "description": "A terminal launcher contributed by a plugin, listed in the terminal panel's + menu. It either runs a command line in a terminal tab or opens one of the plugin's dock pages. With default true, the + button and the New Terminal action open it instead of a shell; when several plugins declare a default, the first one is used.",
+      "type": "object",
+      "required": [
+        "id",
+        "title"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "command"
+          ],
+          "not": {
+            "required": [
+              "page"
+            ]
+          }
+        },
+        {
+          "required": [
+            "page"
+          ],
+          "not": {
+            "required": [
+              "command"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "id": {
+          "description": "Launcher identifier: lowercase letters, digits, - and _.",
+          "$ref": "#/$defs/localIdentifier"
+        },
+        "title": {
+          "description": "Name shown in the + menu and on the terminal tab.",
+          "$ref": "#/$defs/localized"
+        },
+        "command": {
+          "description": "Command line run in a new terminal tab, split like terminal.shells. It must be allowed by the plugin's process permissions. Use an explicit path when the program is bundled with the plugin.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "page": {
+          "description": "Id of a page of this plugin with where set to dock. The page opens as a tab in the terminal dock.",
+          "$ref": "#/$defs/localIdentifier"
+        },
+        "default": {
+          "description": "Whether the + button and the New Terminal action open this launcher instead of a shell. Defaults to false.",
+          "type": "boolean"
         }
       }
     },

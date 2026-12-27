@@ -269,6 +269,7 @@ config-plugin-unknown-command = { $key }的值 { $value } 既不是内置命令�
 config-plugin-unknown-install = { $key }的值 { $value } 不是此插件的命令
 config-plugin-unknown-dialog = { $key }的值 { $value } 不是此插件的对话框
 config-plugin-unknown-page = { $key }的值 { $value } 不是此插件的页面
+config-plugin-not-dock-page = { $key }的值 { $value } 不是显示在终端停靠栏中的页面
 config-plugin-unknown-main = { $key }的值 { $value } 不是此插件的动作
 config-plugin-shadows-builtin = { $key }的值 { $value } 运行的是此插件的同名命令，而不是内置命令。要运行内置命令，请给此插件的命令改名
 config-plugin-dialog-target = { $key }的值 { $value } 无效，对话框中的按钮只能运行命令

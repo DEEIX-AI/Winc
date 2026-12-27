@@ -6,6 +6,7 @@ mod flags;
 mod formats;
 mod manifest;
 mod settings_when;
+mod terminals;
 
 #[test]
 fn manifest_validation() {

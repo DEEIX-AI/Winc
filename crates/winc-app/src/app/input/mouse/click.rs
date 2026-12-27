@@ -1039,7 +1039,7 @@ impl App {
                     }
                     HeaderHit::Pane(i, at) => self.select_terminal_pane(i, at),
                     HeaderHit::ClosePane(i, at) => self.close_terminal_pane_at(i, at),
-                    HeaderHit::New => self.new_terminal_tab(),
+                    HeaderHit::New => self.new_terminal_tab_or_plugin(),
                     HeaderHit::Restart => self.request_terminal_restart(),
                     HeaderHit::More => self.open_terminal_more_menu(),
                     HeaderHit::Maximize => {

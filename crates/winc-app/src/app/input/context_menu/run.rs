@@ -845,11 +845,13 @@ impl App {
             },
             MenuTarget::TerminalShells => match command {
                 MenuCommand::NewTerminalShell(i) => self.new_terminal_with_shell(i),
+                MenuCommand::NewPluginTerminal(i) => self.new_plugin_terminal(i),
                 MenuCommand::NewSshTerminal => self.open_terminal_host_picker(),
                 _ => {}
             },
             MenuTarget::TerminalMore(dock, shown_aux) => match command {
                 MenuCommand::NewTerminalShell(i) => self.new_terminal_with_shell(i),
+                MenuCommand::NewPluginTerminal(i) => self.new_plugin_terminal(i),
                 MenuCommand::NewSshTerminal => self.open_terminal_host_picker(),
                 MenuCommand::TerminalPosition(right) => self.set_terminal_position(right),
                 MenuCommand::TerminalTabPosition(right) => self.set_terminal_tab_position(right),

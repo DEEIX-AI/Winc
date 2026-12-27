@@ -218,3 +218,91 @@ fn load_plugin_localization_rejects_symlinks_and_oversized_files() {
     };
     assert!(load_plugin_localization(&plugin_dir, &loc).is_err());
 }
+
+#[test]
+fn plugin_terminals_require_grants_and_usable_dock_pages() {
+    let installed = |id: &str, permissions: &str, contributes: &str| {
+        let text = format!(
+            r#"{{"id":"{id}","name":"{id}","version":"1.0.0","winc":">=0.2.0",
+            "permissions":{permissions},"main":{{"command":"python3 main.py"}},
+            "contributes":{contributes}}}"#
+        );
+        InstalledPlugin {
+            folder: PathBuf::new(),
+            raw_manifest: None,
+            locales: Arc::default(),
+            manifest: Plugin::parse(&text, winc_version::VERSION),
+            assets: Arc::default(),
+            development: false,
+            overridden: false,
+            duplicate: None,
+            docs: Default::default(),
+            reads: Arc::default(),
+            install_stamp: 0,
+        }
+    };
+    let permissions =
+        r#"[{"kind":"process","command":"python3"},{"kind":"process","command":"omp"}]"#;
+    let alpha = installed(
+        "alpha",
+        permissions,
+        r#"{
+            "pages":[
+                {"id":"chat","title":"Chat","where":"dock"},
+                {"id":"tab","title":"Tab","where":"tab"}
+            ],
+            "terminals":[
+                {"id":"omp","title":"Omp","command":"omp --acp","default":true},
+                {"id":"chat","title":"Chat","page":"chat"},
+                {"id":"tab","title":"Tab","page":"tab"},
+                {"id":"denied","title":"Denied","command":"other"}
+            ]
+        }"#,
+    );
+    let beta = installed(
+        "beta",
+        permissions,
+        r#"{"terminals":[
+            {"id":"second","title":"Second","command":"omp","default":true}
+        ]}"#,
+    );
+    let plugins = Plugins {
+        catalog: Some(Arc::new(PluginCatalog {
+            folder: PathBuf::new(),
+            locale: crate::current_locale(),
+            plugins: vec![alpha, beta],
+            problem: None,
+        })),
+        on: vec![PluginStatus::On, PluginStatus::On],
+        ..Plugins::default()
+    };
+    let mut state = State::default();
+    for plugin in plugins.catalog.as_ref().unwrap().plugins.iter() {
+        let manifest = plugin.manifest.as_ref().unwrap();
+        state.approve_plugin(&manifest.id, "1.0.0", &manifest.permissions);
+    }
+    let config = Config {
+        plugins_enabled: Some(true),
+        ..Default::default()
+    };
+    let (active, notes, _) =
+        Contributions::collect(&plugins, &config, &state, Some(Platform::Windows));
+    let terminals: Vec<_> = active
+        .terminals
+        .iter()
+        .map(|each| (each.plugin.as_str(), each.title.as_str(), each.default))
+        .collect();
+    assert_eq!(
+        terminals,
+        [
+            ("alpha", "Omp", true),
+            ("alpha", "Chat", false),
+            ("beta", "Second", false),
+        ]
+    );
+    assert_eq!(active.terminals[0].command.as_deref(), Some("omp --acp"));
+    assert_eq!(active.terminals[1].page.as_deref(), Some("chat"));
+    // 未获批准的命令入口被丢弃并报告，非停靠页面和未获批准的入口不报告。
+    assert_eq!(notes[0], [uncovered("terminals", "other")]);
+    assert!(notes[1].is_empty());
+}

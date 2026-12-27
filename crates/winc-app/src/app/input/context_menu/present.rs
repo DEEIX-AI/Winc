@@ -1589,13 +1589,23 @@ impl App {
         }
     }
 
-    /// 生成终端可选 Shell 与 SSH 终端菜单项，供右键「+」与「⋯ → 选择 Shell」复用。
+    /// 生成终端可选 Shell、插件终端入口与 SSH 终端菜单项，供右键「+」与「⋯ → 选择 Shell」
+    /// 复用。
     fn terminal_shell_menu_entries(&self) -> Vec<MenuEntry> {
         let shells = self.terminal_menu_shells().len();
         let mut entries: Vec<_> = (0..shells)
             .filter(|_| shells > 1)
             .map(|i| MenuEntry::Item(MenuCommand::NewTerminalShell(i), true))
             .collect();
+        let terminals = self.plugin_terminals().len();
+        if terminals > 0 {
+            if !entries.is_empty() {
+                entries.push(MenuEntry::Separator);
+            }
+            entries.extend(
+                (0..terminals).map(|i| MenuEntry::Item(MenuCommand::NewPluginTerminal(i), true)),
+            );
+        }
         if self.remote_enabled() {
             if !entries.is_empty() {
                 entries.push(MenuEntry::Separator);

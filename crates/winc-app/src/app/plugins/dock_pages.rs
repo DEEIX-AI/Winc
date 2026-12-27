@@ -72,7 +72,7 @@ impl App {
 
     /// 打开终端停靠栏并选中插件 `plugin` 的停靠页面 `page` 的标签，键盘焦点交给页面。页面第一次
     /// 显示时登记页面，进程已在运行时告诉进程页面已打开，没有运行时启动它。
-    pub(super) fn show_plugin_dock_page(&mut self, plugin: &str, page: &str) {
+    pub(in crate::app) fn show_plugin_dock_page(&mut self, plugin: &str, page: &str) {
         if !self.code_page_in_dock(plugin, page) {
             return;
         }
