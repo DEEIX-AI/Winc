@@ -146,6 +146,8 @@ pub struct Hits {
     pub(crate) tree_tools: Vec<(Rect, TreeTool)>,
     /// 工具栏收起后「⋯」按钮的位置；所有按钮都放得下时为 `None`。
     pub(crate) tree_more: Option<Rect>,
+    /// 搜索和提交标题行测量项目名后剩余的工具格数。
+    pub(crate) sidebar_tool_slots: usize,
     /// 鼠标所在的文件树行的位置，文件详情的悬停提示对着它；不在文件树的行上时为 `None`。
     pub(crate) tree_hovered: Option<Rect>,
     /// 用提示框显示长名称时，鼠标所在、放不下名称的那一行和完整路径。
@@ -315,6 +317,7 @@ impl Hits {
             crumbs,
             tree_tools,
             tree_more,
+            sidebar_tool_slots,
             tree_hovered,
             name_tip,
             tree_segments,
@@ -411,6 +414,7 @@ impl Hits {
         crumbs.clear();
         tree_tools.clear();
         *tree_more = None;
+        *sidebar_tool_slots = 0;
         *tree_hovered = None;
         *name_tip = None;
         tree_segments.clear();

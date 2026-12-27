@@ -18,6 +18,8 @@ pub enum PanelTool {
     Layout,
     /// 折叠全部结果；全部结果都已折叠时变为「展开」。
     CollapseAll,
+    /// 收起的工具。
+    More,
 }
 
 impl PanelTool {
@@ -99,8 +101,8 @@ pub const PANEL_CHEVRON: f32 = 20.0;
 pub struct PanelParts {
     /// 标题行，工具按钮位于其右端。
     pub header: Rect,
-    /// 顶部的工具按钮及其位置。
-    pub tools: [(Rect, PanelTool); PanelTool::ALL.len()],
+    /// 标题行可用的工具格数。
+    pub tool_slots: usize,
     /// 查找输入框左端的「展开替换」箭头。
     pub expand: Rect,
     /// 查找输入框左端的「搜索历史」按钮。
@@ -142,6 +144,17 @@ pub struct PanelParts {
 }
 
 impl PanelParts {
+    /// 标题行可见的工具和点击区域。
+    pub fn tools(&self) -> impl ExactSizeIterator<Item = (Rect, PanelTool)> + use<> {
+        sidebar_tools(
+            self.header,
+            self.tool_slots,
+            PanelTool::ALL,
+            PanelTool::More,
+            false,
+        )
+    }
+
     /// 计算搜索面板各部件的位置。
     ///
     /// `panel` 为侧栏中顶栏以下的区域；`replace_shown` 为替换行展开的比例（0 为收起，1 为完全
@@ -159,9 +172,6 @@ impl PanelParts {
     ) -> PanelParts {
         let header = Rect::new(panel.x, panel.y, panel.w, SIDEBAR_HEADER);
         let right = header.right() - 8.0;
-        let count = PanelTool::ALL.len();
-        let tools =
-            std::array::from_fn(|i| (toolbar_button(header, right, i, count), PanelTool::ALL[i]));
 
         let left = panel.x + 8.0;
         let width = (right - left).max(0.0);
@@ -247,7 +257,7 @@ impl PanelParts {
 
         PanelParts {
             header,
-            tools,
+            tool_slots: PanelTool::ALL.len(),
             expand,
             history,
             query,
@@ -285,7 +295,7 @@ impl PanelParts {
             (self.details, PanelButton::Details),
         ]
         .into_iter()
-        .chain(self.tools.map(|(r, t)| (r, PanelButton::Tool(t))))
+        .chain(self.tools().map(|(r, t)| (r, PanelButton::Tool(t))))
         .chain(replace_open.then_some((self.replace_all, PanelButton::ReplaceAll)))
         .find(|(r, _)| r.contains(x, y))
         .map(|(_, b)| b)

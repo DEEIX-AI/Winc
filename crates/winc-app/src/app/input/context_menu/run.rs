@@ -882,6 +882,11 @@ impl App {
                     }
                 }
             }
+            MenuTarget::SearchTools => {
+                if let MenuCommand::SearchTool(tool) = command {
+                    self.press_panel_button(winc_layout::PanelButton::Tool(tool));
+                }
+            }
             MenuTarget::TreeTools => match command {
                 MenuCommand::ToggleOpenEditors => self.toggle_open_editors_visible(),
                 MenuCommand::ToggleOutlineSection => {

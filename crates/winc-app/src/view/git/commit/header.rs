@@ -14,33 +14,40 @@ pub(super) fn draw_header(
     parts: &CommitParts,
     hits: &mut Vec<(Rect, CommitTarget)>,
 ) {
-    let header = parts.header;
+    hits.extend(parts.tools());
     let p = &*app.palette;
-    for (rect, target) in parts.tools {
-        let open = target == CommitTarget::More
-            && app.overlays.menu_button == Some(crate::app::MenuButton::CommitMore);
-        let hovered = app.pointer.hover == Hover::Commit(target);
-        draw_button(frame, p, rect, header, hovered, open);
-        let color = if hovered || open {
-            p.text
-        } else {
-            p.text_muted
-        };
-        let c = center(rect);
-        match target {
-            CommitTarget::Log => icons::history(frame, c, color, header),
-            CommitTarget::Refresh if app.commit_refreshing() => {
-                icons::refresh_turned(frame, c, icons::spin_turn(), color, header);
+    crate::view::workspace::sidebar::draw_folding_tools(
+        app,
+        frame,
+        &CommitParts::TOOLS,
+        |frame, target, rect, clip| {
+            let target = target.unwrap_or(CommitTarget::More);
+            let open = target == CommitTarget::More
+                && app.overlays.menu_button == Some(crate::app::MenuButton::CommitMore);
+            let hovered = app.pointer.hover == Hover::Commit(target)
+                && parts.tools().any(|(_, t)| t == target);
+            draw_button(frame, p, rect, clip, hovered, open);
+            let header = rect.intersect(clip);
+            let color = if hovered || open {
+                p.text
+            } else {
+                p.text_muted
+            };
+            let c = center(rect);
+            match target {
+                CommitTarget::Log => icons::history(frame, c, color, header),
+                CommitTarget::Refresh if app.commit_refreshing() => {
+                    icons::refresh_turned(frame, c, icons::spin_turn(), color, header);
+                }
+                CommitTarget::Refresh => icons::refresh(frame, c, color, header),
+                CommitTarget::CollapseAll if app.commit_all_collapsed() => {
+                    icons::expand_all(frame, c, color, header);
+                }
+                CommitTarget::CollapseAll => icons::collapse_all(frame, c, color, header),
+                _ => icons::more(frame, c, color, header),
             }
-            CommitTarget::Refresh => icons::refresh(frame, c, color, header),
-            CommitTarget::CollapseAll if app.commit_all_collapsed() => {
-                icons::expand_all(frame, c, color, header);
-            }
-            CommitTarget::CollapseAll => icons::collapse_all(frame, c, color, header),
-            _ => icons::more(frame, c, color, header),
-        }
-        hits.push((rect, target));
-    }
+        },
+    );
 }
 
 /// 绘制标题行下面的 Git 上下文一行。

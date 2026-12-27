@@ -15,16 +15,7 @@ impl App {
         let s = self.layout.sidebar;
         let panel = Rect::new(s.x, TOP_BAR_END, s.w, (s.bottom() - TOP_BAR_END).max(0.0));
         let header = Rect::new(panel.x, panel.y, panel.w, SIDEBAR_HEADER);
-        let tool = |i: usize| {
-            let x = header.right() - 8.0 - (4 - i) as f32 * TOOL;
-            Rect::new(x, header.y + (header.h - TOOL) / 2.0, TOOL, TOOL)
-        };
-        let tools = [
-            (tool(0), CommitTarget::Log),
-            (tool(1), CommitTarget::Refresh),
-            (tool(2), CommitTarget::CollapseAll),
-            (tool(3), CommitTarget::More),
-        ];
+
         let inner_x = panel.x + MARGIN;
         let inner_w = (panel.w - 2.0 * MARGIN).max(0.0);
 
@@ -48,7 +39,12 @@ impl App {
             let bar = Rect::new(panel.x, panel.bottom() - h, panel.w, h);
             // 「⋯」比标题行的工具按钮小，中心和它们对齐，从上到下是一列。
             let h = UNDO_H - 8.0;
-            let more = Rect::new(inner_x + inner_w - (TOOL + h) / 2.0, bar.y + 4.0, h, h);
+            let more = Rect::new(
+                inner_x + inner_w - (winc_theme::BUTTON_SMALL + h) / 2.0,
+                bar.y + 4.0,
+                h,
+                h,
+            );
             let w = self.git.commit.labels.undo + 2.0 * UNDO_PAD;
             let undo = Rect::new(more.x - BUTTON_GAP - w, more.y, w, h);
             (bar, undo, more)
@@ -109,7 +105,7 @@ impl App {
         let list = Rect::new(panel.x, list_y, panel.w, (list_end - list_y).max(0.0));
         CommitParts {
             header,
-            tools,
+            tool_slots: self.hits.sidebar_tool_slots,
             location,
             branch,
             banner,

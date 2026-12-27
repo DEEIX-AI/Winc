@@ -51,7 +51,7 @@ pub const TREE_NAME_MIN: f32 = 48.0;
 /// 和箭头的右边界，工具栏不会越过该边界。
 pub fn tree_tools(header: Rect, name_right: f32) -> (Vec<(Rect, TreeTool)>, Option<Rect>) {
     let right = header.right() - 8.0;
-    let room = ((right - name_right) / BUTTON_SMALL).floor().max(0.0) as usize;
+    let room = sidebar_tool_slots(header, name_right);
     let all = TreeTool::ALL.len();
     let button = |i, count| toolbar_button(header, right, i, count);
 
@@ -68,24 +68,25 @@ pub fn tree_tools(header: Rect, name_right: f32) -> (Vec<(Rect, TreeTool)>, Opti
     (buttons, Some(button(kept, total)))
 }
 
-/// 返回收起动画途中文件树工具栏的绘制位置：`shown` 是各工具（按 [`TreeTool::ALL`] 的顺序）
+/// 返回收起动画途中侧栏工具栏的绘制位置：`shown` 是各工具（按 `items` 的顺序）
 /// 显示出来的程度，`more` 是「⋯」按钮的，0 表示收起，1 表示完全显示。
 ///
 /// 从右往左排：「⋯」固定在最右一格，每个工具按自身程度占用对应格数。正在收起的工具向右滑到右侧相邻
 /// 的按钮上（最终叠进「⋯」），左边的按钮跟着右移补上空位；程度都是 0 或 1 时与
-/// `TreeState::tools` 的结果相同。返回显示程度大于 0 的工具（从左到右）及其程度，以及「⋯」按钮。
-pub fn folding_tools(
+/// 终点布局的结果相同。返回显示程度大于 0 的工具（从左到右）及其程度，以及「⋯」按钮。
+pub fn folding_tools<T: Copy>(
     header: Rect,
-    shown: &[f32; TreeTool::ALL.len()],
+    items: &[T],
+    shown: &[f32],
     more: f32,
-) -> (Vec<(Rect, TreeTool, f32)>, Option<Rect>) {
+) -> (Vec<(Rect, T, f32)>, Option<Rect>) {
     let right = header.right() - 8.0;
     let step = BUTTON_SMALL;
     let y = header.y + (header.h - BUTTON_SMALL) / 2.0;
 
     let mut cursor = right - more * step;
     let mut tools = Vec::new();
-    for (i, &tool) in TreeTool::ALL.iter().enumerate().rev() {
+    for (i, &tool) in items.iter().enumerate().rev() {
         if shown[i] <= 0.0 {
             continue;
         }
@@ -97,6 +98,30 @@ pub fn folding_tools(
 
     let more = (more > 0.0).then(|| toolbar_button(header, right, 0, 1));
     (tools, more)
+}
+
+/// 项目名后能放下的工具格数。
+pub fn sidebar_tool_slots(header: Rect, name_right: f32) -> usize {
+    ((header.right() - 8.0 - name_right) / BUTTON_SMALL).floor() as usize
+}
+
+/// 右对齐的侧栏工具。Git 常驻「⋯」，搜索仅在放不下全部工具时显示它。
+pub fn sidebar_tools<T: Copy, const N: usize>(
+    header: Rect,
+    slots: usize,
+    tools: [T; N],
+    more: T,
+    always_more: bool,
+) -> impl ExactSizeIterator<Item = (Rect, T)> {
+    let count = slots.max(1).min(N + usize::from(always_more));
+    (0..count).map(move |i| {
+        let tool = if i + 1 == count && (always_more || count < N) {
+            more
+        } else {
+            tools[i]
+        };
+        (toolbar_button(header, header.right() - 8.0, i, count), tool)
+    })
 }
 
 /// 返回右对齐于 `right` 的一排 `count` 个工具栏按钮中第 `i` 个（从 0 起）的位置，在 `bar`

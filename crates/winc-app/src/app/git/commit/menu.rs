@@ -204,6 +204,14 @@ impl App {
             item(Action::GitShowLog),
             MenuEntry::Item(MenuCommand::GitShowOutput, true),
         ]);
+        // 日志和全部展开/折叠已在菜单中，只补上被收起的刷新。
+        if !self
+            .commit_parts()
+            .tools()
+            .any(|(_, t)| t == CommitTarget::Refresh)
+        {
+            entries.push(MenuEntry::Item(MenuCommand::CommitRefresh, true));
+        }
         entries
     }
 
@@ -332,6 +340,7 @@ impl App {
     /// 提交视图标题行「⋯」的菜单选了 `command`。
     pub(in crate::app) fn run_commit_more_command(&mut self, command: MenuCommand) {
         match command {
+            MenuCommand::CommitRefresh => self.press_commit(CommitTarget::Refresh),
             MenuCommand::CommitTree | MenuCommand::CommitList => {
                 if self.git.commit.flat() != (command == MenuCommand::CommitList) {
                     self.toggle_commit_layout();

@@ -262,8 +262,12 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
     if layout.sidebar.right() > 0.0 && (!partial || frame.damaged(layout.sidebar)) {
         draw_sidebar(app, frame);
     }
-    // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
-    if !partial && app.hits.tree_tools.is_empty() && app.hits.tree_more.is_none() {
+    // 本帧没有绘制侧栏工具栏时，收起动画直接结束。
+    if !partial
+        && app.hits.tree_tools.is_empty()
+        && app.hits.tree_more.is_none()
+        && app.hits.sidebar_tool_slots == 0
+    {
         app.motion.tool_fold.settle();
     }
 

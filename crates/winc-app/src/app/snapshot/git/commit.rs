@@ -90,7 +90,7 @@ fn shoot_commit_view() {
         app.press_commit(CommitTarget::File(index.unwrap()));
         app.focus = Focus::CommitMessage;
         // 鼠标停在标题行的「Git 日志」按钮上，提示已显示。
-        let log = app.commit_parts().tools[0].0;
+        let log = app.commit_parts().tools().next().unwrap().0;
         app.on_mouse_move(log.x + 4.0, log.y + 4.0);
         app.overlays.tooltip.since = Some(
             std::time::Instant::now()

@@ -1,6 +1,6 @@
-//! 文件树工具栏的收起动画：侧栏变窄时按钮滑进「⋯」并淡出，变宽时从「⋯」里滑出来。
+//! 侧栏工具栏的收起动画：侧栏变窄时按钮滑进「⋯」并淡出，变宽时从「⋯」里滑出来。
 //!
-//! 按钮的位置和点击判断始终按终点布局（`TreeState::tools`、`TreeState::more`），
+//! 点击判断始终按终点布局，
 //! 这里只记每个按钮显示出来的程度，绘制时据此排布（见 [`winc_layout::folding_tools`]）。
 //! 拖动分隔条时宽度连续变化，目标会在动画途中反复改变，所以不用一段固定的时钟，
 //! 而是每帧把程度匀速推向目标：途中改了方向也是从当前位置继续，不会跳。
@@ -14,20 +14,20 @@ use super::*;
 /// 取 160 ms：更短的时长看不清滑动过程，更长的时长会让用户等待。
 const TOOL_FOLD: Duration = Duration::from_millis(160);
 
-/// 文件树工具栏的按钮数（按 [`TreeTool::ALL`] 的长度，不含「⋯」按钮）。
-const TOOLS: usize = TreeTool::ALL.len();
+/// 共用动画能容纳的最大工具数，不含「⋯」。
+const TOOLS: usize = winc_layout::PanelTool::ALL.len();
 
 /// 工具栏各按钮显示出来的程度：0 表示收起，1 表示完全显示。
 #[derive(Debug, Clone, Default)]
 pub struct ToolFold {
-    /// 各工具（按 [`TreeTool::ALL`] 的顺序）当前的程度，最后一项是「⋯」按钮。
+    /// 各工具从左到右的显示程度，最后一项是「⋯」。
     shown: [f32; TOOLS + 1],
     /// 各按钮要到达的程度，与 `shown` 相同。
     target: [f32; TOOLS + 1],
     /// 上一次推进的时刻；没有在动时为 `None`。
     at: Option<Instant>,
-    /// 是否已经摆好过；第一次（打开目录、启动）直接到位，不从「⋯」中展开。
-    placed: bool,
+    /// 切换视图时直接摆好，不在不同工具之间过渡。
+    view: Option<winc_layout::SidebarView>,
 }
 
 impl ToolFold {
@@ -51,28 +51,23 @@ impl ToolFold {
 }
 
 impl App {
-    /// 按这一帧的终点布局（`TreeState::tools`、`TreeState::more`）推进工具栏的收起动画；
-    /// 没有打开目录时清空，下次打开时直接到位。
-    pub(crate) fn step_tool_fold(&mut self) {
-        if self.editor.workspace.is_none() {
+    /// 按当前视图的终点布局推进，共用同一条时间曲线。
+    pub(crate) fn step_tool_fold(&mut self, kept: usize, more: bool) {
+        let view = self.panels.sidebar.view;
+        if view == winc_layout::SidebarView::Files && self.editor.workspace.is_none() {
             self.motion.tool_fold = ToolFold::default();
             return;
         }
 
-        let kept = self.hits.tree_tools.len();
         let mut target = [0.0; TOOLS + 1];
         target[..kept].fill(1.0);
-        target[TOOLS] = if self.hits.tree_more.is_some() {
-            1.0
-        } else {
-            0.0
-        };
+        target[TOOLS] = if more { 1.0 } else { 0.0 };
 
         let fold = &mut self.motion.tool_fold;
         fold.target = target;
-        if !fold.placed || !fold.moving() {
+        if fold.view != Some(view) || !fold.moving() {
             fold.shown = target;
-            fold.placed = true;
+            fold.view = Some(view);
             fold.at = None;
             return;
         }

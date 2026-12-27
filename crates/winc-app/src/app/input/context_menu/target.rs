@@ -187,6 +187,8 @@ pub enum MenuTarget {
     LastCommit,
     /// 文件树工具栏的「⋯」：收起的各个工具。
     TreeTools,
+    /// 搜索标题行收起的工具。
+    SearchTools,
     /// 插件工具栏的「⋯」：放不下而收起的插件按钮。
     PluginOverflow,
     /// 标签栏最右端「⌄」弹出的标签列表。

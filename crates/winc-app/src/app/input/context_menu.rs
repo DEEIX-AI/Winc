@@ -102,6 +102,8 @@ pub enum MenuButton {
     LastCommit,
     /// 文件树工具栏收起按钮以后的「⋯」。
     TreeMore,
+    /// 搜索标题行的「⋯」。
+    SearchMore,
     /// 插件工具栏收起按钮以后的「⋯」。
     PluginOverflow,
     /// 栏上打开菜单的内置按钮。
@@ -137,6 +139,10 @@ pub enum MenuButton {
 /// 菜单中的一条命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
+    /// 搜索标题行收起的工具。
+    SearchTool(winc_layout::PanelTool),
+    /// 提交标题行收起的刷新按钮。
+    CommitRefresh,
     /// 插件页面下拉菜单中的选项序号。
     PageOption(usize),
     /// 插件提供的菜单命令。

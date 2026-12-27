@@ -51,13 +51,7 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     if app.panels.sidebar.view == SidebarView::Search {
-        let right = if app.editor.workspace.is_some() {
-            app.panel_parts().tools[0].0.x - 4.0
-        } else {
-            app.layout.sidebar_header.right() - 8.0
-        };
-        let bar = ContextBar::new(app, frame);
-        draw_context_bar(app, frame, &bar, right);
+        draw_panel_context(app, frame);
         if let Some(caret) = panel::draw_panel(app, frame) {
             app.ime.cursor = Some(caret);
         }
@@ -89,12 +83,28 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     outline::draw_sections(app, frame);
 }
 
+/// 先量项目名，再让绘制和点击共用同一组可见工具。
+fn draw_panel_context(app: &mut App, frame: &mut Frame<'_>) {
+    let bar = ContextBar::new(app, frame);
+    let header = app.layout.sidebar_header;
+    let name_right = bar.tools_start(header, 0.0);
+    app.hits.sidebar_tool_slots = winc_layout::sidebar_tool_slots(header, name_right).max(1);
+    let (first, kept, more) = if app.panels.sidebar.view == SidebarView::Search {
+        let mut tools = app.panel_parts().tools();
+        let more = tools.len() < winc_layout::PanelTool::ALL.len();
+        let kept = tools.len() - usize::from(more);
+        (tools.next().unwrap().0, kept, more)
+    } else {
+        let mut tools = app.commit_parts().tools();
+        (tools.next().unwrap().0, tools.len(), true)
+    };
+    app.step_tool_fold(kept, more);
+    draw_context_bar(app, frame, &bar, first.x - 4.0);
+}
+
 /// 绘制提交视图：标题行左边是上下文栏，右端是工具按钮，下面是工作区的改动。
 fn draw_commit_view(app: &mut App, frame: &mut Frame<'_>) {
-    // 项目栏的右端在工具按钮之前；上下文栏自己会在右边留出 4 的间距。
-    let right = app.commit_parts().tools[0].0.x - 4.0;
-    let bar = ContextBar::new(app, frame);
-    draw_context_bar(app, frame, &bar, right);
+    draw_panel_context(app, frame);
     if let Some(caret) = git::commit::draw_commit(app, frame) {
         app.ime.cursor = Some(caret);
     }
@@ -112,15 +122,11 @@ fn draw_project_header(app: &mut App, frame: &mut Frame<'_>) {
     let name_min = bar.left + bar.name_offset() + TREE_NAME_MIN;
     let plugins = crate::view::bar_buttons::sidebar_buttons_width(app);
     (app.hits.tree_tools, app.hits.tree_more) = if bar.opened {
-        let only_more = header.right() - 8.0 - BUTTON_SMALL - 4.0;
-        let name_right = (bar.left + bar.project_full() + plugins + 8.0)
-            .min(only_more)
-            .max(name_min);
-        tree_tools(header, name_right)
+        tree_tools(header, bar.tools_start(header, plugins))
     } else {
         (Vec::new(), None)
     };
-    app.step_tool_fold();
+    app.step_tool_fold(app.hits.tree_tools.len(), app.hits.tree_more.is_some());
     let right = app
         .hits
         .tree_tools
@@ -170,6 +176,13 @@ pub(in crate::view) struct ContextBar {
 }
 
 impl ContextBar {
+    /// 三个视图共用同一条收起边界：优先显示项目名，至少留一格给「⋯」。
+    fn tools_start(&self, header: Rect, extra: f32) -> f32 {
+        (self.left + self.project_full() + extra + 8.0)
+            .min(header.right() - 8.0 - BUTTON_SMALL - 4.0)
+            .max(self.left + self.name_offset() + TREE_NAME_MIN)
+    }
+
     /// 读出当前的项目名，并量出完整显示时的文字宽度。
     pub(in crate::view) fn new(app: &App, frame: &mut Frame<'_>) -> Self {
         let opened = app.editor.workspace.is_some();
@@ -227,7 +240,9 @@ impl ContextBar {
 pub(super) fn draw_context_bar(app: &mut App, frame: &mut Frame<'_>, bar: &ContextBar, right: f32) {
     let p = &*app.palette;
     let header = app.layout.sidebar_header;
-    let clip = header.intersect(app.layout.sidebar);
+    let clip = Rect::new(header.x, header.y, (right - header.x).max(0.0), header.h)
+        .intersect(header)
+        .intersect(app.layout.sidebar);
     let room = (right - 4.0 - bar.left).max(0.0);
     // 留 0.5 的余量：刚好放得下时，浮点运算的误差不应该让名字被截短。
     let fits = bar.project_full() <= room + 0.5;
@@ -336,44 +351,52 @@ fn draw_badge(app: &App, frame: &mut Frame<'_>, rect: Rect, project: &str, heade
     }
 }
 
-/// 绘制项目名右侧的文件树工具栏：新建文件、新建目录、刷新、全部折叠、定位当前文件；
-/// 放不下的按钮收进「⋯」按钮。
-///
-/// 按收起动画的进度排布（`folding_tools`）：收起的按钮滑进「⋯」并淡出，展开时反过来；
-/// 动画途中压到项目名上的部分不绘制。
-fn draw_tree_tools(app: &App, frame: &mut Frame<'_>) {
-    let p = &*app.palette;
+/// 三个侧栏共用的工具动画；每个按钮只负责提供图标和交互状态。
+/// 收起时向「⋯」滑动，透明度比位置变化得快，越过项目名边界的部分不绘制。
+pub(in crate::view) fn draw_folding_tools<T: Copy>(
+    app: &App,
+    frame: &mut Frame<'_>,
+    items: &[T],
+    mut draw: impl FnMut(&mut Frame<'_>, Option<T>, Rect, Rect),
+) {
     let header = app.layout.sidebar_header;
     let left = app.hits.project.right() + BUTTON_GAP;
     let clip = Rect::new(left, header.y, (header.right() - left).max(0.0), header.h);
     let (shown, more_shown) = app.motion.tool_fold.eased();
-    let (tools, more) = folding_tools(header, &shown, more_shown);
-
+    let (tools, more) = folding_tools(header, items, &shown, more_shown);
     for (button, tool, shown) in tools {
-        let kept = app.hits.tree_tools.iter().any(|&(_, t)| t == tool);
-        let hovered = kept && app.pointer.hover == Hover::TreeTool(tool);
-        let color = if hovered { p.text } else { p.text_muted };
-        // 透明度比位置变化得快：滑到「⋯」上时已经接近透明，几个图标叠在一起也不会混成一片。
-        frame.with_opacity(shown * shown, |frame| {
-            draw_button(frame, p, button, clip, hovered, false);
-            draw_tree_tool_icon(frame, tool, center(button), color, button.intersect(clip));
+        frame.with_opacity(shown * shown, |frame| draw(frame, Some(tool), button, clip));
+    }
+    if let Some(button) = more {
+        frame.with_opacity(more_shown * more_shown, |frame| {
+            draw(frame, None, button, clip)
         });
     }
+}
 
-    if let Some(more) = more {
-        // 菜单打开时按钮显示为按下状态。
-        let open = app.overlays.menu_button == Some(MenuButton::TreeMore);
-        let hovered = app.hits.tree_more.is_some() && app.pointer.hover == Hover::TreeMore;
+fn draw_tree_tools(app: &App, frame: &mut Frame<'_>) {
+    let p = &*app.palette;
+    draw_folding_tools(app, frame, &TreeTool::ALL, |frame, tool, button, clip| {
+        let hovered = match tool {
+            Some(tool) => {
+                app.hits.tree_tools.iter().any(|&(_, t)| t == tool)
+                    && app.pointer.hover == Hover::TreeTool(tool)
+            }
+            None => app.hits.tree_more.is_some() && app.pointer.hover == Hover::TreeMore,
+        };
+        let open = tool.is_none() && app.overlays.menu_button == Some(MenuButton::TreeMore);
         let color = if hovered || open {
             p.text
         } else {
             p.text_muted
         };
-        frame.with_opacity(more_shown * more_shown, |frame| {
-            draw_button(frame, p, more, clip, hovered, open);
-            icons::more(frame, center(more), color, more.intersect(clip));
-        });
-    }
+        draw_button(frame, p, button, clip, hovered, open);
+        let clip = button.intersect(clip);
+        match tool {
+            Some(tool) => draw_tree_tool_icon(frame, tool, center(button), color, clip),
+            None => icons::more(frame, center(button), color, clip),
+        }
+    });
 }
 
 /// 绘制工具 `tool` 的图标，中心在 `center`，裁剪到 `clip`。

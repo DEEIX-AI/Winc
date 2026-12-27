@@ -112,9 +112,7 @@ impl App {
                 self.set_all_commit_collapsed(!self.commit_all_collapsed());
             }
             CommitTarget::More => {
-                let tools = self.commit_parts().tools;
-                let more = tools.iter().find(|(_, t)| *t == CommitTarget::More);
-                let rect = more.map_or(Rect::default(), |(rect, _)| *rect);
+                let rect = self.commit_parts().tools().last().unwrap().0;
                 self.open_button_menu(
                     MenuButton::CommitMore,
                     MenuTarget::CommitMore,

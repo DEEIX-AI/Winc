@@ -406,14 +406,16 @@ impl App {
         let summary =
             (!g.query.text().is_empty() && !self.no_search_results()) || g.engine.error().is_some();
         let (replace, details) = (g.replace_share(), g.details_share());
-        PanelParts::new(
+        let mut parts = PanelParts::new(
             self.panel_rect(),
             replace,
             details,
             summary,
             g.field_heights(),
             self.editor.workspace.is_some(),
-        )
+        );
+        parts.tool_slots = self.hits.sidebar_tool_slots;
+        parts
     }
 
     /// 记下查找、替换输入框折成的行数；变化时框高从当前高度过渡到新高度。
@@ -728,6 +730,32 @@ impl App {
         self.glide_pane(ScrollTarget::Results, before);
     }
 
+    pub(crate) fn panel_tool_enabled(&self, tool: PanelTool) -> bool {
+        match tool {
+            PanelTool::Refresh | PanelTool::Layout | PanelTool::More => true,
+            PanelTool::OpenDialog => self.editor.workspace.is_some(),
+            PanelTool::Clear | PanelTool::OpenInEditor | PanelTool::CollapseAll => {
+                !self.panels.global.engine.results.is_empty()
+            }
+        }
+    }
+
+    pub(crate) fn panel_tool_label(&self, tool: PanelTool) -> &'static str {
+        match tool {
+            PanelTool::More => t!("workspace-tip-more-actions"),
+            PanelTool::Refresh => t!("workspace-search-tool-refresh"),
+            PanelTool::Clear => t!("workspace-search-tool-clear"),
+            PanelTool::OpenInEditor => t!("workspace-search-tool-open-in-editor"),
+            PanelTool::OpenDialog => t!("workspace-search-tool-open-dialog"),
+            PanelTool::Layout if self.search_tree() => t!("workspace-tip-show-as-list"),
+            PanelTool::Layout => t!("workspace-tip-show-as-tree"),
+            PanelTool::CollapseAll if self.panels.global.all_collapsed() => {
+                t!("workspace-search-tool-expand-all")
+            }
+            PanelTool::CollapseAll => t!("workspace-search-tool-collapse-all"),
+        }
+    }
+
     /// 处理搜索面板上按钮 `button` 的点击。
     pub(in crate::app) fn press_panel_button(&mut self, button: PanelButton) {
         let g = &mut self.panels.global;
@@ -739,6 +767,16 @@ impl App {
             | PanelButton::OpenOnly
             | PanelButton::Tool(PanelTool::OpenDialog)
                 if self.editor.workspace.is_none() => {}
+            PanelButton::Tool(PanelTool::More) => {
+                use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
+                if let Some((rect, PanelTool::More)) = self.panel_parts().tools().last() {
+                    self.open_button_menu(
+                        MenuButton::SearchMore,
+                        MenuTarget::SearchTools,
+                        menu_below(rect),
+                    );
+                }
+            }
             PanelButton::Tool(PanelTool::Refresh) => self.run_global_search(),
             PanelButton::Tool(PanelTool::Clear) => {
                 g.engine.clear();

@@ -24,6 +24,7 @@ impl App {
     /// 返回命令 `command` 的菜单项文字。
     pub(crate) fn menu_label(&self, command: MenuCommand) -> MenuLabel {
         match command {
+            MenuCommand::SearchTool(tool) => MenuLabel::plain(self.panel_tool_label(tool)),
             MenuCommand::PageOption(i) => {
                 let target = self.overlays.context_menu.as_ref().map(|menu| &menu.target);
                 match target {

@@ -80,8 +80,7 @@ use winc_theme::{BUTTON_GAP, SIDEBAR_GAP, SIDEBAR_HEADER, SIDEBAR_LIST_GAP, TOP_
 
 /// 列表一行的高度（逻辑像素），取侧栏列表统一的行高。
 pub(crate) const COMMIT_ROW: f32 = 24.0;
-/// 标题行上工具按钮的边长（逻辑像素），与 `BUTTON_SMALL` 同高。
-const TOOL: f32 = 24.0;
+
 /// 提交卡片底行的高度（逻辑像素）：提交按钮一行，与 `BUTTON_SMALL` 同高。
 const FOOTER_H: f32 = 24.0;
 /// 提交卡片里「修改上次提交」一行的高度（逻辑像素）：边长 12 的勾选框上下各留 3。
@@ -650,13 +649,33 @@ impl CommitSort {
     }
 }
 
+impl CommitParts {
+    /// 标题行工具从左到右的顺序，不含「⋯」。
+    pub const TOOLS: [CommitTarget; 3] = [
+        CommitTarget::Log,
+        CommitTarget::Refresh,
+        CommitTarget::CollapseAll,
+    ];
+
+    /// 标题行可见的工具和点击区域。
+    pub fn tools(&self) -> impl ExactSizeIterator<Item = (Rect, CommitTarget)> + use<> {
+        winc_layout::sidebar_tools(
+            self.header,
+            self.tool_slots,
+            Self::TOOLS,
+            CommitTarget::More,
+            true,
+        )
+    }
+}
+
 /// 提交视图的几何。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct CommitParts {
     /// 标题行（左边是项目和分支的上下文栏，右端是工具按钮）。
     pub header: Rect,
-    /// 标题行右端的「Git 日志」「刷新」「全部折叠」「⋯」四个按钮。
-    pub tools: [(Rect, CommitTarget); 4],
+    /// 标题行可用的工具格数。
+    pub tool_slots: usize,
     /// 合并、变基等操作暂停时改动列表上方的说明条及其右端的「中止」按钮。
     ///
     /// 没有进行中的操作时为 `None`。
