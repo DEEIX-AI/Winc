@@ -35,6 +35,17 @@ pub(super) fn path_text(path: &Path) -> String {
     }
 }
 
+/// 从资源管理器拖入同一发行版的共享路径，按该终端可访问的 Linux 路径插入。
+fn dropped_path(path: &Path, distro: Option<&str>) -> String {
+    if let Some(distro) = distro
+        && let Some(place) = winc_editor::wsl::locate(path)
+        && place.distro.eq_ignore_ascii_case(distro)
+    {
+        return shell_quote(Path::new(&place.path));
+    }
+    path_text(path)
+}
+
 /// 给 Windows 命令行用的路径：只有字母、数字和 `\ / : . _ -` 时原样，否则用双引号包起来。
 ///
 /// Windows 的文件名中不能有 `"`，引号内不需要转义。
@@ -105,16 +116,21 @@ impl App {
         y: f32,
         paths: &[PathBuf],
     ) {
+        self.focus_terminal_group(group);
+        self.focus_terminal_pane_at(x, y);
+        let distro = self
+            .terminal
+            .tab()
+            .and_then(|tab| tab.remote_target.as_ref())
+            .and_then(winc_backend::Target::distro);
         let mut text = String::new();
         for path in paths {
-            text.push_str(&path_text(path));
+            text.push_str(&dropped_path(path, distro));
             text.push(' ');
         }
         if text.chars().any(char::is_control) {
             return;
         }
-        self.focus_terminal_group(group);
-        self.focus_terminal_pane_at(x, y);
         self.terminal_input(text.into_bytes());
         self.set_focus(Focus::Terminal);
         self.request_redraw();
