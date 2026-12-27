@@ -31,6 +31,13 @@ pub struct Query {
 }
 
 impl Query {
+    /// 「包含」只有一个模式时返回它。只有这种情况下才能用它限定整个搜索的根目录。
+    pub fn single_include(&self) -> Option<&str> {
+        let mut includes = patterns(&self.include).filter(|p| !p.is_empty());
+        let first = includes.next()?;
+        includes.next().is_none().then_some(first)
+    }
+
     /// 返回匹配选项。
     pub fn options(&self) -> Options {
         Options {

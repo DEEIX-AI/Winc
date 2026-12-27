@@ -4,6 +4,131 @@
 use super::*;
 use winit::keyboard::ModifiersState;
 
+/// 两个根下有相同的相对路径时，「在目录中查找」和全部替换都只作用于选中的目录。
+#[test]
+fn find_in_folder_replaces_only_in_the_selected_project_root() {
+    let dir = sample_folder("find-in-folder-project");
+    let project = dir.join("team.winc-project");
+    let test = dir.join("test");
+    let tmp2 = dir.join("tmp2");
+    for root in [&test, &tmp2] {
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("other"), "blue").unwrap();
+    }
+    // 主根中的同名子目录不能截走附加根的搜索，切换到对话框时也一样。
+    std::fs::create_dir_all(test.join("tmp2/src")).unwrap();
+    std::fs::write(test.join("tmp2/src/zz"), "blue").unwrap();
+    for text in [
+        r#"{"folders":[{"path":"test"},{"path":"tmp2"}]}"#,
+        r#"{"folders":[{"path":"tmp2"},{"path":"test"}]}"#,
+    ] {
+        std::fs::write(&project, text).unwrap();
+        std::fs::write(test.join("src/zz"), "test=blue").unwrap();
+        std::fs::write(tmp2.join("src/zz"), "tmp2=blue").unwrap();
+        let mut app = blank_app(false);
+        app.open_from_outside(&project);
+        app.config.find_in_files = Some(winc_config::SearchStyle::Sidebar);
+        app.panels.global.query.set_text("blue");
+        // 侧栏转到对话框时，仍能从所选根排除路径，也能排除整个 src 目录。
+        for (exclude, hits) in [("./src/zz", 0), ("src", 0), ("", 1)] {
+            app.panels.global.exclude.set_text(exclude);
+            app.find_in_folder(&tmp2.join("src"));
+            finish_search(&mut app);
+            assert_eq!(app.panels.global.engine.total(), hits);
+            app.open_search_dialog_from_panel();
+            app.search_dialog.engine.wait();
+            assert_eq!(app.search_dialog.engine.total(), hits);
+            app.close_search_dialog();
+        }
+        let expected = tmp2.join("src/zz");
+        let g = &app.panels.global;
+        assert_eq!(g.include.text(), "./tmp2/src");
+        assert_eq!(g.engine.query(), Some(&g.current_query()));
+        assert_eq!(g.engine.results[0].path, expected);
+        assert_eq!(g.engine.results[0].matches[0].preview, "tmp2=blue");
+        assert_eq!(app.search_dialog.engine.results[0].path, expected);
+
+        // 上一轮单项替换的后台刷新不能把其他目录中的文件带回结果列表。
+        let engine = &mut app.panels.global.engine;
+        assert!(!engine.refresh_files([(test.join("src/zz"), None), (tmp2.join("other"), None)]));
+        app.panels.global.replace.set_text("green");
+        app.ask_replace_all();
+        finish_search(&mut app);
+        assert_eq!(std::fs::read(&expected).unwrap(), b"tmp2=green");
+        assert_eq!(std::fs::read(test.join("src/zz")).unwrap(), b"test=blue");
+        assert_eq!(std::fs::read(test.join("tmp2/src/zz")).unwrap(), b"blue");
+        assert_eq!(std::fs::read(tmp2.join("other")).unwrap(), b"blue");
+        assert_eq!(app.panels.global.engine.total(), 0);
+
+        app.panels.global.query.set_text("=");
+        app.find_in_folder(&tmp2);
+        finish_search(&mut app);
+        assert_eq!(app.panels.global.include.text(), "./tmp2");
+        assert_eq!(app.panels.global.engine.total(), 1);
+        assert_eq!(app.panels.global.engine.results[0].path, expected);
+        app.press_panel_button(winc_layout::PanelButton::Mask);
+        finish_search(&mut app);
+        assert_eq!(app.panels.global.engine.total(), 2);
+        app.find_in_folder(&test.join("src"));
+        finish_search(&mut app);
+        assert_eq!(app.panels.global.include.text(), "./test/src");
+        assert_eq!(app.panels.global.engine.total(), 1);
+        app.click_result(1, false);
+        assert_eq!(app.editor.active().unwrap().path, Some(test.join("src/zz")));
+        app.panels.global.include.set_text("");
+        app.run_global_search();
+        finish_search(&mut app);
+        assert_eq!(app.panels.global.engine.total(), 2);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 同名根目录、带 glob 特殊字符的子目录和仅搜索打开的文件同时生效，转到对话框仍指向原文件。
+#[test]
+fn find_in_folder_distinguishes_open_files_in_identically_named_roots() {
+    let dir = sample_folder("find-in-folder-open");
+    let first = dir.join("a/repo[1],lib");
+    let second = dir.join("b/repo[1],lib");
+    let file = "src[1],lib/zz";
+    for root in [&first, &second] {
+        std::fs::create_dir_all(root.join("src[1],lib")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/zz"), "needle").unwrap();
+        std::fs::write(root.join(file), "needle").unwrap();
+        std::fs::write(root.join("src[1],lib/closed"), "needle").unwrap();
+    }
+    let mut app = app_with(&first, false);
+    app.config.find_in_files = Some(winc_config::SearchStyle::Sidebar);
+    app.find_in_folder(&first.join("src"));
+    assert_eq!(app.panels.global.include.text(), "./src");
+    app.panels.global.query.set_text("needle");
+    app.find_in_folder(&first.join(file));
+    finish_search(&mut app);
+    assert_eq!(app.panels.global.engine.total(), 2);
+
+    app.add_folder(&second);
+    app.open_path(&first.join(file));
+    app.open_path(&second.join(file));
+    app.show_files();
+    app.panels.global.open_only = true;
+    app.find_in_folder(&second);
+    finish_search(&mut app);
+    assert_eq!(app.panels.global.engine.total(), 1);
+    assert_eq!(app.panels.global.engine.results[0].path, second.join(file));
+    app.find_in_folder(&second.join(file));
+    finish_search(&mut app);
+    assert_eq!(app.panels.global.engine.total(), 1);
+    assert_eq!(app.panels.global.engine.results[0].path, second.join(file));
+    let engine = &mut app.panels.global.engine;
+    assert!(!engine.refresh_files([(second.join("src[1],lib/closed"), None)]));
+
+    app.open_search_dialog_from_panel();
+    app.search_dialog.engine.wait();
+    assert_eq!(app.search_dialog.engine.total(), 1);
+    assert_eq!(app.search_dialog.engine.results[0].path, second.join(file));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 结果标签页中第 `line` 行第 `col` 个字符中点的窗口坐标。
 fn editor_text_point(app: &App, line: usize, col: usize) -> (f32, f32) {
     let t = app.layout.text;

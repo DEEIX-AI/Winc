@@ -145,6 +145,39 @@ impl Workspace {
         labelled_path(&self.root, &extra, path)
     }
 
+    /// 文件树「在目录中查找」的包含规则。多根项目的第一级是根目录的唯一前缀，
+    /// 选中根目录本身时也保留这一层。
+    pub fn search_include(&self, dir: &Path) -> Option<String> {
+        let folder = self.folder_of(dir)?;
+        let relative = winc_backend::relative_lossy(dir, folder)?;
+        let path = if self.extra.is_empty() {
+            if relative.is_empty() {
+                return Some(String::new());
+            }
+            relative
+        } else {
+            let (label, _) = named_roots(&self.root, &self.extra).find(|(_, p)| *p == folder)?;
+            match relative.is_empty() {
+                true => label,
+                false => format!("{label}/{relative}"),
+            }
+        };
+        Some(format!("./{}", escape_glob(&path)))
+    }
+
+    /// 把「包含」中的普通路径换成目录，供从侧栏切换到查找对话框时使用。
+    pub fn search_directory(&self, include: &str) -> Option<PathBuf> {
+        let (base, relative) = match search_root(&self.root, &self.extra, include) {
+            Some((folder, _, relative)) => (folder, relative),
+            None => (
+                self.root.as_path(),
+                include.strip_prefix("./").unwrap_or(include),
+            ),
+        };
+        let path = winc_backend::join(base, relative);
+        winc_backend::fs::is_dir(&path).then_some(path)
+    }
+
     /// 返回 `path` 所在的文件夹，不在任何一个文件夹内时返回根目录。
     pub(super) fn folder_or_root(&self, path: &Path) -> &Path {
         self.folder_of(path).unwrap_or(&self.root)
@@ -277,31 +310,48 @@ impl Workspace {
         if self.extra.is_empty() {
             return None;
         }
-        // 同名的文件夹在名字后注明上级目录。
-        let same = |folder: &Path| {
-            let name = segment_name(folder);
-            self.folders()
-                .filter(|other| segment_name(other) == name)
-                .count()
-                > 1
-        };
-        let rows = self.folders().map(|folder| {
-            let name = segment_name(folder);
-            let parent = folder.parent().filter(|_| same(folder)).map(segment_name);
-            DirEntry {
-                path: folder.to_path_buf(),
-                name: match parent {
-                    Some(parent) => format!("{name} ({parent})"),
-                    None => name.into_owned(),
-                },
-                kind: EntryKind::Dir,
-                symlink: false,
-                modified: None,
-                size: None,
-            }
+        let rows = named_roots(&self.root, &self.extra).map(|(name, folder)| DirEntry {
+            path: folder.to_path_buf(),
+            name,
+            kind: EntryKind::Dir,
+            symlink: false,
+            modified: None,
+            size: None,
         });
         Some(rows.collect())
     }
+}
+
+/// 文件树和「在目录中查找」共用的根目录名。同名时注明上级目录，仍有重名时加序号。
+/// 名字只由项目的根目录决定，在根目录下新建同名文件时，已有的搜索条件仍指向原来的根。
+fn named_roots<'a>(
+    root: &'a Path,
+    extra: &'a [PathBuf],
+) -> impl Iterator<Item = (String, &'a Path)> {
+    let folders = std::iter::once(root).chain(extra.iter().map(PathBuf::as_path));
+    let mut counts = HashMap::new();
+    for folder in folders.clone() {
+        *counts.entry(segment_name(folder)).or_insert(0) += 1;
+    }
+    let mut used = HashSet::new();
+    folders.map(move |folder| {
+        let name = segment_name(folder);
+        let parent = folder
+            .parent()
+            .filter(|_| counts[&name] > 1)
+            .map(segment_name);
+        let base = match parent {
+            Some(parent) => format!("{name} ({parent})"),
+            None => name.into_owned(),
+        };
+        let mut label = base.clone();
+        let mut n = 2;
+        while !used.insert(label.clone()) {
+            label = format!("{base} ({n})");
+            n += 1;
+        }
+        (label, folder)
+    })
 }
 
 /// 返回 `path` 相对于根目录 `root` 的路径，以 `/` 分隔；在附加目录中时相对于该目录，前面加上
@@ -346,4 +396,32 @@ pub(crate) fn folder_prefixes(root: &Path, extra: &[PathBuf]) -> Vec<String> {
         labels.push(label);
     }
     labels
+}
+
+/// 把 `./根目录/路径` 分成实际的根目录、显示前缀和相对于这个根目录的规则。
+pub(crate) fn search_root<'a, 'q>(
+    root: &'a Path,
+    extra: &'a [PathBuf],
+    include: &'q str,
+) -> Option<(&'a Path, String, &'q str)> {
+    if extra.is_empty() {
+        return None;
+    }
+    let path = include.strip_prefix("./")?;
+    let (head, rest) = path.split_once('/').unwrap_or((path, ""));
+    let (label, dir) = named_roots(root, extra).find(|(name, _)| escape_glob(name) == head)?;
+    Some((dir, label, rest))
+}
+
+/// 用字符组表示 glob 特殊字符，Windows 上的路径分隔符统一写成 `/`。
+fn escape_glob(path: &str) -> String {
+    let mut pattern = String::with_capacity(path.len());
+    for c in path.chars() {
+        match c {
+            '\\' if cfg!(windows) => pattern.push('/'),
+            '*' | '?' | '[' | ']' | '{' | '}' | ',' | '\\' => pattern.extend(['[', c, ']']),
+            _ => pattern.push(c),
+        }
+    }
+    pattern
 }

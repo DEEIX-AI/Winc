@@ -472,6 +472,18 @@ fn folders_on_a_remote_host_are_searched_on_the_host() {
         };
         assert!(names(&included).is_empty());
     }
+    // 把 docs 和 src 当作两个项目根。远端只收到选定根的请求，规则已去掉根目录名。
+    let mut scoped = ProjectSearch::default();
+    scoped.set_extra_folders(vec![winc_backend::join(&root, "src")]);
+    let q = Query {
+        include: "./src/main.rs".into(),
+        ..query("needle")
+    };
+    let before = remote::requests(&target);
+    scoped.start(&winc_backend::join(&root, "docs"), &q, vec![], || {});
+    scoped.wait();
+    assert_eq!(files(&scoped), ["src/main.rs"]);
+    assert_eq!(remote::requests(&target) - before, 1);
     remote::disconnect(&target);
     let _ = std::fs::remove_dir_all(&local);
 }

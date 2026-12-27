@@ -339,16 +339,11 @@ impl App {
         let exclude = g.exclude.text().trim().to_owned();
         let ignored = g.include_ignored;
         let (case, word, regex, open_only) = (g.case_sensitive, g.whole_word, g.regex, g.open_only);
-        // 只搜索打开的文件时，目录仍是文件掩码，不能改为遍历整个目录。「排除」里有路径时同样如此：
-        // 路径相对于工作区的根目录，而不是所选的目录。
-        let whole = open_only || exclude.contains(['/', '\\']);
+        // 只搜索打开的文件时保留文件掩码。排除规则也必须从原来的根目录计算，
+        // 因为它可能排除所选目录本身或它的上级目录。
+        let whole = open_only || !exclude.is_empty();
         let dir = (!whole && !include.is_empty() && !include.contains([',', '*', '?', '[', '{']))
-            .then(|| {
-                let root = self.editor.root()?;
-                let rel = include.strip_prefix("./").unwrap_or(&include);
-                let path = root.join(rel);
-                winc_backend::fs::is_dir(&path).then_some(path)
-            })
+            .then(|| self.editor.workspace.as_ref()?.search_directory(&include))
             .flatten();
         let d = &mut self.search_dialog;
         let scope = if open_only {
@@ -664,6 +659,7 @@ impl App {
         untitled: Vec<winc_editor::Untitled>,
     ) {
         let root = self.editor.root().map(std::path::Path::to_path_buf);
+        let extra = self.extra_folders();
         let proxy = self.link.proxy.clone();
         let d = &mut self.search_dialog;
         d.due = None;
@@ -682,6 +678,7 @@ impl App {
                 query.include.clear();
                 query.exclude.clear();
             }
+            d.engine.set_extra_folders(extra);
             d.engine
                 .start_in_open(root.as_deref(), &query, files, untitled, wake);
         }

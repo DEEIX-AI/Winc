@@ -27,7 +27,7 @@ pub use winc_search::{LineMatch, MAX_THREADS, Query};
 
 use crate::document::{Document, DocumentId};
 use crate::editing::search::Search;
-use crate::workspace::tree::natural_cmp;
+use crate::workspace::tree::{folder_prefixes, natural_cmp, search_root};
 
 /// 最多记录的匹配数（处）；达到后停止搜索，并提示结果不全。
 ///
@@ -99,6 +99,14 @@ enum Mode {
     Open(Vec<PathBuf>, Vec<Untitled>),
 }
 
+/// 「包含」限定了单个项目根时，重新搜索文件也要遵守同一范围。
+enum FolderScope {
+    /// 相对于选定根目录的包含规则（发往远端）和编译好的路径过滤器。
+    Tree { include: String, filter: Filter },
+    /// 本次搜索中通过路径过滤的打开文件。
+    Open(HashSet<PathBuf>),
+}
+
 /// 搜索条件有误的原因，各带一句给用户看的说明（[`ProjectSearch::error`] 返回其中的说明）。
 enum SearchError {
     /// 搜索的文字（或正则表达式）有误。
@@ -151,8 +159,10 @@ pub struct ProjectSearch {
     root: PathBuf,
     /// 一并搜索的附加目录，见 [`Self::set_extra_folders`]。
     extra: Vec<PathBuf>,
-    /// 各个附加目录在相对路径中的前缀和目录，每次 [`Self::start`] 时确定。
+    /// 结果的路径前缀与对应的目录。限定到一个项目根时只包含它，否则包含所有附加目录。
     labelled: Arc<[(String, PathBuf)]>,
+    /// 「包含」指定的目录范围。`query` 保留输入框原文，供面板判断结果是否过时。
+    folder_scope: Option<FolderScope>,
     /// 按 `query` 编译好的匹配器，重新搜索个别文件时复用；查询为空或无法编译时为 `None`。
     matcher: Option<Matcher>,
     /// [`Self::start`] 收到的唤醒回调，后台重新搜索一批文件时同样使用；与 `matcher` 同时设置。
@@ -171,7 +181,8 @@ impl ProjectSearch {
     /// 设置与工作区根目录一并搜索的附加目录，下一次 [`Self::start`] 起生效。
     ///
     /// 其中的文件的相对路径以该目录的前缀开头（与快速打开的文件表相同）。包含、排除的通配相对于
-    /// 工作区根目录，对附加的目录按文件名和完整路径匹配。
+    /// 工作区根目录，对附加的目录按文件名和完整路径匹配。`./根目录/路径` 只搜索指定的根目录，
+    /// 其余规则也相对于该目录。
     pub fn set_extra_folders(&mut self, folders: Vec<PathBuf>) {
         self.extra = folders;
     }
@@ -224,6 +235,27 @@ impl ProjectSearch {
         self.begin(root, query, dirty, Arc::new(wake), Mode::Dependencies);
     }
 
+    /// 确定本次遍历的根和结果的路径前缀。指定单个根时，返回去掉根前缀的包含规则，
+    /// 供本机过滤器和远端搜索服务使用。原始查询留给面板判断结果是否过时。
+    fn prepare_roots(&mut self, root: &Path, query: &Query, mode: &Mode) -> Option<String> {
+        if !matches!(mode, Mode::Dependencies)
+            && !self.extra.is_empty()
+            && let Some(include) = query.single_include()
+            && let Some((dir, label, relative)) = search_root(root, &self.extra, include)
+        {
+            self.root = dir.to_path_buf();
+            self.labelled = Arc::new([(label, self.root.clone())]);
+            return Some(match relative.is_empty() {
+                true => String::new(),
+                false => format!("./{relative}"),
+            });
+        }
+        self.root = root.to_path_buf();
+        let labels = folder_prefixes(root, &self.extra);
+        self.labelled = labels.into_iter().zip(self.extra.iter().cloned()).collect();
+        None
+    }
+
     fn begin(
         &mut self,
         root: &Path,
@@ -234,9 +266,6 @@ impl ProjectSearch {
     ) {
         self.clear();
         self.query = Some(query.clone());
-        self.root = root.to_path_buf();
-        let labels = crate::workspace::tree::folder_prefixes(root, &self.extra);
-        self.labelled = labels.into_iter().zip(self.extra.iter().cloned()).collect();
 
         if query.text.is_empty() {
             return;
@@ -251,7 +280,9 @@ impl ProjectSearch {
                 return;
             }
         };
-        let filter = match Filter::new(root, &query.include, &query.exclude) {
+        let pattern = self.prepare_roots(root, query, &mode);
+        let include = pattern.as_deref().unwrap_or(&query.include);
+        let filter = match Filter::new(&self.root, include, &query.exclude) {
             Ok(filter) => filter,
             Err(error) => {
                 let message = error.message;
@@ -267,13 +298,23 @@ impl ProjectSearch {
         self.wake = Some(wake);
         let source = match mode {
             Mode::Dependencies => Source::Dependencies,
-            Mode::Tree => Source::Tree(filter, query.include_ignored),
-            Mode::Open(files, mut untitled) => {
-                let files = files.into_iter().filter(|path| filter.admits(path));
+            Mode::Tree => {
+                self.folder_scope = pattern.map(|include| FolderScope::Tree {
+                    include,
+                    filter: filter.clone(),
+                });
+                Source::Tree(filter, query.include_ignored)
+            }
+            Mode::Open(mut files, mut untitled) => {
+                files.retain(|path| {
+                    (pattern.is_none() || path.starts_with(&self.root)) && filter.admits(path)
+                });
+                self.folder_scope =
+                    pattern.map(|_| FolderScope::Open(files.iter().cloned().collect()));
                 if !query.include.trim().is_empty() {
                     untitled.clear();
                 }
-                Source::Open(files.collect(), untitled)
+                Source::Open(files, untitled)
             }
         };
         self.launch(source, Arc::new(dirty.into_iter().collect()), None);
@@ -287,6 +328,7 @@ impl ProjectSearch {
         self.job = None;
         self.results = Vec::new();
         self.query = None;
+        self.folder_scope = None;
         self.matcher = None;
         self.wake = None;
         self.total = 0;
@@ -520,6 +562,17 @@ impl ProjectSearch {
         }
     }
 
+    /// 先前的单项替换可能在切换目录后才完成，刷新时仍须遵守当前的目录范围。
+    fn in_scope(&self, path: &Path) -> bool {
+        match &self.folder_scope {
+            Some(FolderScope::Tree { filter, .. }) => {
+                path.starts_with(&self.root) && filter.admits(path)
+            }
+            Some(FolderScope::Open(files)) => files.contains(path),
+            None => true,
+        }
+    }
+
     /// 按当前条件立即重新搜索一个文件，并用新结果替换该文件原有的结果。
     ///
     /// 替换了其中几处之后调用，无需从头搜索。`rope` 是文档已打开且有未保存修改时的内容；
@@ -527,6 +580,9 @@ impl ProjectSearch {
     /// [`Self::refresh_files`]），不在当前线程等待网络。后台正在重新搜索的一批文件中也有它时，
     /// 以这里的结果为准。
     pub fn refresh_file(&mut self, path: &Path, rope: Option<&Rope>) {
+        if !self.in_scope(path) {
+            return;
+        }
         let Some(matcher) = &self.matcher else {
             return;
         };
@@ -576,7 +632,10 @@ impl ProjectSearch {
         &mut self,
         files: impl IntoIterator<Item = (PathBuf, Option<Rope>)>,
     ) -> bool {
-        let files: Vec<_> = files.into_iter().collect();
+        let files: Vec<_> = files
+            .into_iter()
+            .filter(|(path, _)| self.in_scope(path))
+            .collect();
         if self.matcher.is_none() || files.is_empty() {
             return false;
         }

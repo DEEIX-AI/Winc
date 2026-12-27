@@ -39,10 +39,14 @@ impl ProjectSearch {
                     .push((crate::canonical_path(path), rope.clone()));
             }
         }
+        let mut query = query.clone();
+        if let Some(FolderScope::Tree { include, .. }) = &self.folder_scope {
+            query.include.clone_from(include);
+        }
         let walk = Walk {
             root: self.root.clone(),
-            extra: Arc::clone(&self.labelled),
-            query: query.clone(),
+            labelled: Arc::clone(&self.labelled),
+            query,
             matcher: matcher.clone(),
             source,
             dirty,
@@ -116,8 +120,8 @@ impl Run {
 /// 一次搜索的后台部分。
 pub(super) struct Walk {
     pub(super) root: PathBuf,
-    /// 一并搜索的附加目录：相对路径中的前缀和目录。
-    pub(super) extra: Arc<[(String, PathBuf)]>,
+    /// 结果路径的前缀和目录，限定到一个项目根时只含该根。
+    labelled: Arc<[(String, PathBuf)]>,
     pub(super) query: Query,
     pub(super) matcher: Matcher,
     pub(super) source: Source,
@@ -135,8 +139,14 @@ impl Walk {
     ///
     /// 每个远端主机上的部分各用一个线程收取远端送回的结果，本机的部分在当前线程上并行搜索。
     fn run(&self, sender: &Sender<Message>) {
-        let dirs = || std::iter::once(&self.root).chain(self.extra.iter().map(|(_, dir)| dir));
-        let (local, remote): (Vec<PathBuf>, Vec<PathBuf>) = dirs()
+        // 指定一个根目录时，它也在显示前缀表中，只遍历一次。
+        let extra = self
+            .labelled
+            .iter()
+            .map(|(_, dir)| dir)
+            .filter(|dir| *dir != &self.root);
+        let (local, remote): (Vec<PathBuf>, Vec<PathBuf>) = std::iter::once(&self.root)
+            .chain(extra)
             .cloned()
             .partition(|dir| !winc_backend::is_remote(dir));
         let (scope, requests) = match &self.source {
@@ -240,7 +250,7 @@ impl Walk {
         lossy: bool,
         sender: &Sender<Message>,
     ) -> ControlFlow<()> {
-        let relative = crate::workspace::tree::labelled_path(&self.root, &self.extra, &path);
+        let relative = crate::workspace::tree::labelled_path(&self.root, &self.labelled, &path);
         self.send(path, relative, matches, lossy, sender)
     }
 

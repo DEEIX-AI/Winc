@@ -1511,7 +1511,7 @@ pub fn list_dir_with(dir: &Path, listing: Listing) -> io::Result<Vec<DirEntry>> 
 mod folders;
 pub use folders::FolderLinks;
 use folders::folder_path;
-pub(crate) use folders::{folder_prefixes, labelled_path};
+pub(crate) use folders::{folder_prefixes, labelled_path, search_root};
 pub use winc_search::natural_cmp;
 pub(crate) use winc_search::{is_listed_file, walker};
 mod fetch;
