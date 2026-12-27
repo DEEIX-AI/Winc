@@ -338,9 +338,9 @@ fn read(
                 }
                 follower(&message);
             }
-            if exchange(LIVE, EXITED).is_ok() {
+            if exchange(LIVE, EXITED).is_ok() || exchange(PARTIAL, EXITED).is_ok() {
                 follower(b"R");
-            } else if exchange(PARTIAL, LIMITED).is_err() {
+            } else {
                 let _ = exchange(STARTING, FAILED);
             }
         })?;
