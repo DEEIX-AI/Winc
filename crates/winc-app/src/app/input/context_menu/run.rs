@@ -168,7 +168,7 @@ impl App {
                     self.copy_shown_picture();
                 }
             }
-            MenuTarget::Markdown(link) => match command {
+            MenuTarget::Markdown(link, _) => match command {
                 MenuCommand::CopyLinkText => {
                     if let Some(link) = link {
                         self.set_clipboard(link.text.to_string(), false);

@@ -48,7 +48,8 @@ pub enum MenuTarget {
     /// 当前标签显示的图片（图片、SVG 的预览，含分栏预览右侧的 SVG）。
     Picture,
     /// Markdown 预览（分栏右边，或只看预览时整个编辑区），可带有点中的链接。
-    Markdown(Option<MarkdownMenuLink>),
+    /// 插件命令只对弹出菜单时的文档及其当时的版本生效。
+    Markdown(Option<MarkdownMenuLink>, Option<DocStamp>),
     /// Markdown 预览中块把手上的单元：一个顶层块，或顶层列表中的一项。带着弹出菜单时的文档
     /// 标识与版本号：菜单打开期间文档变了（外部重新读入、后台改动）时，块序号可能已经指向别的
     /// 块，菜单里的命令不再执行。

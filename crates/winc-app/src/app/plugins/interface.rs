@@ -697,6 +697,12 @@ impl App {
                 PluginTarget::Folder(self.editor.root()?),
                 MenuLocation::Project,
             )),
+            // 可编辑的 Markdown 预览与源码编辑器共用文档选区。
+            MenuTarget::Markdown(_, Some(stamp))
+                if self.markdown_live() && stamp.is_current(self) =>
+            {
+                Some((PluginTarget::Active, MenuLocation::Editor))
+            }
             MenuTarget::Editor(id)
                 if self.editor.active().is_some_and(|doc| doc.id == *id)
                     && !self
@@ -923,7 +929,7 @@ impl App {
                     self.run_interface_target(target, PluginTarget::Folder(&root), source, force);
                 }
             }
-            MenuTarget::Editor(_) if location.is_some() => {
+            _ if location == Some(MenuLocation::Editor) => {
                 self.run_interface_target(target, PluginTarget::Active, source, force)
             }
             _ => {}
