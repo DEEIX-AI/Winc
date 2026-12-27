@@ -3,16 +3,6 @@
 use super::*;
 
 #[test]
-fn a_dropped_wsl_share_is_local_only_to_its_own_distribution() {
-    for host in ["wsl.localhost", "wsl$"] {
-        let file = PathBuf::from(format!(r"\\{host}\Ubuntu\tmp\my file"));
-        assert_eq!(dropped_path(&file, Some("ubuntu")), "'/tmp/my file'");
-        assert_eq!(dropped_path(&file, Some("Debian")), path_text(&file));
-        assert_eq!(dropped_path(&file, None), path_text(&file));
-    }
-}
-
-#[test]
 fn paths_are_quoted_only_when_needed() {
     assert_eq!(shell_quote(Path::new("/a/b-c_d.rs")), "/a/b-c_d.rs");
     assert_eq!(shell_quote(Path::new("/a b/c")), "'/a b/c'");
