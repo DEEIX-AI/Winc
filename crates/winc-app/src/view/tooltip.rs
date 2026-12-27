@@ -63,7 +63,7 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
         editor::hint::draw_pointer_card(app, frame, index);
         return;
     } else if let Some((at, lines)) = app.lsp_hover_card()
-        && let Some(anchor) = language_anchor(app, at)
+        && let Some(anchor) = hover_anchor(app, at)
     {
         language = Some(draw_language_tip(
             app,
@@ -802,6 +802,20 @@ fn tip_rect(
         let right = (app.layout.window.right() - width - 4.0).max(4.0);
         Rect::new(x.clamp(4.0, right), y, width, height)
     }
+}
+
+/// 可编辑预览中的插件输出附在排版后的选区末尾，反向选择时该位置与光标不同。
+fn hover_anchor(app: &App, at: usize) -> Option<Rect> {
+    if !app.command_popup_active() || !app.markdown_live() {
+        return language_anchor(app, at);
+    }
+    let rope = app.editor.active()?.text().rope()?;
+    let source = rope.char_to_byte(at.min(rope.len_chars()));
+    let md = &app.preview.markdown;
+    let caret = preview::markdown::live_caret_rect(md, source, None)?;
+    md.area
+        .contains(caret.x, caret.y + caret.h / 2.0)
+        .then_some(caret)
 }
 
 /// 返回编辑区内语言提示所附的字符区域。

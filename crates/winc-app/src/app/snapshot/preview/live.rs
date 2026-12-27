@@ -202,3 +202,23 @@ fn clicking_math_block_does_not_jump_caret_to_document_start() {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// 反向选择时，插件输出只在选区末尾滚入预览视口后出现，不能跟随文首的光标（#2971）。
+#[test]
+fn command_popup_tracks_the_selection_end_in_live_preview() {
+    let text = format!("{}末尾", "多字节段落\n\n".repeat(60));
+    let (mut app, dir) = live_doc("md-command-popup", &text);
+    let doc = app.editor.active_mut().unwrap();
+    doc.selection = winc_core::Selection::new(text.chars().count(), 0);
+    let target = (doc.id, doc.revision, doc.selection);
+    app.show_command_popup(target, "result".into());
+    paint(&mut app);
+    assert!(app.hits.lsp_card.is_none());
+
+    let bottom = app.preview.markdown.max_scroll();
+    app.preview.markdown.scroll_to(bottom);
+    paint(&mut app);
+    assert!(app.hits.lsp_card.is_some());
+
+    let _ = std::fs::remove_dir_all(dir);
+}

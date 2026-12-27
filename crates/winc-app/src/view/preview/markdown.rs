@@ -13,7 +13,7 @@ use crate::app::Hover;
 use crate::app::animation::CaretTarget;
 use crate::app::preview::markdown::drag;
 use crate::app::preview::markdown::resize::ImageAt;
-use crate::app::preview::markdown::{ImageSlot, TableBar};
+use crate::app::preview::markdown::{ImageSlot, MarkdownPreview, TableBar};
 use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
 use crate::view::find_bar::draw_match;
@@ -878,48 +878,24 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 正文中的组字已排入所在的行：光标绘制在其中输入法的光标处，没有光标时不绘制。
     let inline = laid.blocks.iter().any(|entry| entry.block.preedit);
     let composing = composing.filter(|_| inline);
-    // 光标的绘制位置：找不到时仅在空文档或光标位于第一块之前回退到内容左上角，
-    // 避免落在渲染态公式块等无文字块中时误把光标画到文首。滑动过程中随所在的块移动。
+    md.layout = Some(laid);
+    md.motion = motion;
     let live_point = live_caret.and_then(|source| {
-        let in_preedit = composing.and_then(|(k, count)| preedit_point(&laid, source, k, count));
-        let (x, y, h) = in_preedit
-            .or_else(|| laid.caret_point(source))
-            .or_else(|| {
-                laid.ranges
-                    .first()
-                    .is_none_or(|r| source < r.start)
-                    .then_some((0.0, pad, (key.base * 0.85 * 1.4).round()))
-            })?;
-        let block = laid
-            .ranges
-            .iter()
-            .rposition(|r| r.start <= source && source <= r.end);
-        let shift = motion.as_ref().zip(block).map_or(0.0, |(m, b)| {
-            // 光标位于刚显示原文的块的渲染结果中时，加上渲染结果的偏移。
-            let below = laid.blocks[b]
-                .block
-                .preview
-                .map(|(_, top)| top + laid.tops[b] + pad);
-            let inner = m
-                .inner(b)
-                .filter(|_| below.is_some_and(|top| y + h / 2.0 >= top));
-            m.offset(b) + inner.map_or(0.0, |(_, d)| d)
-        });
-        let point = (x, y + shift, h);
+        let laid = md.layout.as_ref()?;
+        let in_preedit = composing.and_then(|(k, count)| preedit_point(laid, source, k, count));
+        let target = live_caret_rect(md, source, in_preedit)?;
         // 段落之后的空行上组字使用正文的字体，不沿用上方标题的字体。
         let body = Font::new(PROSE_FONT, key.base);
         let font = match blank {
             true => Some(body),
-            false => font_at(&laid, source),
+            false => font_at(laid, source),
         };
         let shape = match inline {
             true => Composing::Inline(in_preedit.is_some()),
             false => Composing::Over(font),
         };
-        Some((source, point, shape))
+        Some((source, target, shape))
     });
-    md.layout = Some(laid);
-    md.motion = motion;
     if let Some((code, slot, left, at)) = language
         && let Some(lang) = app.code_language_at(at)
     {
@@ -938,8 +914,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     // 与源代码的光标相同，只在编辑区持有焦点时绘制；焦点在终端、查找条等处时不显示，
     // 也不占用输入法候选窗的位置。
-    if let Some((source, (x, y, h), shape)) = live_point.filter(|_| app.focus == Focus::Editor) {
-        let target = Rect::new(left + x, area.y - scroll + y, 2.0, h);
+    if let Some((source, target, shape)) = live_point.filter(|_| app.focus == Focus::Editor) {
         let preedit = app.preedit_at(Focus::Editor);
         // Vim 模式的普通、可视模式（不在组字时）按模式绘制块状或横线光标。
         let modal = app.vim_caret().filter(|_| preedit.is_empty());
@@ -1115,6 +1090,43 @@ fn has_tables(parsed: &winc_preview::markdown::Markdown) -> bool {
         })
     }
     any_table(&parsed.blocks)
+}
+
+/// 可编辑预览中原文字节位置 `source` 处的光标矩形（窗口坐标），随所在的块移动。
+/// 组字排入正文时，`in_preedit` 给出组字中的光标位置。
+pub(in crate::view) fn live_caret_rect(
+    md: &MarkdownPreview,
+    source: usize,
+    in_preedit: Option<Point>,
+) -> Option<Rect> {
+    let laid = md.layout.as_ref()?;
+    // 仅在空文档或光标位于第一块之前回退到内容左上角，避免在无文字块中误指向文首。
+    let (x, mut y, h) = in_preedit
+        .or_else(|| laid.caret_point(source))
+        .or_else(|| {
+            laid.ranges
+                .first()
+                .is_none_or(|r| source < r.start)
+                .then_some((0.0, laid.pad, (laid.key.base * 0.85 * 1.4).round()))
+        })?;
+    if let Some(motion) = &md.motion
+        && let Some(b) = laid
+            .ranges
+            .iter()
+            .rposition(|r| r.start <= source && source <= r.end)
+    {
+        // 光标位于刚显示原文的块的渲染结果中时，加上渲染结果的偏移。
+        let below = laid.blocks[b]
+            .block
+            .preview
+            .map(|(_, top)| top + laid.tops[b] + laid.pad);
+        let inner = motion
+            .inner(b)
+            .filter(|_| below.is_some_and(|top| y + h / 2.0 >= top));
+        y += motion.offset(b) + inner.map_or(0.0, |(_, d)| d);
+    }
+    let top = md.area.y - md.scroll().min(md.max_scroll());
+    Some(Rect::new(laid.left + x, top + y, 2.0, h))
 }
 
 /// 可编辑预览中光标处组字的绘制方式，见 [`draw_live_caret`]。
