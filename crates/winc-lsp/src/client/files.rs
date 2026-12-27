@@ -96,6 +96,8 @@ struct Rule {
     glob: GlobMatcher,
     /// glob 是否涉及起点以下的子目录。
     recursive: bool,
+    /// 是否忽略目录名大小写（本机或远端为 Windows）。
+    ignore_case: bool,
     /// 要报告的 `WatchKind` 位。
     kinds: u8,
 }
@@ -118,15 +120,17 @@ impl Rule {
                 )
             }
         };
+        let ignore_case = remote::windows(remote);
         let matcher = GlobBuilder::new(&glob)
             .literal_separator(true)
-            .case_insensitive(remote::windows(remote))
+            .case_insensitive(ignore_case)
             .build()
             .ok()?
             .compile_matcher();
         Some(Rule {
             base,
             recursive: glob.contains('/') || glob.contains("**"),
+            ignore_case,
             glob: matcher,
             kinds,
         })
@@ -134,12 +138,41 @@ impl Rule {
 
     /// `path` 是否落在起点以下且与 glob 匹配。
     fn matches(&self, path: &Path) -> bool {
-        let Ok(relative) = path.strip_prefix(&self.base) else {
+        let Some(relative) = strip_base(path, &self.base, self.ignore_case) else {
             return false;
         };
         let parts: Vec<_> = relative.iter().map(|part| part.to_string_lossy()).collect();
         !parts.is_empty() && self.glob.is_match(parts.join("/"))
     }
+}
+
+/// 返回忽略目录名大小写比较路径时使用的规范化片段。
+fn path_key(path: &Path) -> Vec<String> {
+    path.components()
+        .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
+        .collect()
+}
+
+/// 判断两个路径是否指向同一位置；`ignore_case` 为真时逐段忽略大小写。
+fn same_path(a: &Path, b: &Path, ignore_case: bool) -> bool {
+    strip_base(a, b, ignore_case).is_some_and(|rest| rest.components().next().is_none())
+}
+
+/// 返回 `path` 去掉前缀目录 `base` 后的相对路径；`ignore_case` 为真时逐段忽略大小写。
+fn strip_base<'a>(path: &'a Path, base: &Path, ignore_case: bool) -> Option<&'a Path> {
+    if !ignore_case {
+        return path.strip_prefix(base).ok();
+    }
+    let mut actual = path.components();
+    for expected in base.components() {
+        let part = actual.next()?;
+        if part.as_os_str().to_string_lossy().to_lowercase()
+            != expected.as_os_str().to_string_lossy().to_lowercase()
+        {
+            return None;
+        }
+    }
+    Some(actual.as_path())
 }
 
 /// 把字符串模式拆成起点目录和其余的 glob。
@@ -222,19 +255,26 @@ impl Rules {
 ///
 /// 包含服务器根目录 `root` 的上级目录只监视这一层：递归监视会把根目录之外的整棵上级目录树都登记
 /// 到系统，有的系统按目录计数，会占满监视名额。
-fn plan(rules: &[(String, Vec<Rule>)], root: &Path) -> Vec<(PathBuf, bool)> {
+fn plan(rules: &[(String, Vec<Rule>)], root: &Path, ignore_case: bool) -> Vec<(PathBuf, bool)> {
+    let strict_prefix = |path: &Path, base: &Path| {
+        strip_base(path, base, ignore_case).is_some_and(|rest| rest.components().next().is_some())
+    };
     let mut wanted: Vec<(PathBuf, bool)> = (rules.iter().flat_map(|(_, rules)| rules))
         .map(|rule| {
-            let above = root.starts_with(&rule.base) && rule.base != root;
+            let above = strict_prefix(root, &rule.base);
             (rule.base.clone(), rule.recursive && !above)
         })
         .collect();
     // 同一目录递归的排在前面，去重时保留它。
-    wanted.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
-    wanted.dedup_by(|next, kept| next.0 == kept.0);
+    if ignore_case {
+        wanted.sort_by_cached_key(|(dir, recursive)| (path_key(dir), !recursive));
+    } else {
+        wanted.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    }
+    wanted.dedup_by(|next, kept| same_path(&next.0, &kept.0, ignore_case));
     let covered = |(dir, _): &(PathBuf, bool), all: &[(PathBuf, bool)]| {
         all.iter()
-            .any(|(other, recursive)| *recursive && other != dir && dir.starts_with(other))
+            .any(|(other, recursive)| *recursive && strict_prefix(dir, other))
     };
     let all = wanted.clone();
     wanted.retain(|item| !covered(item, &all));
@@ -503,9 +543,10 @@ impl Worker {
 
     /// 停止多余的目录，开始新增的目录；收到停机信号时返回 `false`。
     fn adjust(&mut self) -> bool {
-        let wanted = plan(&lock(&self.rules).registered, &self.root);
+        let ignore_case = remote::windows(self.remote.as_deref());
+        let wanted = plan(&lock(&self.rules).registered, &self.root, ignore_case);
         if let Some(remote) = self.remote.clone() {
-            return self.adjust_remote(remote.as_ref(), &wanted);
+            return self.adjust_remote(remote.as_ref(), &wanted, ignore_case);
         }
         if wanted.is_empty() {
             self.watcher = None;
@@ -530,7 +571,9 @@ impl Worker {
         let old = std::mem::take(&mut lock(&self.rules).watched);
         let mut kept = Vec::new();
         for watched in old {
-            if wanted.contains(&(watched.base.clone(), watched.recursive)) {
+            if wanted.iter().any(|(base, recursive)| {
+                *recursive == watched.recursive && same_path(base, &watched.base, ignore_case)
+            }) {
                 kept.push(watched);
             } else {
                 let _ = watcher.unwatch(watched.real.as_ref().unwrap_or(&watched.base));
@@ -539,7 +582,7 @@ impl Worker {
         for (base, recursive) in wanted {
             if kept
                 .iter()
-                .any(|w| w.base == base && w.recursive == recursive)
+                .any(|w| w.recursive == recursive && same_path(&w.base, &base, ignore_case))
             {
                 continue;
             }
@@ -567,7 +610,12 @@ impl Worker {
     ///
     /// 先开始新增的再停止多余的：启动要往返一次并遍历目录，期间原有的监视继续报告。没能开始或
     /// 已经结束的监视丢弃，之后再有登记变化时重试；超时后仍在启动中的监视予以保留。
-    fn adjust_remote(&mut self, remote: &dyn RemoteFiles, wanted: &[(PathBuf, bool)]) -> bool {
+    fn adjust_remote(
+        &mut self,
+        remote: &dyn RemoteFiles,
+        wanted: &[(PathBuf, bool)],
+        ignore_case: bool,
+    ) -> bool {
         self.far.retain(FarWatch::active);
         let epoch = {
             let mut state = lock(&self.wait.0);
@@ -579,7 +627,9 @@ impl Worker {
             state.epoch
         };
         for item in wanted {
-            if self.far.iter().any(|kept| kept.target == *item) {
+            if self.far.iter().any(|kept| {
+                kept.target.1 == item.1 && same_path(&kept.target.0, &item.0, ignore_case)
+            }) {
                 continue;
             }
             let done = Arc::new(AtomicBool::new(false));
@@ -622,8 +672,11 @@ impl Worker {
         if stopped {
             return false;
         }
-        self.far
-            .retain(|entry| wanted.contains(&entry.target) && entry.active());
+        self.far.retain(|entry| {
+            wanted.iter().any(|item| {
+                item.1 == entry.target.1 && same_path(&item.0, &entry.target.0, ignore_case)
+            }) && entry.active()
+        });
         true
     }
 }
@@ -722,6 +775,5 @@ fn notification(
     })
 }
 
-// 测试中的路径按 Unix 写法。
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;

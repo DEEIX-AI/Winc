@@ -3,11 +3,13 @@
 use super::*;
 
 /// 用 `json` 中的 `FileSystemWatcher` 解码一条模式，服务器根目录为 `/work`。
+#[cfg(unix)]
 fn rule(json: &str) -> Rule {
     Rule::parse(Value::parse(json).unwrap(), Path::new("/work"), None).unwrap()
 }
 
 /// 相对模式以根目录为起点，`*` 不跨目录，`**` 跨任意层。
+#[cfg(unix)]
 #[test]
 fn relative_patterns_start_at_the_root() {
     let rs = rule(r#"{"globPattern":"**/*.rs"}"#);
@@ -25,6 +27,7 @@ fn relative_patterns_start_at_the_root() {
 }
 
 /// 被递归监视覆盖的目录不再单独监视；根目录的上级目录只监视这一层。
+#[cfg(unix)]
 #[test]
 fn the_plan_drops_covered_directories_and_never_recurses_above_the_root() {
     let rules = vec![(
@@ -38,7 +41,7 @@ fn the_plan_drops_covered_directories_and_never_recurses_above_the_root() {
         ],
     )];
     assert_eq!(
-        plan(&rules, Path::new("/work")),
+        plan(&rules, Path::new("/work"), false),
         [
             (PathBuf::from("/"), false),
             (PathBuf::from("/elsewhere"), true),
@@ -81,7 +84,7 @@ fn changes_on_a_remote_host_follow_the_paths_of_that_host() {
         watched: Vec::new(),
     });
     assert_eq!(
-        plan(&lock(&rules).registered, &root),
+        plan(&lock(&rules).registered, &root, true),
         [
             (PathBuf::from("/C:/lib"), true),
             (PathBuf::from("/C:/work"), true),
@@ -189,4 +192,154 @@ fn dropping_file_watch_unblocks_stalled_remote_start() {
     dropped_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("dropping FileWatch should immediately stop stalled remote watch");
+}
+
+/// 远端 Windows 主机在目录名大小写不一致时仍匹配变更，并正确合并与限制监视范围。
+#[test]
+fn remote_windows_host_ignores_directory_case() {
+    let remote = Some(&WindowsHost as &dyn RemoteFiles);
+    let root = remote::path(remote, "file:///C:/Users/Foo/proj").unwrap();
+    let parse = |json| Rule::parse(Value::parse(json).unwrap(), &root, remote).unwrap();
+    let matcher =
+        parse(r#"{"globPattern":{"baseUri":"file:///c%3A/users/foo/proj","pattern":"**/*.go"}}"#);
+    assert!(matcher.matches(Path::new("/C:/Users/Foo/proj/src/new.go")));
+    assert!(matcher.matches(Path::new("/C:/USERS/FOO/PROJ/a.go")));
+    assert!(!matcher.matches(Path::new("/C:/Users/Foo/proj")));
+    assert!(!matcher.matches(Path::new("/C:/Users/Foo/proj2/a.go")));
+
+    let rules = vec![(
+        "w".to_owned(),
+        vec![
+            parse(r#"{"globPattern":"C:/users/foo/**/*.go"}"#),
+            parse(r#"{"globPattern":"C:/users/foo/proj/*.toml"}"#),
+            parse(r#"{"globPattern":"C:/Users/Foo/PROJ/**/*.go"}"#),
+            parse(r#"{"globPattern":"C:/users/FOO/proj/src/*.go"}"#),
+            parse(r#"{"globPattern":"C:/Other/**/*.go"}"#),
+        ],
+    )];
+    assert_eq!(
+        plan(&rules, &root, true),
+        [
+            (PathBuf::from("/C:/Other"), true),
+            (PathBuf::from("/C:/users/foo"), false),
+            (PathBuf::from("/C:/Users/Foo/PROJ"), true),
+        ]
+    );
+}
+
+/// 远端 Windows 主机仅目录名大小写变化时，`adjust_remote` 复用并保留原有监视句柄。
+#[test]
+fn remote_windows_host_reuses_watch_across_directory_case() {
+    use std::sync::atomic::AtomicUsize;
+
+    struct Guard(Arc<AtomicUsize>);
+    impl RemoteWatch for Guard {
+        fn live(&self) -> bool {
+            true
+        }
+    }
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct Host {
+        watched: Arc<AtomicUsize>,
+        dropped: Arc<AtomicUsize>,
+    }
+    impl RemoteFiles for Host {
+        fn windows(&self) -> bool {
+            true
+        }
+
+        fn watch(
+            &self,
+            _: &Path,
+            _: bool,
+            mut report: RemoteReport,
+        ) -> std::io::Result<Box<dyn RemoteWatch>> {
+            self.watched.fetch_add(1, Ordering::Relaxed);
+            report(RemoteChange::Started);
+            Ok(Box::new(Guard(Arc::clone(&self.dropped))))
+        }
+
+        fn exist(&self, paths: &[&Path]) -> Vec<bool> {
+            vec![true; paths.len()]
+        }
+    }
+
+    let host = Arc::new(Host::default());
+    let (watched, dropped) = (Arc::clone(&host.watched), Arc::clone(&host.dropped));
+    let (client, input) = super::super::Client::channel(|| {}, super::super::INITIALIZE_TIMEOUT);
+    let mut watch = FileWatch::new(
+        PathBuf::from("/C:/Users/Foo/proj"),
+        "file:///C:/Users/Foo/proj",
+        Some(host),
+        client.send.clone(),
+        Arc::clone(&client.shared),
+    );
+    let wait = || {
+        assert!(matches!(
+            input.recv_timeout(Duration::from_secs(2)),
+            Ok(Input::Reply(_))
+        ));
+    };
+    let counts = || {
+        (
+            watched.load(Ordering::Relaxed),
+            dropped.load(Ordering::Relaxed),
+        )
+    };
+
+    for (id, pattern) in [
+        ("a", "C:/users/foo/proj/**/*.go"),
+        ("b", "C:/Users/Foo/PROJ/**/*.go"),
+    ] {
+        let json = format!(
+            r#"{{"registrations":[{{"id":"{id}","method":"workspace/didChangeWatchedFiles","registerOptions":{{"watchers":[{{"globPattern":"{pattern}"}}]}}}}]}}"#
+        );
+        watch.register(Value::parse(&json).unwrap(), "{}".into());
+        wait();
+        assert_eq!(counts(), (1, 0));
+    }
+    watch.unregister(
+        Value::parse(r#"{"unregisterations":[{"id":"a"}]}"#).unwrap(),
+        "{}".into(),
+    );
+    wait();
+    assert_eq!(counts(), (1, 0));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_local_watch_ignores_directory_case() {
+    let root = Path::new(r"C:\Users\Foo\proj");
+    let parse = |json| Rule::parse(Value::parse(json).unwrap(), root, None).unwrap();
+    let relative =
+        parse(r#"{"globPattern":{"baseUri":"file:///c:/users/foo/proj","pattern":"**/*.rs"}}"#);
+    assert!(relative.matches(Path::new(r"C:\Users\Foo\proj\src\main.rs")));
+    assert!(relative.matches(Path::new(r"C:\USERS\FOO\PROJ\a.rs")));
+    assert!(!relative.matches(Path::new(r"C:\Users\Foo\proj")));
+    assert!(!relative.matches(Path::new(r"C:\Users\Foo\proj2\a.rs")));
+
+    let rules = vec![(
+        "w".to_owned(),
+        vec![
+            parse(r#"{"globPattern":"C:/users/foo/**/*.rs"}"#),
+            parse(r#"{"globPattern":"C:/users/foo/proj/*.toml"}"#),
+            parse(r#"{"globPattern":"C:/Users/Foo/PROJ/**/*.rs"}"#),
+            parse(r#"{"globPattern":"C:/users/FOO/proj/src/*.rs"}"#),
+            parse(r#"{"globPattern":"C:/Other/**/*.rs"}"#),
+        ],
+    )];
+    assert_eq!(
+        plan(&rules, root, true),
+        [
+            (PathBuf::from("C:/Other"), true),
+            (PathBuf::from("C:/users/foo"), false),
+            (PathBuf::from("C:/Users/Foo/PROJ"), true),
+        ]
+    );
 }
