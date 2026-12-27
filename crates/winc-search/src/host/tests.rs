@@ -25,6 +25,21 @@ fn request(mode: Mode) -> Request {
 }
 
 #[test]
+fn remote_filters_preserve_client_glob_syntax() {
+    let mut request = request(Mode::Tree { ignored: false });
+    request.query.include = r"src\*.rs".into();
+    request.query.exclude = r"src\generated".into();
+    let query = Request::decode(&request.encode()).unwrap().query;
+    if cfg!(windows) {
+        assert_eq!(query.include, "src/*.rs");
+        assert_eq!(query.exclude, "src/generated");
+    } else {
+        assert_eq!(query.include, request.query.include);
+        assert_eq!(query.exclude, request.query.exclude);
+    }
+}
+
+#[test]
 fn malformed_data_is_rejected() {
     let encoded = request(Mode::Files).encode();
     assert!(Request::decode(&encoded[..encoded.len() - 1]).is_err());

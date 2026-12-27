@@ -12,7 +12,7 @@ use std::io::{self, Read, Write};
 use std::ops::Range;
 
 use crate::lines::LineMatch;
-use crate::query::Query;
+use crate::query::{Query, separators};
 use crate::walk::Probe;
 
 /// 服务进程搜索时的参数：`winc-server search`。
@@ -151,9 +151,10 @@ impl Request {
             .flag(q.case_sensitive)
             .flag(q.whole_word)
             .flag(q.regex)
-            .text(&q.include)
+            // 按输入端的规则处理路径分隔符，避免 Unix 主机把 Windows 的反斜杠当成转义符。
+            .text(&separators(&q.include))
             .flag(q.include_ignored)
-            .text(&q.exclude)
+            .text(&separators(&q.exclude))
             .text(&q.required)
             .text(self.region.as_deref().unwrap_or_default())
             .u64(self.limit as u64);
