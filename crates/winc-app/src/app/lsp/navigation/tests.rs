@@ -298,3 +298,43 @@ fn references_respect_files_exclude_while_definitions_keep_excluded_targets() {
         Some(pb_go.as_path())
     );
 }
+
+/// 同一文件的多处引用只读一次。部分文件读取失败时保留原位置，不串用其他文件的预览和列号。
+#[test]
+fn remote_previews_preserve_targets_across_interleaved_files() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let host = winc_backend::Target::new("preview").unwrap();
+    let place = |name: &str, line| Place {
+        path: winc_backend::virtual_path(&host, name.as_bytes()),
+        relative: name.to_owned(),
+        line,
+        col: None,
+        protocol_range: Some(ProtocolRange {
+            source: None,
+            encoding: PositionEncoding::Utf16,
+            range: span(line, 2, 5),
+        }),
+        preview: "run".into(),
+        marks: Vec::new(),
+    };
+    let items = vec![place("/a", 1), place("/b", 0), place("/a", 0)];
+    let reads = AtomicUsize::new(0);
+    let items = read_previews(items, |path| {
+        reads.fetch_add(1, Ordering::Relaxed);
+        path.ends_with("a")
+            .then(|| Rope::from_str("  run(1);\n😀run(2);"))
+    });
+    assert_eq!(reads.into_inner(), 2);
+    let rows: Vec<_> = items.iter().map(|p| (p.preview.as_str(), p.col)).collect();
+    assert_eq!(
+        rows,
+        [("😀run(2);", Some(1)), ("run", None), ("run(1);", Some(2))]
+    );
+    let missing = &items[1];
+    assert!(missing.path.ends_with("b"));
+    assert_eq!(
+        missing.protocol_range.as_ref().unwrap().range,
+        span(0, 2, 5)
+    );
+}

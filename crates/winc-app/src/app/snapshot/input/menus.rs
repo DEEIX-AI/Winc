@@ -535,11 +535,51 @@ fn compare_selected_tabs_uses_unsaved_text_in_tab_order() {
     let right = app.editor.active().unwrap().id;
     app.tabs.marked = vec![right, left];
     app.open_context_menu(MenuTarget::Tab(left), (350.0, 24.0));
-    assert!(menu_commands(&app).contains(&(MenuCommand::CompareFiles, true)));
-    app.run_menu_command(MenuCommand::CompareFiles);
+    let compare = MenuCommand::CompareSelectedTabs([left, right]);
+    assert!(menu_commands(&app).contains(&(compare, true)));
+    app.tabs.marked.clear();
+    app.run_menu_command(compare);
     app.poll_file_compares();
     let diff = app.editor.active().unwrap().diff.as_ref().unwrap();
     assert!(diff.old.text.to_string().starts_with("left edit"));
     assert!(diff.new.text.to_string().starts_with("right edit"));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 重名时由用户选取比较对象。菜单打开后标签位置变化也不能比较到另一个文件。
+#[test]
+fn compare_open_tabs_keeps_the_chosen_document_when_tabs_shift() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = blank_app(false);
+    for name in ["old", "base", "current"] {
+        let folder = dir.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("config.toml");
+        std::fs::write(&file, name).unwrap();
+        app.open_path(&file);
+    }
+    let base = app.editor.tabs()[1].id;
+    app.run_action(Action::CompareOpenTabs);
+    let choose = MenuCommand::CompareWithTab(base);
+    assert!(menu_commands(&app).contains(&(choose, true)));
+    app.editor.close(0);
+    // 路径在菜单打开后被替换。即使链接目标的内容相同，复制改动也只能写入选中的文档。
+    #[cfg(unix)]
+    {
+        let path = dir.path().join("base/config.toml");
+        let moved = dir.path().join("old/config.toml");
+        std::fs::rename(&path, &moved).unwrap();
+        std::os::unix::fs::symlink(moved, path).unwrap();
+    }
+    app.run_menu_command(choose);
+    app.poll_file_compares();
+    let diff = app.editor.active().unwrap().diff.as_ref().unwrap();
+    assert_eq!(diff.old.text, "base");
+    assert_eq!(diff.new.text, "current");
+    app.go_to_hunk(0);
+    assert!(app.run_action(Action::DiffCopyToLeft));
+    assert_eq!(
+        app.editor.document(base).unwrap().text().rope().unwrap(),
+        "current"
+    );
 }

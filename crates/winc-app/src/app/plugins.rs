@@ -250,6 +250,20 @@ impl InstalledPlugin {
         }
     }
 
+    /// 当前清单是否已获完整批准。旧版也会给关闭的官方插件补批工具，只有明确开启过才算完整批准。
+    fn approved(&self, state: &State, active: &BTreeMap<String, bool>) -> bool {
+        let Ok(plugin) = &self.manifest else {
+            return false;
+        };
+        let legacy_full = active.get(&plugin.id) == Some(&true) || !official::provides(self, state);
+        state.plugin_approved(
+            self.approval_key(&plugin.id),
+            &plugin.version,
+            &plugin.permissions,
+            legacy_full,
+        )
+    }
+
     fn approval(&self) -> Option<PluginApproval> {
         let plugin =
             self.manifest.as_ref().ok().filter(|plugin| {
@@ -573,7 +587,8 @@ pub(crate) struct Plugins {
     /// 本窗口当前的项目开启提示；同一路径的新一轮请求持有不同的实例。
     project_prompts: BTreeMap<PathBuf, Arc<ProjectPluginPrompt>>,
     permission_prompts: BTreeMap<PathBuf, std::sync::Weak<PermissionPrompt>>,
-    deferred_permission_prompts: Vec<(PathBuf, String)>,
+    /// 更新完成后尚未读到新清单的插件，按安装目录记录最新的标识。
+    deferred_permission_prompts: BTreeMap<PathBuf, String>,
     /// 打开着的带 `discover` 的选项菜单及其查找。
     discover: Option<Box<discover::DiscoverMenu>>,
     /// 最近一次查找得到的 WSL 或远端主机上用户的主目录，用于把路径写短。
@@ -782,6 +797,7 @@ impl App {
         if self.plugins.is_none() || !self.plugins_enabled() {
             self.resume_page_close();
         }
+        self.migrate_official_approvals();
         self.update_official_plugins();
         self.carry_development_approvals();
         self.notify_deferred_permissions();
@@ -1042,7 +1058,8 @@ impl App {
     fn plugin_details(&self, index: usize) -> Option<(String, String, winc_layout::PluginPageRow)> {
         let plugin = self.plugin_at(index)?;
         let current = *self.plugins.as_ref()?.on.get(index)?;
-        let label = match self.plugin_tools_only(index) {
+        let tools_only = self.plugin_tools_only(index);
+        let label = match tools_only {
             true => t!("settings-plugin-tools-only"),
             false => current.label(),
         };
@@ -1053,7 +1070,7 @@ impl App {
             update,
             name: plugin.name().to_owned(),
             status: label.to_owned(),
-            on: current == PluginStatus::On,
+            on: tools_only || current == PluginStatus::On,
             docs: plugin.docs.kinds(),
             ..Default::default()
         };
@@ -1248,27 +1265,23 @@ impl App {
                 self.notify(NoticeKind::Warning, t!("settings-plugin-blocked"));
                 return;
             }
-        }
-        let Some(plugin) = self.plugin_at(index) else {
-            return;
-        };
-        let Some(approval) = plugin.approval() else {
-            return;
-        };
-        if !on {
-            let id = approval.id.clone();
-            self.after_page_messages(Some(&approval.id), None, move |app| {
-                if app
-                    .plugin_at(index)
-                    .and_then(|p| p.approval())
-                    .is_some_and(|a| a.id == id)
-                {
-                    app.apply_plugin_switch(index, false);
-                }
-            });
+            self.apply_plugin_switch(index, true);
             return;
         }
-        self.apply_plugin_switch(index, true);
+        let Some(approval) = self.plugin_at(index).and_then(InstalledPlugin::approval) else {
+            return;
+        };
+        let id = approval.id.clone();
+        self.after_page_messages(Some(&id), None, move |app| {
+            if app
+                .plugin_at(index)
+                .and_then(InstalledPlugin::approval)
+                .as_ref()
+                == Some(&approval)
+            {
+                app.apply_plugin_switch(index, false);
+            }
+        });
     }
 
     fn apply_plugin_switch(&mut self, index: usize, on: bool) {
@@ -1289,8 +1302,7 @@ impl App {
                 return;
             }
             self.forget_used_plugin(&approval.id);
-            if let Some(key) = &requested {
-                let key = key.clone();
+            if let Some(key) = requested {
                 self.update_state(move |state| state.approve_command_only(&key, "off"));
             }
             self.config.plugins_active.insert(approval.id, false);
@@ -1298,26 +1310,17 @@ impl App {
             self.save_config();
             return;
         }
-        // 官方插件自动安装时的批准只用于其工具，首次开启时仍须确认权限。
-        let approved = !(official::provides(plugin, &self.state)
-            && !self.config.plugins_active.contains_key(&approval.id))
-            && self
-                .state
-                .plugin_grants(approval.key(), &approval.version, &approval.permissions)
-                .is_some();
-        if approved && let Some(key) = requested {
-            self.allow_project_plugin(
-                key,
-                approval.project_allowed(),
-                approval.folder.clone(),
-                false,
-            );
-            return;
-        }
-        if approved {
-            let folder = approval.folder.clone();
-            self.approve_plugin(approval);
-            self.notify_pending_permissions(&folder);
+        if plugin.approved(&self.state, &self.config.plugins_active) {
+            if let Some(key) = requested {
+                self.allow_project_plugin(key, approval.project_allowed(), approval.folder, false);
+            } else if let Ok(manifest) = &plugin.manifest {
+                self.enable_plugin(
+                    approval.id,
+                    &approval.folder,
+                    !manifest.language_servers.is_empty(),
+                    !manifest.debuggers.is_empty(),
+                );
+            }
             return;
         }
         if plugin.development {
@@ -1389,7 +1392,7 @@ impl App {
         let servers = !plugin.language_servers.is_empty();
         let debuggers = !plugin.debuggers.is_empty();
         let id = approval.id.clone();
-        let enabling = change.is_none();
+        let enabling = change.is_none().then(|| approval.folder.clone());
         self.update_state(move |state| {
             if let Some((permission, grant)) = &change {
                 state.set_plugin_grant(
@@ -1399,23 +1402,29 @@ impl App {
                     permission,
                     *grant,
                 );
-            } else if state
-                .plugin_grants(approval.key(), &approval.version, &approval.permissions)
-                .is_none()
-            {
+            } else {
                 state.approve_plugin(approval.key(), &approval.version, &approval.permissions);
             }
         });
-        if enabling {
-            self.forget_used_plugin(&id);
-            self.config.plugins_active.insert(id, true);
-            self.save_config();
-            self.allow_tools(servers, debuggers);
-        }
         self.link
             .shared
             .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
+        if let Some(folder) = enabling {
+            self.enable_plugin(id, &folder, servers, debuggers);
+        } else {
+            self.refresh_plugins();
+            self.request_redraw();
+        }
+    }
+
+    /// 应用已获批准的启用决定，不改写其他窗口可能已经调整的权限。
+    fn enable_plugin(&mut self, id: String, folder: &Path, servers: bool, debuggers: bool) {
+        self.forget_used_plugin(&id);
+        self.config.plugins_active.insert(id, true);
+        self.save_config();
+        self.allow_tools(servers, debuggers);
         self.refresh_plugins();
+        self.notify_pending_permissions(folder);
         self.request_redraw();
     }
 

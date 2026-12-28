@@ -469,8 +469,8 @@ impl App {
             // 分组标题点击没有反应。
             if self.picker_row_selectable(index) {
                 self.overlays.picker.selected = index;
-                // 位置浮窗中单击一项按设置在旁边窗格打开，跳转历史仍回到原来的窗格。
-                let beside = self.config.open_places_beside != Some(false);
+                // 单击偏好不影响跳转历史，也不覆盖命令指定的侧边打开。
+                let beside = self.places_open_beside_on_click();
                 if let Some(places) = self.overlays.picker.places_mut() {
                     places.beside |= beside && places.kind != PlacesKind::JumpHistory;
                 }

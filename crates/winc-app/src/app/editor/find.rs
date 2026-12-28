@@ -8,6 +8,7 @@ use winc_i18n::t;
 
 use super::*;
 
+use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
 use crate::app::scroll::set_scroll_line;
 
 /// 单行查找内容的预填字符数上限。
@@ -15,6 +16,14 @@ pub(in crate::app) const MAX_SEED_CHARS: usize = 5_000;
 
 /// 状态文件中每条搜索记录的字节上限，超过时不保存，避免截断后查询含义改变。
 const MAX_HISTORY_BYTES: usize = 4096;
+
+/// 打开搜索历史菜单的查询框。选取记录时只更新该查询框所属的搜索。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchHistorySource {
+    FindBar,
+    Panel,
+    Dialog,
+}
 
 /// 预填内容须能放在一行内，超出上限时不再检查余下的文字。
 pub(in crate::app) fn single_line_seed(text: &str) -> bool {
@@ -264,19 +273,34 @@ impl App {
     }
 
     fn remember_search(&mut self) {
-        self.bars.find.input.remember();
         self.bars.find.replace_input.remember();
-        let query = self.bars.find.input.text().to_owned();
-        self.record_search_history(&query);
+        self.remember_query(SearchHistorySource::FindBar);
+    }
+
+    /// 打开搜索历史菜单的查询框。
+    fn query_field(&mut self, source: SearchHistorySource) -> &mut TextField {
+        match source {
+            SearchHistorySource::FindBar => &mut self.bars.find.input,
+            SearchHistorySource::Panel => &mut self.panels.global.query,
+            SearchHistorySource::Dialog => &mut self.search_dialog.query,
+        }
+    }
+
+    /// 清空历史后未再编辑的查询，关闭输入框时不写回状态文件。
+    pub(in crate::app) fn remember_query(&mut self, source: SearchHistorySource) {
+        let field = self.query_field(source);
+        if field.remember() {
+            let query = field.text().to_owned();
+            self.record_search_history(query);
+        }
     }
 
     /// 将非空搜索词 `query` 持久化到状态文件，并同步给查找条、全局搜索和搜索对话框的历史。
-    pub(in crate::app) fn record_search_history(&mut self, query: &str) {
+    fn record_search_history(&mut self, query: String) {
         if query.is_empty() || query.len() > MAX_HISTORY_BYTES {
             return;
         }
-        let owned = query.to_owned();
-        self.update_state(move |state| state.remember_search(&owned));
+        self.update_state(move |state| state.remember_search(&query));
         self.sync_search_history_fields();
     }
 
@@ -288,56 +312,71 @@ impl App {
         self.search_dialog.query.set_history(oldest_first);
     }
 
-    /// 查找条（`global = false`）或全局搜索（`global = true`）的搜索历史下拉菜单是否正打开。
-    pub(crate) fn search_history_open(&self, global: bool) -> bool {
-        self.overlays.context_menu.as_ref().is_some_and(|m| {
-            m.target == crate::app::input::context_menu::MenuTarget::SearchHistory(global)
-        })
-    }
-
-    /// 展开查找条或全局搜索面板的搜索历史下拉菜单；已展开时再次点击收起。
-    pub(in crate::app) fn open_search_history(&mut self, global: bool) {
-        use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
-        let (x, y) = if global {
-            let query = self.panel_parts().query;
-            (query.x, menu_below(query).1)
-        } else {
-            let parts = self.layout.search_parts();
-            (parts.history.x, menu_below(self.layout.search).1)
+    /// 在查询框下方展开共用的搜索历史菜单。
+    pub(in crate::app) fn open_search_history(&mut self, source: SearchHistorySource) {
+        let at = match source {
+            SearchHistorySource::FindBar => (
+                self.layout.search_parts().history.x,
+                menu_below(self.layout.search).1,
+            ),
+            SearchHistorySource::Panel => menu_below(self.panel_parts().query),
+            SearchHistorySource::Dialog => menu_below(self.search_dialog_parts().history),
         };
+        // 菜单打开期间，另一窗口写回的历史可能改变条目顺序。
+        let entries = self.state.search_history.iter().take(20).cloned().collect();
         self.open_button_menu(
-            MenuButton::SearchHistory(global),
-            MenuTarget::SearchHistory(global),
-            (x, y),
+            MenuButton::SearchHistory(source),
+            MenuTarget::SearchHistory(source, entries),
+            at,
         );
     }
 
-    /// 从搜索历史菜单中选择第 `index` 条记录并立即重新搜索。
-    pub(in crate::app) fn pick_search_history(&mut self, global: bool, index: usize) {
-        let Some(query) = self.state.search_history.get(index).cloned() else {
-            return;
-        };
-        if global {
-            self.panels.global.query.set_text(&query);
-            self.panels.global.query.set_caret(query.len(), false);
-            self.set_focus(Focus::GlobalQuery);
-            self.global_changed(true);
-        } else {
-            self.bars.find.input.set_text(&query);
-            self.bars.find.input.set_caret(query.len(), false);
-            self.bars.search.query = query.clone();
-            self.set_focus(Focus::Search);
-            self.search_changed();
+    /// 在打开菜单的查询框填入所选记录，沿用该查询框的范围和选项重新搜索。
+    pub(in crate::app) fn pick_search_history(&mut self, source: SearchHistorySource, query: &str) {
+        let field = self.query_field(source);
+        field.set_text(query);
+        field.set_caret(field.text().len(), false);
+        match source {
+            SearchHistorySource::FindBar => {
+                query.clone_into(&mut self.bars.search.query);
+                self.set_focus(Focus::Search);
+                self.search_changed();
+            }
+            SearchHistorySource::Panel => {
+                self.set_focus(Focus::GlobalQuery);
+                self.global_changed(true);
+            }
+            SearchHistorySource::Dialog => {
+                self.search_dialog.vim_normal = false;
+                self.set_focus(Focus::SearchDialog);
+                self.search_dialog_changed(true);
+            }
         }
-        self.record_search_history(&query);
+        self.record_search_history(query.to_owned());
         self.request_redraw();
     }
 
     /// 清空全部搜索历史。
     pub(in crate::app) fn clear_search_history(&mut self) {
         self.update_state(|state| state.search_history.clear());
-        self.sync_search_history_fields();
+        self.clear_search_history_fields();
         self.request_redraw();
+    }
+
+    /// 本窗口或其他窗口清空历史后，已打开和暂存的查询都不应在关闭时重新写回。
+    pub(in crate::app) fn clear_search_history_fields(&mut self) {
+        if matches!(
+            self.overlays.menu_button,
+            Some(MenuButton::SearchHistory(_))
+        ) {
+            self.dismiss_popup();
+        }
+        self.bars.find.input.clear_history();
+        for (find, _) in self.bars.sessions.parked.values_mut() {
+            find.input.clear_history();
+        }
+        self.panels.global.query.clear_history();
+        self.search_dialog.query.clear_history();
     }
 
     /// 关闭查找条，并把焦点还给编辑区。Vim 等着的查找在下一次同步时放弃（见 `App::vim_sync`）。
@@ -474,7 +513,7 @@ impl App {
 
                 self.relayout();
             }
-            SearchButton::History => self.open_search_history(false),
+            SearchButton::History => self.open_search_history(SearchHistorySource::FindBar),
             SearchButton::Case => {
                 self.bars.search.case_sensitive = !self.bars.search.case_sensitive
             }

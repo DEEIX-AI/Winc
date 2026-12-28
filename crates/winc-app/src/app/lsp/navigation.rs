@@ -1,8 +1,9 @@
 //! 在诊断之间跳转，处理符号导航的协议结果。
 
 use std::collections::HashMap;
+use std::io::{BufReader, Read};
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Arc, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use ropey::Rope;
@@ -12,7 +13,7 @@ use winc_lsp::{NavigationKind, Severity};
 
 use super::*;
 use crate::app::editor::definition::{
-    NavigationPoint, Place, PlacesKind, ProtocolRange, local_place, merge_lines,
+    NavigationPoint, Place, PlacesKind, ProtocolRange, for_each_file, local_place, merge_lines,
 };
 
 impl App {
@@ -79,6 +80,8 @@ pub(super) enum ReferenceProgress {
 
 /// 等待后台读取预览行的协议导航结果，读完后列出。
 pub(super) struct PlacePreviews {
+    /// 查询取消或被取代时释放，后台不再请求下一个数据块。
+    ticket: Arc<()>,
     /// 读好预览行的各处位置。
     receiver: mpsc::Receiver<Vec<Place>>,
     /// 列出的内容种类。
@@ -144,6 +147,12 @@ impl App {
 
     /// 重试和后台读取预览行共用一次等待提示。查询结束或目标改变后不再显示。
     pub(super) fn reference_tick(&mut self, now: Instant) -> Option<Instant> {
+        // 定义和引用共用预览读取。离开发起位置后即使又返回，也不应再弹出旧列表。
+        if let Some(preview) = &self.lsp.previews
+            && self.navigation_here() != Some(preview.origin)
+        {
+            self.lsp.previews = None;
+        }
         if matches!(self.lsp.references, ReferenceProgress::Idle) {
             return None;
         }
@@ -372,22 +381,28 @@ impl App {
         let Some(origin) = self.navigation_here() else {
             return;
         };
-        let Some(proxy) = self.link.proxy.clone() else {
-            // 测试中没有事件循环，同步读取。
-            return self.list_lsp_places(kind, name, read_previews(items), beside);
-        };
         let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = sender.send(read_previews(items));
-            let _ = proxy.send_event(UserEvent::Definitions);
-        });
-        self.lsp.previews = Some(PlacePreviews {
+        let previews = PlacePreviews {
+            ticket: Arc::new(()),
             receiver,
             kind,
             name,
             origin,
             beside,
+        };
+        let ticket = Arc::downgrade(&previews.ticket);
+        let read = move |path: &Path| read_text(path, &ticket);
+        let Some(proxy) = self.link.proxy.clone() else {
+            // 测试中没有事件循环，同步读取。
+            return self.list_lsp_places(kind, previews.name, read_previews(items, read), beside);
+        };
+        winc_editor::background::spawn_blocking(move || {
+            let items = read_previews(items, read);
+            if sender.send(items).is_ok() {
+                let _ = proxy.send_event(UserEvent::Definitions);
+            }
         });
+        self.lsp.previews = Some(previews);
     }
 
     /// 后台读好预览行后列出协议导航的结果。
@@ -675,38 +690,73 @@ fn place_in(path: &Path, relative: &str, text: &Rope, target: ProtocolRange) -> 
     Some(place)
 }
 
-/// 为尚未打开的文档读取预览行，每个文件只读一次。
-///
-/// 超过 [`LARGE_FILE`]、读取失败或不是 UTF-8 的文件仍以名字作预览，大小上限同项目搜索。
-fn read_previews(items: Vec<Place>) -> Vec<Place> {
-    let mut texts: HashMap<PathBuf, Option<Rope>> = HashMap::new();
+/// 远端同时读取预览的文件数上限（个），与远端服务处理只读请求的线程数相同。
+const REMOTE_PREVIEWS: usize = 4;
+
+/// 按文件分组，原位补上预览。各组读完即释放全文，读取顺序不影响列表顺序和跳转目标。
+fn read_previews(mut items: Vec<Place>, read: impl Fn(&Path) -> Option<Rope> + Sync) -> Vec<Place> {
+    let mut files: HashMap<PathBuf, Vec<&mut Place>> = HashMap::new();
+    for place in &mut items {
+        if place.col.is_some() || place.protocol_range.is_none() {
+            continue;
+        }
+        if let Some(group) = files.get_mut(&place.path) {
+            group.push(place);
+        } else {
+            files.insert(place.path.clone(), vec![place]);
+        }
+    }
+    let remote = files.keys().any(|path| winc_backend::is_remote(path));
+    let limit = if remote && winc_backend::remote::may_block() {
+        REMOTE_PREVIEWS
+    } else {
+        1
+    };
+    for_each_file(files.into_iter(), limit, |(path, places)| {
+        let Some(text) = read(&path) else { return };
+        for place in places {
+            if let Some(target) = place.protocol_range.clone()
+                && let Some(found) = place_in(&path, &place.relative, &text, target)
+            {
+                *place = found;
+            }
+        }
+    });
     items
-        .into_iter()
-        .map(|place| {
-            let Some(target) = place
-                .protocol_range
-                .as_ref()
-                .filter(|_| place.col.is_none())
-            else {
-                return place;
-            };
-            let text = texts
-                .entry(place.path.clone())
-                .or_insert_with(|| read_text(&place.path));
-            text.as_ref()
-                .and_then(|text| place_in(&place.path, &place.relative, text, target.clone()))
-                .unwrap_or(place)
-        })
-        .collect()
 }
 
-/// 读取文件 `path` 的文字；超过 [`LARGE_FILE`] 或不是 UTF-8 时返回 `None`。
-fn read_text(path: &Path) -> Option<Rope> {
-    if winc_backend::fs::metadata(path).ok()?.len > LARGE_FILE {
+/// 远端大文件分段取回，取消查询后停止续读，已发出的请求仍等待返回。
+struct PreviewReader<'a> {
+    ticket: &'a Weak<()>,
+    reader: Box<dyn Read + 'a>,
+}
+
+impl Read for PreviewReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.ticket.strong_count() == 0 {
+            return Err(std::io::ErrorKind::ConnectionAborted.into());
+        }
+        self.reader.read(buf)
+    }
+}
+
+/// 远端打开文件时一并取回文件信息和开头的内容，小文件只需一次往返。
+/// 超过 [`LARGE_FILE`]、读取失败或不是 UTF-8 的文件仍以名字作预览。
+fn read_text(path: &Path, ticket: &Weak<()>) -> Option<Rope> {
+    if ticket.strong_count() == 0 {
         return None;
     }
-    let text = winc_backend::fs::read_to_string(path).ok()?;
-    Some(Rope::from_str(&text))
+    let mut file = winc_backend::fs::open(path, 0).ok()?;
+    if file.metadata.len > LARGE_FILE {
+        return None;
+    }
+    // 文件在打开后仍可能增长，实际读取时也限制大小。
+    let reader = PreviewReader {
+        ticket,
+        reader: file.reader().ok()?,
+    };
+    let text = Rope::from_reader(BufReader::new(reader.take(LARGE_FILE + 1))).ok()?;
+    (text.len_bytes() as u64 <= LARGE_FILE).then_some(text)
 }
 
 #[cfg(test)]

@@ -27,10 +27,12 @@ use winc_i18n::t;
 
 use super::*;
 use crate::app::animation::stage;
+use crate::app::git::location_picker::PlaceState;
 use crate::app::{DropZone, Focus, LabelCause, LabelView, NameInput, TreeMotion};
 use crate::icons::Direction;
+use crate::view::git::track;
 use winc_layout::{
-    SidebarView, TREE_NAME_MIN, TreeTool, folding_tools, hscrollbar_thumb, tree_row_slot,
+    Setting, SidebarView, TREE_NAME_MIN, TreeTool, folding_tools, hscrollbar_thumb, tree_row_slot,
     tree_tools,
 };
 use winc_theme::SCROLLBAR_HIT;
@@ -817,6 +819,17 @@ fn draw_tree_entry(
         );
     }
 
+    // 分支只用目录名与行尾标记间的空白，不挤占名称或扩大横向滚动范围。
+    let x = label_end + 8.0;
+    let room = text_right.min(tree.right() - 12.0) - x;
+    if view.old.is_empty()
+        && room >= 3.0 * app.fonts.ui_small
+        && let Some(head) = repository(app, entry).and_then(|state| state.head)
+    {
+        let head = ellipsize(frame, &head, app.fonts.ui_small, room);
+        ui_text_small(frame, app, x, row, &head, p.text_dim, text_clip);
+    }
+
     // 含 Error / Warning 诊断的文件或目录：在名称下方绘制对应颜色波浪线，与 Git 状态颜色互不干扰。
     draw_tree_diag_wave(app, frame, entry, (label_x, label_end), row, text_clip);
 
@@ -846,6 +859,37 @@ fn draw_tree_entry(
     // 横向滚动范围按折叠后的宽度计算，鼠标移到这一行上时滚动条不变。
     let end = folded.map_or(label_x + full, |(_, width)| label_x + width);
     end - shift - row.x
+}
+
+/// 合并显示的目录中，仓库根可能在中间一级。嵌套仓库取最内层。
+fn repository(app: &App, entry: &Entry) -> Option<PlaceState> {
+    if entry.kind != EntryKind::Dir || !app.switch_on(Setting::TreeGitStatus) {
+        return None;
+    }
+    match entry.chain() {
+        [] => app.git.tree_repository(&entry.path),
+        chain => chain
+            .iter()
+            .rev()
+            .find_map(|path| app.git.tree_repository(path)),
+    }
+}
+
+/// 悬停时显示完整分支名、上游差异和待提交的文件数，普通文件仍按文件详情设置显示。
+pub(in crate::view) fn tree_details(app: &App, index: usize) -> Option<String> {
+    let entry = app.editor.workspace.as_ref()?.rows().get(index)?;
+    let Some(state) = repository(app, entry) else {
+        return app.tree_details_of(index);
+    };
+    let mut text = track::with_counts(state.head?, state.ahead, state.behind);
+    if state.changes > 0 {
+        text.push_str(" · ");
+        if state.truncated {
+            text.push('≥');
+        }
+        text.push_str(&t!("workspace-tip-changed-files", count = state.changes));
+    }
+    Some(text)
 }
 
 /// Git 状态在文件树、变更视图里用的颜色。

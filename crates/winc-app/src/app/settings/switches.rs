@@ -53,7 +53,7 @@ impl App {
             Setting::ItalicComments => self.italic_comments(),
             Setting::WheelZoom => self.config.wheel_zoom != Some(false),
             Setting::HttpResponseBeside => self.config.http_split_response == Some(true),
-            Setting::OpenPlacesBeside => self.config.open_places_beside != Some(false),
+            Setting::OpenPlacesBeside => self.places_open_beside_on_click(),
             Setting::Outline => self.config.outline != Some(false),
             Setting::OpenEditors => self.open_editors_enabled(),
             Setting::LineNumbers => self.line_numbers_shown(),
@@ -74,6 +74,7 @@ impl App {
             Setting::SmoothScrolling => self.smooth_scrolling(),
             Setting::CompactFolders => self.config.compact_folders != Some(false),
             Setting::TreeDetails => self.tree_details(),
+            Setting::TreeGitStatus => self.config.tree_show_git_status != Some(false),
             Setting::TreeStickyScroll => self.config.tree_sticky_scroll != Some(false),
             Setting::TreeIndentGuides => self.config.tree_show_indent_guides != Some(false),
             Setting::ExpandLongNames => !self.long_names_in_tooltip(),
@@ -124,7 +125,9 @@ impl App {
             Setting::RemoteModule => self.remote_enabled(),
             Setting::PluginsModule => self.plugins_enabled(),
             Setting::PluginCheckUpdates => self.config.plugins_check_updates != Some(false),
-            Setting::Plugin(index) | Setting::PluginHeader(index) => self.plugin_on(index),
+            Setting::Plugin(index) | Setting::PluginHeader(index) => {
+                self.plugin_on(index) || self.plugin_tools_only(index)
+            }
             Setting::PluginOwnSettings(plugin) => self.plugin_settings_own(plugin),
             Setting::PluginFilePage(_, row) => (self.settings.listed.plugin_file_page(row))
                 .is_some_and(|line| self.state.file_page_on(&line.plugin, &line.page)),
@@ -294,6 +297,7 @@ impl App {
             Setting::SmoothScrolling => self.config.smooth_scrolling = Some(on),
             Setting::CompactFolders => self.config.compact_folders = Some(on),
             Setting::TreeDetails => self.config.tree_show_details = Some(on),
+            Setting::TreeGitStatus => self.config.tree_show_git_status = Some(on),
             Setting::TreeStickyScroll => self.config.tree_sticky_scroll = Some(on),
             Setting::TreeIndentGuides => self.config.tree_show_indent_guides = Some(on),
             Setting::AutoReveal => self.config.tree_auto_reveal = Some(on),

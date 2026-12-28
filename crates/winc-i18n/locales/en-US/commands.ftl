@@ -233,6 +233,7 @@ cmd-format-selection = Format Selection
 cmd-fix = Fix Problems
 cmd-compare-with-clipboard = Compare with Clipboard
 cmd-compare-with-saved = Compare with Saved Version
+cmd-compare-open-tabs = Compare Open Tabs
 cmd-find = Find
 cmd-replace = Replace
 cmd-find-next = Find Next

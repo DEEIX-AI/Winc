@@ -263,6 +263,7 @@ impl Action {
             Fix => "xiufuwenti xfwt",
             CompareWithClipboard => "yujiantiebanbijiao yjtbbj",
             CompareWithSaved => "yuyibaocundebanbenbijiao yybcdbbbj",
+            CompareOpenTabs => "bijiaoyidakaidebiaoqian bjydkdbq",
             Find => "chazhao cz",
             Replace => "tihuan th",
             FindNext => "chazhaoxiayige czxyg",

@@ -248,6 +248,7 @@ impl Action {
             Fix => t!("cmd-fix"),
             CompareWithClipboard => t!("cmd-compare-with-clipboard"),
             CompareWithSaved => t!("cmd-compare-with-saved"),
+            CompareOpenTabs => t!("cmd-compare-open-tabs"),
             Find => t!("cmd-find"),
             Replace => t!("cmd-replace"),
             FindNext => t!("cmd-find-next"),

@@ -237,14 +237,15 @@ impl App {
         let configured = configured.as_deref();
         Some(match command {
             MenuCommand::PickSearchHistory(index) => {
-                let current = match target {
-                    Some(MenuTarget::SearchHistory(true)) => self.panels.global.query.text(),
-                    _ => self.bars.find.input.text(),
+                let Some(MenuTarget::SearchHistory(source, queries)) = target else {
+                    return None;
                 };
-                self.state
-                    .search_history
-                    .get(index)
-                    .is_some_and(|q| q == current)
+                let current = match source {
+                    SearchHistorySource::FindBar => self.bars.find.input.text(),
+                    SearchHistorySource::Panel => self.panels.global.query.text(),
+                    SearchHistorySource::Dialog => self.search_dialog.query.text(),
+                };
+                queries.get(index).is_some_and(|q| q == current)
             }
             MenuCommand::PluginPick(index) => return self.discover_checked(index),
             MenuCommand::SkipOnSave(i) => self.editor.languages().get(i).is_some_and(|l| {

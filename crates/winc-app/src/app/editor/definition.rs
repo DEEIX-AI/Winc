@@ -949,7 +949,12 @@ impl App {
             .collect();
     }
 
-    /// 处理列表中的回车：关闭面板并跳转到所选的一处。
+    /// 单击位置浮窗中的结果时是否默认在旁边窗格打开。
+    pub(in crate::app) fn places_open_beside_on_click(&self) -> bool {
+        self.config.open_places_beside == Some(true)
+    }
+
+    /// 单击或按回车确认选中项，关闭浮窗并跳转到所选位置。
     pub(in crate::app) fn places_accept(&mut self) {
         let Some(&i) = self.overlays.picker.hits.get(self.overlays.picker.selected) else {
             return;
@@ -1033,22 +1038,22 @@ fn filter_results(
 ) -> Vec<FileResult> {
     if usages {
         results.retain(|file| file.path.extension().is_none() || filter.is_related(&file.path));
-        run_filter_pool(filter, true, &mut results, dirty);
+        filter_files(filter, true, &mut results, dirty);
         return results;
     }
     let (mut related, mut other): (Vec<_>, Vec<_>) = results
         .into_iter()
         .partition(|file| filter.is_related(&file.path));
-    run_filter_pool(filter, false, &mut related, dirty);
+    filter_files(filter, false, &mut related, dirty);
     if !related.is_empty() {
         return related;
     }
-    run_filter_pool(filter, false, &mut other, dirty);
+    filter_files(filter, false, &mut other, dirty);
     other
 }
 
-/// 在线程池中并行调用 [`filter_file`] 过滤 `results` 并移除已清空的文件。
-fn run_filter_pool(
+/// 按文件并行过滤 `results`，移除不再有匹配的文件。
+fn filter_files(
     filter: &Filter,
     usages: bool,
     results: &mut Vec<FileResult>,
@@ -1059,25 +1064,42 @@ fn run_filter_pool(
     }
     let threads = std::thread::available_parallelism()
         .map_or(2, |n| n.get())
-        .min(MAX_SEARCH_THREADS)
-        .min(results.len());
-    let files = Mutex::new(results.iter_mut());
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| {
-                // 先取出下一个文件、放开锁，再处理：写在 `while let` 的条件里时，锁要到循环体
-                // 结束才放开，各线程只能轮流工作。
-                loop {
-                    let next = files.lock().unwrap_or_else(PoisonError::into_inner).next();
-                    let Some(file) = next else {
-                        break;
-                    };
-                    filter_file(filter, usages, file, dirty);
-                }
-            });
-        }
+        .min(MAX_SEARCH_THREADS);
+    for_each_file(results.iter_mut(), threads, |file| {
+        filter_file(filter, usages, file, dirty);
     });
     results.retain(|file| !file.matches.is_empty());
+}
+
+/// 由调用线程和帮手线程分担逐文件的工作，最多 `limit` 个文件同时进行。
+pub(in crate::app) fn for_each_file<T>(
+    files: impl ExactSizeIterator<Item = T> + Send,
+    limit: usize,
+    work: impl Fn(T) + Sync,
+) {
+    let threads = limit.min(files.len());
+    if threads <= 1 {
+        return files.for_each(work);
+    }
+    let files = Mutex::new(files);
+    let run = || loop {
+        // 取出文件后先放开锁，再处理，避免等待一次读取时阻塞其他线程。
+        let next = files.lock().unwrap_or_else(PoisonError::into_inner).next();
+        let Some(file) = next else { break };
+        work(file);
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..threads {
+            // 线程资源不足时，调用线程和已启动的线程仍会完成全部文件。
+            if std::thread::Builder::new()
+                .spawn_scoped(scope, run)
+                .is_err()
+            {
+                break;
+            }
+        }
+        run();
+    });
 }
 
 /// 剔除一个文件中不算数的命中。

@@ -67,9 +67,8 @@ impl App {
                 .get(i)
                 .map(|folder| self.recent_menu_icon(folder)),
             MenuCommand::GroupFolder(..) => Some(MenuIcon::Folder),
-            MenuCommand::ShowTab(i) | MenuCommand::CompareWithTab(i) => {
-                self.editor.documents.get(i).map(|_| MenuIcon::Tab(i))
-            }
+            MenuCommand::CompareWithTab(id) => self.tab_index(id).map(MenuIcon::Tab),
+            MenuCommand::ShowTab(i) => self.editor.documents.get(i).map(|_| MenuIcon::Tab(i)),
             MenuCommand::UseLanguage(_) | MenuCommand::UsePlainText => {
                 let language = match command {
                     MenuCommand::UseLanguage(i) => self.editor.languages().get(i).copied()?,

@@ -520,6 +520,10 @@ workspace-tip-git-refresh = Refresh
 workspace-tip-more-actions = More actions
 workspace-tip-more-buttons = More Buttons
 workspace-tip-file-details = { $size } · Modified { $time }
+workspace-tip-changed-files = { $count ->
+    [one] One changed file
+   *[other] { $count } changed files
+}
 workspace-tip-missed-notices = Missed notices
 workspace-tip-notices = Recent notices
 workspace-tip-show-as-tree = Show as Tree

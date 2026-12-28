@@ -869,20 +869,24 @@ impl App {
         }
     }
 
-    /// 上下移动选中项，`down` 为 `true` 时向下；到达两端后停止，不绕回。
+    /// 上下移动选中项，`down` 为 `true` 时向下。命令面板的首尾两项可以互相跳转。
     pub(in crate::app) fn picker_move(&mut self, down: bool) {
-        if self.overlays.picker.hits.is_empty() {
+        let len = self.overlays.picker.hits.len();
+        if len == 0 {
             return;
         }
 
-        let last = self.overlays.picker.hits.len() - 1;
+        let selected = self.overlays.picker.selected;
         self.overlays.picker.default = None;
         self.overlays.picker.selected = if self.picker_lists_branches() {
             self.branch_picker_step(down)
+        } else if self.picker_lists_commands() {
+            let step = if down { 1 } else { len - 1 };
+            (selected + step) % len
         } else if down {
-            (self.overlays.picker.selected + 1).min(last)
+            (selected + 1).min(len - 1)
         } else {
-            self.overlays.picker.selected.saturating_sub(1)
+            selected.saturating_sub(1)
         };
 
         self.picker_reveal();

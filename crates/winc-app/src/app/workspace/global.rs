@@ -554,9 +554,7 @@ impl App {
         if let Some(seed) = seed
             && seed != self.panels.global.query.text()
         {
-            self.panels.global.query.remember();
-            let q = self.panels.global.query.text().to_owned();
-            self.record_search_history(&q);
+            self.remember_query(SearchHistorySource::Panel);
             self.panels.global.query.set_text(&seed);
             self.global_changed(true);
         } else {
@@ -826,7 +824,7 @@ impl App {
                 };
                 self.set_focus(focus);
             }
-            PanelButton::History => self.open_search_history(true),
+            PanelButton::History => self.open_search_history(SearchHistorySource::Panel),
             PanelButton::Case | PanelButton::Word | PanelButton::Regex => {
                 match button {
                     PanelButton::Case => g.case_sensitive = !g.case_sensitive,

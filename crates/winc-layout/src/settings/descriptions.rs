@@ -64,6 +64,7 @@ impl Setting {
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
             Setting::TreeSortOrder => Some(t!("settings-tree-sort-order-desc")),
             Setting::TreeDetails => Some(t!("settings-tree-details-desc")),
+            Setting::TreeGitStatus => Some(t!("settings-tree-git-status-desc")),
             Setting::TreeStickyScroll => Some(t!("settings-tree-sticky-scroll-desc")),
             Setting::TreeIndentGuides => Some(t!("settings-tree-indent-guides-desc")),
             Setting::ExpandLongNames => Some(t!("settings-expand-long-names-desc")),

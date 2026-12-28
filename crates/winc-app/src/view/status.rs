@@ -1026,15 +1026,11 @@ fn draw_command_line(app: &mut App, frame: &mut Frame<'_>) {
 /// `↑M`。
 fn branch_label(status: &winc_editor::git::Status) -> Option<String> {
     use winc_editor::git::Head;
-    let mut label = match status.head.as_ref()? {
+    let label = match status.head.as_ref()? {
         Head::Branch(name) => name.clone(),
         Head::Detached(oid) => format!("({oid})"),
     };
-    for count in git::track::counts(status.ahead, status.behind) {
-        label.push(' ');
-        label.push_str(&count.text);
-    }
-    Some(label)
+    Some(git::track::with_counts(label, status.ahead, status.behind))
 }
 
 /// 把 [`branch_label`] 写出的文字（其后可以接着 ` · ` 和正在做的事）拆成分支名、提交数和其余

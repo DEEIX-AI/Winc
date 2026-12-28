@@ -222,7 +222,8 @@ impl Action {
             | FormatSelection
             | Fix
             | CompareWithClipboard
-            | CompareWithSaved => Group::Edit,
+            | CompareWithSaved
+            | CompareOpenTabs => Group::Edit,
             Find | Replace | FindNext | FindPrevious | HighlightWord | ClearWordHighlights
             | ReplaceOne | ReplaceAll | SelectAllMatches | ToggleCase | ToggleWord
             | ToggleRegex | FilterLines | FindInFiles | OpenSearchDialog | ReplaceInFiles

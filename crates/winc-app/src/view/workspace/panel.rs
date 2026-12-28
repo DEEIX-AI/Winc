@@ -6,7 +6,7 @@ use cpui_render::{Font, Frame, Rect};
 use winc_i18n::t;
 
 use super::*;
-use crate::app::{Focus, OutlineTarget, PickerPart, ResultRow, SyncState};
+use crate::app::{Focus, OutlineTarget, PickerPart, ResultRow, SearchHistorySource, SyncState};
 use winc_layout::{
     PANEL_CHEVRON, PANEL_LEFT, PANEL_TEXT, PanelButton, PanelParts, PanelTool, RowAction,
     SearchButton, SidebarView, row_actions,
@@ -285,7 +285,7 @@ fn draw_panel_inputs(
         parts.history,
         panel,
         hovered(PanelButton::History),
-        true,
+        SearchHistorySource::Panel,
     );
 
     // 过渡途中文字按过渡结束后的高度排版，只绘制在当前的框内。

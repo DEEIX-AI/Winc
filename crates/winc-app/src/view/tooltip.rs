@@ -187,7 +187,7 @@ pub(super) fn keep_long_names_in_place(app: &mut App, frame: &mut Frame<'_>) {
         let row = workspace::sidebar::overflow_row(app, index);
         if workspace::sidebar::tree_name_cut(app, frame, entry, row) {
             let mut text = (app.relative_path(&entry.path)).unwrap_or_else(|| entry.name.clone());
-            if let Some(details) = app.tree_details_of(index) {
+            if let Some(details) = workspace::sidebar::tree_details(app, index) {
                 text = format!("{text}\n{details}");
             }
             tip = Some((row, text));
@@ -211,13 +211,15 @@ pub(super) fn keep_long_names_in_place(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.name_tip = tip;
 }
 
-/// 返回鼠标所在的文件树中文件的详情（设置 `tree.showDetails` 打开时）：对着这一行，文字是大小和
-/// 修改时间。
+/// 返回鼠标所在的文件树行及其文件详情或仓库摘要。
 fn tree_tip(app: &App) -> Option<(Rect, String)> {
     let Hover::TreeRow(index) = app.pointer.hover else {
         return None;
     };
-    Some((app.hits.tree_hovered?, app.tree_details_of(index)?))
+    Some((
+        app.hits.tree_hovered?,
+        workspace::sidebar::tree_details(app, index)?,
+    ))
 }
 
 /// 返回鼠标所在按钮（查找条、文件树、侧栏、预览切换、格式工具栏等）的提示：对着的范围和文字；

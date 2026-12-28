@@ -68,7 +68,9 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::CloseRight => t!("menu-close-tabs-right"),
         MenuCommand::CloseLeft => t!("menu-close-tabs-left"),
         MenuCommand::OpenFiles => t!("cmd-open-selected"),
-        MenuCommand::CompareFiles => t!("menu-compare-selected"),
+        MenuCommand::CompareFiles | MenuCommand::CompareSelectedTabs(_) => {
+            t!("menu-compare-selected")
+        }
         MenuCommand::CommitCheck(true) => t!("menu-commit-check"),
         MenuCommand::CommitCheck(false) => t!("menu-commit-uncheck"),
         MenuCommand::CloseSaved => t!("menu-close-saved-tabs"),
@@ -482,7 +484,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::CompareWithSaved => t!("menu-compare-with-saved"),
         MenuCommand::CompareWithBranch => t!("menu-compare-with-branch"),
         MenuCommand::CompareWithPrevious => t!("menu-compare-with-previous"),
-        MenuCommand::CompareWithActive => t!("menu-compare-with-active-tab"),
+        MenuCommand::CompareWithActive(_) => t!("menu-compare-with-active-tab"),
         MenuCommand::FormatSelection => t!("cmd-format-selection"),
         MenuCommand::Fix => t!("cmd-fix"),
         MenuCommand::ToolAuto => t!("format-tool-auto"),

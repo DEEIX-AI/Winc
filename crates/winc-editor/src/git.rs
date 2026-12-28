@@ -500,6 +500,8 @@ pub struct Status {
     pub behind: u32,
     /// 有变化的文件，按 `git` 输出的顺序（路径排序）。
     pub entries: Vec<Entry>,
+    /// 暂存删除后又在原路径新建的文件数。每个这样的路径在 `entries` 里有两条记录。
+    pub recreated: usize,
     /// 各已跟踪文件的文本增删行数。读取状态时不统计，由调用方在此之后用 [`Git::line_counts`]
     /// 另行填入；未统计时为空。
     pub line_counts: LineCounts,

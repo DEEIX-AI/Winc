@@ -53,6 +53,8 @@ pub enum MenuTarget {
     Tree(Option<PathBuf>),
     /// 标签栏中的一个标签。
     Tab(DocumentId),
+    /// 比较命令的当前标签和可选的左栏标签。
+    CompareTabs(DocumentId, Vec<DocumentId>),
     /// 编辑区中当前标签的文字。
     Editor(DocumentId),
     /// 当前标签显示的图片（图片、SVG 的预览，含分栏预览右侧的 SVG）。
@@ -212,8 +214,8 @@ pub enum MenuTarget {
     NewTab,
     /// 右键点击标签栏「+」按钮：新建文件、打开文件/目录、最近打开的文件等。
     NewTabContext,
-    /// 搜索历史下拉列表：`true` 为全局搜索面板，`false` 为编辑区查找条。
-    SearchHistory(bool),
+    /// 搜索历史菜单对应的查询框和打开菜单时的条目，最新的在前。
+    SearchHistory(SearchHistorySource, std::sync::Arc<[String]>),
     /// LaTeX 预览右上角的错误数弹出的错误列表。
     LatexProblems,
     /// 状态栏中的语言服务器菜单。

@@ -76,6 +76,8 @@ pub enum DialogPart {
     Stop,
     /// 查询输入框。
     Query,
+    /// 查询框内的搜索历史。
+    History,
     /// 查询框右端的「过滤」：显示或隐藏文件掩码和「排除」。
     MaskToggle,
     /// 文件掩码输入框。
@@ -135,9 +137,10 @@ pub(crate) struct DialogParts {
     /// 范围分段控件的底槽和其中的四段（整个项目、目录、当前文件、打开的文件）。
     pub track: Rect,
     pub scopes: [Rect; 4],
-    /// 查询框、其中查询文字的区域、搜索选项开关和「过滤」。
+    /// 查询框、其中查询文字的区域、搜索历史、搜索选项开关和「过滤」。
     pub query_row: Rect,
     pub query: Rect,
+    pub history: Rect,
     pub options: [Rect; 3],
     pub mask_toggle: Rect,
     /// 文件掩码的输入框；隐藏时高度为 0。
@@ -387,14 +390,16 @@ impl App {
         if moved || before != d.query_of() {
             d.engine.clear();
         }
-        if dir.is_some() {
+        let keep_dir = dir.is_some();
+        if keep_dir {
             d.dir = dir;
-            return self.open_search_dialog_core((!query.is_empty()).then_some(query), true);
-        }
-        if query.is_empty() {
+        } else if query.is_empty() {
             return self.open_search_dialog();
         }
-        self.open_search_dialog_with(Some(query));
+        self.open_search_dialog_core((!query.is_empty()).then_some(query), keep_dir);
+        self.search_dialog
+            .query
+            .inherit_history_clear(&self.panels.global.query);
     }
 
     /// 打开对话框并限定在指定目录 `dir` 中搜索（如文件树右键「在文件夹中查找」）。
@@ -514,6 +519,7 @@ impl App {
         let d = &mut self.search_dialog;
         d.query.remember();
         d.query.set_text(&query);
+        d.query.inherit_history_clear(&self.bars.find.input);
         (d.case_sensitive, d.whole_word, d.regex) = (case, word, regex);
         d.scope = SearchScope::File;
         d.file_doc = Some(doc_id);
@@ -543,9 +549,7 @@ impl App {
     /// 关闭对话框，焦点回到编辑区。
     pub(in crate::app) fn close_search_dialog(&mut self) {
         self.search_dialog.open = false;
-        self.search_dialog.query.remember();
-        let query = self.search_dialog.query.text().to_owned();
-        self.record_search_history(&query);
+        self.remember_query(SearchHistorySource::Dialog);
         if matches!(
             self.focus,
             Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude
@@ -982,7 +986,7 @@ impl App {
             rect
         });
 
-        // 查询框内靠右依次是三个开关和「过滤」，都是正方形。
+        // 查询框内靠右依次是搜索历史、三个开关和「过滤」，都是正方形。
         let query_row = Rect::new(x, bar.bottom() + DIALOG_GAP, w, FIELD_H);
         let side = FIELD_H - 6.0;
         let square = |right: f32| Rect::new(right - side, query_row.y + 3.0, side, side);
@@ -990,11 +994,12 @@ impl App {
         let regex = square(mask_toggle.x - BUTTON_GAP);
         let word = square(regex.x - BUTTON_GAP);
         let case = square(word.x - BUTTON_GAP);
+        let history = square(case.x - BUTTON_GAP);
         let text_x = card.x + TEXT_X;
         let query = Rect::new(
             text_x,
             query_row.y,
-            (case.x - 8.0 - text_x).max(0.0),
+            (history.x - 8.0 - text_x).max(0.0),
             FIELD_H,
         );
         let mask_h = if self.search_dialog.mask_on {
@@ -1044,6 +1049,7 @@ impl App {
             scopes,
             query_row,
             query,
+            history,
             options: [case, word, regex],
             mask_toggle,
             mask,
@@ -1101,6 +1107,9 @@ impl App {
         }
         if parts.close.contains(x, y) {
             return Some(DialogPart::Close);
+        }
+        if parts.history.contains(x, y) {
+            return Some(DialogPart::History);
         }
         if let Some(i) = parts.options.iter().position(|r| r.contains(x, y)) {
             return Some(DialogPart::Option(i));
@@ -1191,6 +1200,7 @@ impl App {
                     rect,
                 };
             }
+            DialogPart::History => return self.open_search_history(SearchHistorySource::Dialog),
             DialogPart::Option(i) => {
                 let buttons = [PanelButton::Case, PanelButton::Word, PanelButton::Regex];
                 self.toggle_search_dialog_option(buttons[i]);

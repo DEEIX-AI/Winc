@@ -311,6 +311,7 @@ const TREE: &[Field] = &[
     bool_field!("previewOnClick", preview_on_click),
     bool_field!("autoReveal", tree_auto_reveal),
     bool_field!("showDetails", tree_show_details),
+    bool_field!("showGitStatus", tree_show_git_status),
     bool_field!("stickyScroll", tree_sticky_scroll),
     bool_field!("showIndentGuides", tree_show_indent_guides),
     path_separator_field!("copyPathSeparator", copy_path_separator),

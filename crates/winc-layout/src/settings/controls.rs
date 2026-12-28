@@ -150,6 +150,7 @@ impl Setting {
             | Setting::AutoPair(_)
             | Setting::CompactFolders
             | Setting::TreeDetails
+            | Setting::TreeGitStatus
             | Setting::TreeStickyScroll
             | Setting::TreeIndentGuides
             | Setting::ExpandLongNames

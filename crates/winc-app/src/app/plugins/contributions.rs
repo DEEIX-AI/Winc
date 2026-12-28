@@ -1309,8 +1309,8 @@ pub(super) fn load_plugin_localization(
 
 mod debuggers;
 mod tools;
-pub(super) use tools::plugin_bins;
 use tools::*;
+pub(super) use tools::{permits_tool, plugin_bins};
 
 #[cfg(test)]
 mod tests;

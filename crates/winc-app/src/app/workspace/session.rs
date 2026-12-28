@@ -1047,7 +1047,15 @@ impl App {
         let system_changed = system_recents_changed(&self.state, &state);
         let plugins_changed = self.plugins_wanted() && self.state.plugin_approvals_changed(&state);
         let changelists_changed = self.state.changelists != state.changelists;
+        let history_changed = self.state.search_history != state.search_history;
         self.adopt_state(state);
+        if history_changed {
+            if self.state.search_history.is_empty() {
+                self.clear_search_history_fields();
+            } else {
+                self.sync_search_history_fields();
+            }
+        }
         if changelists_changed {
             self.sync_changelists();
         }

@@ -102,7 +102,13 @@ impl App {
                 self.ask_delete_all(paths, false);
             }
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
-            MenuTarget::Tab(id) => self.run_tab_command(command, id),
+            MenuTarget::Tab(id) | MenuTarget::CompareTabs(id, _) => match command {
+                MenuCommand::CompareSelectedTabs(pair) => self.compare_tabs(pair),
+                MenuCommand::CompareWithActive(base) | MenuCommand::CompareWithTab(base) => {
+                    self.compare_tabs([base, id]);
+                }
+                _ => self.run_tab_command(command, id),
+            },
             MenuTarget::CommitFile(root, paths) => {
                 self.run_commit_file_command(command, root, paths)
             }
@@ -850,8 +856,12 @@ impl App {
                 MenuCommand::RunEdit => self.edit_run_configs(),
                 _ => {}
             },
-            MenuTarget::SearchHistory(global) => match command {
-                MenuCommand::PickSearchHistory(i) => self.pick_search_history(global, i),
+            MenuTarget::SearchHistory(source, queries) => match command {
+                MenuCommand::PickSearchHistory(i) => {
+                    if let Some(query) = queries.get(i) {
+                        self.pick_search_history(source, query);
+                    }
+                }
                 MenuCommand::ClearSearchHistory => self.clear_search_history(),
                 _ => {}
             },
@@ -1223,13 +1233,6 @@ impl App {
             MenuCommand::Save => self.save_tab(id, false),
             MenuCommand::SaveAs => self.pick(Pick::SaveAs(id)),
             MenuCommand::Rename => self.open_tab_rename(id),
-            MenuCommand::CompareFiles => {
-                if let [left, right] = targets.as_slice() {
-                    self.compare_with_tab(*left, docs[*right].id);
-                }
-            }
-            MenuCommand::CompareWithActive => self.compare_with_active(id),
-            MenuCommand::CompareWithTab(i) => self.compare_with_tab(i, id),
             MenuCommand::FileHistory => {
                 if let Some(path) = path {
                     self.git_file_history(&path);

@@ -77,7 +77,7 @@ pub struct Config {
     /// 发送 `.http` 请求后是否把响应显示在请求文件旁边的窗格里（没有分屏时向右拆分），默认为否，
     /// 响应在当前窗格的标签中显示。
     pub http_split_response: Option<bool>,
-    /// 单击定义、实现、用法等位置浮窗中的一项时是否在旁边的窗格打开，默认为是。
+    /// 单击定义、实现、用法等位置浮窗中的一项时是否在旁边的窗格打开，默认为否。
     pub open_places_beside: Option<bool>,
     /// 前台窗格最多同时打开的标签数；超出时关闭最久没有使用的、没有未保存修改且未固定的标签。
     /// 0 或未设置为不限制。可用范围见 [`Config::MAX_TABS_RANGE`]。
@@ -359,6 +359,8 @@ pub struct Config {
     pub copy_relative_path_separator: Option<PathSeparator>,
     /// 鼠标停在文件树的文件上时是否显示它的大小和修改时间；未设置时不显示。
     pub tree_show_details: Option<bool>,
+    /// 在文件树的仓库根目录旁显示分支，悬停时显示改动文件数和上游差异，默认为是。
+    pub tree_show_git_status: Option<bool>,
     /// 滚动文件树时是否将上级目录固定在顶部，默认为是。
     pub tree_sticky_scroll: Option<bool>,
     /// 是否显示文件树的缩进参考线，默认为是。

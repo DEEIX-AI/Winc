@@ -234,6 +234,7 @@ impl Action {
             Fix => "Fix All Problems",
             CompareWithClipboard => "Compare with Clipboard",
             CompareWithSaved => "Compare with Saved Version",
+            CompareOpenTabs => "Compare Open Tabs",
             Find => "Find",
             Replace => "Replace",
             FindNext => "Find Next",

@@ -268,7 +268,8 @@ impl Hover {
                 )
                 | Hover::RowAction(..)
                 | Hover::SearchDialog(
-                    workspace::search_dialog::DialogPart::Option(_)
+                    workspace::search_dialog::DialogPart::History
+                        | workspace::search_dialog::DialogPart::Option(_)
                         | workspace::search_dialog::DialogPart::MaskToggle
                         | workspace::search_dialog::DialogPart::Ignored
                         | workspace::search_dialog::DialogPart::Dock

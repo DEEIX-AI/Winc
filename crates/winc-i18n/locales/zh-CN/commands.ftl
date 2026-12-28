@@ -233,6 +233,7 @@ cmd-format-selection = 格式化所选内容
 cmd-fix = 修复问题
 cmd-compare-with-clipboard = 与剪贴板比较
 cmd-compare-with-saved = 与已保存的版本比较
+cmd-compare-open-tabs = 比较已打开的标签
 cmd-find = 查找
 cmd-replace = 替换
 cmd-find-next = 查找下一个
