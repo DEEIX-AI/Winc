@@ -1,0 +1,103 @@
+{
+  "manifestVersion": 1,
+  "type": "code",
+  "id": "winc.agents",
+  "name": "%name%",
+  "description": "%description%",
+  "version": "0.1.0",
+  "winc": ">=0.4.0",
+  "permissions": [
+    {
+      "kind": "process",
+      "command": "${plugin:dir}/.winc-bin/winc-agent"
+    },
+    {
+      "kind": "process",
+      "command": "${plugin:dir}/.winc-bin/winc-agent.exe"
+    },
+    {
+      "kind": "process",
+      "command": "claude"
+    },
+    {
+      "kind": "process",
+      "command": "codex"
+    },
+    {
+      "kind": "process",
+      "command": "opencode"
+    },
+    {
+      "kind": "file",
+      "scope": "all"
+    }
+  ],
+  "main": {
+    "command": {
+      "default": "${plugin:dir}/.winc-bin/winc-agent",
+      "windows": "${plugin:dir}/.winc-bin/winc-agent.exe"
+    }
+  },
+  "contributes": {
+    "pages": [
+      {
+        "id": "agents",
+        "title": "%name%",
+        "where": "panel"
+      },
+      {
+        "id": "task",
+        "title": "%task%",
+        "opens": [
+          "*.wincagent"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "command": "main:winc.agents.new",
+        "where": "tabBar",
+        "title": "%task%",
+        "icon": "winc:add"
+      },
+      {
+        "command": "page:winc.agents.agents",
+        "where": "tabBar",
+        "title": "%name%",
+        "icon": "winc:layers"
+      }
+    ],
+    "keybindings": [
+      {
+        "key": "ctrl+alt+a",
+        "command": "main:winc.agents.new"
+      }
+    ],
+    "settings": [
+      {
+        "key": "defaultAgent",
+        "title": "%defaultAgent%",
+        "type": "string",
+        "default": "claude"
+      },
+      {
+        "key": "claude",
+        "title": "%claude%",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "codex",
+        "title": "%codex%",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "opencode",
+        "title": "%opencode%",
+        "type": "string",
+        "default": ""
+      }
+    ]
+  }
+}

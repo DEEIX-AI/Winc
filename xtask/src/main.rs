@@ -32,6 +32,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+mod agents;
 mod bench;
 #[cfg(unix)]
 mod dev;
@@ -51,6 +52,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
     let result = match args.first().map(String::as_str) {
+        Some("agents") => agents::build(),
         Some("samples") => samples::samples().map(|_| true).map_err(|e| e.to_string()),
         Some("app") => app_options(&args[1..])
             .and_then(|(target, prebuilt)| dmg::app(target, prebuilt))
@@ -92,7 +94,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "用法：cargo xtask samples | bench [次数] | app [--target 目标] [--no-build] | icons 目录 | file-icons [--preview 路径] | server [目标…] | sparkle | linux-appcast 目录 地址 AppImage… | windows-appcast 目录 地址 安装包… | dmg [--app 路径] [--output 路径] | test [--all] [--base 提交] [-- 参数] | tidy | vim-fixtures [--check] [--full] [--vim 路径]"
+                "用法：cargo xtask agents | samples | bench [次数] | app [--target 目标] [--no-build] | icons 目录 | file-icons [--preview 路径] | server [目标…] | sparkle | linux-appcast 目录 地址 AppImage… | windows-appcast 目录 地址 安装包… | dmg [--app 路径] [--output 路径] | test [--all] [--base 提交] [-- 参数] | tidy | vim-fixtures [--check] [--full] [--vim 路径]"
             );
             return ExitCode::from(2);
         }

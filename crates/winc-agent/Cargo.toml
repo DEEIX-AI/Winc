@@ -1,0 +1,16 @@
+[package]
+name = "winc-agent"
+description = "编码 agent 的客户端：经 Agent Client Protocol 驱动本机安装的 agent 程序。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+winc-config.workspace = true
+winc-lsp.workspace = true
+
+[lints]
+workspace = true

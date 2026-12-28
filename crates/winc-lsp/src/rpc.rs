@@ -1,5 +1,5 @@
-//! 通用的 JSON-RPC 对端：复用语言服务器的进程与消息帧，正文在读取线程中交给调用方给出的函数
-//! 转换后再取出。
+//! 通用的 JSON-RPC 对端：复用语言服务器的进程与管道，消息按 `Content-Length` 报头或按行定界
+//! （[`Framing`]），正文在读取线程中交给调用方给出的函数转换后再取出。
 
 use std::collections::VecDeque;
 use std::io::{self, BufReader, BufWriter};
@@ -55,6 +55,18 @@ pub enum Ended {
     Unknown,
     /// 收发管道出错或收件箱无法继续接收消息。
     Transport,
+}
+
+/// 消息在管道中的定界方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Framing {
+    /// `Content-Length` 报头加正文，语言服务器与调试适配器的写法。
+    #[default]
+    Header,
+    /// 每条消息占一行：正文之后是一个换行符，正文自身不含换行符。
+    ///
+    /// 行的长度事先未知，单条正文的上限按换行符之前的字节数计，超过时整行丢弃。
+    Lines,
 }
 
 /// 收件箱中的消息计入总量上限的字节数。
@@ -224,6 +236,8 @@ struct Shared<M> {
     slots: AtomicUsize,
     send: Mutex<Option<SyncSender<Output>>>,
     control: Mutex<Option<Box<dyn Control>>>,
+    /// 消息的定界方式。
+    framing: Framing,
     /// 有新条目时的唤醒回调。
     wake: Box<dyn Fn() + Send + Sync>,
 }
@@ -317,8 +331,8 @@ struct Output {
 
 /// 一个子进程上的 JSON-RPC 对端，所有操作都不阻塞调用线程。
 ///
-/// 消息体按 `Content-Length` 定界，进程、管道与线程的处理与语言服务器客户端相同。
-/// 释放句柄时终止进程及其派生的进程，回收工作交给后台线程。
+/// 进程、管道与线程的处理与语言服务器客户端相同；消息体按 [`Framing`] 定界。释放句柄时终止进程及
+/// 其派生的进程，回收工作交给后台线程。
 pub struct Peer<M = String> {
     /// 与后台线程共用的状态。
     shared: Arc<Shared<M>>,
@@ -335,7 +349,7 @@ impl<M: Body + Send + 'static> Peer<M> {
     pub const DRAIN_TIMEOUT: Duration = DRAIN_WAIT;
 
     /// 按 `launch` 启动进程，接收的单条正文上限为 `max_message` 字节，每条正文在读取线程中经
-    /// `decode` 转换后入队。
+    /// `decode` 转换后入队。消息体按 `Content-Length` 报头定界。
     ///
     /// `wake` 在后台线程中调用，收件箱非空时合并唤醒，检测到退出时单独唤醒。
     ///
@@ -344,6 +358,21 @@ impl<M: Body + Send + 'static> Peer<M> {
     /// 进程无法启动或后台线程无法创建时返回错误。
     pub fn start_with(
         launch: Launch,
+        max_message: u64,
+        decode: impl Fn(String) -> M + Send + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        Self::start_framed_with(launch, Framing::Header, max_message, decode, wake)
+    }
+
+    /// 同 [`Self::start_with`]，消息体按 `framing` 定界。
+    ///
+    /// # Errors
+    ///
+    /// 进程无法启动或后台线程无法创建时返回错误。
+    pub fn start_framed_with(
+        launch: Launch,
+        framing: Framing,
         max_message: u64,
         decode: impl Fn(String) -> M + Send + 'static,
         wake: impl Fn() + Send + Sync + 'static,
@@ -374,6 +403,7 @@ impl<M: Body + Send + 'static> Peer<M> {
             slots: AtomicUsize::new(0),
             send: Mutex::new(Some(send)),
             control: Mutex::new(Some(control)),
+            framing,
             wake: Box::new(wake),
         });
         let interrupts = [input, stdout.interrupt()?, stderr.interrupt()?];
@@ -392,7 +422,11 @@ impl<M: Body + Send + 'static> Peer<M> {
                     {
                         break;
                     }
-                    let result = transport::write(&mut stdin, &(output.encode)());
+                    let body = (output.encode)();
+                    let result = match writer.framing {
+                        Framing::Header => transport::write(&mut stdin, &body),
+                        Framing::Lines => transport::write_line(&mut stdin, &body),
+                    };
                     writer.writing.fetch_sub(output.bytes, Ordering::Relaxed);
                     writer.slots.fetch_sub(1, Ordering::Release);
                     if result.is_err() {
@@ -607,15 +641,18 @@ fn read_frames<M: Body>(
             return Ok(());
         }
         let mut overflow = None;
-        let frame = transport::read_with_overflow(
-            &mut stdout,
-            &mut body,
-            max_message,
-            |reader, length| {
-                overflow = M::oversized(reader, length)?;
-                Ok(())
-            },
-        )?;
+        let frame = match shared.framing {
+            Framing::Header => transport::read_with_overflow(
+                &mut stdout,
+                &mut body,
+                max_message,
+                |reader, length| {
+                    overflow = M::oversized(reader, length)?;
+                    Ok(())
+                },
+            )?,
+            Framing::Lines => transport::read_line(&mut stdout, &mut body, max_message)?,
+        };
         match frame {
             Frame::Message => match String::from_utf8(std::mem::take(&mut body)) {
                 Ok(text) => shared.push(Incoming::Message(decode(text))),
@@ -794,4 +831,87 @@ fn grandchild_holding_pipes_does_not_hang_exit_detection() {
     let peer = Peer::start_with(Launch::Command(command), 1 << 20, |s| s, || {}).unwrap();
     let exit = peer.exit_handle();
     assert!(exit.wait(Duration::from_secs(5)));
+}
+
+/// 测试用的进程控制：没有真实的进程，`kill` 不做任何事。
+#[cfg(test)]
+struct PipeControl;
+
+#[cfg(test)]
+impl Control for PipeControl {
+    fn id(&self) -> Option<u32> {
+        None
+    }
+
+    fn try_wait(&mut self) -> io::Result<Option<Exit>> {
+        Ok(None)
+    }
+
+    fn wait(&mut self) -> io::Result<Exit> {
+        Ok(Exit {
+            code: Some(0),
+            success: true,
+            text: String::new(),
+        })
+    }
+
+    fn kill(&mut self) {}
+}
+
+/// 按行定界时发出的一行经对端原样回来；正文带换行符的消息不会写出，会话以传输中断结束。
+#[test]
+fn line_framing_round_trips_over_pipes() {
+    use std::io::{BufRead, Write};
+
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+    let (input, our_writes) = io::pipe().unwrap();
+    let (its_writes, output) = io::pipe().unwrap();
+    let (errors, error_sink) = io::pipe().unwrap();
+    std::thread::spawn(move || {
+        // 对端：读到的每一行原样写回；标准输入关闭后结束，标准输出随之关闭。
+        let mut output = output;
+        let mut input = BufReader::new(input);
+        let mut line = String::new();
+        while input.read_line(&mut line).unwrap_or(0) > 0 {
+            let _ = output.write_all(line.as_bytes());
+            line.clear();
+        }
+    });
+    let peer = Peer::start_framed_with(
+        Launch::Spawned(Spawned {
+            stdin: Box::new(our_writes),
+            stdout: Box::new(its_writes),
+            stderr: Box::new(errors),
+            control: Box::new(PipeControl),
+        }),
+        Framing::Lines,
+        1 << 20,
+        |text| text,
+        || {},
+    )
+    .unwrap();
+    assert!(peer.send(body.to_owned()));
+    let (mut echoed, mut ended) = (false, false);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !(echoed && ended) {
+        assert!(Instant::now() < deadline, "会话没有按预期进行");
+        let (item, _) = peer.try_recv();
+        match item {
+            Some(Incoming::Message(text)) => {
+                assert!(!echoed, "带换行符的消息也被写出了：{text:?}");
+                assert_eq!(text, body);
+                echoed = true;
+                assert!(peer.send("{}\n{}".to_owned()));
+            }
+            Some(Incoming::Skipped(length)) => panic!("跳过了 {length} 字节"),
+            Some(Incoming::Stderr(line)) => panic!("标准错误：{line}"),
+            Some(Incoming::Exited(reason)) => {
+                assert_eq!(reason, Ended::Transport);
+                ended = true;
+            }
+            None => std::thread::sleep(EXIT_POLL),
+        }
+    }
+    drop(error_sink);
+    assert!(peer.exit_handle().wait(Duration::from_secs(5)));
 }

@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "xtask"]
+# `crates/*` 也匹配这个目录：CodeGraph 的本地索引，不是 crate。
+exclude = ["crates/.codegraph"]
 default-members = ["crates/winc"]
 
 [workspace.package]
@@ -12,6 +14,7 @@ repository = "https://github.com/DEEIX-AI/Winc"
 homepage = "https://winc.si"
 
 [workspace.dependencies]
+winc-agent = { path = "crates/winc-agent" }
 winc-config = { path = "crates/winc-config" }
 winc-core = { path = "crates/winc-core" }
 winc-emoji = { path = "crates/winc-emoji" }

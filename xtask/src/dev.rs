@@ -79,6 +79,8 @@ const LAYERS: &[(&str, &[&str])] = &[
             "winc-syntax",
         ],
     ),
+    // agent 的会话落盘用 `winc-config` 的 JSON 与数据目录，进程与管道用 `winc-lsp` 的对端。
+    ("winc-agent", &["winc-config", "winc-lsp"]),
     ("winc-config", &["winc-backend", "winc-i18n", "winc-syntax"]),
     ("winc-keymap", &["winc-config", "winc-i18n", "winc-preview"]),
     (

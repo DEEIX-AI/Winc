@@ -63,6 +63,95 @@ fn oversized_frames_are_skipped_and_the_next_frame_is_read() {
     assert!(read_limited(&mut truncated.as_slice(), &mut body, 4).is_err());
 }
 
+/// 按行读取时换行符和它前面的回车不属于正文，空行跳过，文件结束前的半行丢弃。
+#[test]
+fn lines_end_at_their_newline_and_blank_lines_are_skipped() {
+    let stream = b"{\"a\":1}\n\r\n{\"b\":\"x\\ny\"}\r\n{\"partial\":";
+    let mut reader = stream.as_slice();
+    let mut body = Vec::new();
+    let max = 1024;
+    assert!(matches!(
+        read_line(&mut reader, &mut body, max).unwrap(),
+        Frame::Message
+    ));
+    assert_eq!(body, b"{\"a\":1}");
+    assert!(matches!(
+        read_line(&mut reader, &mut body, max).unwrap(),
+        Frame::Message
+    ));
+    assert_eq!(body, b"{\"b\":\"x\\ny\"}");
+    assert!(matches!(
+        read_line(&mut reader, &mut body, max).unwrap(),
+        Frame::End
+    ));
+}
+
+/// 行比分段读入的上限长时各段接在一起；回车落在一段的末尾、换行符在下一段的开头时同样去掉。
+#[test]
+fn long_lines_are_joined_across_pieces() {
+    let fill = "x".repeat(LINE_PIECE as usize - 1);
+    let stream = format!("{fill}\r\n\"{fill}y\"\r\n").into_bytes();
+    let mut reader = stream.as_slice();
+    let mut body = Vec::new();
+    let max = 1 << 20;
+    assert!(matches!(
+        read_line(&mut reader, &mut body, max).unwrap(),
+        Frame::Message
+    ));
+    assert_eq!(body.len(), fill.len());
+    assert!(body.ends_with(b"x"));
+    assert!(matches!(
+        read_line(&mut reader, &mut body, max).unwrap(),
+        Frame::Message
+    ));
+    assert_eq!(body.len(), fill.len() + 3);
+    assert_eq!(body.first(), Some(&b'"'));
+    assert_eq!(&body[1..fill.len() + 1], fill.as_bytes());
+    assert_eq!(&body[fill.len() + 1..], b"y\"");
+    assert!(matches!(
+        read_line(&mut reader, &mut body, max).unwrap(),
+        Frame::End
+    ));
+}
+
+/// 超过上限的行读出并丢弃，长度按去掉换行符计，之后的行仍可读出。
+#[test]
+fn oversized_lines_are_skipped_and_the_next_line_is_read() {
+    let mut stream = b"hello\r\n".to_vec();
+    stream.extend_from_slice(format!("\"{}\"\n", "y".repeat(200_000)).as_bytes());
+    stream.extend_from_slice(b"{}\n");
+    let mut reader = stream.as_slice();
+    let mut body = Vec::new();
+    assert!(matches!(
+        read_line(&mut reader, &mut body, 4).unwrap(),
+        Frame::Skipped(5)
+    ));
+    assert!(matches!(
+        read_line(&mut reader, &mut body, 4).unwrap(),
+        Frame::Skipped(200_002)
+    ));
+    assert!(matches!(
+        read_line(&mut reader, &mut body, 4).unwrap(),
+        Frame::Message
+    ));
+    assert_eq!(body, b"{}");
+    assert!(matches!(
+        read_line(&mut reader, &mut body, 4).unwrap(),
+        Frame::End
+    ));
+}
+
+/// 按行写入时正文之后是换行符；正文自身含换行符时不写入。
+#[test]
+fn lines_are_written_with_a_terminator() {
+    let mut out = Vec::new();
+    write_line(&mut out, "{}").unwrap();
+    assert_eq!(out, b"{}\n");
+    out.clear();
+    assert!(write_line(&mut out, "{}\n{}").is_err());
+    assert!(out.is_empty());
+}
+
 /// 等待子进程管道关闭的测试时限（5 秒）。
 ///
 /// 为线程调度留出时间。测试中的子进程未被终止时 30 秒后才退出，时限远小于此。

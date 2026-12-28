@@ -3318,6 +3318,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "winc-agent"
+version = "0.0.0"
+dependencies = [
+ "winc-config",
+ "winc-lsp",
+]
+
+[[package]]
 name = "winc-app"
 version = "0.0.0"
 dependencies = [

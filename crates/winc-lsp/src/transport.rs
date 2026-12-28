@@ -30,6 +30,11 @@ const RETAINED_BODY: usize = 64 << 10;
 /// 保留最近的输出供排查启动和运行问题。持续输出时移除最早的字节，使日志内存不随运行时间增长。
 pub(crate) const LOG_BYTES: usize = 64 << 10;
 
+/// 按行读取时一次最多读入的字节数（64 KiB）。
+///
+/// 行的长度事先未知，分段读入后只保留上限以内的部分，超长的行不占内存。
+const LINE_PIECE: u64 = 64 << 10;
+
 /// 读取一帧的结果。
 pub(crate) enum Frame {
     /// `body` 中是一条完整的正文。
@@ -148,6 +153,63 @@ pub(crate) fn read_with_overflow(
     Ok(frame)
 }
 
+/// 读取一行，在 `body` 中写入换行符之前的内容，不含行尾的回车。
+///
+/// 空行不是消息，直接读下一行。行超过上限 `max` 时读出并丢弃，连接仍可继续使用。文件结束在一个
+/// 换行符之前到达时，剩下的半行不完整，一并丢弃。
+///
+/// # Errors
+///
+/// 读取失败时返回错误。
+pub(crate) fn read_line(
+    reader: &mut impl BufRead,
+    body: &mut Vec<u8>,
+    max: u64,
+) -> io::Result<Frame> {
+    body.clear();
+    body.shrink_to(RETAINED_BODY);
+    let mut piece = Vec::new();
+    loop {
+        let mut total = 0u64;
+        let mut ended = false;
+        // 本段之前最后读到的字节，用来认出落在上一段末尾的回车。
+        let mut last = None;
+        while !ended {
+            piece.clear();
+            let read = (&mut *reader)
+                .take(LINE_PIECE)
+                .read_until(b'\n', &mut piece)?;
+            if read == 0 {
+                return Ok(Frame::End);
+            }
+            let line = piece.as_slice();
+            ended = line.last() == Some(&b'\n');
+            let line = &line[..line.len() - usize::from(ended)];
+            if let Some(&byte) = line.last() {
+                last = Some(byte);
+            }
+            total = total.saturating_add(line.len() as u64);
+            if total <= max {
+                body.extend_from_slice(line);
+            }
+        }
+        // 行尾的回车属于换行符。分段读入时它可能在上一段的末尾、换行符在下一段的开头，因此整行
+        // 读完后再从正文上去掉。
+        if last == Some(b'\r') {
+            total = total.saturating_sub(1);
+            if total <= max {
+                body.pop();
+            }
+        }
+        if total > max {
+            return Ok(Frame::Skipped(total));
+        }
+        if !body.is_empty() {
+            return Ok(Frame::Message);
+        }
+    }
+}
+
 /// 构造报头数据无效时的读取错误。
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
@@ -161,6 +223,20 @@ fn invalid(message: &str) -> io::Error {
 pub(crate) fn write(writer: &mut impl Write, body: &str) -> io::Result<()> {
     write!(writer, "Content-Length: {}\r\n\r\n", body.len())?;
     writer.write_all(body.as_bytes())?;
+    writer.flush()
+}
+
+/// 按 UTF-8 字节数写入正文和一个换行符，然后刷新写入缓冲区。
+///
+/// # Errors
+///
+/// 正文含有换行符时不写入并返回错误：它会被对端读成几条消息。写入或刷新失败时返回管道错误。
+pub(crate) fn write_line(writer: &mut impl Write, body: &str) -> io::Result<()> {
+    if body.contains(['\n', '\r']) {
+        return Err(invalid("Message contains a line break"));
+    }
+    writer.write_all(body.as_bytes())?;
+    writer.write_all(b"\n")?;
     writer.flush()
 }
 

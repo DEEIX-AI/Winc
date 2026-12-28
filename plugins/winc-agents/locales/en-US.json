@@ -1,0 +1,9 @@
+{
+  "name": "Agents",
+  "description": "Run local coding agents in task tabs.",
+  "task": "New agent task",
+  "defaultAgent": "Default agent ID",
+  "claude": "Claude Code ACP command",
+  "codex": "Codex ACP command",
+  "opencode": "OpenCode ACP command"
+}

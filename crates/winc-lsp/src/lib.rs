@@ -15,7 +15,7 @@ pub use client::{
 };
 pub use position::{Change, Position, PositionEncoding, Range};
 pub use protocol::*;
-pub use rpc::{Body, Ended, ExitHandle, Incoming, Peer};
+pub use rpc::{Body, Ended, ExitHandle, Framing, Incoming, Peer};
 pub use server::{
     RootFs, RootMarkers, RootPick, file_path, file_uri, language_id, path_uri, root_info, uri_path,
 };
