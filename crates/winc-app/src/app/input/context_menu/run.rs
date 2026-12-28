@@ -1120,7 +1120,7 @@ impl App {
             }
             MenuCommand::Cut => self.copy(true),
             MenuCommand::Copy => self.copy(false),
-            MenuCommand::HexCopyText => self.copy_hex(true),
+            MenuCommand::HexCopyText => self.copy_hex(true, false),
             MenuCommand::SelectAll if self.hex_active() => self.select_all_hex(),
             MenuCommand::HexGoTo => self.open_goto(),
             MenuCommand::Paste => self.paste(),

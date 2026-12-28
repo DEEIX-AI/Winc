@@ -104,7 +104,10 @@ impl App {
         }
 
         // Vim 的普通与可视模式下，撤销、重做、复制、剪切、粘贴由 Vim 层按对应的命令执行。
-        let vim_keys = if self.vim.is_some() && self.focus == Focus::Editor && !self.lsp_renaming()
+        let vim_keys = if self.vim.is_some()
+            && self.focus == Focus::Editor
+            && !self.lsp_renaming()
+            && !self.hex_active()
         {
             self.vim_equivalent(action)
         } else {
@@ -280,6 +283,9 @@ impl App {
 
             Undo | Redo | Cut | Copy | Paste if vim_keys.is_some() => {
                 self.vim_feed(vim_keys.unwrap_or_default());
+            }
+            Undo | Redo if self.hex_active() => {
+                self.hex_undo(action == Redo);
             }
             // 两个文件的比较只读：撤销、重做作用于从这里复制过去的改动。
             Undo | Redo if self.file_pair_active() => self.step_file_copy(action == Redo),

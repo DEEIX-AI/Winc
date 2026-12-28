@@ -388,7 +388,8 @@ impl App {
             Focus::Editor if self.preview_has_focus() => false,
             Focus::Editor => self.editor.active().is_some_and(|doc| {
                 let diff = doc.diff.as_deref();
-                doc.edits_text()
+                doc.hex.is_some() && doc.readonly_reason().is_none()
+                    || doc.edits_text()
                     || diff.is_some_and(|v| v.editing.is_some() || v.read_caret().is_some())
             }),
             focus => focus.is_field(),

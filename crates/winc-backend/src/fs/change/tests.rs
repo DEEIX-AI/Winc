@@ -61,3 +61,16 @@ fn links_are_copied_as_links_to_the_same_target() {
     assert!(copy_symlink(dir.join("target.txt"), dir.join("copy3")).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn write_at_refuses_to_extend_a_shrunk_file() {
+    let dir = scratch("write-at-shrunk");
+    let path = dir.join("data.bin");
+    std::fs::write(&path, b"01234567").unwrap();
+    let error = write_at(&path, 7, b"AB").unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(std::fs::read(&path).unwrap(), b"01234567");
+    write_at(&path, 6, b"AB").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"012345AB");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

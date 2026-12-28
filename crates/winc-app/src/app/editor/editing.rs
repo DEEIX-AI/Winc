@@ -699,11 +699,9 @@ impl App {
         if self.copy_merge_side() {
             return;
         }
-        // 十六进制视图：复制选中的字节，写成十六进制；只读，不能剪切。
+        // 十六进制视图：复制选中的字节，写成十六进制；剪切时复制并清零选区。
         if self.hex_active() {
-            if !cut {
-                self.copy_hex(false);
-            }
+            self.copy_hex(false, cut);
             return;
         }
         // 表格：复制选中的单元格（表格只读，剪切也只复制）。

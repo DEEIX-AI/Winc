@@ -1,13 +1,14 @@
-//! 十六进制视图的交互：各栏的位置、点按和拖选字节、键盘移动、复制和转到偏移。
+//! 十六进制视图的交互：各栏的位置、点按和拖选字节、键盘移动、就地改写、撤销重做、复制和转到偏移。
 //!
 //! 绘制见 `view/editor/hex.rs`。每行一个编辑区行高，滚动用文档的通用逻辑（`scroll_line` 就是
 //! 第几行），顶上一行是列标题，不随内容滚动。
 //!
 //! 远端的文件按块在后台取回，取回后重绘；复制时在后台读取选中的字节，读完再放进剪贴板。
 
+use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use winc_editor::hex::{COPY_LIMIT, HexView, ROW, hex_text};
+use winc_editor::hex::{CLEAR_LIMIT, COPY_LIMIT, HexColumn, HexView, Nibble, ROW, ascii, hex_text};
 use winc_i18n::t;
 use winit::keyboard::{Key, NamedKey};
 
@@ -49,6 +50,15 @@ impl HexParts {
         self.ascii_x + i as f32 * self.cell
     }
 
+    /// 十六进制一栏里第 `i` 个字节的横坐标 `x` 落在哪一半。
+    pub(crate) fn nibble_at(&self, x: f32, i: u64) -> Nibble {
+        if (x - self.hex_at(i)) / self.cell < 1.0 {
+            Nibble::High
+        } else {
+            Nibble::Low
+        }
+    }
+
     /// 横坐标 `x` 处是一行中的第几个字节：在某一栏里按格算，两栏之间、超出右边的取最近的。
     fn column_at(&self, x: f32) -> u64 {
         let last = ROW - 1;
@@ -66,9 +76,11 @@ impl HexParts {
 #[derive(Default)]
 pub(crate) struct HexCopy {
     /// 最近一次复制的序号：较早发出的复制读完时不再放进剪贴板。
-    issued: u64,
+    pub(in crate::app) issued: u64,
     /// 读完的复制：（序号，是否按文字复制，读到的字节）。
-    done: Arc<Mutex<Option<CopyDone>>>,
+    pub(in crate::app) done: Arc<Mutex<Option<CopyDone>>>,
+    /// 剪切时读完要清零的范围：（发起时的文档，字节范围）。
+    pub(in crate::app) cut: Option<(Option<DocumentId>, Range<u64>)>,
 }
 
 /// 后台读完的一次复制：（序号，是否按文字复制，读到的字节）。
@@ -115,13 +127,27 @@ impl App {
     /// 在十六进制视图的 (`x`, `y`) 处按下：选中那个字节，按住 `⇧` 时扩大选区；之后拖动继续选。
     pub(in crate::app) fn hex_press(&mut self, x: f32, y: f32) {
         self.set_focus(Focus::Editor);
+        let parts = self.hex_parts();
         // 列标题一行不对应字节。
-        if y < self.hex_parts().body.y {
+        if y < parts.body.y {
             return self.request_redraw();
         }
+        let column = if x >= parts.ascii_x - parts.cell {
+            HexColumn::Ascii
+        } else {
+            HexColumn::Hex
+        };
         let extend = self.pointer.modifiers.shift_key();
         if let Some(at) = self.hex_byte_at(x, y) {
-            self.hex_view_mut(|view| view.move_to(at, extend));
+            let nibble = match column {
+                HexColumn::Hex => parts.nibble_at(x, at % ROW),
+                HexColumn::Ascii => Nibble::High,
+            };
+            self.hex_view_mut(|view| {
+                view.move_to(at, extend);
+                view.column = column;
+                view.nibble = nibble;
+            });
             self.pointer.drag = Drag::Hex;
         }
         self.request_redraw();
@@ -136,18 +162,29 @@ impl App {
         }
     }
 
-    /// 十六进制视图里的按键：方向键按字节、按行移动，翻页，`Home`、`End` 到行首行尾（`cmd` 时
-    /// 到文件开头结尾）；按住 `⇧` 时扩大选区。
+    /// 十六进制视图里的按键：十六进制栏左右键按半字节移动，其余方向键按字节、按行移动，翻页，
+    /// `Home`、`End` 到行首行尾（`cmd` 时到文件开头结尾）；按住 `⇧` 时扩大选区。
     pub(in crate::app) fn hex_key(&mut self, key: &Key, cmd: bool) {
         let Some(view) = self.editor.active().and_then(|d| d.hex.as_deref()) else {
             return;
         };
-        let (head, size) = (view.head, view.size());
+        let (head, size, column) = (view.head, view.size(), view.column);
+        let extend = self.pointer.modifiers.shift_key();
         let page = self.visible_lines().saturating_sub(2).max(1) as u64 * ROW;
         let last = size.saturating_sub(1);
+        if matches!(key, Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight))
+            && column == HexColumn::Hex
+        {
+            self.hex_view_mut(|view| {
+                view.step_nibble(*key == Key::Named(NamedKey::ArrowRight), extend);
+            });
+            self.reveal_hex();
+            self.request_redraw();
+            return;
+        }
         let at = match key {
             Key::Named(NamedKey::ArrowLeft) => head.saturating_sub(1),
-            Key::Named(NamedKey::ArrowRight) => head + 1,
+            Key::Named(NamedKey::ArrowRight) => (head + 1).min(last),
             Key::Named(NamedKey::ArrowUp) if head >= ROW => head - ROW,
             Key::Named(NamedKey::ArrowUp) => head,
             Key::Named(NamedKey::ArrowDown) if head + ROW <= last => head + ROW,
@@ -158,9 +195,12 @@ impl App {
             Key::Named(NamedKey::Home) => head - head % ROW,
             Key::Named(NamedKey::End) if cmd => last,
             Key::Named(NamedKey::End) => head - head % ROW + ROW - 1,
+            Key::Named(NamedKey::Backspace) => return self.hex_erase(true),
+            Key::Named(NamedKey::Delete) => return self.hex_erase(false),
+            Key::Named(NamedKey::Tab) => return self.hex_toggle_column(),
+            Key::Named(NamedKey::Escape) => return self.request_redraw(),
             _ => return,
         };
-        let extend = self.pointer.modifiers.shift_key();
         self.hex_view_mut(|view| view.move_to(at, extend));
         self.reveal_hex();
         self.request_redraw();
@@ -172,9 +212,211 @@ impl App {
         self.request_redraw();
     }
 
-    /// 复制选中的字节：`text` 时按 UTF-8 文字（无法解码的字节换成 U+FFFD），否则写成十六进制。
+    /// 十六进制视图不能编辑时返回原因。
+    fn hex_readonly_reason(&self) -> Option<&'static str> {
+        self.editor.active().and_then(|d| d.readonly_reason())
+    }
+
+    /// 切换十六进制栏和 ASCII 栏。
+    fn hex_toggle_column(&mut self) {
+        self.hex_view_mut(|view| {
+            view.column = match view.column {
+                HexColumn::Hex => HexColumn::Ascii,
+                HexColumn::Ascii => HexColumn::Hex,
+            };
+        });
+        self.request_redraw();
+    }
+
+    /// 键入 `text`：十六进制栏逐个数字改写光标所在的半字节并右移一位，ASCII 栏按可显示字符
+    /// 改写；有选区时按字节依次覆写选区。
+    pub(in crate::app) fn hex_type(&mut self, text: String) {
+        if let Some(reason) = self.hex_readonly_reason() {
+            return self.flash(reason);
+        }
+        let Some((column, range, size, nibble)) = self
+            .editor
+            .active()
+            .and_then(|d| d.hex.as_deref())
+            .map(|v| (v.column, v.selection(), v.size(), v.nibble))
+        else {
+            return;
+        };
+        if size == 0 {
+            return;
+        }
+        match column {
+            HexColumn::Hex => {
+                let digits: Vec<u8> = text
+                    .bytes()
+                    .filter_map(|b| char::from(b).to_digit(16).map(|d| d as u8))
+                    .collect();
+                if digits.is_empty() {
+                    return;
+                }
+                if range.end - range.start > 1 {
+                    // 选区按字节覆写：奇数个数字时最后一位没有配对，丢弃。
+                    let bytes: Vec<u8> = digits
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|pair| (pair[0] << 4) | pair[1])
+                        .collect();
+                    if !bytes.is_empty() && self.hex_require_range(range.clone()) {
+                        self.hex_view_mut(|v| {
+                            v.overwrite_selection(&bytes);
+                        });
+                        self.hex_changed();
+                        self.reveal_hex();
+                        self.request_redraw();
+                    }
+                    return;
+                }
+                if !self.hex_require_range(range.clone()) {
+                    return;
+                }
+                let mut done = 0;
+                self.hex_view_mut(|v| done = v.replace_nibbles(range.start, nibble, &digits));
+                if done > 0 {
+                    self.hex_view_mut(|v| {
+                        for _ in 0..done {
+                            v.step_nibble(true, false);
+                        }
+                    });
+                    self.hex_changed();
+                }
+                self.reveal_hex();
+                self.request_redraw();
+            }
+            HexColumn::Ascii => {
+                let bytes: Vec<u8> = text.bytes().filter(|&b| ascii(b).is_some()).collect();
+                if bytes.is_empty() || !self.hex_require_range(range.clone()) {
+                    return;
+                }
+                if range.end - range.start > 1 {
+                    self.hex_view_mut(|v| {
+                        v.overwrite_selection(&bytes);
+                    });
+                } else {
+                    let at = range.start;
+                    let mut done = 0;
+                    self.hex_view_mut(|v| done = v.overwrite(at, &bytes));
+                    if done > 0 {
+                        self.hex_view_mut(|v| v.move_to(at + done, false));
+                    }
+                }
+                self.hex_changed();
+                self.reveal_hex();
+                self.request_redraw();
+            }
+        }
+    }
+
+    /// `range` 的字节是否已就绪；远端缺块时会排进后台读取。
+    fn hex_range_ready(&self, range: Range<u64>) -> bool {
+        self.editor
+            .active()
+            .and_then(|d| d.hex.as_deref())
+            .is_some_and(|v| v.has_range(range))
+    }
+
+    /// 要求 `range` 已就绪，否则提示稍后重试。
+    fn hex_require_range(&mut self, range: Range<u64>) -> bool {
+        let ready = self.hex_range_ready(range);
+        if !ready {
+            self.flash(t!("hex-not-loaded"));
+        }
+        ready
+    }
+
+    /// hex 视图有改动后同步文档状态：递增版本号，保存完成时据此保留保存期间的新编辑。
+    fn hex_changed(&mut self) {
+        if let Some(doc) = self.editor.active_mut().filter(|d| d.hex.is_some()) {
+            doc.revision += 1;
+        }
+    }
+
+    /// 清零选中的字节，或在没有多字节选区时清零光标所在的半字节；`backspace` 为真时先左移
+    /// 一格再清零。
+    pub(in crate::app) fn hex_erase(&mut self, backspace: bool) {
+        if let Some(reason) = self.hex_readonly_reason() {
+            return self.flash(reason);
+        }
+        let Some((range, head, column)) = self
+            .editor
+            .active()
+            .and_then(|d| d.hex.as_deref())
+            .map(|v| (v.selection(), v.head, v.column))
+        else {
+            return;
+        };
+        if range.is_empty() {
+            return;
+        }
+        if range.end - range.start > 1 || column == HexColumn::Ascii {
+            let target = if backspace && range.end - range.start == 1 && head > 0 {
+                (head - 1)..head
+            } else {
+                range.clone()
+            };
+            if target.end - target.start > CLEAR_LIMIT {
+                let limit = winc_editor::size_text(CLEAR_LIMIT);
+                self.flash(t!("hex-clear-too-large", limit = limit));
+                return;
+            }
+            if !self.hex_require_range(target.clone()) {
+                return;
+            }
+            let zeros = vec![0; (target.end - target.start) as usize];
+            self.hex_view_mut(|v| {
+                v.overwrite(target.start, &zeros);
+                v.move_to(target.start, false);
+            });
+        } else {
+            if !self.hex_require_range(range.clone()) {
+                return;
+            }
+            self.hex_view_mut(|v| {
+                if backspace {
+                    v.step_nibble(false, false);
+                }
+                let (at, nibble) = (v.head, v.nibble);
+                v.clear_nibble(at, nibble);
+                if !backspace {
+                    v.step_nibble(true, false);
+                }
+            });
+        }
+        self.hex_changed();
+        self.reveal_hex();
+        self.request_redraw();
+    }
+
+    /// 撤销或重做一次十六进制编辑。
+    pub(in crate::app) fn hex_undo(&mut self, redo: bool) -> bool {
+        if self.hex_readonly_reason().is_some() {
+            return false;
+        }
+        let Some(view) = self.editor.active_mut().and_then(|d| d.hex.as_deref_mut()) else {
+            return false;
+        };
+        let done = if redo { view.redo() } else { view.undo() };
+        if done {
+            if let Some(doc) = self.editor.active_mut() {
+                doc.revision += 1;
+            }
+            self.reveal_hex();
+            self.request_redraw();
+        }
+        done
+    }
+
+    /// 复制或剪切选中的字节：`text` 时按 UTF-8 文字（无法解码的字节换成 U+FFFD），否则写成十六进制。
     /// 选中的超过 [`COPY_LIMIT`] 时不复制，在状态栏说明。
-    pub(in crate::app) fn copy_hex(&mut self, text: bool) {
+    pub(in crate::app) fn copy_hex(&mut self, text: bool, cut: bool) {
+        if cut && let Some(reason) = self.hex_readonly_reason() {
+            return self.flash(reason);
+        }
         let Some(view) = self.editor.active().and_then(|d| d.hex.as_deref()) else {
             return;
         };
@@ -188,9 +430,18 @@ impl App {
             self.flash(t!("hex-copy-too-large", limit = limit));
             return;
         }
+        if cut && len > CLEAR_LIMIT {
+            let limit = winc_editor::size_text(CLEAR_LIMIT);
+            self.flash(t!("hex-clear-too-large", limit = limit));
+            return;
+        }
+        if cut && !self.hex_range_ready(range.clone()) {
+            return self.flash(t!("hex-not-loaded"));
+        }
         // 远端的文件在后台读取，读完由 `poll_hex_copy` 放进剪贴板。
         if let Some(read) = view.fetch_bytes(range.clone()) {
             self.hex_copy.issued += 1;
+            self.hex_copy.cut = cut.then_some((self.editor.active().map(|d| d.id), range));
             let (ticket, done) = (self.hex_copy.issued, Arc::clone(&self.hex_copy.done));
             self.spawn_blocking_then(UserEvent::HexCopied, move || {
                 let bytes = read();
@@ -204,6 +455,13 @@ impl App {
         }
         let bytes = view.bytes(range.start, len);
         self.copy_bytes(&bytes, text);
+        if cut {
+            self.hex_view_mut(|v| {
+                v.clear_selection();
+            });
+            self.hex_changed();
+            self.request_redraw();
+        }
     }
 
     /// 把 `bytes` 放进剪贴板：`text` 时按 UTF-8 文字（无法解码的字节换成 U+FFFD），否则写成
@@ -217,7 +475,7 @@ impl App {
     }
 
     /// 收取后台读完的复制（见 [`App::copy_hex`]）：是最近一次复制时放进剪贴板，读取失败时提示
-    /// 原因。
+    /// 原因。剪切的清零作用于发起时的文档，期间换了标签也不影响。
     pub(in crate::app) fn poll_hex_copy(&mut self) {
         let done = self
             .hex_copy
@@ -229,8 +487,27 @@ impl App {
             return;
         };
         match bytes {
-            Ok(bytes) => self.copy_bytes(&bytes, text),
+            Ok(bytes) => {
+                self.copy_bytes(&bytes, text);
+                if let Some((Some(id), range)) = self.hex_copy.cut.take() {
+                    let zeros = vec![0; (range.end - range.start) as usize];
+                    let mut ready = false;
+                    if let Some(doc) = self.editor.document_mut(id)
+                        && let Some(view) = doc.hex.as_deref_mut()
+                    {
+                        ready = view.has_range(range.clone());
+                        if ready && view.overwrite(range.start, &zeros) > 0 {
+                            doc.revision += 1;
+                        }
+                    }
+                    if !ready {
+                        self.notify(NoticeKind::Warning, t!("hex-not-loaded"));
+                    }
+                    self.request_redraw();
+                }
+            }
             Err(e) => {
+                self.hex_copy.cut = None;
                 let message = t!("hex-copy-failed", error = e.to_string());
                 self.notify(NoticeKind::Error, message);
             }
@@ -335,12 +612,37 @@ impl App {
         }
     }
 
-    /// 把当前的十六进制视图换回文本，按 `encoding` 解码；文本在后台读取。
+    /// 把当前的十六进制视图换回文本，按 `encoding` 解码；有未保存改动时先确认放弃。
     pub(in crate::app) fn show_hex_as_text(&mut self, encoding: winc_editor::Encoding) {
-        let Some(index) = self.editor.active else {
+        let Some(doc) = self.editor.active() else {
             return;
         };
-        if self.editor.show_text(index, encoding) {
+        let id = doc.id;
+        if !doc.is_dirty() {
+            return self.show_hex_as_text_now(id, encoding);
+        }
+        if self.window.handle.is_some() {
+            let message = t!("workspace-reopen-confirm");
+            let detail = t!("workspace-reopen-confirm-detail");
+            let button = t!("workspace-reopen-discard");
+            self.show_confirm(message, detail, button, move |ok| {
+                ok.then_some(UserEvent::ShowHexAsText(id, encoding))
+            });
+            return;
+        }
+        self.flash(t!("workspace-reopen-dirty"));
+    }
+
+    /// 放弃当前十六进制视图的未保存改动，换成文本视图；文本在后台读取。
+    pub(in crate::app) fn show_hex_as_text_now(
+        &mut self,
+        id: DocumentId,
+        encoding: winc_editor::Encoding,
+    ) {
+        let Some(index) = self.editor.index_of(id) else {
+            return;
+        };
+        if self.editor.show_text(index, encoding) && self.editor.active == Some(index) {
             self.load_active_in_background();
             self.relayout();
             self.request_redraw();

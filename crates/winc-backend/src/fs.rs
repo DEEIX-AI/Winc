@@ -20,7 +20,7 @@ pub use bounded::{
 };
 pub use change::{
     Destination, copy, copy_symlink, copy_watched, create_dir, create_dir_all, create_new,
-    remove_all, remove_file, rename, set_mode, write,
+    remove_all, remove_file, rename, set_mode, write, write_at,
 };
 pub use dir::{Entry, ReadDir, read_dir};
 pub use open::{Handle, Opened, open};

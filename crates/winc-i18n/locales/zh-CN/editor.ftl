@@ -307,11 +307,15 @@ hex-offset = 偏移
 hex-status-offset = 偏移 { $offset }
 hex-status-selected = 偏移 { $offset } · 已选 { $count } 字节
 hex-copy-too-large = 选中的内容超过 { $limit }，没有复制
+hex-clear-too-large = 选中的内容超过 { $limit }，没有清零
+hex-not-loaded = 所选字节尚未从远端取回，请稍后重试
+hex-cannot-compare = 十六进制视图不能与磁盘版本比较
 hex-copy-failed = 无法读取选中的字节：{ $error }
 hex-goto-title = 转到偏移
 hex-goto-placeholder = 0x4E、78 或 0x10+8
 hex-goto-total = 共 { $size }
-editor-readonly-hex = 十六进制视图只能查看
+editor-readonly-hex = 此文件为只读，十六进制视图不能保存修改
+editor-save-as-hex = 十六进制视图只能保存原文件，不能另存为
 editor-definition-in-dependencies = 项目中没有「{ $name }」的定义，正在依赖目录中查找…
 
 ## HTTP 请求文件。

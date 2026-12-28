@@ -291,7 +291,8 @@ impl App {
                     return;
                 };
                 if let Some(view) = doc.hex.as_deref() {
-                    break 'editor hex_menu(view.size() > 0);
+                    let editable = doc.readonly_reason().is_none();
+                    break 'editor hex_menu(view.size() > 0, editable);
                 }
                 // 三栏合并/审阅的左右只读栏：只给「复制」和该栏的「逐行追溯」，不混入编辑区命令。
                 if let Some(part) = self

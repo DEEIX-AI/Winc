@@ -566,14 +566,15 @@ pub fn docked_search_menu(named: bool, inside: bool) -> Vec<MenuEntry> {
     menu
 }
 
-/// 返回十六进制视图的右键菜单：复制（写成十六进制）、按文字复制、全选、转到偏移。
+/// 返回十六进制视图的右键菜单：复制、剪切（复制后清零）、按文字复制、全选、转到偏移。
 ///
-/// `selected` 为 `false`（空文件）时不能复制。
-pub fn hex_menu(selected: bool) -> Vec<MenuEntry> {
+/// `selected` 为 `false`（空文件）时不能复制；`editable` 为假时不能剪切。
+pub fn hex_menu(selected: bool, editable: bool) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
     vec![
         Item(Copy, selected),
+        Item(Cut, selected && editable),
         Item(HexCopyText, selected),
         Separator,
         Item(SelectAll, true),

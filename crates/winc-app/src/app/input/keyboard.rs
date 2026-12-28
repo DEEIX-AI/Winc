@@ -617,7 +617,19 @@ impl App {
             return;
         }
         if self.hex_active() {
-            self.hex_key(event.key, cmd);
+            let control = cmd || self.pointer.modifiers.control_key();
+            let text = event.text.map(str::to_owned).or_else(|| match event.key {
+                Key::Character(c) => Some(c.to_string()),
+                _ => None,
+            });
+            if !control
+                && let Some(text) = text
+                && !text.chars().any(char::is_control)
+            {
+                self.insert_typed_text(text);
+            } else {
+                self.hex_key(event.key, cmd);
+            }
             return;
         }
         if self.editor.active().is_some_and(|d| d.diff.is_some()) {

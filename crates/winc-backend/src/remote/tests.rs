@@ -530,3 +530,64 @@ fn oversized_upload_confines_root_before_spill_and_emits_single_error() {
     assert!(wire::read_frame(&mut client_in).unwrap().is_none());
     server.join().unwrap().unwrap();
 }
+
+#[test]
+fn write_at_sends_path_offset_and_content() {
+    let (mut requests, output) = io::pipe().unwrap();
+    let (input, mut replies) = io::pipe().unwrap();
+    let responder = thread::spawn(move || {
+        let hello = wire::read_frame(&mut requests).unwrap().unwrap();
+        assert_eq!(hello.kind, kind::HELLO);
+        wire::write_frame(
+            &mut replies,
+            kind::OK,
+            hello.id,
+            &wire::VERSION.to_le_bytes(),
+        )
+        .unwrap();
+        let frame = wire::read_frame(&mut requests).unwrap().unwrap();
+        assert_eq!(frame.kind, kind::WRITE_AT);
+        let mut params = Reader::new(&frame.payload);
+        assert_eq!(params.bytes().unwrap(), b"/file.bin");
+        assert_eq!(params.u64().unwrap(), 7);
+        assert_eq!(params.bytes().unwrap(), b"AB");
+        params.finish().unwrap();
+        wire::write_frame(&mut replies, kind::OK, frame.id, &[]).unwrap();
+    });
+    let connection = Connection::over(input, output).unwrap();
+    connection.write_at(b"/file.bin", 7, b"AB").unwrap();
+    responder.join().unwrap();
+}
+
+#[test]
+fn write_at_reports_old_remote_server_clearly() {
+    let (requests, output) = io::pipe().unwrap();
+    let (input, mut replies) = io::pipe().unwrap();
+    let responder = thread::spawn(move || {
+        let mut requests = requests;
+        let hello = wire::read_frame(&mut requests).unwrap().unwrap();
+        wire::write_frame(
+            &mut replies,
+            kind::OK,
+            hello.id,
+            &wire::VERSION.to_le_bytes(),
+        )
+        .unwrap();
+        let frame = wire::read_frame(&mut requests).unwrap().unwrap();
+        wire::write_frame(
+            &mut replies,
+            kind::ERROR,
+            frame.id,
+            &wire::encode_error(&io::Error::new(
+                io::ErrorKind::Unsupported,
+                "unknown request",
+            )),
+        )
+        .unwrap();
+    });
+    let connection = Connection::over(input, output).unwrap();
+    let error = connection.write_at(b"/file.bin", 7, b"AB").unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+    assert!(error.to_string().contains("too old"));
+    responder.join().unwrap();
+}

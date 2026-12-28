@@ -375,10 +375,15 @@ impl Editor {
         }
         // 读取发出之后才由命令行给出的标签（见 `open_tab_or_new`）同样按新文件换入。
         let new = (loaded.new || doc.reads_as_new()) && loaded.opened.creatable();
+        let hex_state = doc.pending_hex_state.take();
         let mut fresh = match new {
             true => Document::new_file(loaded.id, loaded.path, loaded.opened),
             false => Document::from_opened(loaded.id, loaded.path, loaded.opened),
         };
+        if let (Some(view), Some(state)) = (fresh.hex.as_deref_mut(), hex_state) {
+            view.restore_state(state);
+            fresh.readonly = view.is_readonly();
+        }
         fresh.keep_chosen(loaded.encoding);
         if let Some(types) = &self.file_associations {
             fresh.update_language(Some(types));

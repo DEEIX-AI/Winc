@@ -632,6 +632,14 @@ fn handle(frame: &Frame) -> io::Result<Vec<u8>> {
             }
             Ok(Vec::new())
         }
+        kind::WRITE_AT => {
+            let path = path(&mut input)?;
+            let offset = input.u64()?;
+            let contents = input.bytes()?;
+            input.finish()?;
+            crate::fs::write_at(path, offset, contents)?;
+            Ok(Vec::new())
+        }
         kind::RENAME | kind::COPY | kind::COPY_SYMLINK => {
             let (from, to) = (path(&mut input)?, path(&mut input)?);
             input.finish()?;
@@ -1439,5 +1447,24 @@ mod tests {
         assert_eq!(frames, 3);
         assert_eq!(payload_bytes, total);
         assert_eq!(*job.credit.lock().unwrap(), wire::WINDOW - total);
+    }
+
+    #[test]
+    fn write_at_overwrites_a_range_without_changing_size() {
+        let path = std::env::temp_dir().join(format!("winc-write-at-{}.bin", std::process::id()));
+        std::fs::write(&path, b"01234567").unwrap();
+        let payload = Writer::default()
+            .bytes(&host_path::wire(&path))
+            .u64(2)
+            .bytes(b"AB")
+            .finish();
+        handle(&Frame {
+            kind: kind::WRITE_AT,
+            id: 1,
+            payload,
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"01AB4567");
+        let _ = std::fs::remove_file(&path);
     }
 }

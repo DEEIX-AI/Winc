@@ -177,6 +177,25 @@ impl Connection {
         self.command(kind::WRITE, payload)
     }
 
+    /// 从远端文件 `path` 的 `offset` 处覆写 `contents`，不改变文件大小。
+    pub(crate) fn write_at(&self, path: &[u8], offset: u64, contents: &[u8]) -> io::Result<()> {
+        let payload = Writer::default()
+            .bytes(path)
+            .u64(offset)
+            .bytes(contents)
+            .finish();
+        self.command(kind::WRITE_AT, payload).map_err(|e| {
+            if e.kind() == io::ErrorKind::Unsupported {
+                io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "the remote winc-server is too old for hex editing",
+                )
+            } else {
+                e
+            }
+        })
+    }
+
     /// 把远端的 `from` 改名为 `to`。
     pub(crate) fn rename(&self, from: &[u8], to: &[u8]) -> io::Result<()> {
         self.command(

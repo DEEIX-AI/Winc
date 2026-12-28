@@ -418,6 +418,8 @@ pub enum UserEvent {
     ReopenEncoding(DocumentId, winc_editor::Encoding),
     /// 用户确认放弃未保存的修改，改按十六进制查看文档。
     ShowHex(DocumentId),
+    /// 用户确认放弃未保存的十六进制修改，按指定编码切回文本。
+    ShowHexAsText(DocumentId, winc_editor::Encoding),
     /// 后台完成了一张图片的解码，或一个 SVG 的绘制。
     ImageReady,
     /// 后台已处理一帧 GIF，唤醒事件循环以检查显示时刻。

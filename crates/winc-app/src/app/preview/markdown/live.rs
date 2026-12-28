@@ -284,6 +284,9 @@ impl App {
     /// 在可编辑预览中块与块之间的空行上输入时，先补上分隔的空行（见 [`Self::live_gaps`]），使
     /// 输入成为独立的一段；补行与这次输入是同一个撤销单元。其余情况与 `Command::Insert` 相同。
     pub(in crate::app) fn insert_typed_text(&mut self, text: String) {
+        if self.hex_active() {
+            return self.hex_type(text);
+        }
         let Some(gaps) = self.live_gaps(&text) else {
             self.run(winc_editor::Command::Insert(text));
             return;

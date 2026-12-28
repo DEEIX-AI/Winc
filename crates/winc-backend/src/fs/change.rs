@@ -143,6 +143,32 @@ pub fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::Result<(
     }
 }
 
+/// 从 `path` 的字节偏移 `offset` 处覆写 `contents`，不改变文件大小。
+///
+/// # Errors
+///
+/// 与打开和按偏移写入文件相同；虚拟路径还有连接的错误。
+pub fn write_at(path: impl AsRef<Path>, offset: u64, contents: &[u8]) -> io::Result<()> {
+    let path = path.as_ref();
+    match locate(path) {
+        None => {
+            let file = std::fs::OpenOptions::new().write(true).open(path)?;
+            let size = file.metadata()?.len();
+            if offset
+                .checked_add(contents.len() as u64)
+                .is_some_and(|end| end > size)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "hex write exceeds the current file size",
+                ));
+            }
+            crate::local::write_at(&file, offset, contents)
+        }
+        Some(at) => remote::connection(&at.target)?.write_at(&at.path, offset, contents),
+    }
+}
+
 /// 把 `from` 改名为 `to`。
 ///
 /// # Errors

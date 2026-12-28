@@ -95,6 +95,10 @@ impl App {
         let Some(path) = doc.path.clone() else {
             return;
         };
+        if doc.hex.is_some() {
+            self.flash(t!("hex-cannot-compare"));
+            return;
+        }
         let Some(mine) = doc.text().rope().cloned() else {
             self.flash(t!("editor-large-cannot-compare"));
             return;

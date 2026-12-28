@@ -500,6 +500,8 @@ pub struct Document {
     pending_as_text: bool,
     /// 尚未读取的文档读取时是否打开成十六进制视图。
     pending_hex: bool,
+    /// 打开新窗口时十六进制视图要带过去的未保存改动与光标状态。
+    pub(crate) pending_hex_state: Option<crate::hex::HexState>,
     /// 尚未读取的文档读取时文件不存在是否成为新文件（见 `Document::new_file`）。
     pending_new: bool,
     /// 用户通过「通过编码重新打开」选的编码：之后从磁盘重新读取时按它解码，不再识别编码，也不
@@ -537,6 +539,10 @@ impl Document {
             copy.chosen = self.chosen;
             copy.pending_as_text = self.pending_as_text;
             copy.pending_hex = self.pending_hex || self.hex.is_some();
+            copy.pending_hex_state = self
+                .pending_hex_state
+                .clone()
+                .or_else(|| self.hex.as_ref().map(|view| view.snapshot_state()));
             copy.pending_new = self.pending_new;
             copy.selection = self.selection;
             copy.scroll_line = self.scroll_line;
@@ -670,6 +676,7 @@ impl Document {
             pending: false,
             pending_as_text: false,
             pending_hex: false,
+            pending_hex_state: None,
             pending_new: false,
             chosen: None,
             language_chosen: false,
@@ -1124,7 +1131,11 @@ impl Document {
 
     /// 是否有未保存的修改。
     pub fn is_dirty(&self) -> bool {
-        self.history.is_dirty()
+        (self.history.is_dirty()
+            || self
+                .hex
+                .as_deref()
+                .is_some_and(crate::hex::HexView::is_dirty))
             && !(self.path.is_none() && self.empty_origin && self.text.end_pos() == 0)
     }
 

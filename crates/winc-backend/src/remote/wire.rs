@@ -80,6 +80,8 @@ pub(crate) mod kind {
     pub(crate) const OPEN: u8 = 34;
     /// 文件写入的末段附带服务端单调时钟上的截止时刻。
     pub(crate) const FILE_UNTIL: u8 = 35;
+    /// 在远端文件的指定偏移覆写一段字节，不改变大小：载荷是路径、`u64` 偏移和内容，应答为空。
+    pub(crate) const WRITE_AT: u8 = 36;
     /// 读取符号链接的目标：载荷是路径，应答是目标的原始字节。
     pub(crate) const READ_LINK: u8 = 8;
     /// 创建目录：载荷是路径和是否连同各级上级目录一起创建（`u8`），应答为空。

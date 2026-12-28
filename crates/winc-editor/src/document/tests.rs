@@ -970,3 +970,47 @@ fn post_save_mtime_bump_with_identical_content_preserves_undo_history() {
 
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn hex_reload_synchronizes_disk_state() {
+    let dir = scratch("hex-disk-state");
+    let path = dir.join("data.bin");
+    fs::write(&path, b"\x00\x01\x02\x03").unwrap();
+    let mut doc = Document::from_opened(DocumentId(1), path.clone(), Document::read_hex(&path));
+    assert!(doc.hex.is_some());
+
+    fs::write(&path, b"\x09\x08\x07\x06\x05").unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Reloaded);
+    assert_eq!(doc.disk_len, 5);
+    assert_eq!(
+        doc.hex.as_ref().unwrap().bytes(0, 5),
+        b"\x09\x08\x07\x06\x05"
+    );
+    doc.hex.as_mut().unwrap().replace_byte(0, 0xAA);
+    assert!(doc.is_dirty());
+    assert!(!doc.check_overwrite());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn clone_for_window_carries_dirty_hex_edits() {
+    let dir = scratch("hex-clone-window");
+    let path = dir.join("data.bin");
+    fs::write(&path, b"\x01\x02").unwrap();
+    let mut doc = Document::from_opened(DocumentId(1), path.clone(), Document::read_hex(&path));
+    doc.hex.as_deref_mut().unwrap().replace_byte(0, 0xAB);
+    let pending = doc.clone_for_window(DocumentId(2)).unwrap();
+    assert!(pending.reads_as_hex());
+    assert!(pending.pending_hex_state.is_some());
+
+    let mut editor = crate::Editor::default();
+    editor.documents.push(pending);
+    let loaded = editor.begin_load(0).unwrap().run();
+    assert_eq!(editor.finish_load(loaded), Some(0));
+    let fresh = &mut editor.documents[0];
+    assert!(fresh.is_dirty());
+    assert_eq!(fresh.hex.as_ref().unwrap().bytes(0, 2), b"\xAB\x02");
+    assert!(fresh.hex.as_deref_mut().unwrap().undo());
+    assert_eq!(fresh.hex.as_ref().unwrap().bytes(0, 2), b"\x01\x02");
+    fs::remove_dir_all(&dir).unwrap();
+}

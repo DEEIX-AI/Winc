@@ -2,10 +2,11 @@
 //! （`winc_backend::remote::forbid_blocking`）。
 //!
 //! 绘制时缺的块排进队列，由一个后台线程逐块读取，最近要的先读；取回的块放进收件箱并唤醒界面
-//! 线程重绘，下次读取时移进视图的缓存。文件变化后代数加一，之前发出的读取取回的块作废。
+//! 线程重绘，下次读取时移进视图的缓存。文件变化或路径变化后代数加一，之前发出的读取取回的块
+//! 作废。
 
 use std::collections::HashSet;
-use std::io;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use winc_backend::fs::Handle;
@@ -28,13 +29,17 @@ pub(super) struct Fetcher {
 
 /// 界面线程与后台线程共用的部分。
 struct Shared {
-    handle: Handle,
     state: Mutex<State>,
 }
 
-/// 读取的进展；文件变化后清空，代数加一。
-#[derive(Default)]
+/// 读取的进展；文件变化后代数加一，之前发出的读取取回的块作废。
 struct State {
+    /// 当前使用的远端句柄。
+    handle: Handle,
+    /// 打开 `handle` 时用的虚拟路径。
+    opened: PathBuf,
+    /// 文件的虚拟路径（改名后更新，后台线程据此重新打开句柄）。
+    path: PathBuf,
     /// 代数：文件变化一次加一，读取开始时的代数与此不同的结果作废。
     generation: u64,
     /// 文件的大小（字节）。
@@ -52,17 +57,38 @@ struct State {
     wake: Option<Wake>,
 }
 
-impl Fetcher {
-    /// 按块读取远端文件 `handle`，文件大小为 `size`。
-    pub(super) fn new(handle: Handle, size: u64) -> Self {
-        let state = State {
+impl State {
+    fn new(handle: Handle, path: PathBuf, size: u64) -> Self {
+        Self {
+            handle,
+            opened: path.clone(),
+            path,
+            generation: 0,
             size,
-            ..State::default()
-        };
+            wanted: Vec::new(),
+            pending: HashSet::new(),
+            arrived: Vec::new(),
+            failed: HashSet::new(),
+            running: false,
+            wake: None,
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.generation += 1;
+        self.wanted.clear();
+        self.pending.clear();
+        self.arrived.clear();
+        self.failed.clear();
+    }
+}
+
+impl Fetcher {
+    /// 按块读取远端文件 `handle`，文件大小为 `size`，当前虚拟路径为 `path`。
+    pub(super) fn new(handle: Handle, size: u64, path: PathBuf) -> Self {
         Self {
             shared: Arc::new(Shared {
-                handle,
-                state: Mutex::new(state),
+                state: Mutex::new(State::new(handle, path, size)),
             }),
         }
     }
@@ -75,12 +101,20 @@ impl Fetcher {
     /// 文件变成了 `size` 字节：排队的、取回的和失败的块都作废，正在读的结果不再采用。
     pub(super) fn reset(&self, size: u64) {
         let mut state = self.shared.lock();
-        state.generation += 1;
         state.size = size;
-        state.wanted.clear();
-        state.pending.clear();
-        state.arrived.clear();
-        state.failed.clear();
+        state.invalidate();
+    }
+
+    /// 文件改名或移动到了 `path`：作废旧路径的读取，后台线程下次读取时按新路径重新打开句柄。
+    pub(super) fn retarget(&self, path: PathBuf) {
+        let mut state = self.shared.lock();
+        state.path = path;
+        state.invalidate();
+    }
+
+    /// 当前虚拟路径，供后台的整段读取按新路径打开。
+    pub(super) fn path(&self) -> PathBuf {
+        self.shared.lock().path.clone()
     }
 
     /// 取走已取回的块。
@@ -106,11 +140,6 @@ impl Fetcher {
             crate::background::spawn_blocking(move || shared.run());
         }
     }
-
-    /// 远端文件的另一个句柄，用于在别的线程上读取。
-    pub(super) fn handle(&self) -> io::Result<Handle> {
-        self.shared.handle.try_clone()
-    }
 }
 
 impl Drop for Fetcher {
@@ -128,17 +157,47 @@ impl Shared {
     /// 后台线程：逐块读取队列中最近要的块，队列空了即结束。
     fn run(&self) {
         loop {
-            let (index, generation, size) = {
+            let (index, generation, size, path) = {
                 let mut state = self.lock();
                 let Some(index) = state.wanted.pop() else {
                     state.running = false;
                     return;
                 };
-                (index, state.generation, state.size)
+                (index, state.generation, state.size, state.path.clone())
             };
+            // 路径变了就在后台重新打开；打开过程不持锁，界面线程不会等远端的应答。
+            let state = self.lock();
+            if state.generation != generation {
+                continue;
+            }
+            let reopen = path != state.opened;
+            drop(state);
+            let reopened = reopen.then(|| winc_backend::fs::open(&path, 0));
+            let mut state = self.lock();
+            if state.generation != generation {
+                continue;
+            }
+            if let Some(opened) = reopened {
+                match opened {
+                    Ok(opened) => {
+                        state.handle = opened.into_handle();
+                        state.opened = path;
+                    }
+                    Err(_) => {
+                        state.pending.remove(&index);
+                        state.failed.insert(index);
+                        if let Some(wake) = &state.wake {
+                            wake();
+                        }
+                        continue;
+                    }
+                }
+            }
+            let handle = state.handle.try_clone();
+            drop(state);
             let start = index * BLOCK;
             let mut data = vec![0; BLOCK.min(size.saturating_sub(start)) as usize];
-            let read = self.handle.read_full(start, &mut data);
+            let read = handle.and_then(|handle| handle.read_full(start, &mut data));
             let mut state = self.lock();
             if state.generation != generation {
                 continue;

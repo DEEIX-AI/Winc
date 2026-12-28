@@ -126,16 +126,22 @@ pub struct DiskTake {
     chosen: Option<Encoding>,
     /// 发起时文档的内容；可以逐行比较、按一次编辑换上新内容时为 `Some`。
     current: Option<Rope>,
+    /// 十六进制视图没有文本可读，只需文件信息。
+    hex: bool,
     revision: u64,
 }
 
 impl DiskTake {
     /// 读取文件，可以逐行比较时算出改动（耗时与文件大小成正比，在后台线程上调用）。
+    ///
+    /// 十六进制视图没有文本可比较：只读文件此刻的信息，交给 `finish_take_disk_version` 重建
+    /// 视图。
     pub fn read(self) -> DiskTaken {
         let binary = self.encoding == Encoding::Binary;
-        let loaded = load_chosen(&self.path, self.chosen, binary, self.encoding, None);
+        let loaded =
+            (!self.hex).then(|| load_chosen(&self.path, self.chosen, binary, self.encoding, None));
         let changes = match (&loaded, &self.current) {
-            (Ok(fresh), Some(current))
+            (Some(Ok(fresh)), Some(current))
                 if !matches!(fresh.encoding, Encoding::Lossy | Encoding::Binary) =>
             {
                 match &fresh.text {
@@ -152,11 +158,13 @@ impl DiskTake {
             }
             _ => None,
         };
+        let metadata = winc_backend::fs::metadata(&self.path);
         DiskTaken {
             path: self.path,
             revision: self.revision,
             loaded,
             changes,
+            metadata,
         }
     }
 }
@@ -165,9 +173,11 @@ impl DiskTake {
 pub struct DiskTaken {
     path: PathBuf,
     revision: u64,
-    loaded: Result<Loaded, OpenError>,
+    loaded: Option<Result<Loaded, OpenError>>,
     /// 从发起时的内容到磁盘内容的逐行改动；无法逐行比较时为 `None`，整个重新读取。
     changes: Option<Vec<winc_core::Change>>,
+    /// 文件此刻的信息（十六进制视图的重建需要）。
+    metadata: io::Result<Metadata>,
 }
 
 /// 后台读好的一个文件，见 [`Document::read_any`]。
@@ -292,6 +302,17 @@ impl Document {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, reason));
         }
 
+        if let Some(view) = &mut self.hex {
+            let metadata = view.save()?;
+            self.history.mark_saved();
+            self.readonly = metadata.readonly;
+            (self.disk_mtime, self.disk_len) = (metadata.modified, metadata.len);
+            self.revision += 1;
+            self.conflict = false;
+            self.deleted_on_disk = false;
+            return Ok(());
+        }
+
         // 符号链接写入其指向的文件，不替换链接本身。
         let target = winc_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
         let (written, remote) = self.write_content(&target, private)?;
@@ -394,6 +415,9 @@ impl Document {
     ///
     /// 大文件的原文件在打开后被其他程序修改，或复制文件句柄失败时返回 `std::io::Error`。
     pub fn copy_job(&self) -> io::Result<CopyJob> {
+        if self.hex.is_some() {
+            return Err(io::Error::other(t!("editor-save-as-hex")));
+        }
         Ok(match &self.text {
             Content::Rope(rope) => {
                 let (rope, format) = (rope.clone(), self.save_format());
@@ -419,11 +443,17 @@ impl Document {
     }
 
     /// 把文档的内容按当前的编码写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。
+    ///
+    /// 十六进制视图的保存只按偏移写回改动，不能整份写出，由 [`Document::save`] 的 hex 分支
+    /// 处理；这里直接拒绝，避免把空文本写到别的路径。
     fn write_content(
         &self,
         target: &Path,
         private: bool,
     ) -> io::Result<(Metadata, Option<PathBuf>)> {
+        if self.hex.is_some() {
+            return Err(io::Error::other(t!("editor-save-as-hex")));
+        }
         let bom = self.encoding == Encoding::Utf8Bom;
 
         let written = match &self.text {
@@ -468,6 +498,10 @@ impl Document {
     }
 
     fn save_as_with_privacy(&mut self, path: PathBuf, private: bool) -> io::Result<()> {
+        // 十六进制视图只按偏移改写自己的文件，另存为没有意义。
+        if self.hex.is_some() {
+            return Err(io::Error::other(t!("editor-save-as-hex")));
+        }
         let before = (
             self.path.clone(),
             self.highlighter.clone(),
@@ -604,6 +638,7 @@ impl Document {
             encoding: self.encoding,
             chosen: self.chosen,
             current,
+            hex: self.hex.is_some(),
             revision: self.revision,
         })
     }
@@ -624,7 +659,20 @@ impl Document {
         if self.revision != taken.revision || self.path.as_deref() != Some(taken.path.as_path()) {
             return Ok(None);
         }
-        let loaded = taken.loaded?;
+        if let Some(view) = &mut self.hex {
+            let metadata = taken.metadata.map_err(OpenError::Io)?;
+            view.discard_edits();
+            view.refresh(&metadata);
+            self.readonly = metadata.readonly;
+            (self.disk_mtime, self.disk_len) = (metadata.modified, metadata.len);
+            self.revision += 1;
+            self.conflict = false;
+            self.deleted_on_disk = false;
+            return Ok(Some(false));
+        }
+        let loaded = taken
+            .loaded
+            .ok_or(OpenError::Io(io::Error::other("missing disk content")))??;
         let Some(changes) = taken.changes.filter(|_| self.text_editable()) else {
             self.replace_content(loaded);
             return Ok(Some(false));
@@ -727,14 +775,23 @@ impl Document {
             self.deleted_on_disk = false;
         }
 
-        // 十六进制视图被其他程序修改：读过的字节作废，下次读取时重新打开文件。
+        // 十六进制视图被其他程序修改：有未保存改动时报告冲突，否则读过的字节作废，下次读取时重新
+        // 打开文件。
         if let Some(view) = &mut self.hex {
-            let Some(metadata) = metadata.filter(|m| view.outdated(m)) else {
-                return DiskSync::Done(DiskChange::Unchanged);
-            };
-            view.refresh(metadata);
-            self.revision += 1;
-            return DiskSync::Done(DiskChange::Reloaded);
+            // 本程序刚写回改动：记下新的文件信息，不当作外部修改。
+            if let Some(metadata) = metadata.filter(|m| view.outdated(m)) {
+                if view.is_dirty() {
+                    (self.disk_mtime, self.disk_len) = (metadata.modified, metadata.len);
+                    self.conflict = true;
+                    return DiskSync::Done(DiskChange::Conflict);
+                }
+                view.refresh(metadata);
+                self.readonly = metadata.readonly;
+                (self.disk_mtime, self.disk_len) = (metadata.modified, metadata.len);
+                self.revision += 1;
+                return DiskSync::Done(DiskChange::Reloaded);
+            }
+            return DiskSync::Done(DiskChange::Unchanged);
         }
 
         // 图片、工作簿、docx、EPUB、PDF 被其他程序修改：重新读取。递增 `revision` 使正在进行的
@@ -1108,7 +1165,10 @@ impl Document {
         if self.path.as_ref() != Some(&path) {
             self.clear_plugin_diagnostics();
             self.move_subscriptions(Some(&path));
-            self.path = Some(path);
+            self.path = Some(path.clone());
+            if let Some(view) = &mut self.hex {
+                view.set_path(path);
+            }
             self.plugin_changed();
         }
     }
@@ -1231,7 +1291,9 @@ impl Document {
                 document.disk_mtime = mtime;
             }
             OpenedContent::Hex(view) => {
-                document.readonly = true;
+                document.readonly = view.is_readonly();
+                document.disk_mtime = view.mtime();
+                document.disk_len = view.size();
                 document.hex = Some(view);
             }
             OpenedContent::Binary { size, mtime } => {

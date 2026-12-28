@@ -372,11 +372,15 @@ hex-offset = Offset
 hex-status-offset = Offset { $offset }
 hex-status-selected = Offset { $offset } · { $count } bytes selected
 hex-copy-too-large = The selection is larger than { $limit }, so it wasn't copied
+hex-clear-too-large = The selection is larger than { $limit }, so it wasn't cleared
+hex-not-loaded = The selected bytes haven’t been fetched from the remote host yet; try again shortly
+hex-cannot-compare = The hex view can’t be compared with the disk version
 hex-copy-failed = Couldn’t read the selected bytes: { $error }
 hex-goto-title = Go to Offset
 hex-goto-placeholder = 0x4E, 78, or 0x10+8
 hex-goto-total = { $size } in total
-editor-readonly-hex = The hex view is read-only
+editor-readonly-hex = This file is read-only; the hex view cannot save changes
+editor-save-as-hex = The hex view can only save the original file, not a copy
 editor-definition-in-dependencies = “{ $name }” isn’t defined in the project; searching dependencies…
 
 ## HTTP request files.

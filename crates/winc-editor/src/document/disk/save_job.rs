@@ -43,6 +43,8 @@ enum Snapshot {
     },
     /// 普通文档的文本和编码。
     Rope { rope: Rope, format: SaveFormat },
+    /// 十六进制视图未写回的字节改动。
+    Hex { patches: Vec<(u64, u8)> },
 }
 
 /// 后台保存的结果，交给 [`Document::finish_save`]。
@@ -55,6 +57,8 @@ pub struct Saved {
     changed: Option<(Option<Stamp>, u64)>,
     /// 文件已被删除而没有写入。
     deleted: bool,
+    /// 十六进制视图这次写回的改动。
+    hex_patches: Option<Vec<(u64, u8)>>,
 }
 
 impl Saved {
@@ -97,6 +101,7 @@ impl HandedSave {
             result,
             changed: None,
             deleted: false,
+            hex_patches: None,
         }
     }
 }
@@ -148,6 +153,10 @@ impl SaveJob {
                 _ => e,
             })
         };
+        let hex_patches = match &self.text {
+            Snapshot::Hex { patches } => Some(patches.clone()),
+            _ => None,
+        };
         Saved {
             path: self.path,
             version: self.version,
@@ -155,6 +164,7 @@ impl SaveJob {
             result,
             changed,
             deleted,
+            hex_patches,
         }
     }
 
@@ -205,7 +215,17 @@ impl SaveJob {
                 fresh: None,
                 metadata: written,
             }),
+            Snapshot::Hex { patches } => self.write_hex(patches),
         }
+    }
+
+    fn write_hex(&self, patches: &[(u64, u8)]) -> io::Result<Written> {
+        crate::hex::write_patches(patches.iter().copied(), &self.target)?;
+        Ok(Written {
+            fresh: None,
+            remote: None,
+            metadata: winc_backend::fs::metadata(&self.target)?,
+        })
     }
 }
 
@@ -228,6 +248,20 @@ impl Document {
         };
         if let Some(reason) = self.unwritable_reason() {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, reason));
+        }
+        if let Some(view) = &self.hex {
+            return Ok(Some(SaveJob {
+                path: path.clone(),
+                target: winc_config::files::canonicalize(path).unwrap_or_else(|_| path.clone()),
+                text: Snapshot::Hex {
+                    patches: view.patches(),
+                },
+                known: (self.disk_mtime, self.disk_len),
+                version: self.history.seal(),
+                revision: self.revision,
+                private: false,
+                keep_deleted: false,
+            }));
         }
         let text = match &self.text {
             Content::Rope(_) if !winc_backend::is_remote(path) => return Ok(None),
@@ -314,10 +348,17 @@ impl Document {
         } else {
             self.history.mark_saved_version(saved.version);
         }
-        self.source = Some(loaded::Source::new(
-            written.remote.map(Arc::from),
-            &written.metadata,
-        ));
+        if let Some(view) = &mut self.hex {
+            if let Some(patches) = &saved.hex_patches {
+                view.mark_saved_patches(patches, written.metadata, self.revision == saved.revision);
+            }
+            self.readonly = written.metadata.readonly;
+        } else {
+            self.source = Some(loaded::Source::new(
+                written.remote.map(Arc::from),
+                &written.metadata,
+            ));
+        }
         self.disk_mtime = written.metadata.modified;
         self.disk_len = written.metadata.len;
         self.conflict = false;

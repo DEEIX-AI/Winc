@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 
-use winc_editor::hex::{ROW, ascii};
+use winc_editor::hex::{HexColumn, Nibble, ROW, ascii};
 
 use super::*;
 use crate::app::editor::hex::HexParts;
@@ -49,6 +49,7 @@ pub(super) fn draw_hex(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         let start = row * ROW;
         let bytes = view.bytes(start, ROW);
         let len = ROW.min(view.size().saturating_sub(start));
+        let single = selection.end - selection.start == 1;
 
         // 这一行里选中的字节：两栏各铺一块连续的底色。
         let from = selection.start.max(start);
@@ -65,6 +66,23 @@ pub(super) fn draw_hex(app: &mut App, frame: &mut Frame<'_>, index: usize) {
             frame.rect_clipped(hex, 3.0, shade, body);
             let ascii = Rect::new(parts.ascii_at(a), y, (b - a + 1) as f32 * parts.cell, lh);
             frame.rect_clipped(ascii, 2.0, shade, body);
+        }
+
+        // 当前位的光标：画在选区底色之后，否则被底色盖住。
+        if focused && single && selection.start >= start && selection.start < start + len {
+            let at = selection.start - start;
+            let x = match view.column {
+                HexColumn::Hex => {
+                    parts.hex_at(at) + f32::from(view.nibble == Nibble::Low) * parts.cell
+                }
+                HexColumn::Ascii => parts.ascii_at(at),
+            };
+            frame.rect_clipped(
+                Rect::new(x, y + lh - 2.0, parts.cell, 2.0),
+                2.0,
+                p.caret,
+                body,
+            );
         }
 
         let offset = format!("{start:0width$X}", width = parts.digits);
