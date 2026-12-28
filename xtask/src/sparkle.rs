@@ -36,7 +36,7 @@ pub fn unpacked() -> Result<PathBuf, String> {
         let url = format!(
             "https://github.com/sparkle-project/Sparkle/releases/download/{VERSION}/Sparkle-{VERSION}.tar.xz"
         );
-        println!("下载 {url}");
+        eprintln!("下载 {url}");
         let partial = dir.join("download.part");
         run(Command::new("curl")
             .args(["--fail", "--location", "--silent", "--show-error", "-o"])
