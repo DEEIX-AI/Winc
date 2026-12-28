@@ -158,6 +158,40 @@ fn fold_ranges_include_block_and_consecutive_line_comments() {
     assert_eq!(doc.block_starts(0..source.lines().count(), 4), [0, 4, 5]);
 }
 
+/// 开启 `editor.foldClosingDelimiters` 时，块末的闭合分隔符行计入块内，三目运算的分支续行
+/// 不结束块；折叠后闭合符号显示在折叠行末尾。
+#[test]
+fn fold_ranges_include_closing_delimiters_when_enabled() {
+    for (file, source, expected) in [
+        (
+            "x.rs",
+            "fn f() {\n    if a {\n        g();\n    }\n}\n",
+            vec![(0, 4), (1, 3)],
+        ),
+        (
+            "x.tsx",
+            "const x = (\n  <Box>\n    hi\n  </Box>\n);\n",
+            vec![(0, 4), (1, 3)],
+        ),
+        (
+            "x.ts",
+            "{isFirstRun ? (\n  <Button>a</Button>\n) : (\n  <Button>b</Button>\n)}\n",
+            vec![(0, 4)],
+        ),
+        (
+            "x.ts",
+            "const x = (\n  cond ? (\n    foo();\n  ) : (\n    bar();\n  )\n);\n",
+            vec![(0, 6), (1, 5)],
+        ),
+    ] {
+        let mut doc = doc(file, source, 0);
+        doc.set_fold_closing_delimiters(true, 4);
+        let ranges = doc.fold_ranges(4);
+        let pairs: Vec<(usize, usize)> = ranges.iter().map(|r| (r.start, r.end)).collect();
+        assert_eq!(pairs, expected, "{source}");
+    }
+}
+
 #[test]
 fn brackets_in_comments_and_strings_do_not_pair_with_code() {
     let text = "fn f() {\n    if a {\n        // if b {\n        g(\"}\");\n    }\n}\n";

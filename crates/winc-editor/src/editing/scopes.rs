@@ -676,6 +676,9 @@ fn section_end(text: &impl Lines, start: usize, inside: usize, mut fenced: bool)
 }
 
 /// 一个可折叠的块：折叠后保留 `start` 行，隐藏其后到 `end` 行为止的各行。
+///
+/// 块末如果有一行与开头同缩进、只含闭合分隔符或闭合标签（`}`、`)`、`]`、`>`、`</div>` 等），
+/// 该行也算在块内，折叠后闭合符号画在折叠行的末尾。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FoldRange {
     /// 折叠块的第一行（从 0 起），折叠后仍然显示。
@@ -684,6 +687,69 @@ pub struct FoldRange {
     pub end: usize,
     /// 嵌套层级，最外层为 1。
     pub level: usize,
+}
+
+/// 返回行内容是否为三目运算的分支续行：以闭合分隔符开头，其后紧跟 `:` 或 `?`。
+///
+/// 例如 `) : (`、`) : cond ? (`。这类行与块开头同缩进，但仍是同一个表达式的一部分。
+pub(crate) fn continues_block(slice: RopeSlice<'_>) -> bool {
+    let text = slice.to_string();
+    let mut rest = text.trim_start();
+    let mut closed = false;
+    while let Some(c) = rest.chars().next() {
+        if matches!(c, ')' | ']' | '}') {
+            closed = true;
+            rest = &rest[c.len_utf8()..];
+        } else {
+            break;
+        }
+    }
+    closed && matches!(rest.trim_start().chars().next(), Some(':' | '?'))
+}
+
+/// 返回行内容是否只由闭合分隔符、闭合标签和标点组成。
+///
+/// 例如 `}`、`};`、`)`、`),`、`]`、`>`、`/>`、`</Component>` 以及它们的组合。这类行是上方
+/// 块的结束行；折叠块时并入块内，闭合符号画在折叠行的末尾。
+///
+/// # Panics
+///
+/// 不会发生：循环内只在确认非空后取字符。
+pub(crate) fn is_closing_line(slice: RopeSlice<'_>) -> bool {
+    let text = slice.to_string();
+    let mut rest = text.trim();
+    if rest.is_empty() {
+        return false;
+    }
+    let mut closed = false;
+    while !rest.is_empty() {
+        rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix("</") {
+            let Some(end) = after.find('>') else {
+                return false;
+            };
+            let name = &after[..end];
+            if name.is_empty() || name.chars().any(|c| c.is_whitespace() || c == '<') {
+                return false;
+            }
+            rest = &after[end + 1..];
+            closed = true;
+        } else if let Some(after) = rest.strip_prefix("/>") {
+            rest = after;
+            closed = true;
+        } else {
+            let c = rest.chars().next().unwrap();
+            match c {
+                '}' | ')' | ']' | '>' => {
+                    closed = true;
+                    rest = &rest[c.len_utf8()..];
+                }
+                ';' | ',' => rest = &rest[c.len_utf8()..],
+                _ => return false,
+            }
+        }
+    }
+    closed
 }
 
 /// 一行去掉缩进后的前 4 个字符，用于判断该行是否为注释（见 [`is_comment`]）。
@@ -732,10 +798,31 @@ pub fn fold_ranges(
     tab_width: usize,
     quoted: &mut dyn FnMut(usize) -> bool,
 ) -> Vec<FoldRange> {
+    fold_ranges_with(text, language, tab_width, quoted, false)
+}
+
+/// 同 [`fold_ranges`]，但把块末与开头同缩进的纯闭合行（`}`、`);`、`</div>` 等）计入块内，
+/// 并把三目运算的分支续行（`) : (`）视为同一个块。
+pub fn fold_ranges_with_closing(
+    text: &impl Lines,
+    language: &Language,
+    tab_width: usize,
+    quoted: &mut dyn FnMut(usize) -> bool,
+) -> Vec<FoldRange> {
+    fold_ranges_with(text, language, tab_width, quoted, true)
+}
+
+fn fold_ranges_with(
+    text: &impl Lines,
+    language: &Language,
+    tab_width: usize,
+    quoted: &mut dyn FnMut(usize) -> bool,
+    closing: bool,
+) -> Vec<FoldRange> {
     if language.id == "markdown" {
         return heading_ranges(text);
     }
-    let mut found = indent_ranges(text, language, tab_width, None, quoted);
+    let mut found = indent_ranges(text, language, tab_width, None, quoted, closing);
     if is_component_language(language) {
         add_component_blocks(text, &mut found);
     }
@@ -754,26 +841,50 @@ pub fn fold_range_at(
     line: usize,
     quoted: &mut dyn FnMut(usize) -> bool,
 ) -> Option<FoldRange> {
+    fold_range_at_with(text, language, tab_width, line, quoted, false)
+}
+
+/// 同 [`fold_range_at`]，但使用 [`fold_ranges_with_closing`] 的块边界。
+pub fn fold_range_at_with_closing(
+    text: &impl Lines,
+    language: &Language,
+    tab_width: usize,
+    line: usize,
+    quoted: &mut dyn FnMut(usize) -> bool,
+) -> Option<FoldRange> {
+    fold_range_at_with(text, language, tab_width, line, quoted, true)
+}
+
+fn fold_range_at_with(
+    text: &impl Lines,
+    language: &Language,
+    tab_width: usize,
+    line: usize,
+    quoted: &mut dyn FnMut(usize) -> bool,
+    closing: bool,
+) -> Option<FoldRange> {
     if language.id == "markdown"
         || is_component_language(language)
         || line >= text.line_count()
         || !starts_block(text, language, line, tab_width, quoted)
+        || (closing && continues_block(text.line_content(line).slice()))
     {
         return None;
     }
-    indent_ranges(text, language, tab_width, Some(line), quoted)
+    indent_ranges(text, language, tab_width, Some(line), quoted, closing)
         .into_iter()
         .find(|r| r.start == line)
 }
 
 /// 按缩进和注释划分块，按块结束的先后排列。`only` 给出时从该行开始扫描，到从该行开始的块结束
-/// 为止。
+/// 为止。`closing` 为 `true` 时把块末的纯闭合行和分支续行并入块内。
 fn indent_ranges(
     text: &impl Lines,
     language: &Language,
     tab_width: usize,
     only: Option<usize>,
     quoted: &mut dyn FnMut(usize) -> bool,
+    closing: bool,
 ) -> Vec<FoldRange> {
     struct Open {
         start: usize,
@@ -791,8 +902,8 @@ fn indent_ranges(
     let mut found = Vec::new();
     let mut line_comment: Option<(Comment, usize)> = None;
     let mut block_comment: Option<Comment> = None;
-    let close = |o: Open, level: usize, found: &mut Vec<FoldRange>| {
-        if let Some(end) = o.end {
+    let close = |o: Open, level: usize, end: Option<usize>, found: &mut Vec<FoldRange>| {
+        if let Some(end) = end {
             found.push(FoldRange {
                 start: o.start,
                 end,
@@ -879,25 +990,44 @@ fn indent_ranges(
             extend_open(&mut open, indent, line);
             continue;
         }
+        // 三目运算的分支续行（`) : (`）与块开头同缩进，但属于同一个块，不结束它，也不
+        // 从这里开始新的块；整个三目运算折叠为一行，末尾接 `)}`。
+        let continuation = closing && continues_block(slice);
+        let mut kept = false;
         while open.last().is_some_and(|o| o.indent >= indent) {
+            if continuation && open.last().is_some_and(|o| o.indent == indent) {
+                kept = true;
+                break;
+            }
             let level = open.len();
             // 循环条件已确认栈非空，`pop` 不会返回 `None`。
-            close(open.pop().unwrap(), level, &mut found);
+            let o = open.pop().unwrap();
+            // 与块开头同缩进的纯闭合行（`}`、`);`、`</div>` 等）并入块，折叠后闭合符号
+            // 显示在折叠行末尾，而不是单独占一行。
+            let end = if closing && indent == o.indent && is_closing_line(slice) {
+                Some(line)
+            } else {
+                o.end
+            };
+            close(o, level, end, &mut found);
         }
         for o in &mut open {
             o.end = Some(line);
         }
-        open.push(Open {
-            start: line,
-            indent,
-            end: None,
-        });
+        if !kept {
+            open.push(Open {
+                start: line,
+                indent,
+                end: None,
+            });
+        }
     }
     flush_comment(block_comment.take(), &mut found);
     flush_comment(line_comment.take().map(|(c, _)| c), &mut found);
     while let Some(o) = open.pop() {
         let level = open.len() + 1;
-        close(o, level, &mut found);
+        let end = o.end;
+        close(o, level, end, &mut found);
     }
     found
 }

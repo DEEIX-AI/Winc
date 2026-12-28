@@ -226,6 +226,8 @@ pub struct Config {
     pub editor_rulers: Vec<usize>,
     /// 括号对着色（彩虹括号）：按嵌套层级为配对的括号着色，未配对的括号以错误色标出；默认为是。
     pub bracket_pair_colorization: Option<bool>,
+    /// 折叠代码块时是否把闭合分隔符或闭合标签画在折叠行末尾（`editor.foldClosingDelimiters`，默认关闭）。
+    pub fold_closing_delimiters: Option<bool>,
     /// 自定义按词移动与双击选词的分词符集合；未设置或为空时使用内置规则。
     pub word_separators: Option<String>,
     /// 编辑区缩进参考线：`true` 显示全部，`"active"` 只显示光标所在块，`false` 不显示；默认为全部。

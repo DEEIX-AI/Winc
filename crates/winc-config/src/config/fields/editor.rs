@@ -236,6 +236,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("previewImagesOnHover", preview_images_on_hover),
     bool_field!("colorDecorators", color_decorators),
     bool_field!("bracketPairColorization", bracket_pair_colorization),
+    bool_field!("foldClosingDelimiters", fold_closing_delimiters),
     string_field!("wordSeparators", word_separators),
     Field {
         key: "indentGuides",

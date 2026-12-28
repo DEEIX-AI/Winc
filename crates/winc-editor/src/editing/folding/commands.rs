@@ -40,6 +40,27 @@ impl Document {
         }
     }
 
+    /// 返回折叠代码块时是否把闭合分隔符或闭合标签画在折叠行末尾
+    /// （`editor.foldClosingDelimiters`，默认关闭）。
+    pub fn fold_closing_delimiters(&self) -> bool {
+        self.fold_closing_delimiters
+    }
+
+    /// 设置折叠代码块时是否把闭合分隔符或闭合标签画在折叠行末尾，并按新规则重算已折叠的块。
+    pub fn set_fold_closing_delimiters(&mut self, on: bool, tab_width: usize) {
+        if self.fold_closing_delimiters == on {
+            return;
+        }
+        let folded = self.folded();
+        self.fold_closing_delimiters = on;
+        self.fold_cache = None;
+        if !folded.is_empty() && self.can_fold() {
+            self.folds.clear();
+            let tab_width = self.tab_width(tab_width);
+            self.restore_folds(&folded, tab_width);
+        }
+    }
+
     /// 返回整个文件可折叠的块，按（版本号、词法版本、Tab 宽度）缓存，连续执行多次折叠命令时不必重算；
     /// 返回的是缓存的共享引用，不复制整张列表。
     pub fn fold_ranges(&mut self, tab_width: usize) -> Rc<[FoldRange]> {
@@ -59,7 +80,11 @@ impl Document {
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| crate::document::starts_quoted(highlighter, text, line);
-        let mut ranges = scopes::fold_ranges(text, language, tab_width, &mut quoted);
+        let mut ranges = if self.fold_closing_delimiters {
+            scopes::fold_ranges_with_closing(text, language, tab_width, &mut quoted)
+        } else {
+            scopes::fold_ranges(text, language, tab_width, &mut quoted)
+        };
         if let Some(rule) = &self.import_rule {
             rule.add_groups(text, highlighter, &mut ranges);
         }
@@ -84,7 +109,11 @@ impl Document {
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| crate::document::starts_quoted(highlighter, text, line);
-        scopes::fold_range_at(text, language, tab_width, line, &mut quoted)
+        if self.fold_closing_delimiters {
+            scopes::fold_range_at_with_closing(text, language, tab_width, line, &mut quoted)
+        } else {
+            scopes::fold_range_at(text, language, tab_width, line, &mut quoted)
+        }
     }
 
     /// 是否第 `line` 行是一个块的开头。
@@ -96,6 +125,11 @@ impl Document {
         }
         if let Some(ranges) = self.lsp_fold_ranges() {
             return ranges.binary_search_by_key(&line, |r| r.start).is_ok();
+        }
+        if self.fold_closing_delimiters
+            && scopes::continues_block(self.text.line_content(line).slice())
+        {
+            return false;
         }
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         if let Some(rule) = &mut self.import_rule
@@ -135,7 +169,17 @@ impl Document {
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| crate::document::starts_quoted(highlighter, text, line);
-        scopes::block_starts(text, language, lines, tab_width, &mut quoted)
+        let closing = self.fold_closing_delimiters;
+        let starts = scopes::block_starts(text, language, lines, tab_width, &mut quoted);
+        if closing {
+            let text = &self.text;
+            starts
+                .into_iter()
+                .filter(|&line| !scopes::continues_block(text.line_content(line).slice()))
+                .collect()
+        } else {
+            starts
+        }
     }
 
     /// 按第 `line` 行的位置执行折叠命令，返回折叠状态是否有变化。

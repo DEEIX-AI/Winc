@@ -1342,6 +1342,7 @@ impl Winc {
         app.editor.diff_aligned = app.config.diff_align_unchanged == Some(true);
         (app.editor).set_align_columns(app.config.align_columns != Some(false));
         (app.editor).set_render_controls(app.render_control_characters());
+        (app.editor).set_fold_closing_delimiters(app.fold_closing_delimiters());
         app.editor.diff_collapse = app.config.diff_collapse_unchanged != Some(false);
         app.editor.diff_indent_heuristic = app.config.diff_indent_heuristic != Some(false);
         app.apply_preview_state();

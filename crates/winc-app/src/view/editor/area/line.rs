@@ -82,6 +82,29 @@ pub(in crate::view) fn draw_inline_blame_tail(
     (hit.w > 0.0 && hit.h > 0.0).then_some((hit, line))
 }
 
+/// 返回闭合标签名的颜色：优先沿用同一行开头标签（`<Box …>`）里该名字的词法颜色，
+/// 让 `<Box> … </Box>` 前后一致；找不到时按大写开头（组件类型）和普通标签取色。
+fn closing_tag_color(p: &Palette, row: &Row<'_>, tokens: &[Token], name: &str) -> Color {
+    let wanted: Vec<char> = name.chars().collect();
+    let chars = row.chars;
+    if !wanted.is_empty() {
+        for start in 1..chars.len().saturating_sub(wanted.len()) {
+            if chars[start - 1] == '<'
+                && chars[start..].starts_with(&wanted)
+                && let Some(token) = tokens.iter().find(|t| t.start <= start && start < t.end)
+            {
+                return p.token(token.kind);
+            }
+        }
+    }
+    let capitalized = name.chars().next().is_some_and(char::is_uppercase);
+    if capitalized {
+        p.syntax_type
+    } else {
+        p.syntax_tag
+    }
+}
+
 impl Screen<'_> {
     /// 绘制第 `line` 行。
     ///
@@ -366,7 +389,7 @@ impl Screen<'_> {
         let message_end = self.draw_notes(frame, (&row, units, message_end), note_hits);
         self.draw_tail(
             frame,
-            (&row, units, message_end),
+            (&row, units, message_end, tokens),
             (folded_hits, long_hits, inline_blame_hit),
         );
         self.draw_carets(frame, &row, ime_cursor, caret);
@@ -872,7 +895,7 @@ impl Screen<'_> {
     fn draw_tail(
         &self,
         frame: &mut Frame<'_>,
-        (row, units, message_end): (&Row<'_>, usize, Option<f32>),
+        (row, units, message_end, tokens): (&Row<'_>, usize, Option<f32>, &[Token]),
         (folded_hits, long_hits, inline_blame_hit): (
             &mut LineHits,
             &mut LineHits,
@@ -945,7 +968,68 @@ impl Screen<'_> {
                 let dot = Rect::new(chip.x + 6.0 + i as f32 * 4.0, cy, 2.0, 2.0);
                 frame.rect_clipped(dot, 1.0, p.text_muted, text_rect);
             }
-            folded_hits.push((chip.intersect(text_rect), row.line));
+            // 折叠块末尾的闭合行（`}`、`);`、`</div>` 等）画在圆点之后，结果形如
+            // `const f = () => { ••• }`，不再让闭合符号单独占一行。
+            let mut right = chip.right();
+            if app.fold_closing_delimiters()
+                && let Some((end_line, start_col, tail)) =
+                    self.doc.folds().closing_tail(self.doc.text(), row.line)
+            {
+                let x = right + self.cell / 2.0;
+                let font = Font::mono(app.fonts.code);
+                // 逐字符确定颜色，与展开时一致：彩虹括号按配对层级着色，闭合标签名用标签色，
+                // 其余标点（`;`、`,`、`</`、`/>`）用正文色。
+                let chars: Vec<char> = tail.chars().collect();
+                let mut colors = vec![p.syntax_text; chars.len()];
+                if app.bracket_pair_colorization()
+                    && let Some(brackets) = self.doc.brackets()
+                {
+                    for (col, level, matched) in brackets.line_brackets(end_line) {
+                        let Some(i) = col.checked_sub(start_col) else {
+                            continue;
+                        };
+                        if let Some(slot) = colors.get_mut(i) {
+                            *slot = if matched {
+                                bracket_level_color(p, level)
+                            } else {
+                                p.error
+                            };
+                        }
+                    }
+                }
+                let mut i = 0;
+                while i < chars.len() {
+                    if chars[i] == '<' && chars.get(i + 1) == Some(&'/') {
+                        let mut j = i + 2;
+                        while j < chars.len() && chars[j] != '>' && !chars[j].is_whitespace() {
+                            j += 1;
+                        }
+                        let name: String = chars[i + 2..j].iter().collect();
+                        let tag_color = closing_tag_color(p, row, tokens, &name);
+                        colors[i + 2..j].fill(tag_color);
+                        i = j;
+                    } else {
+                        if i == 0 && chars[i] == '>' && !tail.starts_with("/>") {
+                            colors[i] = p.syntax_operator;
+                        }
+                        i += 1;
+                    }
+                }
+                let mut at = x;
+                let mut from = 0;
+                while from < chars.len() {
+                    let mut to = from + 1;
+                    while to < chars.len() && colors[to] == colors[from] {
+                        to += 1;
+                    }
+                    let run: String = chars[from..to].iter().collect();
+                    at = frame.text(font, (at, tail_baseline), &run, colors[from], text_rect);
+                    from = to;
+                }
+                right = at;
+            }
+            let hit = Rect::new(chip.x, chip.y, right - chip.x, chip.h);
+            folded_hits.push((hit.intersect(text_rect), row.line));
         }
     }
 

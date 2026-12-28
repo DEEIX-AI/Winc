@@ -101,6 +101,7 @@ impl Setting {
             Setting::HighlightActiveBracketPair => {
                 Some(t!("settings-highlight-active-bracket-pair-desc"))
             }
+            Setting::FoldClosingDelimiters => Some(t!("settings-fold-closing-delimiters-desc")),
             Setting::EditorRulers => Some(t!("settings-editor-rulers-desc")),
             Setting::WordSeparators => Some(t!("settings-editor-word-separators-desc")),
             Setting::StatusBar => Some(t!("settings-status-bar-desc")),

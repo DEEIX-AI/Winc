@@ -46,6 +46,7 @@ impl App {
             Setting::HoverAbove => self.config.hover_above == Some(true),
             Setting::PreviewImagesOnHover => self.config.preview_images_on_hover == Some(true),
             Setting::BracketColorization => self.bracket_pair_colorization(),
+            Setting::FoldClosingDelimiters => self.fold_closing_delimiters(),
             Setting::HighlightActiveBracketPair => self.highlight_active_bracket_pair(),
             Setting::CursorBlinking => self.config.cursor_blinking != Some(false),
             Setting::EditorLigatures => self.config.editor_font_ligatures == Some(true),
@@ -250,6 +251,13 @@ impl App {
             Setting::HoverAbove => self.config.hover_above = Some(on),
             Setting::PreviewImagesOnHover => self.config.preview_images_on_hover = Some(on),
             Setting::BracketColorization => self.config.bracket_pair_colorization = Some(on),
+            Setting::FoldClosingDelimiters => {
+                self.config.fold_closing_delimiters = Some(on);
+                self.editor.set_fold_closing_delimiters(on);
+                self.caches.sticky_cache.clear();
+                self.relayout();
+                self.clamp_scroll();
+            }
             Setting::HighlightActiveBracketPair => {
                 self.config.highlight_active_bracket_pair = Some(on)
             }

@@ -306,6 +306,7 @@ impl SettingsPage {
                         S::BracketGuides,
                         S::BracketGuidesHorizontal,
                         S::HighlightActiveBracketPair,
+                        S::FoldClosingDelimiters,
                     ],
                 ),
                 group(
@@ -755,7 +756,8 @@ impl Setting {
             | S::IndentGuides
             | S::BracketGuides
             | S::BracketGuidesHorizontal
-            | S::HighlightActiveBracketPair => SettingsPage::Editor,
+            | S::HighlightActiveBracketPair
+            | S::FoldClosingDelimiters => SettingsPage::Editor,
             S::UnsavedChanges | S::InlineDiagnostics | S::ColorDecorators => SettingsPage::Editor,
             S::HoverAbove | S::PreviewImagesOnHover => SettingsPage::Editor,
             S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,

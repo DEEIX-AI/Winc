@@ -446,6 +446,8 @@ pub struct Document {
     align_columns: bool,
     /// 是否用标签显示不可见的控制字符（见 [`Editor::set_render_controls`](crate::Editor)）。
     render_controls: bool,
+    /// 折叠代码块时是否把闭合分隔符或闭合标签画在折叠行末尾（`editor.foldClosingDelimiters`）。
+    pub(crate) fold_closing_delimiters: bool,
     /// 当前字体的宽字符步进。
     advance: winc_core::text::Advance,
     /// 窗口给出的各语言编辑器默认值，以及按当前语言查得的一项。
@@ -644,6 +646,7 @@ impl Document {
             parked: Parked::default(),
             align_columns: true,
             render_controls: true,
+            fold_closing_delimiters: false,
             advance: winc_core::text::Advance::GRID,
             defaults: defaults::Defaults::default(),
             delimiter_memo: Cell::new(None),

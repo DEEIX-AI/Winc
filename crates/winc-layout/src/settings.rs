@@ -189,6 +189,8 @@ pub enum Setting {
     BracketGuidesHorizontal,
     /// 用激活色高亮光标所在的括号对（`editor.highlightActiveBracketPair`）。
     HighlightActiveBracketPair,
+    /// 折叠代码块时把闭合分隔符或闭合标签画在折叠行末尾（`editor.foldClosingDelimiters`）。
+    FoldClosingDelimiters,
     /// 显示状态栏。
     StatusBar,
     /// 编辑器的标签按文件名加宽，不截短文件名。

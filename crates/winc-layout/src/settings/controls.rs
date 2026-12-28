@@ -176,6 +176,7 @@ impl Setting {
             | Setting::PreviewImagesOnHover
             | Setting::BracketColorization
             | Setting::HighlightActiveBracketPair
+            | Setting::FoldClosingDelimiters
             | Setting::CursorBlinking
             | Setting::EditorLigatures
             | Setting::ItalicComments

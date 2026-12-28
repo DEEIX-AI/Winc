@@ -301,6 +301,30 @@ impl Folds {
         !self.is_hidden(line) && self.has(line)
     }
 
+    /// 返回折叠行 `line` 隐藏的闭合行行号、首个非空白字符的列和文字（去掉首尾空白）。
+    ///
+    /// 折叠块的结束行是纯闭合行（见 [`scopes::is_closing_line`]）时返回，
+    /// 编辑区把它画在折叠标记之后，折叠结果保留闭合符号（`{ ••• }`）。
+    pub fn closing_tail(&self, text: &impl Lines, line: usize) -> Option<(usize, usize, String)> {
+        if self.is_hidden(line) {
+            return None;
+        }
+        let i = self.list.binary_search_by_key(&line, |f| f.start).ok()?;
+        let fold = self.list[i];
+        if fold.end <= fold.start {
+            return None;
+        }
+        let content = text.line_content(fold.end);
+        let slice = content.slice();
+        if !scopes::is_closing_line(slice) {
+            return None;
+        }
+        let raw = slice.to_string();
+        let trimmed = raw.trim();
+        let start_col = raw[..raw.len() - raw.trim_start().len()].chars().count();
+        Some((fold.end, start_col, trimmed.to_owned()))
+    }
+
     /// 返回不计换行时第 `line` 行所在的显示行号（即在显示的行中的序号，从 0 起）。
     fn visible_index(&self, line: usize) -> usize {
         let line = match self.hidden_span(line) {

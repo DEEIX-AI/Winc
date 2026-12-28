@@ -44,6 +44,7 @@ impl App {
         let align = (old.align_columns != new.align_columns).then_some(new.align_columns);
         let controls = (old.render_control_characters != new.render_control_characters)
             .then_some(new.render_control_characters);
+        let fold_closing = old.fold_closing_delimiters != new.fold_closing_delimiters;
         let defaults = old.tab_width != new.tab_width
             || old.insert_spaces != new.insert_spaces
             || old.word_wrap != new.word_wrap
@@ -164,6 +165,13 @@ impl App {
         }
         if let Some(controls) = controls {
             self.editor.set_render_controls(controls != Some(false));
+            self.caches.sticky_cache.clear();
+            self.relayout();
+            self.clamp_scroll();
+        }
+        if fold_closing {
+            self.editor
+                .set_fold_closing_delimiters(self.fold_closing_delimiters());
             self.caches.sticky_cache.clear();
             self.relayout();
             self.clamp_scroll();

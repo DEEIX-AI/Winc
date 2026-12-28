@@ -192,6 +192,7 @@ settings-indent-guides = 缩进参考线
 settings-bracket-guides = 括号对引导线
 settings-bracket-guides-horizontal = 横向引导线
 settings-highlight-active-bracket-pair = 高亮当前括号对
+settings-fold-closing-delimiters = 折叠闭合符号
 settings-bracket-guides-off = 关闭
 settings-bracket-guides-active = 当前括号对
 settings-bracket-guides-all = 全部
@@ -471,6 +472,7 @@ settings-indent-guides-desc = 在编辑区按缩进层级绘制竖向参考线
 settings-bracket-guides-desc = 在配对的括号之间按括号内的缩进绘制竖线
 settings-bracket-guides-horizontal-desc = 用横线连接竖线与不在同一列的括号，并标出同一行内的括号对
 settings-highlight-active-bracket-pair-desc = 用更深的颜色绘制光标所在括号对的引导线
+settings-fold-closing-delimiters-desc = 折叠代码块时把闭合括号或闭合标签画在折叠行末尾，而不是单独占一行
 settings-editor-ligatures-desc = 字体支持时，在编辑器和终端中把 ->、=== 等显示为连字
 settings-italic-comments-desc = 以斜体显示代码注释
 settings-max-tabs-desc = 超出后自动关闭最久未用的标签，未保存和已固定的除外，0 为不限制

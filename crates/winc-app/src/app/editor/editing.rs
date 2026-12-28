@@ -81,6 +81,12 @@ impl App {
         self.config.bracket_pair_colorization != Some(false)
     }
 
+    /// 折叠代码块时是否把闭合分隔符或闭合标签画在折叠行末尾
+    /// （`editor.foldClosingDelimiters`，默认关闭）。
+    pub(crate) fn fold_closing_delimiters(&self) -> bool {
+        self.config.fold_closing_delimiters == Some(true)
+    }
+
     /// 返回竖向括号对引导线的显示方式。
     /// 编辑区缩进参考线的显示方式（`editor.indentGuides`，默认显示全部）。
     pub(crate) fn indent_guides(&self) -> winc_config::BracketGuides {

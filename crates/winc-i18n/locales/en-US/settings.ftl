@@ -195,6 +195,7 @@ settings-indent-guides = Indent Guides
 settings-bracket-guides = Bracket Pair Guides
 settings-bracket-guides-horizontal = Horizontal Guides
 settings-highlight-active-bracket-pair = Highlight Active Pair
+settings-fold-closing-delimiters = Fold Closing Delimiters
 settings-bracket-guides-off = Off
 settings-bracket-guides-active = Active Pair
 settings-bracket-guides-all = All
@@ -474,6 +475,7 @@ settings-indent-guides-desc = Draw vertical indentation guide lines in the edito
 settings-bracket-guides-desc = Draw vertical lines between matching brackets at the indentation of their contents
 settings-bracket-guides-horizontal-desc = Connect guides to brackets in other columns, and mark pairs on one line
 settings-highlight-active-bracket-pair-desc = Draw the guides of the pair containing the cursor in a stronger color
+settings-fold-closing-delimiters-desc = Keep the closing bracket or closing tag on the folded line instead of a line of its own
 settings-editor-ligatures-desc = Show ->, === and similar as ligatures in the editor and the terminal when the font has them
 settings-italic-comments-desc = Show code comments in italics
 settings-max-tabs-desc = Close the least recently used tabs past the limit, except unsaved and pinned ones, 0 for no limit

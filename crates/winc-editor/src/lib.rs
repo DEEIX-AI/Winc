@@ -97,6 +97,8 @@ pub struct Editor {
     align_columns: bool,
     /// 是否用标签显示不可见的控制字符（见 [`Self::set_render_controls`]）。
     render_controls: bool,
+    /// 折叠代码块时是否把闭合分隔符或闭合标签画在折叠行末尾（见 [`Self::set_fold_closing_delimiters`]）。
+    fold_closing_delimiters: bool,
     /// 窗口中当前字体的宽字符步进。
     advance: winc_core::text::Advance,
     /// 默认的制表符显示宽度（列）。
@@ -146,6 +148,7 @@ impl Default for Editor {
             all_locked: false,
             align_columns: true,
             render_controls: true,
+            fold_closing_delimiters: false,
             advance: winc_core::text::Advance::GRID,
             tab_width: 4,
             diff_unified: false,
@@ -390,6 +393,7 @@ impl Editor {
             fresh.set_preview_mode(mode);
         }
         adopt_bookmarks(&mut self.bookmarks, &mut fresh);
+        fresh.set_fold_closing_delimiters(self.fold_closing_delimiters, self.tab_width);
         adopt_folds(&mut self.folds, &mut fresh, self.tab_width);
         replace_document(doc, fresh, self.file_associations.as_deref());
         Some(index)
@@ -768,6 +772,7 @@ impl Editor {
         document.set_all_locked(self.all_locked);
         document.set_align_columns(self.align_columns);
         document.set_render_controls(self.render_controls);
+        document.set_fold_closing_delimiters(self.fold_closing_delimiters, self.tab_width);
         document.set_advance(self.advance);
         document.set_language_defaults(self.language_defaults.clone());
         document.set_indent_defaults(self.indent_defaults.0, self.indent_defaults.1);
@@ -988,6 +993,17 @@ impl Editor {
         self.render_controls = on;
         for document in &mut self.documents {
             document.set_render_controls(on);
+        }
+    }
+
+    /// 设置折叠代码块时是否把闭合分隔符或闭合标签画在折叠行末尾（`editor.foldClosingDelimiters`），
+    /// 之后打开的文档也一样；默认关闭。
+    pub fn set_fold_closing_delimiters(&mut self, on: bool) {
+        self.fold_closing_delimiters = on;
+        let default = self.tab_width;
+        for document in &mut self.documents {
+            let tab_width = document.tab_width(default);
+            document.set_fold_closing_delimiters(on, tab_width);
         }
     }
 
@@ -1382,6 +1398,7 @@ fn replace_document(
     fresh.set_all_locked(slot.all_locked());
     fresh.set_align_columns(slot.aligns_columns());
     fresh.set_render_controls(slot.render_controls());
+    fresh.fold_closing_delimiters = slot.fold_closing_delimiters;
     fresh.set_advance(slot.advance());
     fresh.set_language_defaults(slot.language_defaults().cloned());
     let (insert_spaces, indent_width) = slot.indent_defaults();
