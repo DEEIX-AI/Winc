@@ -1404,7 +1404,7 @@ fn draw_overview(
         app.layout.editor.w,
         parts.body.h,
     );
-    let content = editor_content_height(total, track.h, app.fonts.line_height);
+    let content = crate::app::diff::diff_content_height(view, track.h, app.fonts.line_height);
     // 使用普通文件概览标尺的同一列和颜色，半透明的滑块绘制在上方。一侧为空（新文件、已删除的
     // 文件）时整个文件是一处改动，贯穿全长的色条不提供位置信息，因此不绘制。
     let ruler = Ruler::new(track, total);

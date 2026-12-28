@@ -398,6 +398,13 @@ impl App {
 
     /// 返回编辑区内容的总高度（逻辑像素），供滚动条使用：可滚动的距离加一屏高度。
     pub(in crate::app) fn content_height(&self) -> f32 {
+        if let Some(view) = self.editor.active().and_then(|doc| doc.diff.as_deref()) {
+            return crate::app::diff::diff_content_height(
+                view,
+                self.scroll_track().h,
+                self.fonts.line_height,
+            );
+        }
         editor_content_height(
             self.row_count(),
             self.scroll_track().h,

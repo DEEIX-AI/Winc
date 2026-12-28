@@ -88,6 +88,25 @@ pub(crate) fn diff_fold_pad(unified: bool) -> f32 {
         DIFF_SPLIT_FOLD
     }
 }
+
+/// 返回差异 `view` 在高度 `height` 中的最大滚动位置（显示行）。
+///
+/// 有已展开的未更改段时，上限放宽到末行贴顶：展开顶部的折叠行后，其下一行仍能留在原处。
+pub(crate) fn diff_max_scroll(view: &DiffView, height: f32, line_height: f32) -> f64 {
+    let rows = view.scroll_rows();
+    let usual = winc_layout::editor_max_scroll(rows.max(1), height, line_height);
+    if view.open_folds.is_empty() {
+        usual
+    } else {
+        usual.max(rows.saturating_sub(1) as f64)
+    }
+}
+
+/// 返回与 [`diff_max_scroll`] 对应的滚动条内容高度（逻辑像素）。
+pub(crate) fn diff_content_height(view: &DiffView, height: f32, line_height: f32) -> f32 {
+    (diff_max_scroll(view, height, line_height) * f64::from(line_height)) as f32 + height
+}
+
 /// 单栏时加减号列的宽度（字符宽度的倍数）：一个字符宽度加少量间距。
 const DIFF_SIGN_CELLS: f32 = 1.5;
 /// 文字和文字区边缘之间的空白（逻辑像素）。
@@ -462,11 +481,7 @@ impl App {
                 _ => self.settings_toggle(winc_layout::Setting::DiffCollapse),
             },
             DiffTarget::Fold(gap) => {
-                self.finish_diff_fold(true);
-                if let Some(view) = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut()) {
-                    view.expand(gap);
-                }
-                self.clamp_scroll();
+                self.refold_diff(|view, row| fold::expand_gap(view, gap, row));
                 self.start_diff_fold(gap, true);
             }
             DiffTarget::Refold(gap) => {

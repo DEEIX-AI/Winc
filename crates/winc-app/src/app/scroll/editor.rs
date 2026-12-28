@@ -75,7 +75,15 @@ impl TopRow {
 impl App {
     /// 返回 `scroll_line` 的最大值（显示行）：内容能完整显示时不滚动；否则滚动到底时，
     /// 最后一行下方留出四成屏高的空白（[`OVERSCROLL`](winc_layout::OVERSCROLL)）。
+    /// 差异中有已展开的未更改段时，上限放宽到末行贴顶，见 [`crate::app::diff::diff_max_scroll`]。
     pub(in crate::app) fn max_scroll_line(&self) -> f64 {
+        if let Some(view) = self.editor.active().and_then(|doc| doc.diff.as_deref()) {
+            return crate::app::diff::diff_max_scroll(
+                view,
+                self.scroll_track().h,
+                self.fonts.line_height,
+            );
+        }
         winc_layout::editor_max_scroll(
             self.row_count(),
             self.scroll_track().h,

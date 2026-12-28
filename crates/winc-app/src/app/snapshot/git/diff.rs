@@ -7,6 +7,47 @@ mod edit;
 mod side;
 
 #[test]
+fn clicking_the_first_fold_keeps_the_following_line_in_the_viewport() {
+    use winc_editor::diff_view::{DiffSide, DiffView, SideRow};
+
+    let dir = sample_folder("diff-expand-top-fold");
+    let text: String = (0..480).map(|i| format!("line {i}\n")).collect();
+    let changed = text.replace("line 468\n", "changed\n");
+    let language = winc_syntax::detect("a.rs");
+    let diff = DiffView::new(
+        DiffSide::new("staged", &text, None, language),
+        DiffSide::new("worktree", &changed, None, language),
+    );
+    let mut app = app_with(&dir, false);
+    app.editor.show_diff("a.rs", diff);
+    app.set_focus(Focus::Editor);
+    app.relayout();
+    paint(&mut app);
+    let before = app.editor.active().unwrap().diff.as_deref().unwrap();
+    assert!(matches!(before.rows[RIGHT][0], SideRow::Fold { .. }));
+    let following = before.line_at(RIGHT, 1).unwrap();
+    let fold = app
+        .hits
+        .diff
+        .iter()
+        .find(|(_, t)| *t == DiffTarget::Fold(0))
+        .unwrap()
+        .0;
+
+    click(&mut app, (fold.x + 4.0, fold.y + 4.0));
+    paint(&mut app);
+
+    let doc = app.editor.active().unwrap();
+    let view = doc.diff.as_deref().unwrap();
+    let top = view.row_at(RIGHT, doc.scroll_line) as usize;
+    assert_eq!(view.line_at(RIGHT, top + 1), Some(following));
+    let (id, anchored) = (doc.id, doc.scroll_line);
+    app.scroll_editor_by_pixels(id, 0.0, app.fonts.line_height);
+    assert!((app.editor.active().unwrap().scroll_line - (anchored - 1.0)).abs() < 0.001);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn jump_to_source_uses_the_diff_caret_and_the_idea_shortcut() {
     use winc_core::Lines;
     use winc_editor::diff_view::{DiffSide, DiffView, ReadSelection};
