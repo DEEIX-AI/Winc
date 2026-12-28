@@ -52,6 +52,23 @@ const LINE_CHECK_SIZE: f32 = 11.0;
 const SKIPPED_LINE_ALPHA: f32 = 0.35;
 /// 工具栏按钮的边长（逻辑像素）。
 const BUTTON: f32 = 24.0;
+/// 行内词级差异高亮的最小宽度（逻辑像素）：零宽字符所在区间仍可辨认。
+const WORD_MARK_MIN_WIDTH: f32 = 2.0;
+
+/// 绘制行内词级差异高亮：铺满整行高度、无圆角，使跨行改动在纵向上无缝衔接。
+pub(in crate::view) fn draw_word_mark(
+    frame: &mut Frame<'_>,
+    span: (f32, f32),
+    row: (f32, f32),
+    color: Color,
+    clip: Rect,
+) {
+    let (x0, x1) = span;
+    let (y, lh) = row;
+    let rect = Rect::new(x0, y, (x1 - x0).max(WORD_MARK_MIN_WIDTH), lh);
+    frame.rect_clipped(rect, 0.0, color, clip);
+}
+
 /// 返回一处改动使用的颜色：仅右侧有的新增为绿，仅左侧有的删除为灰，两侧都有的修改为蓝。
 pub(super) fn hunk_shade(p: &Palette, hunk: &winc_core::diff::LineHunk) -> DiffShade {
     kind_shade(p, HunkKind::of(hunk))
@@ -861,14 +878,13 @@ fn draw_body(
                 }
                 let x0 = at(from);
                 let x1 = at(to);
-                let rect = Rect::new(x0, y + 2.0, (x1 - x0).max(2.0), lh - 4.0);
                 // 裁切后仍以空白开头的区间只含空白。
                 let word = if !unified && chars[from].is_whitespace() {
                     shade.word.alpha(shade.word.a * 0.4)
                 } else {
                     shade.word
                 };
-                frame.rect_clipped(rect, 3.0, word, pane.text);
+                draw_word_mark(frame, (x0, x1), (y, lh), word, pane.text);
             }
         }
 
