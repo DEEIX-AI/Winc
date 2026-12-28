@@ -115,10 +115,11 @@
   <g transform="translate(0, -28)">
     <use href="#wShape" fill="url(#ribbon)"/>
 
-    <g clip-path="url(#wClip)">
+    <g clip-path="url(#wClip)" fill="url(#rightFold)">
       <use href="#middleFace" fill="url(#middleFold)"/>
 
       <path
+        id="rightFace"
         d="
           M 655 586
           L 710 467
@@ -131,7 +132,6 @@
           C 671 632, 662 608, 655 586
           Z
         "
-        fill="url(#rightFold)"
       />
     </g>
   </g>

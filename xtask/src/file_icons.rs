@@ -515,7 +515,7 @@ pub fn write(preview: Option<&Path>) -> Result<(), String> {
 }
 
 /// 将 RGBA 像素编码为 PNG 字节。
-fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+pub(super) fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, width, height);
     encoder.set_color(png::ColorType::Rgba);
@@ -528,7 +528,7 @@ fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 /// 将若干 PNG 帧打包成 `.ico` 文件字节。
-fn encode_ico(images: &[(u32, Vec<u8>)]) -> Vec<u8> {
+pub(super) fn encode_ico(images: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let count = images.len() as u16;
     let mut ico = Vec::new();
     ico.extend([0, 0, 1, 0]);
