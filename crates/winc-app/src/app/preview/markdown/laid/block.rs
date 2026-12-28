@@ -64,12 +64,16 @@ pub(super) fn live_raw(app: &App, parsed: &Markdown, live: Option<&LiveLeaf>) ->
     })
 }
 
-/// 块中是否有开合状态（`<details>` 折叠块、mermaid 图）：这样的块按内容相同的块中的序号区分
-/// 开合状态（见 `Cx::repeat`）。
+/// 块中是否有开合状态（`<details>` 折叠块、mermaid 图、ASCII 图）：这样的块按内容相同的块中的
+/// 序号区分开合状态（见 `Cx::repeat`）。
 pub(crate) fn has_toggles(block: &Block) -> bool {
     match block {
         Block::Details { .. } => true,
-        Block::Code { lang, .. } => lang == "mermaid",
+        Block::Code { lang, text, .. } => {
+            lang == "mermaid"
+                || (winc_preview::markdown::ascii::is_diagram_lang(lang)
+                    && winc_preview::markdown::ascii::parse(text).is_some())
+        }
         Block::Quote(_, inner) | Block::Footnote(_, inner) => inner.iter().any(has_toggles),
         Block::List(_, items) => (items.iter()).any(|item| item.blocks.iter().any(has_toggles)),
         _ => false,

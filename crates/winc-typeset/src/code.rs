@@ -112,7 +112,7 @@ impl Cx<'_, '_> {
             rect,
             text: text.into(),
             chars: char_start..char_end,
-            diagram: false,
+            diagram: None,
             command: runs_in_terminal(lang),
             source: map.source(0).and_then(|at| u32::try_from(at).ok()),
         });

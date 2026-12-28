@@ -365,3 +365,211 @@ fn a_wide_diagram_opens_and_zooms_in_the_full_view() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 包含示例 ASCII 图的 Markdown 文档。
+fn ascii_doc() -> String {
+    let example = "[高压电网] ===> [ PT（恒压源）] ===> ⚡ 短路（电阻 ≈ 0）\n                      |\n                      ▼\n          电流瞬间变得极大（I = U / R）\n                      |\n                      ▼\n          🔥 线圈过热烧毁、引发火灾";
+    format!("# 示例\n\n```ascii\n{example}\n```\n")
+}
+
+/// 第 `i` 个顶层块的高度（逻辑像素）。
+fn block_height(app: &App, i: usize) -> f32 {
+    app.preview.markdown.layout.as_ref().unwrap().blocks[i]
+        .block
+        .height
+}
+
+#[test]
+fn ascii_diagram_renders_toggles_source_and_exports_svg() {
+    use crate::app::Pick;
+    use crate::app::preview::markdown::laid::{ASCII_SAVE, ASCII_SOURCE, COPY, EXPAND};
+    use winc_typeset::{Diagram, Item};
+
+    let (mut app, dir) = live_doc("md-ascii-diagram", &ascii_doc());
+    // 默认只显示图和操作行，不显示源码。
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let items = &laid.blocks[1].block.items;
+    assert!(
+        items.iter().any(|item| matches!(
+            item,
+            Item::Code {
+                diagram: Some(Diagram::Ascii { .. }),
+                ..
+            }
+        )),
+        "ASCII 代码块应当排成图"
+    );
+    assert!(
+        !items
+            .iter()
+            .any(|item| matches!(item, Item::Code { diagram: None, .. })),
+        "默认不显示源码"
+    );
+    // 导出的 SVG 包含底卡、方框、文字和箭头。
+    let (_, svg) = app.hits.markdown_svgs.first().cloned().expect("应生成 SVG");
+    for needle in [
+        "<svg",
+        "高压电网",
+        "PT（恒压源）",
+        "短路",
+        "线圈过热烧毁",
+        "<rect",
+        "<path",
+        "<polygon",
+        "<text",
+    ] {
+        assert!(svg.contains(needle), "SVG 中缺少 {needle}：\n{svg}");
+    }
+    // 操作行的「显示源码」和「下载 SVG」按钮。
+    assert!(
+        app.hits
+            .markdown_links
+            .iter()
+            .any(|(_, url, ..)| url.starts_with(ASCII_SOURCE)),
+        "应有显示源码按钮"
+    );
+    assert!(
+        app.hits
+            .markdown_links
+            .iter()
+            .any(|(_, url, ..)| url.starts_with(ASCII_SAVE)),
+        "应有下载 SVG 按钮"
+    );
+    shoot_if_asked(&mut app, "md-ascii-diagram");
+    // 留一份导出的 SVG，供检查导出结果。
+    if let Some(snaps) = std::env::var_os("WINC_SNAPSHOT_DIR") {
+        std::fs::write(Path::new(&snaps).join("md-ascii-diagram.svg"), svg.as_ref()).unwrap();
+    }
+
+    // 悬停底卡显示复制和全屏按钮。
+    let card = app.hits.markdown_codes[0];
+    app.on_mouse_move(card.x + 20.0, card.y + 20.0);
+    paint(&mut app);
+    assert!(
+        app.hits
+            .markdown_links
+            .iter()
+            .any(|(_, url, ..)| url == COPY)
+    );
+    let expand = app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url, ..)| url == EXPAND)
+        .expect("应有全屏按钮");
+    assert_eq!(
+        app.hits.markdown_expand.as_ref().map(|(_, ascii)| *ascii),
+        Some(true)
+    );
+    // 全屏查看 ASCII 图。
+    app.open_markdown_link(expand);
+    paint(&mut app);
+    assert!(
+        app.preview
+            .markdown
+            .diagram
+            .as_ref()
+            .is_some_and(|view| view.ascii)
+    );
+    shoot_if_asked(&mut app, "md-ascii-diagram-full");
+    app.close_diagram_view();
+    app.on_mouse_move(0.0, 0.0);
+    paint(&mut app);
+
+    // 点击「显示源码」：下方出现代码块；再点一次收起。
+    let before = block_height(&app, 1);
+    let toggle = app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url, ..)| url.starts_with(ASCII_SOURCE))
+        .expect("应有显示源码按钮");
+    app.open_markdown_link(toggle);
+    paint(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(
+        laid.blocks[1]
+            .block
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Code { diagram: None, .. })),
+        "展开后应显示源码"
+    );
+    assert!(block_height(&app, 1) > before);
+    shoot_if_asked(&mut app, "md-ascii-diagram-code");
+    let toggle = app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url, ..)| url.starts_with(ASCII_SOURCE))
+        .expect("应有隐藏源码按钮");
+    app.open_markdown_link(toggle);
+    paint(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(
+        !laid.blocks[1]
+            .block
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Code { diagram: None, .. })),
+        "收起后不再显示源码"
+    );
+
+    // 导出 SVG：写入选定的文件。
+    let out = dir.join("diagram.svg");
+    app.on_picked(Pick::SaveSvg(svg.clone()), Some(out.clone()));
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), svg.as_ref());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ascii_blocks_auto_detect_and_toggle_independently() {
+    use crate::app::preview::markdown::laid::ASCII_SOURCE;
+    use winc_typeset::{Diagram, Item};
+
+    fn is_diagram(app: &App, i: usize) -> bool {
+        app.preview.markdown.layout.as_ref().unwrap().blocks[i]
+            .block
+            .items
+            .iter()
+            .any(|item| {
+                matches!(
+                    item,
+                    Item::Code {
+                        diagram: Some(Diagram::Ascii { .. }),
+                        ..
+                    }
+                )
+            })
+    }
+    fn shows_code(app: &App, i: usize) -> bool {
+        app.preview.markdown.layout.as_ref().unwrap().blocks[i]
+            .block
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Code { diagram: None, .. }))
+    }
+
+    // 没有写语言的代码块按内容识别；两个内容相同的图各自开合；不像图和 rust 代码块不变。
+    let diagram = "```\n[A] --> [B]\n |\n v\n[C]\n```\n";
+    let md = format!(
+        "# T\n\n{diagram}\n{diagram}\n```text\nhello world\n```\n\n```rust\nfn f() {{ let x = a === b; }}\n```\n"
+    );
+    let (mut app, dir) = live_doc("md-ascii-plain", &md);
+    assert!(is_diagram(&app, 1) && is_diagram(&app, 2));
+    assert!(shows_code(&app, 3) && shows_code(&app, 4));
+    let toggles: Vec<usize> = app
+        .hits
+        .markdown_links
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, url, ..))| url.starts_with(ASCII_SOURCE))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(toggles.len(), 2, "两个相同的图各有一个开关");
+    app.open_markdown_link(toggles[0]);
+    paint(&mut app);
+    assert!(shows_code(&app, 1), "只展开第一个图的源码");
+    assert!(!shows_code(&app, 2), "第二个图不变");
+    let _ = std::fs::remove_dir_all(&dir);
+}

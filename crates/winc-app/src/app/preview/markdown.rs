@@ -34,6 +34,7 @@ pub(crate) use block_menu::{BlockTarget, CALLOUT_ALERTS};
 mod book;
 mod code;
 pub(crate) mod drag;
+mod export;
 mod folds;
 mod images;
 pub(crate) mod laid;

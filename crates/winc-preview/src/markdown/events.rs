@@ -257,7 +257,7 @@ impl Builder<'_> {
                     if text.ends_with('\n') {
                         text.pop();
                     }
-                    if self.in_cell() && lang != "mermaid" {
+                    if self.in_cell() && lang != "mermaid" && !ascii::is_ascii_lang(&lang) {
                         self.leaves.push(LeafRange {
                             range: self.start..self.end,
                             prose: false,

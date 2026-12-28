@@ -71,6 +71,13 @@ preview-markdown-download-failed = Download failed
 preview-markdown-drop-restructures = Can’t move here: this would change the document structure
 preview-markdown-insert-above = Insert Block Above
 preview-markdown-insert-below = Insert Block Below
+preview-markdown-ascii-show = Show Code
+preview-markdown-ascii-hide = Hide Code
+preview-markdown-ascii-download = Download SVG
+preview-markdown-ascii-save-title = Export SVG
+preview-markdown-ascii-svg-files = SVG image
+preview-markdown-ascii-saved = Saved { $name }
+preview-markdown-ascii-save-failed = Couldn’t save the SVG: { $error }
 
 ## Markdown table toolbar
 

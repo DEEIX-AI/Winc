@@ -1,4 +1,4 @@
-//! 全屏查看 mermaid 图的状态与交互。
+//! 全屏查看 mermaid 图和 ASCII 图的状态与交互。
 //!
 //! 图覆盖整个编辑区：拖动或滚动平移；捏合，或按住 `⌘`（其他系统为 `Ctrl`）滚动，以鼠标处为
 //! 中心缩放；`Esc` 关闭。绘制见 `view::preview::markdown` 的 `draw_diagram_view`。
@@ -41,12 +41,14 @@ pub(crate) enum DiagramTool {
     Close,
 }
 
-/// 全屏查看中的 mermaid 图。
+/// 全屏查看中的图（mermaid 图或 ASCII 图）。
 pub(crate) struct DiagramView {
     /// 图所在的文档；切换到其他标签或不再显示预览时关闭全屏查看。
     pub doc: DocumentId,
     /// 图的源码。
     pub source: Arc<str>,
+    /// 是否为 ASCII 图（否则为 mermaid 图）。
+    pub ascii: bool,
     /// 缩放倍数（相对预览正文中图的默认字号）。
     ///
     /// 为 `None` 时取适应查看区域的倍数 `fit`，窗口大小改变后随之更新。
@@ -85,7 +87,7 @@ impl DiagramView {
 impl App {
     /// 全屏查看上一帧绘制了全屏按钮的图（`MarkdownPreview::expand`）。
     pub(crate) fn open_diagram_view(&mut self) {
-        let (Some(source), Some(doc)) = (
+        let (Some((source, ascii)), Some(doc)) = (
             self.hits.markdown_expand.clone(),
             self.editor.active().map(|d| d.id),
         ) else {
@@ -94,6 +96,7 @@ impl App {
         self.preview.markdown.diagram = Some(DiagramView {
             doc,
             source,
+            ascii,
             zoom: None,
             fit: 1.0,
             pan: (0.0, 0.0),

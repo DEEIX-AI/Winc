@@ -343,6 +343,11 @@ fn link_tip(app: &App) -> Option<(Rect, String)> {
             };
             (*rect, label.to_owned())
         }
+        // 预览自身的控件（代码块、图的按钮）带标题时提示标题。
+        Hover::MarkdownLink(i) | Hover::MarkdownLinkText(i) if app.markdown_link_is_control(i) => {
+            let (rect, _, _, title) = app.hits.markdown_links.get(i)?;
+            (*rect, title.as_deref()?.to_owned())
+        }
         // Markdown 预览中的链接：有 title 时提示 title，否则提示地址，脚注的编号提示脚注的内容；
         // 可编辑的预览中另起一行说明怎样打开。
         Hover::MarkdownLink(i) | Hover::MarkdownLinkText(i) if !app.markdown_link_is_control(i) => {

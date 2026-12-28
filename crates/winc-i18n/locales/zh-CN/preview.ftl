@@ -71,6 +71,13 @@ preview-markdown-download-failed = 下载失败
 preview-markdown-drop-restructures = 无法移到这里：会改变文档的结构
 preview-markdown-insert-above = 在上方插入块
 preview-markdown-insert-below = 在下方插入块
+preview-markdown-ascii-show = 显示源码
+preview-markdown-ascii-hide = 隐藏源码
+preview-markdown-ascii-download = 下载 SVG
+preview-markdown-ascii-save-title = 导出 SVG
+preview-markdown-ascii-svg-files = SVG 图片
+preview-markdown-ascii-saved = 已保存 { $name }
+preview-markdown-ascii-save-failed = 无法保存 SVG：{ $error }
 
 ## Markdown 表格工具栏
 

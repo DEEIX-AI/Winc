@@ -19,6 +19,7 @@ roxmltree.workspace = true
 # 读 xlsx（zip 压缩包）中 deflate 压缩的文件；与工作区共用同一版本，不多出新的 crate。
 miniz_oxide.workspace = true
 pulldown-cmark.workspace = true
+unicode-width.workspace = true
 zeno.workspace = true
 encoding_rs.workspace = true
 chardetng.workspace = true

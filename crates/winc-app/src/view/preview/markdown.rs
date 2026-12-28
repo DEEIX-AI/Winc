@@ -39,7 +39,7 @@ pub(in crate::view) use viewer::draw_diagram_view;
 mod drag_view;
 mod overlay;
 use overlay::{caret_bar, draw_heading_folds, draw_source_numbers, room_below};
-use winc_typeset::Item;
+use winc_typeset::{Diagram, Item};
 
 use crate::app::preview::markdown::laid::*;
 use winc_layout::drawn_scroll;
@@ -722,6 +722,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     } => {
                         let r = at(rect);
                         app.hits.markdown_codes.push(r);
+                        // ASCII 图的 SVG 源码记在开合标识下，「下载 SVG」按钮点击时按标识取用。
+                        let is_ascii = if let Some(Diagram::Ascii { svg, id }) = diagram {
+                            app.hits.markdown_svgs.push((*id, svg.clone()));
+                            true
+                        } else {
+                            false
+                        };
                         // 代码块横向滚动的左右渐隐先于右上角按钮绘制，避免遮挡按钮。
                         for (s, scroller) in block.scrolls.iter().enumerate() {
                             if scroller.bg.is_some()
@@ -744,7 +751,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         let copied = (copied_code.as_ref())
                             .is_some_and(|copied| std::sync::Arc::ptr_eq(copied, text));
                         // 图可能超出预览区域：按钮排在露出部分的右上角，避开竖向滚动条。
-                        let corner = if *diagram {
+                        let corner = if diagram.is_some() {
                             let right = (r.right())
                                 .min(area.right())
                                 .min(whole.right() - SCROLLBAR_HIT);
@@ -772,7 +779,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             app.hits.markdown_copy = Some(text.clone());
                             let mut left = slot.x;
                             // 代码块的复制按钮左侧有「自动换行」切换按钮，点击后记住状态。
-                            if !*diagram {
+                            if diagram.is_none() {
                                 let wrap = Rect {
                                     x: left - button.w - 4.0,
                                     ..button
@@ -794,7 +801,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 left = wrap.x;
                             }
                             // 图的复制按钮左侧另有全屏查看按钮。
-                            if *diagram {
+                            if diagram.is_some() {
                                 let expand = Rect {
                                     x: left - button.w - 4.0,
                                     ..button
@@ -806,7 +813,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     None,
                                     None,
                                 ));
-                                app.hits.markdown_expand = Some(text.clone());
+                                app.hits.markdown_expand = Some((text.clone(), is_ascii));
                                 left = expand.x;
                             }
                             // shell 等命令的复制按钮左侧另有「在终端中运行」按钮。
@@ -823,7 +830,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             }
                             // 围栏代码块在可以编辑时另有语言按钮，排在最左；各块绘制完成后再画。
                             if editable
-                                && !*diagram
+                                && diagram.is_none()
                                 && let Some(source) = source
                             {
                                 let start = laid.ranges.get(i).map_or(0, |r| r.start);

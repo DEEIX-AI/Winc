@@ -207,7 +207,13 @@ impl Piece {
                     Item::Image { path, title, .. } => {
                         path.capacity() + title.as_deref().map_or(0, str::len)
                     }
-                    Item::Code { text, .. } => text.len(),
+                    Item::Code { text, diagram, .. } => {
+                        text.len()
+                            + match diagram {
+                                Some(crate::Diagram::Ascii { svg, .. }) => svg.len(),
+                                _ => 0,
+                            }
+                    }
                     Item::Table { cols, rows, .. } => {
                         size_of_val(cols.as_ref()) + size_of_val(rows.as_ref())
                     }
@@ -345,7 +351,7 @@ impl Item {
                 } else {
                     chars.start + dc..chars.end + dc
                 },
-                diagram: *diagram,
+                diagram: diagram.clone(),
                 command: *command,
                 source: *source,
             },

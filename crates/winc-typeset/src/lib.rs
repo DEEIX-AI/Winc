@@ -391,6 +391,20 @@ impl Span {
     }
 }
 
+/// 代码块作为图显示时的种类。
+#[derive(Clone, PartialEq, Eq)]
+pub enum Diagram {
+    /// mermaid 图。
+    Mermaid,
+    /// ASCII 图：`svg` 是导出用的 SVG 源码，`id` 是「显示/隐藏源码」的开合标识。
+    Ascii {
+        /// SVG 源码（浅色配色，带圆角底卡）。
+        svg: Arc<str>,
+        /// 开合标识（见 `Cx::toggle_id`）。
+        id: u64,
+    },
+}
+
 /// 要画的一项。
 ///
 /// 文字、宽度用 `Arc` 存，排版缓存（[`Memo`]）里取出来挪个位置就能用，
@@ -476,17 +490,18 @@ pub enum Item {
     },
     /// 代码块的范围和内容：鼠标悬停时右上角显示复制按钮。
     ///
-    /// `diagram` 为真时表示 mermaid 图的范围和源码，复制按钮左侧另显示全屏按钮；`command` 为真时
+    /// `diagram` 不为 `None` 时表示图的范围和源码，复制按钮左侧另显示全屏按钮；`command` 为真时
     /// 复制按钮左侧另显示「在终端中运行」按钮。
     Code {
         /// 范围。
         rect: Rect,
         /// 代码或图的源码。
         text: Arc<str>,
-        /// 代码文字在所属块 `text` 中的字符范围（不含末尾换行）；非可选代码（如 mermaid 图）为空。
+        /// 代码文字在所属块 `text` 中的字符范围（不含末尾换行）；非可选代码（如 mermaid 图和
+        /// ASCII 图）为空。
         chars: std::ops::Range<usize>,
-        /// 是否为 mermaid 图。
-        diagram: bool,
+        /// 作为图显示时的种类；普通代码块为 `None`。
+        diagram: Option<Diagram>,
         /// 是否为在终端里运行的命令（见 [`runs_in_terminal`]）。
         command: bool,
         /// 代码在所在顶层块原文中的位置（字节偏移）；没有对照时（HTML 的 `<pre>`）为 `None`。
@@ -1079,7 +1094,23 @@ impl Cx<'_, '_> {
                 let diagram = (lang == "mermaid")
                     .then(|| self.diagram(text, x, y, width, env, &mut out.items))
                     .flatten();
-                diagram.unwrap_or_else(|| {
+                if let Some(laid) = diagram {
+                    laid
+                } else if winc_preview::markdown::ascii::is_diagram_lang(lang)
+                    && let Some(laid) = self.ascii(
+                        lang,
+                        text,
+                        map,
+                        x,
+                        y,
+                        width,
+                        env,
+                        &mut out.items,
+                        &mut out.scrolls,
+                    )
+                {
+                    laid
+                } else {
                     self.code(
                         lang,
                         text,
@@ -1090,7 +1121,7 @@ impl Cx<'_, '_> {
                         &mut out.items,
                         &mut out.scrolls,
                     )
-                })
+                }
             }
             Block::Quote(alert, blocks) => self.quote(*alert, blocks, x, y, width, env, out),
             Block::List(start, items) => self.list(*start, items, x, y, width, env, out),
@@ -1389,6 +1420,11 @@ pub fn margins(block: &Block, base: f32, tight: bool) -> (f32, f32) {
 
 /// 折叠块标题的「链接」地址的开头，后面接 `details_id`：点击不是打开链接，而是展开、收起。
 pub const DETAILS: &str = "\u{1}details:";
+
+/// ASCII 图「显示/隐藏源码」按钮的「链接」地址开头，后面接开合标识（十六进制）。
+pub const ASCII_SOURCE: &str = "\u{1}ascii-source:";
+/// ASCII 图「下载 SVG」按钮的「链接」地址开头，后面接开合标识（十六进制）。
+pub const ASCII_SAVE: &str = "\u{1}ascii-save:";
 
 /// 返回折叠块的内容哈希（见 [`Cx::toggle_id`]）。
 fn details_id(block: &Block) -> u64 {

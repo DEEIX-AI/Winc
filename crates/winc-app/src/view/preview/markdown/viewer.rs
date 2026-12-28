@@ -1,4 +1,4 @@
-//! 全屏查看 mermaid 图的绘制。
+//! 全屏查看 mermaid 图和 ASCII 图的绘制。
 //!
 //! 图覆盖编辑区（分栏时包括预览）并居中显示。每个缩放倍数都重新排版而不是缩放位图，
 //! 文字和线条在任何倍数下都保持清晰。右上角是缩放和关闭的工具栏；交互见
@@ -104,17 +104,23 @@ fn lay_out(
         }
         _ => {
             // 两种折行各排版一次，取适应倍数较大的一种：较宽的图折窄后可以按更大的字号显示。
+            // ASCII 图不折窄，只排一次。
             let mut size = |narrow| {
-                lay_diagram(app, frame, &view.source, 1.0, narrow, base).map(|(_, w, h)| (w, h))
+                lay_diagram(app, frame, &view.source, view.ascii, 1.0, narrow, base)
+                    .map(|(_, w, h)| (w, h))
             };
             let Some(wide) = size(false) else {
                 // 源码无法解析时不绘制图，仍绘制工具栏，以便关闭全屏查看。
                 view.laid = None;
                 return view;
             };
-            match size(true) {
-                Some(narrowed) if fit_of(narrowed) > fit_of(wide) => (narrowed, true),
-                _ => (wide, false),
+            if view.ascii {
+                (wide, false)
+            } else {
+                match size(true) {
+                    Some(narrowed) if fit_of(narrowed) > fit_of(wide) => (narrowed, true),
+                    _ => (wide, false),
+                }
             }
         }
     };
@@ -125,29 +131,29 @@ fn lay_out(
         .as_ref()
         .is_none_or(|laid| laid.key != key || laid.room != room)
     {
-        view.laid =
-            lay_diagram(app, frame, &view.source, key.0, narrow, base).map(|(items, w, h)| {
-                DiagramLaid {
-                    key,
-                    narrow,
-                    items,
-                    size: (w, h),
-                    natural,
-                    room,
-                }
-            });
+        view.laid = lay_diagram(app, frame, &view.source, view.ascii, key.0, narrow, base).map(
+            |(items, w, h)| DiagramLaid {
+                key,
+                narrow,
+                items,
+                size: (w, h),
+                natural,
+                room,
+            },
+        );
     }
     view
 }
 
-/// 按正文字号 `base` 的 `zoom` 倍排版一张图（`narrow` 见 `Cx::diagram_alone`），返回各项和
-/// 宽高；无法识别或不支持绘制时返回 `None`。
+/// 按正文字号 `base` 的 `zoom` 倍排版一张图（`ascii` 为 ASCII 图，否则为 mermaid 图；`narrow`
+/// 见 `Cx::diagram_alone`），返回各项和宽高；无法识别或不支持绘制时返回 `None`。
 ///
 /// 使用独立的排版缓存：缩放时每个倍数都要重新排版，这些结果对正文的排版没有复用价值。
 fn lay_diagram(
     app: &App,
     frame: &mut Frame<'_>,
     source: &str,
+    ascii: bool,
     zoom: f32,
     narrow: bool,
     base: f32,
@@ -188,7 +194,11 @@ fn lay_diagram(
         color: cx.colors.text,
         depth: 0,
     };
-    cx.diagram_alone(source, zoom, narrow, env)
+    if ascii {
+        cx.ascii_alone(source, zoom, env)
+    } else {
+        cx.diagram_alone(source, zoom, narrow, env)
+    }
 }
 
 /// 绘制右上角的工具栏：缩小、当前倍数（点击后恢复适应倍数）、放大、关闭；按钮位置记入

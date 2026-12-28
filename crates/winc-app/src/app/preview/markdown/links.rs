@@ -142,17 +142,20 @@ impl App {
             .position(|(rect, _)| rect.contains(x, y))
     }
 
-    /// 第 `index` 个链接是否为预览自身的控件（代码块的复制、运行按钮，图的全屏按钮、折叠块的
+    /// 第 `index` 个链接是否为预览自身的控件（代码块的复制、运行按钮，图的按钮、折叠块的
     /// 标题、勾选框），而非正文中的链接。
     pub(crate) fn markdown_link_is_control(&self, index: usize) -> bool {
         use crate::app::preview::markdown::laid::{
-            CODE_LANGUAGE, CODE_WRAP, COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK,
+            ASCII_SAVE, ASCII_SOURCE, CODE_LANGUAGE, CODE_WRAP, COPY, DETAILS, EXPAND, FOLD, RUN,
+            TABLE, TASK,
         };
         self.hits
             .markdown_links
             .get(index)
             .is_some_and(|(_, url, ..)| {
                 [
+                    ASCII_SAVE,
+                    ASCII_SOURCE,
                     COPY,
                     DETAILS,
                     EXPAND,
@@ -182,6 +185,25 @@ impl App {
         }
         if url == crate::app::preview::markdown::laid::EXPAND {
             self.open_diagram_view();
+            return;
+        }
+        if let Some(id) = url.strip_prefix(crate::app::preview::markdown::laid::ASCII_SOURCE) {
+            // ASCII 图的「显示/隐藏源码」按钮：切换开合状态并重排这一块。
+            if let Ok(id) = u64::from_str_radix(id, 16) {
+                if !self.preview.markdown.toggled.remove(&id) {
+                    self.preview.markdown.toggled.insert(id);
+                }
+                self.preview.markdown.toggled_now = Some(url);
+            }
+            return;
+        }
+        if let Some(id) = url.strip_prefix(crate::app::preview::markdown::laid::ASCII_SAVE) {
+            // ASCII 图的「下载 SVG」按钮：把图导出为 SVG 文件。
+            if let Ok(id) = u64::from_str_radix(id, 16)
+                && let Some((_, svg)) = self.hits.markdown_svgs.iter().find(|(k, _)| *k == id)
+            {
+                self.pick(crate::app::Pick::SaveSvg(svg.clone()));
+            }
             return;
         }
         if url == crate::app::preview::markdown::laid::COPY {

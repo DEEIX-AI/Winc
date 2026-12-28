@@ -10,7 +10,7 @@ use std::sync::Arc;
 use cpui_render::{Color, Frame, Rect};
 use winc_typeset::{Item, LaidBlock, Span, margins};
 
-pub(crate) use winc_typeset::{DETAILS, Memo};
+pub(crate) use winc_typeset::{ASCII_SAVE, ASCII_SOURCE, DETAILS, Memo};
 
 use crate::app::{App, Focus};
 
@@ -932,7 +932,7 @@ impl Laid {
         let (a, b) = (from - start, to - start);
         block.items.iter().find_map(|item| match item {
             Item::Code {
-                diagram: false,
+                diagram: None,
                 chars,
                 ..
             } if !chars.is_empty() && a >= chars.start && b <= chars.end => {

@@ -1,4 +1,4 @@
-//! mermaid 图的布局与绘制；解析见 `winc_preview::markdown::mermaid`。
+//! mermaid 图的布局与绘制；解析见 `winc_preview::markdown::mermaid`。ASCII 图见子模块 `ascii`。
 //!
 //! 配色由预览的背景色和正文颜色按比例混合得出（见 `Look`）。流程图采用分层布局：去除环后按最长
 //! 路径分层，跨层的连线插入虚节点，连线文字占用其中一个虚节点；逐层按邻居的平均位置排序以减少
@@ -12,6 +12,7 @@ use super::math::polyline;
 use super::memo::Piece;
 use super::{Cx, Env, Flow as Laid, Item, Para};
 
+mod ascii;
 mod class;
 mod gantt;
 mod git;
@@ -329,7 +330,7 @@ impl Cx<'_, '_> {
             rect: Rect::new(x, y, width.max(w), h),
             text: source.into(),
             chars: 0..0,
-            diagram: true,
+            diagram: Some(crate::Diagram::Mermaid),
             command: false,
             source: None,
         });

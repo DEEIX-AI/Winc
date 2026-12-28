@@ -49,6 +49,8 @@ pub enum Pick {
     OpenProject,
     /// 「导出设置…」：选导出文件的保存位置。
     ExportSettings,
+    /// Markdown 预览中 ASCII 图的「下载 SVG」：参数为 SVG 源码，选导出文件的保存位置。
+    SaveSvg(std::sync::Arc<str>),
     /// 「导入设置…」：只能选 JSON 文件。
     ImportSettings,
     /// 导入独立的键位方案文件（`JetBrains` XML 或 VS Code `keybindings.json`）。
@@ -125,6 +127,7 @@ impl Pick {
             Pick::SaveAs(_)
             | Pick::SaveProject
             | Pick::ExportSettings
+            | Pick::SaveSvg(_)
             | Pick::PluginInputSaveFile { .. } => PickMode::SaveFile,
         }
     }
@@ -155,6 +158,7 @@ impl Pick {
             Pick::SaveProject => t!("cmd-save-project-as"),
             Pick::ProjectIcon => t!("cmd-change-project-icon"),
             Pick::ExportSettings => t!("cmd-export-settings"),
+            Pick::SaveSvg(_) => t!("preview-markdown-ascii-save-title"),
             Pick::ImportTheme => t!("theme-import-file"),
             Pick::PluginFolder => t!("settings-plugin-pick-folder"),
             Pick::DevelopmentPluginFolder => t!("settings-plugin-install-development"),
@@ -185,6 +189,7 @@ impl Pick {
             }
             Pick::ImportTheme => Some((t!("theme-import-files"), SETTINGS_EXTENSIONS.to_vec())),
             Pick::ImportSettings => Some((t!("settings-files"), SETTINGS_EXTENSIONS.to_vec())),
+            Pick::SaveSvg(_) => Some((t!("preview-markdown-ascii-svg-files"), vec!["svg"])),
             Pick::PluginInputFile { extensions, .. }
             | Pick::PluginInputSaveFile { extensions, .. }
                 if !extensions.is_empty() =>
@@ -229,6 +234,14 @@ impl App {
             Pick::SaveProject => self.project_save_place(),
             Pick::ProjectIcon => (String::new(), self.editor.root().map(Path::to_path_buf)),
             Pick::ExportSettings => (EXPORTED_SETTINGS.to_owned(), None),
+            Pick::SaveSvg(_) => (
+                "diagram.svg".to_owned(),
+                self.editor
+                    .active()
+                    .and_then(|d| d.path.as_deref())
+                    .and_then(|p| p.parent().map(Path::to_path_buf))
+                    .or_else(|| self.editor.root().map(Path::to_path_buf)),
+            ),
             Pick::PluginInputFile { dir, .. } | Pick::PluginInputFolder { dir, .. } => {
                 (String::new(), dir.clone())
             }
@@ -451,6 +464,7 @@ impl App {
             | Pick::ProjectIcon
             | Pick::OpenProject
             | Pick::ExportSettings
+            | Pick::SaveSvg(_)
             | Pick::ImportTheme
             | Pick::PluginFolder
             | Pick::DevelopmentPluginFolder
@@ -485,6 +499,7 @@ impl App {
             Pick::ProjectIcon => self.set_project_icon(&path),
             Pick::OpenProject => self.open_from_outside(&path),
             Pick::ExportSettings => self.export_settings(&path),
+            Pick::SaveSvg(svg) => self.save_svg(&svg, &path),
             Pick::ImportTheme => self.preview_theme_import(&path, None),
             Pick::PluginFolder => self.prepare_plugin(path, false),
             Pick::DevelopmentPluginFolder => self.register_plugin_folder(path),

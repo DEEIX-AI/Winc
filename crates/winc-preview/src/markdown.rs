@@ -1214,6 +1214,7 @@ mod toc;
 pub(crate) use html::named_entity;
 use source::locate;
 use syntax::{link_url, options};
+pub mod ascii;
 pub mod math;
 pub mod mermaid;
 pub mod numbers;
