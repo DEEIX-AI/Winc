@@ -309,6 +309,14 @@ impl App {
         self.request_redraw();
     }
 
+    /// 设置 Markdown 文件打开和新建时的显示方式；已打开的标签不变。
+    pub(in crate::app) fn set_markdown_default_view(&mut self, view: winc_config::MarkdownView) {
+        self.config.markdown_default_view = Some(view);
+        self.apply_preview_state();
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 设置分栏时预览所在的位置，并更新布局及配置文件。
     pub(in crate::app) fn set_split_preview_position(
         &mut self,

@@ -30,8 +30,8 @@ use winc_i18n::{LocaleChoice, t};
 
 pub use auto_pairs::{AutoPair, AutoPairs};
 pub use display::{
-    BackgroundFit, BracketGuides, CursorStyle, RenderWhitespace, SmoothCaret, SplitPosition,
-    TextWidth,
+    BackgroundFit, BracketGuides, CursorStyle, MarkdownView, RenderWhitespace, SmoothCaret,
+    SplitPosition, TextWidth,
 };
 pub use fields::add_settings_sections;
 pub use plugins::plugins_dir;
@@ -283,6 +283,9 @@ pub struct Config {
     /// Markdown 预览中比正文宽的表格是否限制在正文宽度以内，默认为否：占用两侧留白。为是时
     /// 单元格在正文宽度内折行，仍放不下的列在表格内横向滚动。
     pub markdown_fit_tables: Option<bool>,
+    /// Markdown 文件打开和新建时的显示方式（`markdown.defaultView`，取值为 `source`、`split`
+    /// 或 `preview`）。没有设置时沿用上次选择的方式。
+    pub markdown_default_view: Option<MarkdownView>,
     /// 分栏时预览的位置。配置中写作 `markdown.splitPreviewPosition`，取值为 `right`、
     /// `left`、`bottom` 或 `top`，默认为右侧。
     pub split_preview_position: Option<SplitPosition>,

@@ -417,6 +417,7 @@ impl SettingsPage {
                 group(
                     t!("settings-group-writing"),
                     vec![
+                        S::MarkdownDefaultView,
                         S::MarkdownShortcuts,
                         S::MarkdownFocus,
                         S::MarkdownTypewriter,
@@ -813,6 +814,7 @@ impl Setting {
             | S::LatexFocus
             | S::SplitPreviewPosition => SettingsPage::Markdown,
             S::MarkdownImageFolder | S::MarkdownImageName => SettingsPage::Markdown,
+            S::MarkdownDefaultView => SettingsPage::Markdown,
             S::TrimTrailingWhitespace | S::InsertFinalNewline => SettingsPage::Format,
             S::FormatOnSave | S::FixOnSave | S::SkipOnSave | S::FormatCommand(_) => {
                 SettingsPage::Format

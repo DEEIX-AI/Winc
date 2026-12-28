@@ -75,3 +75,25 @@ fn the_status_lock_freezes_the_markdown_preview() {
     assert!(app.editor.active().unwrap().readonly_reason().is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 设置了默认视图后，⌘N 新建和打开已有的 Markdown 文件都按它显示，手动切换某个标签不改默认。
+#[test]
+fn the_markdown_default_view_covers_new_and_opened_files() {
+    let dir = sample_folder("default-view");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.config.default_language = Some("markdown".into());
+    app.set_markdown_default_view(winc_config::MarkdownView::Preview);
+    let mode = |app: &App| app.editor.active().unwrap().preview_mode();
+
+    app.new_file();
+    assert_eq!(mode(&app), PreviewMode::Preview);
+    app.choose_preview_mode(PreviewMode::Source);
+    app.new_file();
+    assert_eq!(mode(&app), PreviewMode::Preview);
+
+    let path = dir.join("b.md");
+    std::fs::write(&path, "# b\n").unwrap();
+    app.editor.open_tab(&path);
+    app.editor.load_active();
+    assert_eq!(mode(&app), PreviewMode::Preview);
+}

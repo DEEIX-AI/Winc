@@ -159,6 +159,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::ProxyMode(ProxyMode::System) => t!("settings-proxy-system"),
         MenuCommand::ProxyMode(ProxyMode::Environment) => t!("settings-proxy-environment"),
         MenuCommand::ProxyMode(ProxyMode::Custom) => t!("settings-proxy-custom"),
+        MenuCommand::MarkdownDefaultView(view) => winc_layout::markdown_view_label(view),
         MenuCommand::SplitPreviewPosition(position) => {
             winc_layout::split_preview_position_label(position)
         }

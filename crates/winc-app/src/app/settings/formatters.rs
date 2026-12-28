@@ -737,6 +737,7 @@ impl App {
             | Setting::BackgroundFit
             | Setting::TextWidth
             | Setting::SplitPreviewPosition
+            | Setting::MarkdownDefaultView
             | Setting::OutlinePosition
             | Setting::OpenEditorsPosition
             | Setting::FilesEncoding
@@ -779,6 +780,7 @@ impl App {
                     Setting::AiCommitPrompt => MenuTarget::CommitPrompt,
                     Setting::BackgroundFit => MenuTarget::BackgroundFit,
                     Setting::TextWidth => MenuTarget::TextWidth,
+                    Setting::MarkdownDefaultView => MenuTarget::MarkdownDefaultView,
                     Setting::SplitPreviewPosition => MenuTarget::SplitPreviewPosition,
                     Setting::OutlinePosition => MenuTarget::OutlinePosition,
                     Setting::OpenEditorsPosition => MenuTarget::OpenEditorsPosition,

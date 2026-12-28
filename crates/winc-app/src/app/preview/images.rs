@@ -480,7 +480,10 @@ impl App {
         let Some(kind) = doc.preview_kind() else {
             return;
         };
-        self.editor.preview_defaults[kind as usize] = mode;
+        // 设置了默认视图时，切换只改当前标签。
+        if kind != PreviewKind::Markdown || self.config.markdown_default_view.is_none() {
+            self.editor.preview_defaults[kind as usize] = mode;
+        }
         let saved = match mode {
             PreviewMode::Source => None,
             PreviewMode::Split => Some("split"),
@@ -493,9 +496,21 @@ impl App {
         });
     }
 
-    /// 按 `state.json` 记下的方式设定之后打开的各类能预览的文件的显示方式（新开窗口时）。
+    /// 按设置和 `state.json` 记下的方式设定之后打开的各类能预览的文件的显示方式。
     pub(crate) fn apply_preview_state(&mut self) {
-        self.editor.preview_defaults = preview_defaults(&self.state);
+        self.editor.preview_defaults = preview_defaults(&self.state, &self.config);
+    }
+
+    /// 设置中显示的 Markdown 默认视图：没有设置时为上次选择的方式。
+    pub(crate) fn markdown_default_view(&self) -> winc_config::MarkdownView {
+        use winc_config::MarkdownView;
+        self.config.markdown_default_view.unwrap_or_else(|| {
+            match self.editor.preview_defaults[PreviewKind::Markdown as usize] {
+                PreviewMode::Source => MarkdownView::Source,
+                PreviewMode::Split => MarkdownView::Split,
+                PreviewMode::Preview => MarkdownView::Preview,
+            }
+        })
     }
 
     /// 当前标签换成 `mode` 显示（标签栏右端的三段切换）。
@@ -589,11 +604,22 @@ pub(crate) struct PictureCache {
     pub(crate) base: Option<Pixels>,
 }
 
-/// 返回 `state` 中记下的各类能预览的文件的显示方式，按 [`PreviewKind::ALL`] 的顺序。
+/// 返回各类能预览的文件的显示方式，按 [`PreviewKind::ALL`] 的顺序：Markdown 优先用设置的
+/// 默认视图，其余用 `state` 中记下的方式。
 pub(crate) fn preview_defaults(
     state: &winc_config::State,
+    config: &winc_config::Config,
 ) -> [PreviewMode; PreviewKind::ALL.len()] {
     PreviewKind::ALL.map(|kind| {
+        if kind == PreviewKind::Markdown
+            && let Some(view) = config.markdown_default_view
+        {
+            return match view {
+                winc_config::MarkdownView::Source => PreviewMode::Source,
+                winc_config::MarkdownView::Split => PreviewMode::Split,
+                winc_config::MarkdownView::Preview => PreviewMode::Preview,
+            };
+        }
         match state
             .preview_modes
             .get(preview_key(kind))

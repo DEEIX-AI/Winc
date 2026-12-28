@@ -545,6 +545,8 @@ pub enum MenuCommand {
     TextWidth(usize),
     /// 分栏时预览所在的位置。
     SplitPreviewPosition(winc_config::SplitPosition),
+    /// Markdown 文件的默认显示方式。
+    MarkdownDefaultView(winc_config::MarkdownView),
     /// 设置中「大纲位置」菜单的一项。
     OutlinePosition(winc_config::OutlinePosition),
     /// 大纲标题行、大纲标签菜单中的一项：把大纲移到文件树下方或某个辅助栏。

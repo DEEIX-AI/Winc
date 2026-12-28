@@ -275,6 +275,8 @@ pub enum Setting {
     MarkdownNumberHeadings,
     /// Markdown 预览显示块把手：拖动排序、在上下插入新块（`markdown.drag`）。
     MarkdownDrag,
+    /// Markdown 文件打开和新建时的显示方式（`markdown.defaultView`）。
+    MarkdownDefaultView,
     /// Markdown 文件的源代码也使用写作快捷键（`markdown.shortcuts`）。
     MarkdownShortcuts,
     /// 编辑 Markdown 时淡化光标所在段落以外的文字（`markdown.focusMode`）。

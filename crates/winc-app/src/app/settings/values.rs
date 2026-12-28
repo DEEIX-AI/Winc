@@ -119,6 +119,9 @@ impl App {
                 None => crate::app::MenuCommand::UsePlainText.label(),
             };
             (name.to_owned(), false)
+        } else if setting == Setting::MarkdownDefaultView {
+            let text = winc_layout::markdown_view_label(self.markdown_default_view());
+            (text.to_owned(), false)
         } else if setting == Setting::SplitPreviewPosition {
             let text = winc_layout::split_preview_position_label(self.split_position());
             (text.to_owned(), false)

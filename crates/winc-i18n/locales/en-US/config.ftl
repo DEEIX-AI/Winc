@@ -68,6 +68,7 @@ config-vim-leader-invalid = { $name } should be the notation of one key; ignored
 config-vim-keys-invalid = { $name } should be an array of mappings, each with mode (normal, visual, insert, or operator), keys, and to; ignored
 config-background-fit-invalid = { $name } must be fill, fit, stretch, or tile; ignored
 config-text-width-invalid = { $name } must be standard, wide, or full; ignored
+config-markdown-default-view-invalid = { $name } must be source, split or preview and was ignored
 config-split-preview-position-invalid = { $name } must be right, left, bottom or top and was ignored
 config-outline-position-invalid = { $name } must be sidebar, bottom, or right and was ignored
 config-encoding-invalid = { $name } isn’t a supported character encoding and was ignored

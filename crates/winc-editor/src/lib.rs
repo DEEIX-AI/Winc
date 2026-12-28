@@ -23,6 +23,15 @@ pub mod proxy;
 mod tools;
 mod workspace;
 
+/// 可预览的文件按该类文件的默认方式显示。
+fn show_by_default(doc: &mut Document, defaults: &[PreviewMode; PreviewKind::ALL.len()]) {
+    let kind = doc.preview_kind();
+    let mode = kind.map_or(PreviewMode::Source, |k| defaults[k as usize]);
+    if mode != PreviewMode::Source {
+        doc.set_preview_mode(mode);
+    }
+}
+
 #[cfg(test)]
 mod test_util;
 
@@ -383,16 +392,18 @@ impl Editor {
         if let Some(types) = &self.file_associations {
             fresh.update_language(Some(types));
         }
-        // 可预览的文件按该类文件最近一次选择的方式显示。
-        let kind = fresh.preview_kind();
-        let mode = kind.map_or(PreviewMode::Source, |k| self.preview_defaults[k as usize]);
-        if mode != PreviewMode::Source {
-            fresh.set_preview_mode(mode);
-        }
+        show_by_default(&mut fresh, &self.preview_defaults);
         adopt_bookmarks(&mut self.bookmarks, &mut fresh);
         adopt_folds(&mut self.folds, &mut fresh, self.tab_width);
         replace_document(doc, fresh, self.file_associations.as_deref());
         Some(index)
+    }
+
+    /// 按 [`Editor::preview_defaults`] 显示文档 `id`，用于新建或首次保存而没有经过读取的文档。
+    pub fn apply_preview_default(&mut self, id: DocumentId) {
+        if let Some(index) = self.index_of(id) {
+            show_by_default(&mut self.documents[index], &self.preview_defaults);
+        }
     }
 
     /// 当前标签尚未读取时读入文件，返回是否已读取；见 [`Editor::load`]。

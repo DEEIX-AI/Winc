@@ -294,6 +294,7 @@ impl Setting {
             | Setting::BackgroundFit
             | Setting::TextWidth
             | Setting::SplitPreviewPosition
+            | Setting::MarkdownDefaultView
             | Setting::OutlinePosition
             | Setting::OpenEditorsPosition
             | Setting::FilesEncoding

@@ -343,6 +343,29 @@ const TREE: &[Field] = &[
 /// `markdown` 一节。
 const MARKDOWN: &[Field] = &[
     Field {
+        key: "defaultView",
+        hint: Hint::String,
+        read: |config, value, name, problems| {
+            config.markdown_default_view = match value.as_str() {
+                Some("source") => Some(MarkdownView::Source),
+                Some("split") => Some(MarkdownView::Split),
+                Some("preview") => Some(MarkdownView::Preview),
+                _ => {
+                    problems.push(t!("config-markdown-default-view-invalid", name = name));
+                    None
+                }
+            };
+        },
+        write: |config| {
+            let value = match config.markdown_default_view? {
+                MarkdownView::Source => "source",
+                MarkdownView::Split => "split",
+                MarkdownView::Preview => "preview",
+            };
+            Some(Json::String(value.to_owned()))
+        },
+    },
+    Field {
         key: "splitPreviewPosition",
         hint: Hint::String,
         read: |config, value, name, problems| {

@@ -590,6 +590,11 @@ impl App {
                 self.save_config();
                 self.request_redraw();
             }
+            MenuTarget::MarkdownDefaultView => {
+                if let MenuCommand::MarkdownDefaultView(view) = command {
+                    self.set_markdown_default_view(view);
+                }
+            }
             MenuTarget::SplitPreviewPosition => {
                 if let MenuCommand::SplitPreviewPosition(position) = command {
                     self.set_split_preview_position(position);

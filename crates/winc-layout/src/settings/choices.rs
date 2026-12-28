@@ -23,6 +23,16 @@ pub fn text_width_label(choice: winc_config::TextWidth) -> &'static str {
     }
 }
 
+/// 返回「默认视图」中选项 `view` 对应的名称。
+pub fn markdown_view_label(view: winc_config::MarkdownView) -> &'static str {
+    use winc_config::MarkdownView::{Preview, Source, Split};
+    match view {
+        Source => t!("settings-markdown-default-view-source"),
+        Split => t!("settings-markdown-default-view-split"),
+        Preview => t!("settings-markdown-default-view-preview"),
+    }
+}
+
 /// 返回「分栏预览位置」中选项 `position` 对应的名称。
 pub fn split_preview_position_label(position: winc_config::SplitPosition) -> &'static str {
     use winc_config::SplitPosition::{Bottom, Left, Right, Top};

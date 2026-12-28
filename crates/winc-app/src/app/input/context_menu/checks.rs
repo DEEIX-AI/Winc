@@ -374,6 +374,7 @@ impl App {
                     (self.menu_shells().iter()).all(|shell| shell.command != configured)
                 })
             }
+            MenuCommand::MarkdownDefaultView(view) => self.markdown_default_view() == view,
             MenuCommand::SplitPreviewPosition(position) => self.split_position() == position,
             MenuCommand::ToggleOutline => self.config.outline != Some(false),
             MenuCommand::OutlinePosition(position) => {

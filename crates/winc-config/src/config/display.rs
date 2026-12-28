@@ -121,6 +121,22 @@ impl TextWidth {
     pub const ALL: [TextWidth; 3] = [TextWidth::Standard, TextWidth::Wide, TextWidth::Full];
 }
 
+/// Markdown 文件打开和新建时的显示方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkdownView {
+    /// 仅源代码。
+    Source,
+    /// 源代码与预览分栏。
+    Split,
+    /// 仅预览（可编辑）。
+    Preview,
+}
+
+impl MarkdownView {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [MarkdownView; 3] = [Self::Source, Self::Split, Self::Preview];
+}
+
 /// 分栏时预览所在的位置：左右分栏时在右侧或左侧，上下分栏时在下方或上方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SplitPosition {

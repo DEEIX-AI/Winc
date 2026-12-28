@@ -318,6 +318,7 @@ impl App {
             self.sync_title_bar();
         }
         self.vim_apply_config();
+        self.apply_preview_state();
         if language {
             self.settings_locale_changed();
         }

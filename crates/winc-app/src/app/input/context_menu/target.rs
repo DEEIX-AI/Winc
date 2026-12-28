@@ -134,6 +134,8 @@ pub enum MenuTarget {
     TextWidth,
     /// 选择分栏时预览所在的一侧。
     SplitPreviewPosition,
+    /// Markdown 默认显示方式的设置项。
+    MarkdownDefaultView,
     /// 设置中「大纲位置」的选项菜单。
     OutlinePosition,
     /// 设置中「已打开的编辑器位置」的选项菜单。

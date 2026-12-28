@@ -278,6 +278,17 @@ impl App {
                 {
                     self.clear_session_breakpoints(old);
                 }
+                // 未命名文档首次存盘才确定文件类型。
+                let first_save = saved_as && old_path.is_none();
+                if first_save
+                    && self
+                        .editor
+                        .document(id)
+                        .is_some_and(|doc| doc.preview_mode() == winc_editor::PreviewMode::Source)
+                {
+                    self.editor.apply_preview_default(id);
+                    self.relayout();
+                }
                 self.document_written(id, saved_as, other.map(|(id, _)| id));
                 true
             }

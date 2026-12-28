@@ -1109,6 +1109,10 @@ impl App {
         if let Some(language) = language.or_else(|| self.default_language()) {
             self.editor.choose_active_language(language);
         }
+        // 新建的文档不经过读取，默认视图在这里套用。
+        if let Some(id) = self.editor.active().map(|doc| doc.id) {
+            self.editor.apply_preview_default(id);
+        }
         self.set_focus(Focus::Editor);
         self.relayout();
         self.request_redraw();

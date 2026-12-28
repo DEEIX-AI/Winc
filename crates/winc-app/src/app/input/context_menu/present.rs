@@ -117,6 +117,9 @@ impl App {
             MenuTarget::CommitPrompt => commit_prompt_menu(self.settings.custom_commit_prompt),
             MenuTarget::BackgroundFit => background_fit_menu(),
             MenuTarget::TextWidth => text_width_menu(),
+            MenuTarget::MarkdownDefaultView => (winc_config::MarkdownView::ALL.into_iter())
+                .map(|view| MenuEntry::Item(MenuCommand::MarkdownDefaultView(view), true))
+                .collect(),
             MenuTarget::SplitPreviewPosition => (winc_config::SplitPosition::ALL.into_iter())
                 .map(|position| MenuEntry::Item(MenuCommand::SplitPreviewPosition(position), true))
                 .collect(),
@@ -1312,6 +1315,7 @@ impl App {
                 | MenuTarget::BackgroundFit
                 | MenuTarget::TextWidth
                 | MenuTarget::SplitPreviewPosition
+                | MenuTarget::MarkdownDefaultView
                 | MenuTarget::OutlinePosition
                 | MenuTarget::OpenEditorsPosition
                 | MenuTarget::FilesEncoding
@@ -1350,6 +1354,7 @@ impl App {
             MenuTarget::BackgroundImage => Some(Setting::BackgroundImage),
             MenuTarget::BackgroundFit => Some(Setting::BackgroundFit),
             MenuTarget::TextWidth => Some(Setting::TextWidth),
+            MenuTarget::MarkdownDefaultView => Some(Setting::MarkdownDefaultView),
             MenuTarget::SplitPreviewPosition => Some(Setting::SplitPreviewPosition),
             MenuTarget::OutlinePosition => Some(Setting::OutlinePosition),
             MenuTarget::OpenEditorsPosition => Some(Setting::OpenEditorsPosition),
