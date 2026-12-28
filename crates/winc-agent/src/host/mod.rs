@@ -9,13 +9,22 @@ use crate::{
     engine::{Attention, Process, Runner, Signal, Timing},
     git,
     json::{count, list, string as s, text, words},
+    paths,
     store::Store,
     task::{State, Task},
     timeline::Entry,
 };
 use Json::{Array as arr, Bool as flag, Number as num};
-use std::{collections::BTreeMap, io, path::PathBuf, sync::mpsc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::{Path, PathBuf},
+    sync::mpsc,
+    time::Duration,
+};
 use winc_config::Json;
+/// 清单里的插件标识。
+pub(super) const PLUGIN: &str = "winc.agents";
 fn obj<const N: usize>(fields: [(&str, Json); N]) -> Json {
     Json::object(fields)
 }
@@ -44,6 +53,8 @@ struct Host {
     runner: Option<Runner>,
     panel: Option<u64>,
     tabs: BTreeMap<u64, Tab>,
+    /// 当前标签是本插件的任务页时，它的标签号。
+    active: Option<u64>,
     search: String,
     places: Vec<git::Worktree>,
     preferred: String,
@@ -96,6 +107,7 @@ impl Host {
             r.shutdown();
         }
         self.tabs.clear();
+        self.active = None;
         self.places.clear();
         self.search.clear();
         if text(p, "remote").is_some()
@@ -122,14 +134,7 @@ impl Host {
         );
         r.load();
         self.root = path.clone();
-        self.places.push(git::Worktree { path, branch: None });
-        for tree in git::worktrees(&self.root) {
-            if tree.path == self.root {
-                self.places[0] = tree;
-            } else if tree.path.is_dir() {
-                self.places.push(tree);
-            }
-        }
+        self.places = places(&path, git::worktrees(&path));
         self.runner = Some(r);
     }
     fn refresh(&mut self) {
@@ -163,6 +168,14 @@ impl Host {
                     {
                         continue;
                     }
+                    // 任务页正开着时，等待确认、失败和完成都显示在页面里，不再另外提醒。
+                    if self
+                        .active
+                        .and_then(|tab| self.tabs.get(&tab))
+                        .is_some_and(|t| t.task == id)
+                    {
+                        continue;
+                    }
                     let label = match why {
                         Attention::Permission => self.tr("等待确认", "Needs approval"),
                         Attention::Failed => self.tr("任务失败", "Task failed"),
@@ -182,6 +195,23 @@ impl Host {
             self.panel();
         }
     }
+}
+/// 任务可以选的工作目录：Winc 打开的那一个排第一，带上它的分支；其余是同一仓库里还在磁盘上的
+/// 别的工作树。
+fn places(root: &Path, trees: impl IntoIterator<Item = git::Worktree>) -> Vec<git::Worktree> {
+    let mut out = vec![git::Worktree {
+        path: root.to_path_buf(),
+        branch: None,
+    }];
+    for tree in trees {
+        if paths::same(&tree.path, root) {
+            // 路径沿用 Winc 报来的写法，任务的工作目录与它一致；`git` 报来的可能解开了符号链接。
+            out[0].branch = tree.branch;
+        } else if tree.path.is_dir() {
+            out.push(tree);
+        }
+    }
+    out
 }
 /// 在标准输入输出上运行，退出或管道断开时收尾所有会话。
 ///

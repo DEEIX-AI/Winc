@@ -236,11 +236,13 @@ pub fn stop(result: &Json) -> StopReason {
 
 /// 错误是否表示需要先登录：协议规定的错误码，或说明文字里的登录字样。
 pub fn auth_required(error: &RpcError) -> bool {
-    if error.code == AUTH_REQUIRED {
-        return true;
-    }
-    let words: Vec<String> = error
-        .message
+    error.code == AUTH_REQUIRED || sign_in_words(&error.message)
+}
+
+/// 文字里是否有登录、授权的字样。agent 不都在协议里报告没登录：有的直接退出，只在标准错误的末尾
+/// 提一句。
+pub fn sign_in_words(text: &str) -> bool {
+    let words: Vec<String> = text
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
@@ -505,5 +507,10 @@ mod tests {
         assert!(auth_required(&error(-32603, "Not logged in")));
         assert!(auth_required(&error(-32603, "Sign in required")));
         assert!(!auth_required(&error(-32603, "file not found")));
+
+        assert!(sign_in_words(
+            "Error: please run `claude auth login` before using ACP mode"
+        ));
+        assert!(!sign_in_words("command not found: claude"));
     }
 }

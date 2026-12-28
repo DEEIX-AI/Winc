@@ -90,6 +90,12 @@ impl Host {
             }
             return;
         }
+        if method == "winc/activeEditorChanged" {
+            // 记下当前标签是不是本插件的任务页：是的话，需要留意的事用户正看着，不再另行提醒。
+            // 标签号照记，`winc/pageOpened` 可能还在路上。
+            self.active = (page == "task" && text(p, "plugin") == Some(PLUGIN)).then_some(tab);
+            return;
+        }
         if page != "task" {
             return;
         }
@@ -97,7 +103,7 @@ impl Host {
             if let Some(r) = &mut self.runner
                 && let Some(path) = text(p, "path").map(PathBuf::from)
                 && let Some(key) = path.file_stem().and_then(|k| k.to_str())
-                && path == r.file(key)
+                && paths::same(&path, &r.file(key))
                 && r.open(key)
             {
                 self.tabs.insert(
@@ -133,6 +139,9 @@ impl Host {
         }
         if method == "winc/pageClosed" {
             self.tabs.remove(&tab);
+            if self.active == Some(tab) {
+                self.active = None;
+            }
             if !self.tabs.values().any(|t| t.task == key) {
                 r.close(&key);
             }
@@ -252,15 +261,24 @@ impl Host {
                         ));
                     }
                     return;
-                } else if let Some((op, i, j)) = indices(id)
-                    && let Some(Entry::Tool { tool, .. }) = task.timeline.entries().get(i)
-                {
-                    if op == "file"
-                        && let Some(place) = tool.locations.get(j)
-                    {
-                        let file = task.cwd.join(&place.path);
-                        self.open_file(file);
+                } else if let Some((op, i, j)) = indices(id) {
+                    // `file-`：工具调用或权限请求里列出的第 `j` 个文件；`askfile-`：并进工具行的权限请求
+                    // 里的第 `j` 个文件；`diff-`：工具给出的第 `j` 份差异。
+                    let entry = task.timeline.entries().get(i);
+                    if op == "file" || op == "askfile" {
+                        let file = match entry {
+                            Some(Entry::Tool { tool, .. }) => tool
+                                .locations
+                                .get(j)
+                                .map(|place| task.cwd.join(&place.path)),
+                            Some(Entry::Ask(a)) => a.paths.get(j).map(|path| task.cwd.join(path)),
+                            _ => None,
+                        };
+                        if let Some(file) = file {
+                            self.open_file(file);
+                        }
                     } else if op == "diff"
+                        && let Some(Entry::Tool { tool, .. }) = entry
                         && let Some(Content::Diff { path, old, new }) = tool.content.get(j).cloned()
                     {
                         self.diff(&path, old.as_deref().unwrap_or_default(), &new);

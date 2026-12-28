@@ -165,6 +165,8 @@ impl Timeline {
     /// 记下用户发出的一条消息，开始一轮。
     pub fn user(&mut self, text: String, at: u64) {
         self.close();
+        // 上一轮的消息编号到此为止：有的 agent 每一轮都沿用同一个编号，新一轮的片段不能接进旧回复。
+        self.messages.clear();
         self.entries.push(Entry::User { text, at });
         self.turn_tools.clear();
         self.turn_plan = None;
@@ -575,6 +577,33 @@ mod tests {
                 "end"
             ]
         );
+    }
+
+    /// 新的一轮里 agent 沿用上一轮的消息编号时，片段接在这一轮的新回复后面，不并进上一轮的回复。
+    #[test]
+    fn a_message_id_reused_in_a_later_turn_starts_a_new_reply() {
+        let chunk = |text: &str| Update::Agent {
+            text: text.to_owned(),
+            message: Some("same".to_owned()),
+        };
+        let mut timeline = Timeline::default();
+        timeline.user("第一问".to_owned(), 1);
+        timeline.apply(&chunk("第一答"));
+        timeline.end(TurnEnd {
+            started: 1,
+            ended: 2,
+            stop: StopReason::EndTurn,
+        });
+        timeline.user("第二问".to_owned(), 3);
+        timeline.apply(&chunk("第二答"));
+        timeline.apply(&chunk("，还在继续"));
+        let replies: Vec<&str> = (timeline.entries.iter())
+            .filter_map(|entry| match entry {
+                Entry::Agent { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(replies, ["第一答", "第二答，还在继续"]);
     }
 
     /// 写进会话文件再读回，条目相同；没有等到选择的权限请求记成取消，没有结束的工具调用也是。

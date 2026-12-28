@@ -560,6 +560,8 @@ impl Runner {
             };
             return self.fail(id, fail, error.message);
         }
+        // 用户自己停下的这一轮不用再提醒。
+        let cancelled = stop == StopReason::Cancelled;
         let edited = self
             .tasks
             .get_mut(id)
@@ -585,8 +587,10 @@ impl Runner {
         }
         self.touch(id);
         self.list_dirty = true;
-        self.signals
-            .push_back(Signal::Attention(id.to_owned(), Attention::Finished));
+        if !cancelled {
+            self.signals
+                .push_back(Signal::Attention(id.to_owned(), Attention::Finished));
+        }
         self.save(id);
     }
 

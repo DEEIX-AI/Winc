@@ -1,10 +1,12 @@
 //! 生成任务列表和任务页。保留每个标签最近一次绘制的节点，只替换有变化的部分。
 use super::*;
 use crate::{
-    acp::{Content, PermissionKind, StopReason},
+    acp::{Content, PermissionKind, PlanStatus, Status, StopReason, Tool, ToolKind},
+    paths,
     task::{Fail, Group},
-    timeline::{Note, Outcome},
+    timeline::{Ask, Note, Outcome},
 };
+use std::path::Path;
 pub(super) fn label(t: &str) -> Json {
     obj([("type", s("text")), ("text", s(t))])
 }
@@ -15,6 +17,16 @@ fn btn(id: &str, t: &str, primary: bool) -> Json {
         ("id", s(id)),
         ("primary", flag(primary)),
     ])
+}
+/// 卡片，内容之间留 12 像素：文件标签和它下面的操作按钮挨得太近会连成一组。`selected` 为真时带
+/// 强调色的边框，用来标出等用户处理的事。
+fn card(children: Vec<Json>, selected: bool) -> Json {
+    let mut fields = vec![("type", s("box")), ("style", s("card")), ("gap", num(12.))];
+    if selected {
+        fields.push(("selected", flag(true)));
+    }
+    fields.push(("children", arr(children)));
+    Json::object(fields)
 }
 fn row(nodes: Vec<Json>) -> Json {
     obj([
@@ -29,10 +41,28 @@ fn fold(id: &str, title: &str, children: Vec<Json>) -> Json {
         ("id", s(id)),
         ("kind", s("disclosure")),
         ("titles", arr(vec![s(title)])),
-        (
-            "children",
-            arr(vec![obj([("type", s("box")), ("children", arr(children))])]),
-        ),
+        ("children", arr(vec![clipped(children)])),
+    ])
+}
+/// 折叠起来的内容超过这个高度（逻辑像素）时在框内滚动：一段很长的输出不该把后面的对话挤出视野。
+const CLIP: f64 = 320.;
+/// 纵排的框；`children` 可能很长时限制高度，超出部分滚动查看。
+fn clipped(children: Vec<Json>) -> Json {
+    let mut box_ = vec![("type", s("box"))];
+    if !children.is_empty() {
+        box_.push(("maxHeight", num(CLIP)));
+    }
+    box_.push(("children", arr(children)));
+    Json::object(box_)
+}
+/// 小号文字的按钮：文件名这类次要的入口。
+fn chip(id: &str, t: &str, tip: &str) -> Json {
+    obj([
+        ("type", s("button")),
+        ("style", s("chip")),
+        ("text", s(t)),
+        ("id", s(id)),
+        ("tooltip", s(tip)),
     ])
 }
 fn muted(t: &str) -> Json {
@@ -82,6 +112,22 @@ fn code(t: &str) -> Vec<Json> {
         rest = &rest[n..];
     }
     nodes
+}
+/// 工具调用的原始输入：是 JSON 时分行缩进，读起来省力；其余的原样显示。
+fn pretty(input: &str) -> String {
+    Json::parse(input).map_or_else(|| input.to_owned(), |value| value.write(2))
+}
+/// `text` 的第一行，截到 `max` 个字符；思考过程的标题用。
+fn preview(text: &str, max: usize) -> &str {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
+    match line.char_indices().nth(max) {
+        Some((end, _)) => line[..end].trim_end(),
+        None => line,
+    }
 }
 impl Host {
     pub(super) fn draw(&mut self, tab: u64, page: &str, nodes: Vec<Json>) {
@@ -246,8 +292,14 @@ impl Host {
             && task.timeline.entries().is_empty()
             && matches!(task.state, State::Ready)
         {
-            let mut context = vec![muted(&project), muted(self.tr("·  本地", "·  Local"))];
-            if !self.places.is_empty() {
+            let mut context = vec![muted(&project)];
+            // 有分支可显示、或有别的工作树可选时才给下拉菜单。
+            if self
+                .places
+                .first()
+                .is_some_and(|place| place.branch.is_some())
+                || self.places.len() > 1
+            {
                 context.push(select(
                     "place",
                     self.places
@@ -293,23 +345,74 @@ impl Host {
         }
         let mut log = Vec::new();
         let entries = task.timeline.entries();
+        // 权限请求和触发它的工具调用算一件事：等批准时工具行由卡片代表；有了结果就并进工具行，
+        // 选择写在标题后面，同一件事不占两行。
+        let is_tool = |title: &str, at: usize| matches!(entries.get(at), Some(Entry::Tool { tool, .. }) if tool.title == title);
+        // 并进工具行的权限请求：下标是请求的，值是工具调用的下标。
+        let mut merged: Vec<Option<usize>> = vec![None; entries.len()];
+        for (i, e) in entries.iter().enumerate() {
+            let Entry::Ask(a) = e else {
+                continue;
+            };
+            if a.outcome.is_none() {
+                continue;
+            }
+            let tool = (i > 0 && is_tool(&a.title, i - 1))
+                .then_some(i - 1)
+                .or_else(|| is_tool(&a.title, i + 1).then_some(i + 1));
+            if let Some(tool) = tool {
+                merged[i] = Some(tool);
+            }
+        }
+        let hidden: Vec<bool> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| match e {
+                // 还在等批准的工具调用由它的权限卡片代表。
+                Entry::Tool { tool, .. } => {
+                    tool.status == Status::Pending
+                        && entries.iter().any(
+                            |e| matches!(e, Entry::Ask(a) if a.outcome.is_none() && a.title == tool.title),
+                        )
+                }
+                Entry::Ask(_) => merged[i].is_some(),
+                _ => false,
+            })
+            .collect();
         // 页面有文字总量和节点数限制，优先保留最新内容和未决的权限卡片。
         let mut history = Vec::new();
         let mut pending = Vec::new();
         let mut room = 600_000usize;
+        let mut omitted = false;
         for (i, e) in entries.iter().enumerate().rev() {
-            let ask = matches!(e,Entry::Ask(a) if a.outcome.is_none());
+            let ask = matches!(e, Entry::Ask(a) if a.outcome.is_none());
+            if hidden[i] {
+                continue;
+            }
             if !ask && (room == 0 || history.len() >= 120) {
+                omitted = true;
                 continue;
             }
             let mut group = Vec::new();
-            if i > 0
-                && matches!(entries[i - 1], Entry::User { .. })
+            // 智能体的名字标在一轮里显示出来的第一个条目前面。
+            let mut before = i;
+            while before > 0 && hidden[before - 1] {
+                before -= 1;
+            }
+            if before > 0
+                && matches!(entries[before - 1], Entry::User { .. })
                 && !matches!(e, Entry::User { .. } | Entry::End(_))
             {
                 group.push(muted(agent));
             }
-            self.entry(&mut group, i, e);
+            let choice = merged
+                .iter()
+                .position(|tool| *tool == Some(i))
+                .and_then(|at| match &entries[at] {
+                    Entry::Ask(a) => Some((at, a)),
+                    _ => None,
+                });
+            self.entry(&mut group, i, e, &task.cwd, choice);
             if ask {
                 pending.push(group);
                 continue;
@@ -317,12 +420,13 @@ impl Host {
             let size = group.iter().map(|n| n.compact().len()).sum::<usize>();
             if size > room {
                 room = 0;
+                omitted = true;
                 continue;
             }
             room -= size;
             history.push(group);
         }
-        if history.len() + pending.len() < entries.len() {
+        if omitted {
             log.push(label(self.tr(
                 "部分历史已省略，完整记录在会话文件中。",
                 "Some history is hidden. The session file contains the full log.",
@@ -351,34 +455,61 @@ impl Host {
             log.push(fold("changes", &title, files));
         }
         if let State::Failed { fail, detail } = &task.state {
-            let message = match fail {
-                Fail::Auth => self.tr("请先登录", "Sign in first"),
-                Fail::Program | Fail::Missing => self.tr(
-                    "未找到程序，请安装或检查 ACP 命令",
-                    "Install the agent or check its ACP command",
+            let (message, tone) = match fail {
+                Fail::Auth => (self.tr("请先登录", "Sign in first"), "warning"),
+                Fail::Program | Fail::Missing => (
+                    self.tr(
+                        "未找到程序，请安装或检查 ACP 命令",
+                        "Install the agent or check its ACP command",
+                    ),
+                    "error",
                 ),
-                Fail::Timeout => self.tr("启动超时", "Startup timed out"),
-                Fail::Protocol => self.tr("需要 ACP v1", "ACP v1 required"),
-                _ => self.tr("任务失败", "Task failed"),
+                Fail::Timeout => (self.tr("启动超时", "Startup timed out"), "error"),
+                Fail::Protocol => (self.tr("需要 ACP v1", "ACP v1 required"), "error"),
+                _ => (self.tr("任务失败", "Task failed"), "error"),
             };
-            log.push(label(message));
-            log.extend(code(detail));
+            let mut notice = vec![obj([
+                ("type", s("text")),
+                ("text", s(message)),
+                ("tone", s(tone)),
+            ])];
+            notice.push(clipped(code(detail)));
+            let mut help = Vec::new();
             if let Some(a) = catalog::find(&task.agent) {
+                // 登录只在可能解决问题时才提：没有登录，或者 agent 没按协议报告，只在标准错误的
+                // 末尾说了要先登录。
+                if !a.login.is_empty()
+                    && matches!(a.id, "claude" | "codex" | "opencode")
+                    && login_helps(*fail, detail)
+                {
+                    help.push(btn(
+                        "login",
+                        self.tr("在终端登录", "Sign in via terminal"),
+                        *fail == Fail::Auth,
+                    ));
+                }
                 if let Some(url) = a.url {
-                    log.push(obj([
+                    help.push(obj([
                         ("type", s("link")),
-                        ("text", s(a.name)),
+                        (
+                            "text",
+                            s(self
+                                .tr("{name} 的主页", "{name} homepage")
+                                .replace("{name}", a.name)),
+                        ),
                         ("url", s(url)),
                     ]));
                 }
-                if !a.login.is_empty() && matches!(a.id, "claude" | "codex" | "opencode") {
-                    log.push(btn(
-                        "login",
-                        self.tr("在终端登录", "Sign in via terminal"),
-                        false,
-                    ));
-                }
             }
+            if !help.is_empty() {
+                notice.push(obj([
+                    ("type", s("box")),
+                    ("direction", s("row")),
+                    ("gap", num(12.)),
+                    ("children", arr(help)),
+                ]));
+            }
+            log.push(card(notice, false));
         }
         if task.state == State::Starting {
             log.push(muted(self.tr("正在启动…", "Starting…")));
@@ -539,7 +670,83 @@ impl Host {
             ("children", arr(controls)),
         ])
     }
-    fn entry(&self, log: &mut Vec<Json>, i: usize, e: &Entry) {
+    /// 工具种类的名称。
+    fn tool_kind(&self, kind: ToolKind) -> &'static str {
+        match kind {
+            ToolKind::Read => self.tr("读取", "Read"),
+            ToolKind::Edit => self.tr("修改", "Edit"),
+            ToolKind::Delete => self.tr("删除", "Delete"),
+            ToolKind::Move => self.tr("移动", "Move"),
+            ToolKind::Search => self.tr("搜索", "Search"),
+            ToolKind::Execute => self.tr("运行", "Run"),
+            ToolKind::Think => self.tr("思考", "Think"),
+            ToolKind::Fetch => self.tr("获取", "Fetch"),
+            ToolKind::SwitchMode => self.tr("切换模式", "Switch mode"),
+            ToolKind::Other => self.tr("工具", "Tool"),
+        }
+    }
+    /// 工具调用的名称：种类加标题。标题已经以种类开头时不再重复，免得出现「读取 · 读取 src/main.rs」；
+    /// 没有标题时只有种类。
+    fn named(&self, kind: ToolKind, title: &str) -> String {
+        let name = self.tool_kind(kind);
+        match title.is_empty() {
+            true => name.to_owned(),
+            false if title.starts_with(name) => title.to_owned(),
+            false => format!("{name} · {title}"),
+        }
+    }
+    /// 工具调用的折叠标题：名称，后面依次是并进来的权限请求的选择、没有顺利完成时的状态。
+    fn tool_title(&self, tool: &Tool, choice: Option<&Ask>) -> String {
+        let mut title = self.named(tool.kind, &tool.title);
+        if let Some(result) = choice.and_then(|ask| ask.outcome.as_ref()) {
+            title.push_str(&format!(" · {}", self.outcome(result)));
+        }
+        let status = match tool.status {
+            Status::Pending => self.tr("等待", "Waiting"),
+            Status::InProgress => self.tr("进行中", "Running"),
+            Status::Completed => "",
+            Status::Failed => self.tr("失败", "Failed"),
+            Status::Cancelled => self.tr("已取消", "Cancelled"),
+        };
+        // 请求被取消、工具也记成取消时，两个「已取消」只留一个。
+        if !status.is_empty() && !title.ends_with(status) {
+            title.push_str(&format!(" · {status}"));
+        }
+        title
+    }
+    /// 权限请求的结局怎么说：用户选的那一项，或者已取消。
+    fn outcome<'a>(&self, outcome: &'a Outcome) -> &'a str {
+        match outcome {
+            Outcome::Chosen(o) => self.permission(o.kind, &o.name),
+            Outcome::Cancelled => self.tr("已取消", "Cancelled"),
+        }
+    }
+    /// 权限选项的文字：agent 给了名称就用它，没有时按种类。
+    fn permission<'a>(&self, kind: PermissionKind, name: &'a str) -> &'a str {
+        match name.is_empty() {
+            false => name,
+            true => match kind {
+                PermissionKind::AllowOnce => self.tr("允许一次", "Allow once"),
+                PermissionKind::AllowAlways => self.tr("始终允许", "Allow always"),
+                PermissionKind::RejectOnce => self.tr("拒绝", "Reject"),
+                PermissionKind::RejectAlways => self.tr("始终拒绝", "Reject always"),
+                PermissionKind::Other => self.tr("选择", "Choose"),
+            },
+        }
+    }
+    /// 文件的按钮：显示相对工作目录的写法，前面可带「差异」这样的 `prefix`，悬停提示给出完整路径。
+    fn file_button(&self, id: &str, prefix: &str, path: &str, cwd: &Path) -> Json {
+        chip(id, &format!("{prefix}{}", paths::relative(path, cwd)), path)
+    }
+    /// `choice` 是并进这一行的权限请求（它的下标和内容），只在 `e` 是工具调用时有。
+    fn entry(
+        &self,
+        log: &mut Vec<Json>,
+        i: usize,
+        e: &Entry,
+        cwd: &Path,
+        choice: Option<(usize, &Ask)>,
+    ) {
         match e {
             Entry::User { text, .. } => log.push(obj([
                 ("type", s("box")),
@@ -563,76 +770,125 @@ impl Host {
                 ),
                 ("id", s(format!("reply-{i}"))),
             ])),
-            Entry::Thought { text } => log.push(fold(
-                &format!("thought-{i}"),
-                self.tr("思考", "Thoughts"),
-                code(text),
-            )),
-            Entry::Plan(plan) => {
-                for p in plan {
-                    log.push(label(&format!("{:?} · {}", p.status, p.content)));
-                }
+            // 思考是散文，按正文显示成次要颜色；标题带上第一句，不展开也能认出是哪一段。
+            Entry::Thought { text } => {
+                let first = preview(text, 40);
+                let title = match first.is_empty() {
+                    true => self.tr("思考", "Thoughts").to_owned(),
+                    false => format!("{} · {first}", self.tr("思考", "Thoughts")),
+                };
+                let lines = text
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .map(muted)
+                    .collect();
+                log.push(fold(&format!("thought-{i}"), &title, lines))
             }
+            // 计划的各项排成一个紧凑的清单，行距比对话的条目小。
+            Entry::Plan(plan) if !plan.is_empty() => {
+                let items = plan
+                    .iter()
+                    .map(|p| match p.status {
+                        PlanStatus::Completed => muted(&format!("✓ {}", p.content)),
+                        PlanStatus::InProgress => obj([
+                            ("type", s("text")),
+                            (
+                                "spans",
+                                arr(vec![
+                                    obj([("text", s("● "))]),
+                                    obj([("text", s(&p.content)), ("bold", flag(true))]),
+                                ]),
+                            ),
+                        ]),
+                        PlanStatus::Pending => label(&format!("○ {}", p.content)),
+                    })
+                    .collect();
+                log.push(obj([
+                    ("type", s("box")),
+                    ("gap", num(2.)),
+                    ("children", arr(items)),
+                ]));
+            }
+            Entry::Plan(_) => {}
             Entry::Tool { tool, .. } => {
                 let mut children = Vec::new();
+                let mut files = Vec::new();
+                // 并进来的权限请求：它问的内容放在最前面。
+                if let Some((at, ask)) = &choice {
+                    children = code(&pretty(&ask.input));
+                    files.extend(ask.paths.iter().enumerate().map(|(j, path)| {
+                        self.file_button(&format!("askfile-{at}-{j}"), "", path, cwd)
+                    }));
+                }
                 for (j, c) in tool.content.iter().enumerate() {
                     match c {
                         Content::Text(v) => children.extend(code(v)),
-                        Content::Diff { path, .. } => children.push(btn(
+                        Content::Diff { path, .. } => files.push(self.file_button(
                             &format!("diff-{i}-{j}"),
-                            &format!("{} · {path}", self.tr("差异", "Diff")),
-                            false,
+                            &format!("{} · ", self.tr("差异", "Diff")),
+                            path,
+                            cwd,
                         )),
                         Content::Other => {}
                     }
                 }
                 for (j, loc) in tool.locations.iter().enumerate() {
-                    children.push(btn(&format!("file-{i}-{j}"), &loc.path, false));
+                    // 并进来的权限请求里已经列过的文件不再重复。
+                    let listed = choice
+                        .is_some_and(|(_, ask)| ask.paths.iter().any(|path| path == &loc.path));
+                    if !listed {
+                        files.push(self.file_button(&format!("file-{i}-{j}"), "", &loc.path, cwd));
+                    }
                 }
-                log.push(fold(
-                    &format!("tool-{i}"),
-                    &format!(
-                        "{} · {} · {}",
-                        tool.kind.name(),
-                        tool.status.name(),
-                        tool.title
-                    ),
-                    children,
-                ));
+                // 文件单独占一行：接着放别的按钮会被排到同一行去。
+                if !files.is_empty() {
+                    children.push(row(files));
+                }
+                let title = self.tool_title(tool, choice.map(|(_, ask)| ask));
+                log.push(fold(&format!("tool-{i}"), &title, children));
             }
             Entry::Ask(a) => {
-                let mut card = vec![label(&format!("{} · {}", a.kind.name(), a.title))];
-                card.extend(code(&a.input));
-                for path in &a.paths {
-                    card.extend(code(path));
-                }
+                let title = self.named(a.kind, &a.title);
+                let files: Vec<Json> = a
+                    .paths
+                    .iter()
+                    .enumerate()
+                    .map(|(j, path)| self.file_button(&format!("file-{i}-{j}"), "", path, cwd))
+                    .collect();
                 match &a.outcome {
-                    Some(Outcome::Chosen(o)) => card.push(label(&o.name)),
-                    Some(Outcome::Cancelled) => card.push(label(self.tr("已取消", "Cancelled"))),
+                    // 有了结果的请求收成一行，输入和涉及的文件展开再看。
+                    Some(outcome) => {
+                        let result = self.outcome(outcome);
+                        let mut children = code(&pretty(&a.input));
+                        if !a.paths.is_empty() {
+                            children.push(row(files));
+                        }
+                        log.push(fold(
+                            &format!("ask-{i}"),
+                            &format!("{title} · {result}"),
+                            children,
+                        ));
+                    }
                     None => {
+                        let mut fields = vec![label(&title), clipped(code(&pretty(&a.input)))];
+                        if !a.paths.is_empty() {
+                            fields.push(row(files));
+                        }
                         for (j, o) in a.options.iter().enumerate() {
-                            card.push(btn(
+                            fields.push(btn(
                                 &format!("answer-{}-{j}", a.token),
-                                if o.name.is_empty() {
-                                    o.kind.name()
-                                } else {
-                                    &o.name
-                                },
+                                self.permission(o.kind, &o.name),
                                 o.kind == PermissionKind::AllowOnce,
                             ));
                         }
-                        card.push(btn(
+                        fields.push(btn(
                             &format!("answer-{}-cancel", a.token),
                             self.tr("取消请求", "Cancel request"),
                             false,
                         ));
+                        log.push(card(fields, true));
                     }
                 }
-                log.push(obj([
-                    ("type", s("box")),
-                    ("style", s("card")),
-                    ("children", arr(card)),
-                ]));
             }
             Entry::End(end) => {
                 let reason = match &end.stop {
@@ -663,5 +919,16 @@ impl Host {
                 log.push(label(&format!("{name} {detail}")));
             }
         }
+    }
+}
+
+/// 登录是否可能解决这次失败。
+pub(super) fn login_helps(fail: Fail, detail: &str) -> bool {
+    match fail {
+        Fail::Auth => true,
+        Fail::Exited | Fail::Launch | Fail::Session | Fail::Timeout => {
+            crate::acp::sign_in_words(detail)
+        }
+        Fail::Missing | Fail::Program | Fail::Protocol => false,
     }
 }

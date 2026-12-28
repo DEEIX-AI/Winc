@@ -18,6 +18,7 @@ pub mod git;
 pub mod host;
 mod json;
 pub mod locate;
+pub mod paths;
 pub mod rpc;
 pub mod store;
 pub mod task;

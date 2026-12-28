@@ -58,7 +58,7 @@
         "command": "main:winc.agents.new",
         "where": "tabBar",
         "title": "%task%",
-        "icon": "winc:add"
+        "icon": "winc:generate"
       },
       {
         "command": "page:winc.agents.agents",

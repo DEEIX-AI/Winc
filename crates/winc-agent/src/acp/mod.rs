@@ -9,7 +9,7 @@ mod encode;
 mod persist;
 mod types;
 
-pub use decode::{Meaning, auth_required, meaning, negotiated, session, stop};
+pub use decode::{Meaning, auth_required, meaning, negotiated, session, sign_in_words, stop};
 pub use types::*;
 
 pub(crate) use encode::{
