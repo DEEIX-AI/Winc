@@ -622,6 +622,13 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 anchor_end: item.get("anchor").and_then(Json::as_str) == Some("end"),
                 grow: flag(item, "grow"),
                 center: item.get("align").and_then(Json::as_str) == Some("center"),
+                end: item.get("align").and_then(Json::as_str) == Some("end"),
+                max_width: item
+                    .get("maxWidth")
+                    .and_then(Json::as_number)
+                    .filter(|n| n.is_finite() && *n > 0.0)
+                    .map(|n| n.round().max(1.0) as u16),
+                toolbar: style == Some("toolbar"),
                 hover_reveal: item.get("reveal").and_then(Json::as_str) == Some("hover"),
                 max_height: item
                     .get("maxHeight")

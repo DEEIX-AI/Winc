@@ -359,10 +359,10 @@ impl Flow<'_> {
         nodes: &Nodes,
         path: &mut Vec<u16>,
         (x, y, width): (f32, f32, f32),
-        gap: f32,
+        (gap, toolbar): (f32, bool),
         rows: &mut Vec<PageRow>,
     ) -> f32 {
-        let least = MIN_FILL.min(width);
+        let least = if toolbar { 0.0 } else { MIN_FILL.min(width) };
         // 横排宽度按块内遍历次序保存，嵌套横排使用后续区间。
         let base = self.width_at;
         let end = base + nodes.len();
@@ -387,6 +387,12 @@ impl Flow<'_> {
                 NodeKind::Media(media) => Some(self.media_box(media, None, width).0),
                 NodeKind::Anim(anim) => Some(self.animation_box(anim, width).0),
                 NodeKind::Progress { spinner: true, .. } => Some(16.0),
+                NodeKind::Muted(text) | NodeKind::Text(text) if toolbar => Some(
+                    self.m
+                        .text(Font::ui(self.size), text)
+                        .ceil()
+                        .clamp(1.0, width),
+                ),
                 NodeKind::Link { text, .. } => Some(
                     self.m
                         .text(Font::ui(self.size), text)
@@ -398,6 +404,33 @@ impl Flow<'_> {
             self.widths.push(fixed);
         }
         self.width_at = end;
+        // 菜单弹层仍显示全名。先缩最长的触发器，保留图标按钮和短选项的自然宽度。
+        if toolbar {
+            let fixed = &mut self.widths[base..end];
+            let mut excess = fixed.iter().flatten().sum::<f32>()
+                + gap * nodes.len().saturating_sub(1) as f32
+                - width;
+            if excess > 0.0 {
+                let mut menus: Vec<_> = nodes
+                    .iter()
+                    .zip(fixed.iter_mut())
+                    .filter_map(|(n, w)| {
+                        matches!(
+                            n.kind,
+                            NodeKind::Control(_, Widget::Select { compact: true, .. })
+                        )
+                        .then_some(w.as_mut())
+                        .flatten()
+                    })
+                    .collect();
+                menus.sort_by(|a, b| b.total_cmp(a));
+                for w in menus {
+                    let cut = (*w - 64.0).max(0.0).min(excess);
+                    *w -= cut;
+                    excess -= cut;
+                }
+            }
+        }
         let fixed = &self.widths[base..end];
         let mut lines: Vec<Range<usize>> = Vec::new();
         let (mut start, mut used) = (0, 0.0);
@@ -593,6 +626,7 @@ impl Flow<'_> {
         let body = Font::ui(size);
         let heading = Font::ui(heading_size(size)).bold();
         let text_h = text_line(size);
+        let mut x = x;
         let (kind, h, w) = match &node.kind {
             NodeKind::DocumentView(spec) => {
                 let Some(id) = &node.id else { return 0.0 };
@@ -841,6 +875,9 @@ impl Flow<'_> {
                 anchor_end,
                 grow,
                 center,
+                end,
+                max_width,
+                toolbar,
                 hover_reveal,
                 backdrop,
                 click,
@@ -853,6 +890,22 @@ impl Flow<'_> {
                     return 0.0;
                 }
                 let gap = gap.map(f32::from);
+                let available = width;
+                let mut width = max_width.map_or(width, |n| width.min(f32::from(n)));
+                // 文字表面先按上限折行，再根据实测行宽收紧背景，保持多行文字左对齐。
+                let fit_end = *end
+                    && *surface
+                    && !*row
+                    && !*grow
+                    && children.iter().all(|n| {
+                        matches!(
+                            n.kind,
+                            NodeKind::Text(_) | NodeKind::Muted(_) | NodeKind::Code { .. }
+                        )
+                    });
+                if !fit_end {
+                    x += ((available - width) / 2.0).floor();
+                }
                 let grows = *grow && self.grows && !*row && !*float_above;
                 let outer = std::mem::replace(&mut self.grows, grows);
                 // 不单独成行的纵排容器沿用外层的居中，其余容器只看自己的设置。
@@ -869,9 +922,9 @@ impl Flow<'_> {
                 let plain =
                     inherits && click.is_none() && drop.is_none() && !*selected && !*hover_reveal;
                 let centers = !*row && (*center || inherits && self.center);
-                let outer_center = std::mem::replace(&mut self.center, centers);
+                let outer_center = std::mem::replace(&mut self.center, centers || fit_end);
                 let mut layout = |flow: &mut Self, pos, out: &mut Vec<PageRow>| match row {
-                    true => flow.row(children, path, pos, gap.unwrap_or(ROW_GAP), out),
+                    true => flow.row(children, path, pos, (gap.unwrap_or(ROW_GAP), *toolbar), out),
                     false => flow.column(children, 0..children.len(), path, pos, gap, out),
                 };
                 if plain && backdrop.is_none() {
@@ -921,6 +974,15 @@ impl Flow<'_> {
                 let h = layout(self, (x + left_inset, 0.0, inner), &mut nested);
                 self.anchor = anchor;
                 (self.grows, self.center) = (outer, outer_center);
+                if fit_end {
+                    let widest = nested.iter().map(|r| r.w).fold(1.0, f32::max);
+                    width = width.min(widest + left_inset + right_inset);
+                    let shift = available - width;
+                    x += shift;
+                    for row in &mut nested {
+                        row.x += shift;
+                    }
+                }
                 if centers {
                     center::rows(&mut nested, (x + left_inset, inner));
                 }

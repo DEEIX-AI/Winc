@@ -132,13 +132,14 @@ pub(super) enum Operation {
         id: String,
         value: Arc<String>,
         single: Arc<String>,
+        expected: Option<Arc<String>>,
         found: bool,
     },
 }
 
 impl Operation {
     /// 单行和多行输入框分别共享处理后的取值。
-    pub(super) fn input(id: String, value: String) -> Self {
+    pub(super) fn input(id: String, value: String, expected: Option<String>) -> Self {
         let value = Arc::new(value);
         let single = if value.contains('\n') {
             Arc::new(value.replace('\n', " "))
@@ -149,6 +150,7 @@ impl Operation {
             id,
             value,
             single,
+            expected: expected.map(Arc::new),
             found: false,
         }
     }
@@ -460,12 +462,21 @@ impl App {
                         id,
                         value,
                         single,
+                        expected,
                         found,
                     } => {
-                        if !work.deliver(value.len(), 0) {
+                        if !work.deliver(value.len() + expected.as_ref().map_or(0, |s| s.len()), 0)
+                        {
                             break;
                         }
                         if composing == Some(doc) && open.focus.as_deref() == Some(id)
+                            || expected.as_ref().is_some_and(|old| {
+                                open.inputs.iter().any(|f| {
+                                    f.id == *id
+                                        && f.language.is_none()
+                                        && f.field.text() != old.as_str()
+                                })
+                            })
                             || draining
                                 && open
                                     .inputs

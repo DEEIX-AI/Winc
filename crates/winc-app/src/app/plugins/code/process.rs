@@ -831,7 +831,15 @@ impl App {
                 tab,
                 id,
                 value,
-            } => self.broadcast(plugin, page, tab, Operation::input(id, value), bytes, work),
+                expected,
+            } => self.broadcast(
+                plugin,
+                page,
+                tab,
+                Operation::input(id, value, expected),
+                bytes,
+                work,
+            ),
             Inbound::Dirty {
                 page,
                 tab,

@@ -95,3 +95,79 @@ fn permission_is_bound_to_tab_and_request() {
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// 发出第一条消息后切换布局，配置项随可用宽度收纳，保留正在输入的下一条消息。
+#[test]
+fn conversation_layout() {
+    let root = std::env::temp_dir().join(crate::store::fresh_id());
+    let store = Store::open(Some(root.clone()), &root).unwrap();
+    let fake = crate::fake::Fake::default();
+    let mut runner = Runner::new(
+        store,
+        Box::new(fake.launcher()),
+        Timing::default(),
+        ("winc", "0"),
+    );
+    runner.set_starts(catalog::starts(&BTreeMap::new()));
+    let task = runner.create("claude", &root).unwrap();
+    let path = runner.file(&task.id);
+    let mut host = Host {
+        runner: Some(runner),
+        available: catalog::builtin().iter().collect(),
+        ..Host::default()
+    };
+    let params = |id: &str, value: &str| {
+        obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("id", s(id)),
+            ("value", s(value)),
+        ])
+    };
+    host.handle(
+        "winc/pageOpened",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("path", s(path.to_string_lossy())),
+        ]),
+    );
+    assert_eq!(text(&host.tabs[&1].previous[0], "id"), Some("welcome"));
+    host.handle("winc/submit", &params("prompt", "你好"));
+    assert!(
+        host.out
+            .iter()
+            .any(|v| text(v, "method") == Some("winc/setInput")
+                && text(v.get("params").unwrap(), "ifValue") == Some("你好"))
+    );
+    fake.ok(
+        "initialize",
+        r#"{"protocolVersion":1,"agentCapabilities":{}}"#,
+    );
+    host.refresh();
+    host.handle("winc/input", &params("prompt", "下一条"));
+    fake.ok("session/new",r#"{"sessionId":"S","configOptions":[
+        {"id":"model","category":"model","currentValue":"a","options":[{"value":"a","name":"Model A"}]},
+        {"id":"effort","category":"thought_level","currentValue":"a","options":[{"value":"a","name":"Max"}]}
+    ]}"#);
+    host.refresh();
+    fn contains(nodes: &[Json], id: &str) -> bool {
+        nodes
+            .iter()
+            .any(|n| text(n, "id") == Some(id) || contains(list(n, "children"), id))
+    }
+    let has = |host: &Host, id: &str| contains(&host.tabs[&1].previous, id);
+    assert!(has(&host, "log") && has(&host, "config-0") && !has(&host, "config-1"));
+    host.handle("winc/click", &params("options", ""));
+    assert!(has(&host, "config-1"));
+    host.handle("winc/click", &params("options", ""));
+    host.handle(
+        "winc/pageResized",
+        &obj([("tab", num(1.)), ("page", s("task")), ("width", num(1000.))]),
+    );
+    assert!(has(&host, "config-1") && !has(&host, "options"));
+    assert_eq!(host.tabs[&1].draft, "下一条");
+    host.runner.as_mut().unwrap().shutdown();
+    drop(host);
+    std::fs::remove_dir_all(root).unwrap();
+}

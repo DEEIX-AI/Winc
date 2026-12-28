@@ -29,6 +29,8 @@ fn event(method: &str, params: Json) -> Json {
 #[derive(Default)]
 struct Tab {
     task: String,
+    width: u64,
+    options_open: bool,
     draft: String,
     images: Vec<Json>,
     auto: bool,

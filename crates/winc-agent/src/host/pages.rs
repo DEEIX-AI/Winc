@@ -35,10 +35,40 @@ fn fold(id: &str, title: &str, children: Vec<Json>) -> Json {
         ),
     ])
 }
-fn select(id: &str, options: Vec<Json>, current: Option<usize>) -> Json {
+fn muted(t: &str) -> Json {
+    obj([("type", s("text")), ("text", s(t)), ("muted", flag(true))])
+}
+fn spacer() -> Json {
+    obj([("type", s("box"))])
+}
+fn icon(id: &str, t: &str, icon: &str, primary: bool) -> Json {
+    obj([
+        ("type", s("button")),
+        ("id", s(id)),
+        ("text", s(t)),
+        ("icon", s(icon)),
+        ("primary", flag(primary)),
+        ("compact", flag(true)),
+        ("subtle", flag(!primary)),
+    ])
+}
+fn toolbar(nodes: Vec<Json>) -> Json {
+    obj([
+        ("type", s("box")),
+        ("direction", s("row")),
+        ("style", s("toolbar")),
+        ("gap", num(4.)),
+        ("children", arr(nodes)),
+    ])
+}
+fn select(id: &str, options: Vec<Json>, current: Option<usize>, tip: &str, icon: &str) -> Json {
     obj([
         ("type", s("select")),
         ("id", s(id)),
+        ("tooltip", s(tip)),
+        ("icon", s(icon)),
+        ("compact", flag(true)),
+        ("opens", s("up")),
         ("options", arr(options)),
         ("value", current.map_or(Json::Null, |i| num(i as f64))),
     ])
@@ -60,6 +90,7 @@ impl Host {
             obj([
                 ("page", s(page)),
                 ("tab", num(tab as f64)),
+                ("width", s("wide")),
                 ("nodes", arr(nodes)),
             ]),
         );
@@ -203,39 +234,64 @@ impl Host {
         }
     }
     fn nodes(&self, task: &Task, t: &Tab) -> Vec<Json> {
-        let mut header = vec![];
-        let mut log = vec![];
-        let mut controls = vec![];
-        let editable = !task.elsewhere && task.timeline.entries().is_empty();
-        if editable {
-            header.push(row(vec![
-                select(
-                    "agent",
-                    self.available.iter().map(|a| s(a.name)).collect(),
-                    self.available.iter().position(|a| a.id == task.agent),
-                ),
-                select(
+        let agent = catalog::find(&task.agent).map_or(task.agent.as_str(), |a| a.name);
+        let project = task
+            .cwd
+            .file_name()
+            .unwrap_or(task.cwd.as_os_str())
+            .to_string_lossy();
+        let place = self.places.iter().position(|p| p.path == task.cwd);
+        let branch = place.and_then(|i| self.places[i].branch.as_deref());
+        if !task.elsewhere
+            && task.timeline.entries().is_empty()
+            && matches!(task.state, State::Ready)
+        {
+            let mut context = vec![muted(&project), muted(self.tr("·  本地", "·  Local"))];
+            if !self.places.is_empty() {
+                context.push(select(
                     "place",
                     self.places
                         .iter()
                         .map(|p| {
-                            s(format!(
-                                "{} · {}",
-                                p.branch.as_deref().unwrap_or("Git"),
-                                p.path.display()
-                            ))
+                            let name = p
+                                .path
+                                .file_name()
+                                .unwrap_or(p.path.as_os_str())
+                                .to_string_lossy();
+                            s(p.branch.as_deref().unwrap_or(&name))
                         })
                         .collect(),
-                    self.places.iter().position(|p| p.path == task.cwd),
+                    place,
+                    &task.cwd.to_string_lossy(),
+                    "winc:git-branch",
+                ));
+            }
+            let footer = obj([
+                ("type", s("box")),
+                ("maxWidth", num(680.)),
+                ("style", s("flush")),
+                ("children", arr(vec![toolbar(context)])),
+            ]);
+            let heading = obj([
+                ("type", s("heading")),
+                (
+                    "text",
+                    s(self.tr("想让智能体做什么？", "What should the agent do?")),
                 ),
-            ]));
-        } else {
-            header.push(label(&format!(
-                "{} · {}",
-                catalog::find(&task.agent).map_or(task.agent.as_str(), |a| a.name),
-                task.cwd.display()
-            )));
+            ]);
+            return vec![obj([
+                ("type", s("box")),
+                ("id", s("welcome")),
+                ("grow", flag(true)),
+                ("align", s("center")),
+                ("gap", num(10.)),
+                (
+                    "children",
+                    arr(vec![heading, self.composer(task, t, true), footer]),
+                ),
+            ])];
         }
+        let mut log = Vec::new();
         let entries = task.timeline.entries();
         // 页面有文字总量和节点数限制，优先保留最新内容和未决的权限卡片。
         let mut history = Vec::new();
@@ -247,6 +303,12 @@ impl Host {
                 continue;
             }
             let mut group = Vec::new();
+            if i > 0
+                && matches!(entries[i - 1], Entry::User { .. })
+                && !matches!(e, Entry::User { .. } | Entry::End(_))
+            {
+                group.push(muted(agent));
+            }
             self.entry(&mut group, i, e);
             if ask {
                 pending.push(group);
@@ -288,10 +350,6 @@ impl Host {
             }
             log.push(fold("changes", &title, files));
         }
-        let busy = matches!(
-            task.state,
-            State::Running | State::Starting | State::Cancelling
-        );
         if let State::Failed { fail, detail } = &task.state {
             let message = match fail {
                 Fail::Auth => self.tr("请先登录", "Sign in first"),
@@ -322,8 +380,40 @@ impl Host {
                 }
             }
         }
+        if task.state == State::Starting {
+            log.push(muted(self.tr("正在启动…", "Starting…")));
+        }
+        let context = match branch {
+            Some(branch) => format!("{agent}   ·   {project}  /  {branch}"),
+            None => format!("{agent}   ·   {project}"),
+        };
+        vec![
+            obj([
+                ("type", s("box")),
+                ("id", s("header")),
+                ("maxWidth", num(900.)),
+                ("children", arr(vec![muted(&context)])),
+            ]),
+            obj([
+                ("type", s("box")),
+                ("id", s("log")),
+                ("maxWidth", num(900.)),
+                ("grow", flag(true)),
+                ("anchor", s("end")),
+                ("gap", num(10.)),
+                ("children", arr(log)),
+            ]),
+            self.composer(task, t, false),
+        ]
+    }
+    fn composer(&self, task: &Task, t: &Tab, fresh: bool) -> Json {
+        let mut controls = vec![];
+        let busy = matches!(
+            task.state,
+            State::Running | State::Starting | State::Cancelling
+        );
         if task.elsewhere {
-            controls.push(label(self.tr(
+            controls.push(muted(self.tr(
                 "另一窗口正在使用，只读",
                 "Read only · open in another window",
             )));
@@ -333,12 +423,16 @@ impl Host {
                 ("id", s("prompt")),
                 ("value", s(&t.draft)),
                 ("multiline", flag(true)),
-                ("minLines", num(3.)),
+                ("minLines", num(if fresh { 3. } else { 2. })),
                 ("submit", s("enter")),
                 ("images", flag(true)),
                 (
                     "placeholder",
-                    s(self.tr("描述任务，回车发送", "Describe a task and press Enter")),
+                    s(if fresh {
+                        self.tr("描述任务，或拖入文件…", "Describe a task or drop files…")
+                    } else {
+                        self.tr("回复智能体…", "Reply to the agent…")
+                    }),
                 ),
             ]));
             if !t.images.is_empty() {
@@ -352,74 +446,106 @@ impl Host {
                     false,
                 ));
             }
-            let mut bottom = vec![];
+            let mut bar = vec![];
+            let mut extra = vec![];
+            if fresh {
+                bar.push(select(
+                    "agent",
+                    self.available.iter().map(|a| s(a.name)).collect(),
+                    self.available.iter().position(|a| a.id == task.agent),
+                    self.tr("智能体", "Agent"),
+                    "winc:generate",
+                ));
+            }
             if let Some(session) = &task.session {
                 for (i, o) in session.options.iter().enumerate() {
                     if o.values.is_empty() {
                         continue;
                     }
-                    bottom.push(select(
+                    let current = o
+                        .values
+                        .iter()
+                        .position(|v| Some(&v.value) == o.current.as_ref());
+                    let name = if o.name.is_empty() { &o.id } else { &o.name };
+                    let menu = select(
                         &format!("config-{i}"),
                         o.values
                             .iter()
                             .map(|v| s(if v.name.is_empty() { &v.value } else { &v.name }))
                             .collect(),
-                        o.values
-                            .iter()
-                            .position(|v| Some(&v.value) == o.current.as_ref()),
-                    ));
+                        current,
+                        name,
+                        "",
+                    );
+                    let visible = match o.category.as_deref().unwrap_or(&o.id) {
+                        "model" => t.width >= 300,
+                        "thought_level" => t.width >= 620,
+                        _ => false,
+                    };
+                    if visible && current.is_some() && bar.len() < 2 {
+                        bar.push(menu);
+                    } else {
+                        extra.push(toolbar(vec![muted(name), spacer(), menu]));
+                    }
                 }
             }
-            if !bottom.is_empty() {
-                controls.push(row(bottom));
-            }
-            let mut bar = vec![select(
+            let approval = select(
                 "approval",
                 vec![
                     s(self.tr("每次询问", "Ask each time")),
                     s(self.tr("本任务自动允许", "Auto-allow this task")),
                 ],
                 Some(usize::from(t.auto)),
-            )];
-            if let Some((used, size)) = task.usage {
-                bar.push(label(&format!("{used}/{size}")));
+                self.tr("审批方式", "Approvals"),
+                "winc:lock",
+            );
+            if t.width < 340 && !t.auto {
+                extra.push(toolbar(vec![approval]));
+            } else {
+                bar.push(approval);
+            }
+            if !extra.is_empty() {
+                let tip = if t.options_open {
+                    self.tr("收起设置", "Hide settings")
+                } else {
+                    self.tr("更多设置", "More settings")
+                };
+                bar.push(icon("options", tip, "winc:settings", false));
+                if t.options_open {
+                    controls.extend(extra);
+                }
+            }
+            bar.push(spacer());
+            if let Some((used, size)) = task.usage
+                && size > 0
+                && t.width >= 380
+            {
+                bar.push(muted(&format!("{:.0}%", used as f64 * 100.0 / size as f64)));
             }
             if busy {
-                if task.state == State::Starting {
-                    bar.push(label(self.tr("正在启动…", "Starting…")));
-                }
-                bar.push(btn("stop", self.tr("停止", "Stop"), false));
+                bar.push(icon("stop", self.tr("停止", "Stop"), "winc:stop", true));
             } else {
-                bar.push(btn("send", self.tr("发送", "Send"), true));
+                bar.push(icon("send", self.tr("发送", "Send"), "winc:send", true));
             }
-            controls.push(row(bar));
+            controls.push(toolbar(bar));
         }
-        vec![
-            obj([
-                ("type", s("box")),
-                ("id", s("header")),
-                ("children", arr(header)),
-            ]),
-            obj([
-                ("type", s("box")),
-                ("id", s("log")),
-                ("grow", flag(true)),
-                ("anchor", s("end")),
-                ("children", arr(log)),
-            ]),
-            obj([
-                ("type", s("box")),
-                ("id", s("composer")),
-                ("drop", flag(true)),
-                ("children", arr(controls)),
-            ]),
-        ]
+        obj([
+            ("type", s("box")),
+            ("id", s("composer")),
+            ("drop", flag(true)),
+            ("style", s("card")),
+            ("maxWidth", num(if fresh { 680. } else { 900. })),
+            ("gap", num(4.)),
+            ("children", arr(controls)),
+        ])
     }
     fn entry(&self, log: &mut Vec<Json>, i: usize, e: &Entry) {
         match e {
             Entry::User { text, .. } => log.push(obj([
                 ("type", s("box")),
                 ("style", s("surface")),
+                ("align", s("end")),
+                ("maxWidth", num(660.)),
                 (
                     "children",
                     arr(if text.len() > 1900 {

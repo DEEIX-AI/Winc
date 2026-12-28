@@ -104,6 +104,7 @@ impl Host {
                     tab,
                     Tab {
                         task: key.into(),
+                        width: count(p, "width").unwrap_or(520),
                         ..Tab::default()
                     },
                 );
@@ -121,6 +122,15 @@ impl Host {
             return;
         };
         let key = t.task.clone();
+        if matches!(method, "winc/pageResized" | "winc/pageMoved") {
+            if let Some(width) = count(p, "width")
+                && t.width != width
+            {
+                t.width = width;
+                self.render(tab);
+            }
+            return;
+        }
         if method == "winc/pageClosed" {
             self.tabs.remove(&tab);
             if !self.tabs.values().any(|t| t.task == key) {
@@ -138,11 +148,18 @@ impl Host {
                 return;
             }
             ("winc/drop", "composer") => {
+                let old = t.draft.clone();
                 for path in list(p, "paths").iter().filter_map(Json::as_str) {
-                    t.draft.push(' ');
+                    if !t.draft.is_empty() {
+                        t.draft.push(' ');
+                    }
                     t.draft.push_str(path);
                 }
+                let new = t.draft.clone();
+                self.replace_prompt(tab, old, new);
+                return;
             }
+            ("winc/click", "options") => t.options_open = !t.options_open,
             ("winc/paste", "prompt") => {
                 if let (Some(mime), Some(data)) = (text(p, "mime"), text(p, "data"))
                     && mime.starts_with("image/")
@@ -168,7 +185,9 @@ impl Host {
                     r.attach(&key, std::mem::take(&mut t.images));
                 }
                 if r.prompt(&key, &prompt).is_ok() {
-                    t.draft.clear();
+                    t.options_open = false;
+                    let old = std::mem::take(&mut t.draft);
+                    self.replace_prompt(tab, old, String::new());
                 }
                 return;
             }
@@ -252,6 +271,18 @@ impl Host {
             _ => return,
         }
         self.render(tab);
+    }
+    fn replace_prompt(&mut self, tab: u64, old: String, new: String) {
+        self.send(
+            "winc/setInput",
+            obj([
+                ("page", s("task")),
+                ("tab", num(tab as f64)),
+                ("id", s("prompt")),
+                ("ifValue", s(old)),
+                ("value", s(new)),
+            ]),
+        );
     }
     fn diff(&mut self, path: &str, old: &str, new: &str) {
         let side = |title: &str, body: &str| obj([("title", s(title)), ("text", s(body))]);

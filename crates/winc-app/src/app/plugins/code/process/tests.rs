@@ -464,6 +464,23 @@ fn detached_page_edits_survive_exit_and_pending_discard() {
     assert_eq!(app.plugin_page(tab).unwrap().inputs[0].field.text(), "汉字");
 }
 
+#[test]
+fn conditional_input_keeps_newer_draft() {
+    let mut app = running();
+    let tab = file_page(&mut app, ID, "first.py");
+    app.code_message(ID, r#"{"method":"winc/render","params":{"page":"list","nodes":[{"type":"input","id":"a","value":"first","multiline":true}]}}"#);
+    let clear = r#"{"method":"winc/setInput","params":{"page":"list","id":"a","value":"","ifValue":"first"}}"#;
+    app.code_message(ID, clear);
+    assert_eq!(app.plugin_page(tab).unwrap().inputs[0].field.text(), "");
+    app.focus_page_field(tab, "a".into());
+    app.edit_field(|field| field.insert("第二条"));
+    app.code_message(ID, clear);
+    assert_eq!(
+        app.plugin_page(tab).unwrap().inputs[0].field.text(),
+        "第二条"
+    );
+}
+
 fn pipes() -> (Launch, std::io::PipeWriter) {
     use std::io;
     use winc_lsp::{Control, Exit, Spawned};

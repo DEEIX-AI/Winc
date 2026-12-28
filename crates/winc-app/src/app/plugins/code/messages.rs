@@ -375,6 +375,8 @@ pub(super) enum Inbound {
         id: String,
         /// 新的文字。
         value: String,
+        /// 仅在输入框仍为此值时替换，避免覆盖用户后续输入。
+        expected: Option<String>,
     },
     /// 插件为文档 `document` 的版本 `revision` 给出的颜色，替换它此前给出的颜色。
     SetColors {
@@ -786,6 +788,16 @@ fn set_input(params: &Json) -> Result<Inbound, Reason> {
         tab,
         id: id.to_owned(),
         value: input_text(value, true),
+        expected: params
+            .get("ifValue")
+            .map(|v| {
+                let old = v.as_str().ok_or_else(|| bad("ifValue"))?;
+                if old.chars().nth(MAX_FIELD_TEXT).is_some() {
+                    return Err(bad("ifValue"));
+                }
+                Ok(input_text(old, true))
+            })
+            .transpose()?,
     })
 }
 

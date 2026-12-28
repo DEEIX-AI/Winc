@@ -614,3 +614,38 @@ fn page_clicks_follow_the_pressed_control_across_updates() {
     }
     delete_for_test(&dir).unwrap();
 }
+
+/// 窗口缩小时优先缩短下拉框的显示值，末端的操作按钮保持对齐且不换行。
+#[test]
+fn compact_toolbar_keeps_trailing_button_on_resize() {
+    let (mut app, dir) = page_app("compact-toolbar");
+    let nodes=Json::parse(r#"[
+        {"type":"box","style":"card","maxWidth":680,"children":[
+            {"type":"input","multiline":true,"id":"prompt"},
+            {"type":"box","direction":"row","style":"toolbar","children":[
+                {"type":"select","compact":true,"id":"model","value":0,"options":["A very long model name with a context size and a long provider name that cannot fit a narrow pane"]},
+                {"type":"box"},
+                {"type":"button","compact":true,"icon":"winc:send","id":"send","text":"Send"}
+            ]}
+        ]}
+    ]"#).unwrap();
+    render_nodes(&mut app, nodes.as_array().unwrap().to_vec());
+    for width in [1330., 855., 660.] {
+        app.frame.renderer = Some(offscreen(&app, (width, 760.), 1.));
+        paint(&mut app);
+        let rect = |id: &str| {
+            app.hits
+                .plugin_page
+                .iter()
+                .find(|(_, hit)| hit.id.as_ref() == id)
+                .unwrap()
+                .0
+        };
+        let (model, send, prompt) = (rect("model"), rect("send"), rect("prompt"));
+        assert_eq!(model.y, send.y);
+        assert!(model.right() <= send.x);
+        assert_eq!(send.right(), prompt.right());
+        assert!(prompt.w <= 660.);
+    }
+    delete_for_test(&dir).unwrap();
+}
