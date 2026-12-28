@@ -2,6 +2,25 @@
 
 use super::*;
 
+/// 预览整份文字中第 `offset` 个字符边界对应的源码字节偏移；落在没有原文对应的生成文字上时取相邻位置。
+fn preview_source_byte(laid: &laid::Laid, offset: usize) -> Option<usize> {
+    let mut boundary = None;
+    for (_, start, _, _, _, span, block, text) in laid.spans(0..laid.blocks.len()) {
+        let end = start + span.advances.len();
+        if offset < start || offset > end {
+            continue;
+        }
+        if let Some(rel) = span.source_of(text, offset - start) {
+            let byte = laid.ranges.get(block)?.start + rel;
+            if offset < end {
+                return Some(byte);
+            }
+            boundary.get_or_insert(byte);
+        }
+    }
+    boundary
+}
+
 impl App {
     /// 处理预览上的鼠标按下：获取焦点并从该处开始选择文字；双击选中一个词，按住 ⇧ 时扩展选区。
     ///
@@ -322,6 +341,48 @@ impl App {
         let source = rope.get_byte_slice(byte_start..byte_end)?.to_string();
         let trimmed = source.trim_end_matches(['\r', '\n']);
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    }
+
+    /// 返回 Markdown 只读预览当前应引用的源码行范围（0-based 闭区间）：有预览选区时取选区映射到的行，
+    /// 否则取右键点中位置所在的一行；无源码对应位置或解析尚未匹配当前文档时为 `None`。
+    pub(in crate::app) fn markdown_reference_lines(&self) -> Option<(usize, usize)> {
+        let doc = self.editor.active()?;
+        if doc.unsupported.is_some()
+            || doc.reading.is_some()
+            || self.preview.markdown.lines.is_some()
+            || self.preview.markdown.doc != Some(doc.id)
+            || self.preview.markdown.checked != Some(doc.revision)
+        {
+            return None;
+        }
+        let laid = self.preview.markdown.layout.as_ref()?;
+        let parsed = self.preview.markdown.parsed.as_ref()?;
+        if laid.blocks.len() != parsed.blocks.len()
+            || laid.source != self.preview.markdown.parse_serial
+        {
+            return None;
+        }
+        let rope = doc.text().rope()?;
+        if let Some((a, b)) = self.preview.markdown.selection {
+            let (from, to) = (a.min(b), a.max(b));
+            if from < to
+                && let (Some(start), Some(end)) = (
+                    preview_source_byte(laid, from),
+                    preview_source_byte(laid, to),
+                )
+            {
+                let (start, end) = (start.min(end), start.max(end));
+                let (start, end) = (start.min(rope.len_bytes()), end.min(rope.len_bytes()));
+                let (first, mut last) = (rope.byte_to_line(start), rope.byte_to_line(end));
+                if last > first && rope.line_to_byte(last) == end {
+                    last -= 1;
+                }
+                return Some((first, last));
+            }
+        }
+        let source = self.preview.markdown.menu_source?.min(rope.len_bytes());
+        let line = rope.byte_to_line(source);
+        Some((line, line))
     }
 
     /// 选中预览中的文字（⌘A）：选区完全位于同一个代码块内且尚未全选该代码块时，先全选该代码块；

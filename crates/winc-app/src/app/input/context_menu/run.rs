@@ -201,6 +201,7 @@ impl App {
                         self.flash(winc_i18n::t!("editor-selection-copied"));
                     }
                 }
+                MenuCommand::CopyReference => self.copy_markdown_reference(),
                 MenuCommand::Paste => self.paste(),
                 MenuCommand::SelectAll if self.markdown_live() => {
                     self.run(winc_editor::Command::SelectAll);

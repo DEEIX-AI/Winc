@@ -340,3 +340,101 @@ fn a_wide_diagram_opens_and_zooms_in_the_full_view() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 源码字节偏移 `byte` 处的窗口坐标；断言预览命中测试能把它还原回 `byte`。
+fn point_at_source_byte(app: &App, byte: usize) -> (f32, f32) {
+    use crate::app::preview::markdown::laid;
+
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let area = app.preview.markdown.area;
+    let scroll = app.preview.markdown.scroll();
+    for (top, _, x, baseline, _, span, block, text) in laid.spans(0..laid.blocks.len()) {
+        for k in 0..span.advances.len() {
+            let Some(rel) = span.source_of(text, k) else {
+                continue;
+            };
+            if laid.ranges[block].start + rel != byte {
+                continue;
+            }
+            let wx =
+                laid.left + x + span.advances[..k].iter().sum::<f32>() + span.advances[k] * 0.25;
+            let wy = area.y + laid.pad - scroll + top + baseline;
+            assert!(area.contains(wx, wy), "point ({wx}, {wy}) outside {area:?}");
+            assert_eq!(laid::source_at(app, wx, wy), Some(byte));
+            return (wx, wy);
+        }
+    }
+    panic!("source byte {byte} not found in markdown layout");
+}
+
+/// 只读（分栏）预览：右键引用预览选区映射到的源码行范围；点在选区外时忽略原选区、取右键所在行。
+#[test]
+fn readonly_markdown_preview_copies_selected_or_clicked_source_reference() {
+    use crate::app::input::context_menu::MenuCommand;
+
+    let md = "# Title\n\nIntro paragraph.\n\n```rust\nlet a = 1;\nlet b = 2;\nlet c = 3;\n```\n\nLast line.\n";
+    let dir = sample_folder("md-ref-readonly");
+    let path = dir.join("ref.md");
+    std::fs::write(&path, md).unwrap();
+    let mut app = app_with(&path, false);
+    app.set_preview_mode(PreviewMode::Split);
+    settle(&mut app);
+
+    let layout = app.preview.markdown.layout.as_ref().unwrap();
+    let full = layout.text(0, layout.chars());
+    let selected = "let b = 2;\nlet c";
+    let offset = full.find(selected).unwrap();
+    let from = full[..offset].chars().count();
+    let to = from + selected.chars().count();
+    app.preview.markdown.selection = Some((from, to));
+
+    let inside = md.find("let b").unwrap();
+    let at = point_at_source_byte(&app, inside);
+    right_click(&mut app, at);
+    assert!(menu_commands(&app).contains(&(MenuCommand::CopyReference, true)));
+    app.run_menu_command(MenuCommand::CopyReference);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("ref.md:7-8"));
+
+    let other = md.find("let a").unwrap();
+    let at = point_at_source_byte(&app, other);
+    right_click(&mut app, at);
+    app.run_menu_command(MenuCommand::CopyReference);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("ref.md:6"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 可编辑实时预览：选区内右键保留文档选区并复制对应行范围，选区外右键移动光标复制所在行。
+#[test]
+fn live_markdown_preview_copies_document_selection_or_clicked_line_reference() {
+    use crate::app::input::context_menu::MenuCommand;
+
+    let md = "# Title\n\nIntro paragraph.\n\n```rust\nlet a = 1;\nlet b = 2;\nlet c = 3;\n```\n\nLast line.\n";
+    let (mut app, dir) = live_doc("md-ref-live", md);
+    assert!(app.markdown_live());
+
+    let (anchor_byte, head_byte) = (
+        md.find("let a").unwrap(),
+        md.find("let b = 2;").unwrap() + 10,
+    );
+    let (anchor, head) = {
+        let rope = app.editor.active().unwrap().text().rope().unwrap();
+        (rope.byte_to_char(anchor_byte), rope.byte_to_char(head_byte))
+    };
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::new(anchor, head);
+
+    let inside = md.find("let b").unwrap();
+    let at = point_at_source_byte(&app, inside);
+    right_click(&mut app, at);
+    assert!(menu_commands(&app).contains(&(MenuCommand::CopyReference, true)));
+    app.run_menu_command(MenuCommand::CopyReference);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("LIVE.md:6-7"));
+
+    let last = md.find("Last line.").unwrap();
+    let at = point_at_source_byte(&app, last);
+    right_click(&mut app, at);
+    app.run_menu_command(MenuCommand::CopyReference);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("LIVE.md:11"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -595,6 +595,7 @@ impl App {
                     MenuEntry::Item(MenuCommand::Copy, selected),
                     MenuEntry::Item(MenuCommand::Paste, true),
                     MenuEntry::Item(MenuCommand::PastePlain, true),
+                    MenuEntry::Item(MenuCommand::CopyReference, true),
                     MenuEntry::Separator,
                     MenuEntry::Item(MenuCommand::SelectAll, true),
                 ]);
@@ -676,13 +677,19 @@ impl App {
                     MenuEntry::Item(MenuCommand::MarkdownLineNumbers, true),
                 ]);
                 if has_source {
-                    menu.extend([
-                        MenuEntry::Separator,
-                        MenuEntry::Item(
-                            MenuCommand::RevealSource,
-                            self.preview.markdown.menu_source.is_some(),
-                        ),
-                    ]);
+                    menu.push(MenuEntry::Separator);
+                    if self.editor.active().and_then(|d| d.preview_kind())
+                        == Some(winc_editor::PreviewKind::Markdown)
+                    {
+                        menu.push(MenuEntry::Item(
+                            MenuCommand::CopyReference,
+                            self.markdown_reference_lines().is_some(),
+                        ));
+                    }
+                    menu.push(MenuEntry::Item(
+                        MenuCommand::RevealSource,
+                        self.preview.markdown.menu_source.is_some(),
+                    ));
                 }
                 menu
             }

@@ -106,7 +106,13 @@ impl App {
         if (self.in_combined_current(|app| app.copy_reference(absolute))).is_some() {
             return;
         }
-        let Some((path, (first, last))) = self.active_file_reference() else {
+        let target = self.active_file_reference();
+        self.copy_reference_target(target, absolute);
+    }
+
+    /// 把文件路径与 0-based 行范围按代码引用的格式复制到剪贴板；`target` 为 `None` 时提示文件未保存。
+    fn copy_reference_target(&mut self, target: Option<(PathBuf, (usize, usize))>, absolute: bool) {
+        let Some((path, (first, last))) = target else {
             self.flash(t!("menu-copy-reference-unsaved"));
             return;
         };
@@ -123,6 +129,19 @@ impl App {
         if self.try_copy_text(reference) {
             self.flash(notice);
         }
+    }
+
+    /// 在 Markdown 预览菜单中复制代码引用：实时预览用文档选区，只读预览用预览选区或右键位置对应的源码行。
+    pub(in crate::app) fn copy_markdown_reference(&mut self) {
+        if self.markdown_live() {
+            self.copy_reference(false);
+            return;
+        }
+        let Some(lines) = self.markdown_reference_lines() else {
+            return;
+        };
+        let path = self.editor.active().and_then(|doc| doc.path.clone());
+        self.copy_reference_target(path.map(|path| (path, lines)), false);
     }
 
     /// 返回差异 `view` 中的选区对应的文件，以及第一行和最后一行。
