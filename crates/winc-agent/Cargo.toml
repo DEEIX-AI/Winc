@@ -12,5 +12,9 @@ homepage.workspace = true
 winc-config.workspace = true
 winc-lsp.workspace = true
 
+# 看护进程按进程组结束 agent 及其派生的进程。
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [lints]
 workspace = true

@@ -83,6 +83,9 @@ impl Launcher for Process {
             locate::program(program).ok_or_else(|| (Fail::Program, program.to_owned()))?;
         let mut command = std::process::Command::new(program);
         command.args(args).current_dir(cwd);
+        // 经看护进程启动：winc-agent 被强行结束时，agent 跟着结束。
+        #[cfg(unix)]
+        let command = crate::supervise::watched(command, std::process::id());
         let link = PeerLink::spawn(command, move || wake())
             .map_err(|error| (Fail::Launch, error.to_string()))?;
         Ok(Box::new(link))

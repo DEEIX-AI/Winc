@@ -8,6 +8,7 @@
 //! - [`rpc`]：到 agent 的连接；[`acp`]：协议的编码、解码与归一化。
 //! - [`timeline`]：会话记录；[`task`]：一个任务的全部状态；[`engine`]：驱动任务随协议事件变化。
 //! - [`store`]：任务落盘；[`git`]：改动统计与工作树。
+//! - [`supervise`]：看护进程，winc-agent 被强行结束时带走 agent（仅 macOS 与 Linux）。
 
 pub mod acp;
 pub mod catalog;
@@ -21,5 +22,7 @@ pub mod locate;
 pub mod paths;
 pub mod rpc;
 pub mod store;
+#[cfg(unix)]
+pub mod supervise;
 pub mod task;
 pub mod timeline;
