@@ -34,7 +34,8 @@ pub use font::{FontRequest, font_list, parse_font_features, resolve_font, resolv
 pub use json::Json;
 pub use project::{
     PROJECT_EXTENSION, PROJECT_EXTENSIONS, ProjectError, ProjectFolder, ProjectKind, idea_folders,
-    is_project_file, parse_project, project_kind, read_project, write_project,
+    is_project_file, parse_project, project_kind, read_project, read_project_with_watch,
+    write_project,
 };
 pub use run::{
     DebugConfig, DebugDraft, DependsOrder, LoadedConfigs, RunConfig, RunPlanError,

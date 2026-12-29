@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use cpui_render::Rect;
@@ -26,7 +26,7 @@ mod open;
 mod replace;
 mod tree;
 
-pub(in crate::app::workspace) use export::{EXPORT_MAX_FILE_BYTES, EXPORT_MAX_TOTAL_BYTES};
+pub(in crate::app::workspace) use export::export_summary;
 pub use motion::ResultMotion;
 use replace::ReplaceTally;
 pub(crate) use tree::{ResultLayout, ResultTree};
@@ -125,6 +125,9 @@ pub struct GlobalSearch {
     pub due: Option<Instant>,
     /// 方向键浏览结果的防抖：截止时刻，以及其间是否换过选中项、到时需要打开。
     pub browse: Option<(Instant, bool)>,
+    /// 复制与打开文档独立进行。同类请求只保留最新一次，旧任务失去接收端后停止读取。
+    copying: Arc<OnceLock<(u64, String)>>,
+    exporting: Arc<OnceLock<export::SearchDocument>>,
     /// 正在后台写回磁盘的跨文件替换：接收统计结果的通道。
     replacing: Option<mpsc::Receiver<ReplaceTally>>,
     /// 正在后台替换的未打开文件：记录路径与接收通道，防止同一文件并发读写或与全部替换冲突。
@@ -160,7 +163,7 @@ pub(crate) struct SearchEditorLinks {
 #[derive(Debug, Clone)]
 pub(crate) struct SearchEditorTarget {
     /// 原始文件的路径；未命名文档为结果中的键。
-    pub path: PathBuf,
+    pub path: Arc<Path>,
     /// 原始文件中的行号（从 0 起）；为 `None` 时是文件分组标题行，只打开文件本身。
     pub line: Option<usize>,
     /// 结果行中原文起点的字符偏移（含行号前缀）；使用截断预览时为 `None`。
@@ -198,6 +201,8 @@ impl Default for GlobalSearch {
             selected: None,
             due: None,
             browse: None,
+            copying: Arc::default(),
+            exporting: Arc::default(),
             replacing: None,
             row_replacing: Vec::new(),
             row_replaced: Vec::new(),
@@ -1337,4 +1342,24 @@ fn open_search_results_in_editor_preserves_full_lines_and_deduplicates_matches()
             "# {summary} — ERROR\n\nlogs/app.log:\n  12: {full_line}\n\nlogs/missing.log:\n   5: ERROR: fallback preview\n"
         )
     );
+}
+
+#[cfg(test)]
+#[test]
+fn a_late_search_export_preserves_a_newer_clipboard_write() {
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    let ticket = app.clipboard.write_ticket();
+    app.panels
+        .global
+        .copying
+        .set((ticket.at(), "old results".into()))
+        .unwrap();
+
+    // 后台已完成读取，窗口收到通知前又剪切了文本。
+    app.set_clipboard("new text".into(), false);
+    app.poll_search_export();
+    assert_eq!(app.clipboard_text().as_deref(), Some("new text"));
 }

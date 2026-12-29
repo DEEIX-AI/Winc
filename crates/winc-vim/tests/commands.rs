@@ -240,6 +240,24 @@ fn mapping(mode: Mode, keys: &str, to: &str) -> Mapping {
 }
 
 #[test]
+fn a_mapping_can_split_the_undo_unit_while_inserting() {
+    let mut s = Session::new("");
+    s.shared
+        .set_mappings(vec![mapping(Mode::Insert, "<Space>", "<Space><C-g>u")]);
+    s.keys("ione two three<Esc>");
+    // 点重复仍重放整次插入。
+    s.keys("$.");
+    assert_eq!(s.text(), "one two threone two threee");
+    s.keys("u");
+    s.keys("u");
+    assert_eq!(s.text(), "one two ");
+    s.keys("u");
+    assert_eq!(s.text(), "one ");
+    s.keys("<C-r>");
+    assert_eq!(s.text(), "one two ");
+}
+
+#[test]
 fn mappings_wait_for_more_keys_and_do_not_recurse() {
     let mut s = Session::new("one two\nthree");
     s.shared.set_mappings(vec![

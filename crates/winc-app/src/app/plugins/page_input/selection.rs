@@ -321,21 +321,47 @@ impl App {
             if self.ink_typing(doc) {
                 let input = self.ink_input_ref(doc)?;
                 return (!input.field.is_masked() && !input.field.selected_text().is_empty())
-                    .then_some(MenuTarget::PageCopy(doc, Some(input.instance)));
+                    .then_some(MenuTarget::PageCopy(
+                        doc,
+                        Some(input.instance),
+                        Arc::default(),
+                    ));
             }
             let input = page
                 .inputs
                 .iter()
                 .find(|i| page.focus.as_ref() == Some(&i.id))?;
             return (!input.field.is_masked() && !input.field.selected_text().is_empty())
-                .then_some(MenuTarget::PageCopy(doc, Some(input.instance)));
+                .then_some(MenuTarget::PageCopy(
+                    doc,
+                    Some(input.instance),
+                    Arc::default(),
+                ));
         }
         if self.document_selection(doc).is_some() {
-            return Some(MenuTarget::PageCopy(doc, None));
+            return Some(MenuTarget::PageCopy(doc, None, Arc::default()));
         }
         let selection = page.view.selection.as_ref()?;
         (page.focus.is_none() && !selection.range().is_empty())
-            .then_some(MenuTarget::PageCopy(doc, None))
+            .then(|| MenuTarget::PageCopy(doc, None, page.selection_menu()))
+    }
+
+    /// 把页面 `doc` 中选中的文字随菜单项 `id` 发给插件。
+    pub(in crate::app) fn run_page_selection_item(&mut self, doc: DocumentId, id: String) {
+        let Some(page) = self.plugin_page(doc) else {
+            return;
+        };
+        let (PageState::Ready(tree), Some(selection)) = (&page.state, &page.view.selection) else {
+            return;
+        };
+        let Some(node) = selection.target.node(tree) else {
+            return;
+        };
+        if let Some(text) = selection.copy(node) {
+            let node = node.id.as_deref().map(str::to_owned);
+            self.page_interaction(Some(doc));
+            self.send_page_event(doc, PageEvent::SelectionMenu { id, text, node });
+        }
     }
 
     /// 全选与复制只作用于焦点所在的页面节点。

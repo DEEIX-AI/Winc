@@ -34,6 +34,7 @@ use crate::app::animation::Card;
 use crate::app::git::form::{FormDialog, FormKind, FormPlan};
 use crate::app::git::question::Asker;
 use crate::app::lifecycle::notice::{NoticeAction, NoticeKey};
+use crate::app::workspace::picker::home_dir;
 use crate::app::workspace::project::{
     ProjectFolders, opens_on_host, project_error, project_folders,
 };
@@ -88,6 +89,8 @@ enum Reached {
 pub(in crate::app) enum After {
     /// 打开取得的目录。
     Open,
+    /// 继续克隆对话框的提交，不打开父目录。
+    Clone,
     /// 以取得的目录为起点，在面板中浏览并选择要打开的目录。
     Browse,
     /// 恢复已打开的工作区，自动重试时不向用户提问。
@@ -210,8 +213,7 @@ pub(crate) fn hosts() -> Vec<&'static str> {
 
 /// 用户的 `ssh` 配置文件（`~/.ssh/config`）的路径；不知道主目录时为 `None`。
 fn ssh_config() -> Option<PathBuf> {
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
-    Some(PathBuf::from(home).join(".ssh").join("config"))
+    Some(home_dir()?.join(".ssh").join("config"))
 }
 
 /// 配置文件 `path` 不存在时建一个空的，连同它所在的目录。
@@ -240,15 +242,10 @@ fn ensure_config(path: &Path) -> std::io::Result<()> {
 }
 
 /// 选密钥文件时的起始目录：用户的 `~/.ssh`；不存在时为 `None`，由系统决定。
-#[allow(
-    clippy::disallowed_methods,
-    reason = "只访问本机：用户主目录中的 ssh 目录"
-)]
+#[allow(clippy::disallowed_methods, reason = "只访问本机的 SSH 目录")]
 pub(in crate::app) fn key_dir() -> Option<PathBuf> {
-    ssh_config()?
-        .parent()
-        .filter(|dir| dir.is_dir())
-        .map(Path::to_path_buf)
+    let dir = ssh_config()?.parent()?.to_owned();
+    dir.is_dir().then_some(dir)
 }
 
 /// 把密钥文件的路径 `path` 写成输入框中的样子：主目录 `home` 以内的部分以 `~/` 开头，写法
@@ -263,11 +260,10 @@ fn key_text(path: &Path, home: Option<&Path>) -> String {
 /// 是否密钥文件 `key` 存在；开头的 `~/` 按用户的主目录展开，写法同 `ssh`。无法判断时返回真。
 #[allow(clippy::disallowed_methods, reason = "只访问本机：用户的密钥文件")]
 fn key_exists(key: &str) -> bool {
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
     let rest = key.strip_prefix("~/");
     let rest = rest.or_else(|| key.strip_prefix("~\\").filter(|_| cfg!(windows)));
-    match (rest, home) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest).is_file(),
+    match (rest, home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest).is_file(),
         // 其他以 `~` 开头的写法（`~用户/…`）由 `ssh` 展开，这里无法判断，不拦。
         _ if key.starts_with('~') => true,
         _ => Path::new(key).is_file(),
@@ -813,6 +809,17 @@ fn open(
 }
 
 impl App {
+    /// 关闭或编辑克隆表单时放弃待提交的请求，不影响其他操作发起的连接。
+    pub(in crate::app) fn cancel_clone_connection(&mut self) {
+        if let Some(dialog) = &mut self.overlays.form_dialog
+            && matches!(dialog.kind, FormKind::Clone(_))
+            && dialog.running == Some(CONNECTING)
+        {
+            dialog.running = None;
+            self.cancel_remote();
+        }
+    }
+
     /// 远程模块是否启用。
     pub(crate) fn remote_enabled(&self) -> bool {
         self.config.remote_enabled.unwrap_or(false)
@@ -968,8 +975,7 @@ impl App {
 
     /// 在系统的面板中选好了密钥文件：填进连接对话框的密钥一行，焦点移到那里。
     pub(in crate::app) fn key_file_picked(&mut self, path: &Path) {
-        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-        let text = key_text(path, home.as_deref().map(Path::new));
+        let text = key_text(path, home_dir().as_deref());
         let dialog =
             (self.overlays.form_dialog.as_mut()).filter(|d| matches!(d.kind, FormKind::Connect));
         if let Some(dialog) = dialog {
@@ -1046,15 +1052,7 @@ impl App {
         path: &Path,
     ) -> Option<(Target, String, PathBuf)> {
         self.link.proxy.as_ref()?;
-        let place = winc_editor::wsl::locate_here(path)?;
-        let target = Target::wsl(&place.distro)?;
-        let folder = if place.path.is_empty() {
-            "/".to_owned()
-        } else {
-            place.path
-        };
-        let virtual_root = winc_backend::virtual_path(&target, folder.as_bytes());
-        Some((target, folder, virtual_root))
+        winc_editor::wsl::locate_here(path)?.remote_folder()
     }
 
     /// 最近列表中的目录 `folder` 在远端主机上时，在后台连接（已有连接时沿用）并打开，返回真；
@@ -1147,11 +1145,23 @@ impl App {
             return;
         }
         // 经对话框连接时进度和取消都在对话框里，不另外提示。
-        if self.remote.form.is_none() {
+        if self.remote.form.is_none() || after == After::Clone {
             let host = target.display_name();
             let message = match after {
                 After::Restore { .. } => t!("workspace-remote-reconnecting", host = host),
                 After::Open | After::Browse | After::Terminal => {
+                    t!("workspace-remote-connecting", host = host)
+                }
+                After::Clone => {
+                    // 通过上面的忙碌检查后才锁住克隆表单；连接完成前还没有 Git 操作编号。
+                    let idle = |d: &&mut FormDialog| {
+                        matches!(d.kind, FormKind::Clone(_)) && d.running.is_none()
+                    };
+                    let Some(dialog) = self.overlays.form_dialog.as_mut().filter(idle) else {
+                        return;
+                    };
+                    dialog.running = Some(CONNECTING);
+                    dialog.error = None;
                     t!("workspace-remote-connecting", host = host)
                 }
             };
@@ -1362,6 +1372,33 @@ impl App {
                 }
                 return;
             }
+        }
+        if self.remote.after == After::Clone {
+            let Some(dialog) =
+                self.overlays.form_dialog.as_mut().filter(|d| {
+                    matches!(d.kind, FormKind::Clone(_)) && d.running == Some(CONNECTING)
+                })
+            else {
+                return;
+            };
+            dialog.running = None;
+            match outcome {
+                Ok(Reached::Folder(_)) => self.submit_form_dialog(),
+                Ok(_) => dialog.error = Some(t!("git-clone-no-parent").to_owned()),
+                Err(_) if self.remote.declined => {}
+                Err(error) => {
+                    dialog.error = Some(t!(
+                        "workspace-remote-failed",
+                        host = target.display_name(),
+                        error = connection_summary(&error)
+                    ));
+                    if let Some(failed) = failed_download {
+                        self.notify_failed_download(target, connecting_folder, files, failed);
+                    }
+                }
+            }
+            self.request_redraw();
+            return;
         }
         // 经对话框连接：失败的原因写在对话框里（用户取消了询问时不写），改了可以再连。
         let form = self.remote.form.clone();

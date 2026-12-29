@@ -191,6 +191,8 @@ pub enum UserEvent {
     ProjectConfigReady(PathBuf, Result<bool, String>),
     /// 全局搜索产生了新结果，或已搜索完成。
     Searched,
+    /// 要复制或在编辑器中打开的搜索结果已读完原文。
+    SearchExported,
     /// 快速打开的文件索引已建好。
     Indexed,
     /// macOS 上按下 ⌘Q（或程序坞中的「退出」）。
@@ -466,6 +468,10 @@ pub enum UserEvent {
     GitSwitchBranch(winc_editor::git::Branch, bool),
     /// 确认框中确认强制推送当前分支。
     GitForcePush,
+    /// 推送被拒绝后选择了拉取方式，`true` 为变基。拉取后重试这次推送。
+    GitPullAndPush(Arc<winc_editor::git::RejectedPush>, bool),
+    /// 取消拉取，显示原来的推送错误。
+    GitPushCanceled(String),
     /// 确认框中确认推送对话框的强制推送。
     GitForcePushDialog,
     /// 新增 TODO 的确认框：仍然提交（`true`）或取消。
@@ -1260,6 +1266,7 @@ impl App {
             UserEvent::Counted => self.poll_words(),
             UserEvent::BackedUp => self.collect_backups(false),
             UserEvent::Replaced => self.poll_replace_all(),
+            UserEvent::SearchExported => self.poll_search_export(),
             UserEvent::Wrapped => self.poll_wraps(),
             UserEvent::Compared => self.poll_compares(),
             UserEvent::FilesCompared => self.poll_file_compares(),

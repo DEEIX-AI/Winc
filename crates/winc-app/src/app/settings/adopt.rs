@@ -9,6 +9,7 @@ impl App {
     /// 字号、Tab 宽度、主题和各开关，效果与在本窗口的设置页中修改相同，只是不再写文件。
     pub(crate) fn adopt_config(&mut self, config: Config) {
         let (lsp, debug) = (self.lsp_enabled(), self.debug_enabled());
+        let watch = self.workspace_watch_enabled();
         let old = std::mem::replace(&mut self.config, config);
         let lsp_module = self.lsp_enabled() != lsp;
         let debug_module = self.debug_enabled() != debug;
@@ -41,6 +42,7 @@ impl App {
             old.word_wrap != new.word_wrap,
             old.sticky_scroll != new.sticky_scroll,
         );
+        let beyond = old.scroll_beyond_last_line != new.scroll_beyond_last_line;
         let align = (old.align_columns != new.align_columns).then_some(new.align_columns);
         let controls = (old.render_control_characters != new.render_control_characters)
             .then_some(new.render_control_characters);
@@ -52,6 +54,7 @@ impl App {
             || old.format_on_save != new.format_on_save;
         let images = old.markdown_remote_images != new.markdown_remote_images;
         let minimap = old.minimap != new.minimap
+            || old.scrollbar_width != new.scrollbar_width
             || old.line_numbers != new.line_numbers
             || old.status_bar != new.status_bar;
         let compact = old.compact_folders != new.compact_folders;
@@ -151,6 +154,9 @@ impl App {
         if sticky {
             self.caches.sticky_cache.clear();
         }
+        if beyond {
+            self.clamp_text_scroll();
+        }
         if extension_languages {
             self.extension_languages_changed();
         }
@@ -237,7 +243,7 @@ impl App {
             self.sync_ai_commit_visibility();
         }
         if old.remote_hosts != self.config.remote_hosts {
-            self.update_workspace_watch(&old);
+            self.update_workspace_watch(watch);
             self.refresh_host_rows();
         }
         if old.system_proxy != self.config.system_proxy

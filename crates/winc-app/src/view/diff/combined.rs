@@ -457,7 +457,7 @@ fn draw_combined_scrollbar(
     let owner = doc.id.0;
     let total = app.combined_rows().max(1);
     let content = editor_content_height(total, track.h, app.fonts.line_height);
-    let ruler = Ruler::new(track, total);
+    let ruler = Ruler::new(track, total, app.layout.scrollbar_extra);
     let p = &*app.palette;
     for (i, section) in app
         .combined_tab()

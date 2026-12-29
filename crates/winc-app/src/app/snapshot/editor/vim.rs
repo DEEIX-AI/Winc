@@ -217,3 +217,11 @@ fn vim_sync_tolerates_a_missing_active_tab_and_recovers_on_navigation() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Helix 键位按英文名执行的命令都存在。
+#[test]
+fn helix_keys_name_existing_commands() {
+    for name in winc_vim::helix_app_commands() {
+        assert!(crate::app::vim::named_action(name).is_some(), "{name}");
+    }
+}

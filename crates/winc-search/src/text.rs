@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::sync::{OnceLock, RwLock};
 
 mod large;
+pub(crate) use large::Blocks;
 pub use large::{DecodedFile, Decoding, FileEncoding, decode_file, file_encoding};
 
 /// 文件的编码。

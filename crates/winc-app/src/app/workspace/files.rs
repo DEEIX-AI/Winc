@@ -108,6 +108,8 @@ pub struct TabBar {
     pub drag: Option<TabDrag>,
     /// 拖到文件树上的未命名文档此刻松开时另存进的目录（见 `App::tab_save_dir_at`）。
     pub save_into: Option<std::path::PathBuf>,
+    /// 拖出标签栏的标签此刻松开时，接收其文件的插件页面节点。
+    pub page_into: Option<DropZone>,
     /// 正在滑动的标签。
     pub slides: Vec<TabSlide>,
     /// 正在标签栏中内联重命名的文件标签（文档编号，输入框）。
@@ -169,6 +171,8 @@ pub(in crate::app) enum OpenOrigin {
     Lsp(LspSource),
     /// 由调试器停在调用栈帧时打开。
     Debug,
+    /// 由插件打开的项目外文件，使用当前项目的语言服务器，不记入最近打开的文件列表。
+    Workspace,
 }
 
 impl App {
@@ -232,7 +236,7 @@ impl App {
             return;
         }
         let path = self.editor.document_path(path);
-        if self.is_folder(&path) || !self.may_be_file(&path) {
+        if self.ignores_recent_remote(&path) || self.is_folder(&path) || !self.may_be_file(&path) {
             return;
         }
         (self.history.pending_recent).retain(|(file, _)| *file != path);
@@ -403,8 +407,13 @@ impl App {
     }
 
     /// 直接使用在工作线程核对的路径和同一次读取的内容。
-    pub(in crate::app) fn open_checked_text(&mut self, path: &Path, opened: winc_editor::Opened) {
-        self.open_text_tab(false, Some(opened), None, |editor| {
+    pub(in crate::app) fn open_checked_text(
+        &mut self,
+        path: &Path,
+        opened: winc_editor::Opened,
+        origin: Option<OpenOrigin>,
+    ) {
+        self.open_text_tab(false, Some(opened), origin, |editor| {
             editor.open_resolved(path)
         });
     }
@@ -436,7 +445,11 @@ impl App {
                 (true, OpenOrigin::Lsp(source)) => self.record_lsp_origin(id, source),
                 (false, OpenOrigin::Lsp(source)) => self.rebind_lsp_origin(id, source),
                 (true, OpenOrigin::Debug) => self.debug.record_opened(id),
-                (false, OpenOrigin::Debug) => {}
+                (true, OpenOrigin::Workspace) => {
+                    self.debug.record_opened(id);
+                    self.record_workspace_origin(id);
+                }
+                (false, OpenOrigin::Debug | OpenOrigin::Workspace) => {}
             }
         }
         // 从别的窗格带入固定标签时，原标签的下标可能已经改变。
@@ -961,6 +974,7 @@ impl App {
         self.activate_editor_terminal();
         self.note_recent_file();
         self.relayout();
+        self.clamp_text_scroll();
         self.auto_reveal_active();
         self.request_redraw();
     }
@@ -1087,7 +1101,7 @@ impl App {
         if let Some(id) = opener {
             self.editor.set_tab_opener(id);
         }
-        self.focus_new_file(None);
+        self.finish_new_file(None, true, opener);
     }
 
     /// 将插件输出或恢复的文字放入新文档，保留未保存状态，标签仍放在同组末尾。
@@ -1096,20 +1110,41 @@ impl App {
         text: String,
         language: Option<&'static winc_syntax::Language>,
     ) {
+        self.add_text_tab(text, language, true);
+    }
+
+    /// 加入带文字的未命名标签。切到新标签时返回原标签，否则保留当前文档和输入焦点。
+    pub(in crate::app) fn add_text_tab(
+        &mut self,
+        text: String,
+        language: Option<&'static winc_syntax::Language>,
+        activate: bool,
+    ) -> Option<DocumentId> {
+        let opener = self.editor.active().map(|doc| doc.id);
         let mut doc = self.editor.untitled_document();
         doc.replace_text_range(0..0, text, Selection::point(0));
         if let Some(rope) = doc.text().rope() {
             doc.line_ending = winc_core::text::LineEnding::detect(rope);
         }
         self.editor.insert_document(doc);
-        self.focus_new_file(language);
+        self.finish_new_file(language, activate, opener);
+        opener.filter(|_| activate)
     }
 
-    fn focus_new_file(&mut self, language: Option<&'static winc_syntax::Language>) {
+    fn finish_new_file(
+        &mut self,
+        language: Option<&'static winc_syntax::Language>,
+        activate: bool,
+        opener: Option<DocumentId>,
+    ) {
         if let Some(language) = language.or_else(|| self.default_language()) {
             self.editor.choose_active_language(language);
         }
-        self.set_focus(Focus::Editor);
+        if activate {
+            self.set_focus(Focus::Editor);
+        } else if let Some(id) = opener {
+            self.editor.active = self.editor.index_of(id);
+        }
         self.relayout();
         self.request_redraw();
     }

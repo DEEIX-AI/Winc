@@ -236,7 +236,7 @@ impl App {
 
         // Vim 模式开启时，编辑区的按键先交给 Vim 层，列表中的移动按键换成方向键；Vim 层不处理
         // 的按键继续按原有的顺序处理。
-        // 两步组合键的第二步仍由键位表处理；Vim 没有带 `Alt` 的命令，应用绑定的 `Alt` 组合归应用。
+        // 两步组合键的第二步仍由键位表处理，应用绑定的 `Alt` 组合归应用，Helix 键位中有定义的除外。
         // 就地重命名期间按键照常输入，不交给 Vim 层。插件预览中只有焦点所在的树形列表使用列表
         // 按键。
         let preview = self.preview_has_focus();
@@ -244,7 +244,7 @@ impl App {
         if self.vim.is_some()
             && !self.lsp_renaming()
             && self.input.pending_chord.is_none()
-            && !self.alt_shortcut(event, &base)
+            && (self.helix_takes_alt(event) || !self.alt_shortcut(event, &base))
             && (!preview && !log && self.vim_key_event(event)
                 || (!preview || log || self.page_tree_focused())
                     && self.vim_list_key(&event.logical_key, &base))
@@ -688,7 +688,9 @@ impl App {
             Key::Named(NamedKey::Escape) => {
                 if self.bars.find.open {
                     self.close_search();
-                } else if let Some(doc) = self.editor.active_mut() {
+                } else if !self.vim_helix_commands()
+                    && let Some(doc) = self.editor.active_mut()
+                {
                     doc.selection = Selection::point(doc.selection.head);
                 }
                 return;

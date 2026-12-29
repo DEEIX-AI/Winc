@@ -280,6 +280,7 @@ editor-vim-register-empty = Register { $name } is empty
 editor-vim-register-read-only = Register { $name } can’t be written
 editor-vim-not-found = Pattern not found
 editor-vim-bad-pattern = Unsupported item at character { $column } of the pattern
+editor-vim-no-symbols = The language server hasn’t provided functions or types for this file yet
 editor-vim-no-search = No previous search
 editor-vim-no-mark = Mark { $name } is not set
 editor-vim-bad-command = Not an editor command

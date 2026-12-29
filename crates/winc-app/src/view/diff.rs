@@ -1103,7 +1103,7 @@ fn draw_body(
             let has_scrollbar = pane.text.right() >= parts.body.right() - 1.0;
             let right = pane.text.right()
                 - if has_scrollbar {
-                    SCROLLBAR_HIT + 4.0
+                    app.layout.scrollbar_hit() + 4.0
                 } else {
                     4.0
                 };
@@ -1421,7 +1421,7 @@ fn draw_overview(
         winc_layout::scroll_content_height(diff_max_scroll(view, track.h, lh), track.h, lh);
     // 使用普通文件概览标尺的同一列和颜色，半透明的滑块绘制在上方。一侧为空（新文件、已删除的
     // 文件）时整个文件是一处改动，贯穿全长的色条不提供位置信息，因此不绘制。
-    let ruler = Ruler::new(track, total);
+    let ruler = Ruler::new(track, total, app.layout.scrollbar_extra);
     if !view.one_side_empty() {
         // 按滚动位置标记，与滑块使用相同的换算。
         for i in 0..view.hunks.len() {
@@ -1440,7 +1440,13 @@ fn draw_overview(
 
     let scroll_x = app.editor.documents[index].scroll_x;
     let tab_width = app.editor.active_tab_width();
-    let bars = DiffHScroll::of(parts, view, app.metrics.cell, tab_width);
+    let bars = DiffHScroll::of(
+        parts,
+        view,
+        app.metrics.cell,
+        tab_width,
+        app.layout.scrollbar_hit(),
+    );
     draw_diff_hscroll(app, frame, &bars, owner, scroll_x);
 }
 

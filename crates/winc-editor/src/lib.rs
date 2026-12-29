@@ -60,7 +60,9 @@ pub use paths::{
     respell, same_folder,
 };
 pub use tools::{ai, format, host, http, latex, remote_env, shell, wsl};
-pub use winc_search::{DEFAULT_EXCLUDE, Filter as PathFilter, Rules, rules_for, set_exclude};
+pub use winc_search::{
+    DEFAULT_EXCLUDE, Filter as PathFilter, Rules, read_lines, rules_for, set_exclude,
+};
 pub use workspace::copying::Copying;
 pub use workspace::picker::{FileIndex, IndexedFile, MAX_RESULTS as PICKER_MAX_RESULTS};
 pub use workspace::project_search::{

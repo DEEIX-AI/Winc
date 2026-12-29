@@ -269,6 +269,7 @@ menu-git-branches = Branches
 menu-git-worktrees = Worktrees
 menu-git-repositories = Repositories
 menu-commit-all-repositories = Show All Repositories
+menu-commit-group-repositories = Group by Change State
 menu-git-show-output = Show Git Output
 menu-commit-expand-all = Expand All
 menu-commit-collapse-all = Collapse All

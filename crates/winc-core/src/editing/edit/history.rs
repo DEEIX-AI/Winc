@@ -34,6 +34,8 @@ pub struct History {
     ///
     /// 最外层分组开始时为假，分组内的第一个事务另起一个撤销单元。
     grouped: bool,
+    /// 分组期间下一个撤销单元撤销之后的选区：主选区与其余选区（见 [`History::note_selections`]）。
+    noted: Option<(Selection, Vec<Selection>, bool)>,
     /// 临时编辑开始时保存的状态；不在临时编辑中时为 `None`（见 [`History::begin_provisional`]）。
     provisional: Option<Box<Provisional>>,
 }
@@ -81,6 +83,7 @@ impl Default for History {
             sealed: false,
             groups: 0,
             grouped: false,
+            noted: None,
             provisional: None,
         }
     }
@@ -154,6 +157,9 @@ impl History {
             return;
         }
         self.groups -= 1;
+        if self.groups == 0 {
+            self.noted = None;
+        }
         if self.groups == 0 && self.grouped {
             self.grouped = false;
             self.sealed = true;
@@ -163,6 +169,7 @@ impl History {
     /// 丢弃全部撤销和重做记录，并把当前内容视为已保存；重新加载文件时调用。
     pub fn clear(&mut self) {
         self.provisional = None;
+        self.noted = None;
         self.undo.clear();
         self.redo.clear();
         self.undo_bytes = 0;
@@ -194,6 +201,7 @@ impl History {
         transaction.version = self.next_version;
 
         let grouping = self.groups > 0;
+        let noted = self.noted.take();
         // 临时编辑期间的事务不并入开始之前的撤销单元，否则结束时无法单独撤回。整体替换没有可以
         // 合并的文字，不并入其他事务，也不让其他事务并入。
         let floor = self.provisional.as_ref().map_or(0, |p| p.version);
@@ -249,6 +257,11 @@ impl History {
             // 整体替换不记录文字，占用的是调用方保存的文本，由它在创建时给出。
             if transaction.kind != EditKind::Replaced {
                 transaction.bytes = changes_size(&transaction.changes);
+            }
+            if let Some((selection, extra, keep_empty)) = noted {
+                transaction.keep_empty_before = keep_empty;
+                transaction.before = selection;
+                transaction.extra_before = extra;
             }
             self.undo_bytes += transaction.bytes;
             self.sealed = false;
@@ -314,6 +327,22 @@ impl History {
         if let Some(last) = self.undo.last_mut() {
             last.after = after;
             last.extra_after = extra_after;
+        }
+    }
+
+    /// 记下分组期间此刻的主选区 `selection` 与其余选区 `extra`：当前分组的撤销单元已有修改时，
+    /// 重做之后回到该选区，否则下一个撤销单元撤销之后回到该选区。不在分组期间时不做任何事。
+    /// `keep_empty` 为真时，撤销要区分空选区与普通光标。
+    pub fn note_selections(
+        &mut self,
+        selection: Selection,
+        extra: Vec<Selection>,
+        keep_empty: bool,
+    ) {
+        if self.is_grouped() && !self.sealed {
+            self.reselect_last_after(selection, extra);
+        } else if self.groups > 0 {
+            self.noted = Some((selection, extra, keep_empty));
         }
     }
 
@@ -440,6 +469,11 @@ impl History {
             || self.is_dirty(),
             |p| Some(p.current) != self.saved_version,
         )
+    }
+
+    /// 下一个撤销单元是否需要按原始端点恢复空选区。
+    pub fn undo_keeps_empty(&self) -> bool {
+        self.undo.last().is_some_and(|t| t.keep_empty_before)
     }
 
     /// 返回下一次重做的撤销单元执行之前的主选区；重做栈为空时返回 `None`。

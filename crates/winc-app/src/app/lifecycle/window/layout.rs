@@ -111,6 +111,9 @@ impl App {
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;
+        self.layout.scrollbar_extra = self.scrollbar_width() - SCROLLBAR_THUMB;
+        self.layout.search =
+            Layout::search_rect(self.layout.editor, rows, self.layout.scrollbar_hit());
 
         self.place_git_and_plugin_panels();
         self.place_terminal();
@@ -277,7 +280,7 @@ impl App {
         if self.config.minimap != Some(true) || !shows_code || l.editor.w < MINIMAP_MIN {
             return;
         }
-        l.text.w = (l.text.w - MINIMAP_W).max(0.0);
+        l.text.w = (l.text.w - MINIMAP_W - l.scrollbar_extra).max(0.0);
         l.minimap = Rect::new(
             l.text.right(),
             l.editor.y,
@@ -489,7 +492,7 @@ fn place_split_columns(l: &mut Layout, preview_left: bool, first: f32) {
         l.text.x += shift;
         if l.search.h > 0.0 {
             // 编辑区右边缘不变，横向空间不足时收窄查找条。
-            let search_width = l.search.w.min(width - SCROLLBAR_HIT - 16.0);
+            let search_width = l.search.w.min(width - l.scrollbar_hit() - 16.0);
             l.search.x += l.search.w - search_width;
             l.search.w = search_width;
         }

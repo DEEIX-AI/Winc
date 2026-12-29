@@ -284,7 +284,7 @@ impl App {
             .and_then(|file| super::project::project_folders(file).ok())
             .filter(|project| project.root == session.folder);
         if let Some(project) = project {
-            self.load_project(&project);
+            self.apply_project(&project);
             return;
         }
         let mut skipped = Vec::new();
@@ -354,6 +354,7 @@ impl App {
             for extra in self.extra_folders() {
                 self.detach_folder(&extra);
             }
+            self.set_project_watch(None);
             self.folders_changed();
             return;
         }

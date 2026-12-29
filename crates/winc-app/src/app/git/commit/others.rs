@@ -179,6 +179,8 @@ pub(crate) struct OtherRowsKey {
     current_changed: bool,
     /// 用户选定的「没有更改的仓库」一组的展开状态；未选过时为 `None`。
     quiet_open: Option<bool>,
+    /// 是否一律按仓库列表的顺序排列。
+    ungrouped: bool,
 }
 
 /// `entry` 暂存的内容是否随提交写入：暂存区中有内容，并且不在冲突中。暂存区视图中据此把其他
@@ -290,6 +292,7 @@ impl App {
             && key.staging == staging
             && key.current_changed == current_changed
             && key.quiet_open == commit.quiet_open
+            && key.ungrouped == self.state.commit_ungrouped_repositories
             && key.root == self.git.root
             && key.repositories == self.git.repositories
             && key.folds == commit.other_folds
@@ -305,6 +308,7 @@ impl App {
             folds: commit.other_folds.clone(),
             current_changed,
             quiet_open: commit.quiet_open,
+            ungrouped: self.state.commit_ungrouped_repositories,
         };
         let rows = OtherRows(Some(Rc::new(self.build_other_rows())));
         *cache = Some((key, rows.clone()));
@@ -323,7 +327,8 @@ impl App {
 
     /// 排出 [`App::commit_other_rows`] 的各行：先是有更改或待同步的仓库，之后是没有更改的仓库一组。
     ///
-    /// 状态尚未读到的仓库暂时排在没有更改的一组里。
+    /// 状态尚未读到的仓库暂时排在没有更改的一组里。关闭「按更改状态分组」时没有这一组，各仓库都按
+    /// 仓库列表的顺序排列。
     pub(super) fn build_other_rows(&self) -> Vec<OtherRow> {
         let root = self.git.root.as_deref();
         let staging = self.git.commit.staging();
@@ -331,33 +336,33 @@ impl App {
         let folded = &self.git.commit.other_folds;
         let mut rows = Vec::new();
         let mut quiet = Vec::new();
+        let grouped = !self.state.commit_ungrouped_repositories;
         let mut listed = false;
         let mut any_active = false;
         for (i, repo) in self.git.repositories.iter().enumerate() {
-            if Some(repo.as_path()) == root {
-                listed = true;
-                if self.current_active() {
-                    any_active = true;
-                    rows.push(OtherRow::Current);
+            let current = Some(repo.as_path()) == root;
+            listed |= current;
+            let status = if current {
+                self.git.status.as_ref()
+            } else {
+                summaries.get(repo)
+            };
+            let active = status.is_some_and(status_active);
+            any_active |= active;
+            // 当前仓库的文件在标题下另行绘制。其余仓库只有存在更改时才在这里展开。
+            let Some(status) = status.filter(|s| !current && !s.entries.is_empty()) else {
+                let row = if current {
+                    OtherRow::Current
                 } else {
-                    quiet.push(OtherRow::Current);
+                    OtherRow::Quiet(i)
+                };
+                if grouped && !active {
+                    quiet.push(row);
+                } else {
+                    rows.push(row);
                 }
-                continue;
-            }
-            let Some(status) = summaries.get(repo) else {
-                quiet.push(OtherRow::Quiet(i));
                 continue;
             };
-            if status.entries.is_empty() {
-                if status.ahead > 0 || status.behind > 0 {
-                    any_active = true;
-                    rows.push(OtherRow::Quiet(i));
-                } else {
-                    quiet.push(OtherRow::Quiet(i));
-                }
-                continue;
-            }
-            any_active = true;
             rows.push(OtherRow::Repository(i));
             if folded.contains(&(repo.clone(), None)) {
                 continue;
@@ -677,6 +682,14 @@ impl App {
         if on {
             self.git_read_summaries();
         }
+        self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());
+        self.request_redraw();
+    }
+
+    /// 打开或关闭「按更改状态分组」，所有窗口共用，下次启动沿用。
+    pub(super) fn toggle_repository_groups(&mut self) {
+        let ungrouped = !self.state.commit_ungrouped_repositories;
+        self.update_state(move |state| state.commit_ungrouped_repositories = ungrouped);
         self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());
         self.request_redraw();
     }

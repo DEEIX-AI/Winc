@@ -1,12 +1,12 @@
 //! 以文档为宿主：Vim 层在其上读取文本与视图、应用修改；需要应用配合的动作留到按键处理之后。
 
 use crate::app::scroll::set_scroll_line;
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 
 use winc_core::{Change, Indent, Lines, Selection};
 use winc_editor::{Command, Content, Document, FoldCommand, ModalLine, ModalPattern};
-use winc_vim::Scroll;
 use winc_vim::{AppCommand, Fold, Host, HostOption, Indentation, Input, Message, Place, Query};
+use winc_vim::{Scroll, Symbols};
 
 use super::preview::PreviewView;
 
@@ -41,8 +41,8 @@ pub(super) struct View {
 /// Vim 层请求、在按键处理结束之后由应用执行的动作。
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Deferred {
-    /// 格式化第 `first` 至 `last` 行。
-    Format(usize, usize),
+    /// 格式化选区覆盖的各组行。
+    Format(Vec<(usize, usize)>),
     /// 在位置历史中后退（真）或前进若干步。
     Jump(bool, usize),
     /// 下一次记录位置时无论远近都算作跳转。
@@ -99,6 +99,8 @@ pub(super) struct DocHost<'a> {
     pub(super) deferred: Vec<Deferred>,
     /// 在可编辑的 Markdown 预览中时为预览的排版，显示行与滚动按排版计算。
     pub(super) preview: Option<PreviewView<'a>>,
+    /// 语言服务器给出的符号。
+    pub(super) symbols: Option<&'a crate::app::lsp::symbols::Entry>,
 }
 
 /// 返回文档 `doc` 在可以容纳 `rows` 个显示行的窗口中，光标可以停留的文本行。
@@ -234,6 +236,23 @@ impl Host for DocHost<'_> {
         self.doc.end_undo_group();
     }
 
+    fn break_undo(&mut self) {
+        self.doc.history.seal();
+    }
+
+    fn undo_keeps_empty(&self) -> bool {
+        self.doc.history.undo_keeps_empty()
+    }
+
+    fn note_selections(&mut self, keep_empty: bool) {
+        let extra = self.doc.extra_selections().to_vec();
+        (self.doc.history).note_selections(self.doc.selection, extra, keep_empty);
+    }
+
+    fn symbols(&self, kind: Symbols) -> Option<Vec<(usize, usize)>> {
+        self.symbols?.ranges_in(self.doc, kind)
+    }
+
     fn read_only(&self) -> bool {
         self.doc.readonly_reason().is_some()
     }
@@ -316,6 +335,15 @@ impl Host for DocHost<'_> {
         }
         let (_, pattern) = self.pattern.as_ref()?;
         self.doc.find_modal(pattern, from, forward)
+    }
+
+    fn visit_matches(
+        &self,
+        range: Range<usize>,
+        visit: impl FnMut(usize, usize) -> ControlFlow<()>,
+    ) -> Option<()> {
+        let (_, pattern) = self.pattern.as_ref()?;
+        self.doc.visit_modal_matches(pattern, range, visit)
     }
 
     fn mark(&self, name: char) -> Option<usize> {
@@ -427,8 +455,8 @@ impl Host for DocHost<'_> {
         self.doc.fold_edge(line, forward, self.view.tab_width)
     }
 
-    fn format_lines(&mut self, first: usize, last: usize) -> bool {
-        self.deferred.push(Deferred::Format(first, last));
+    fn format_lines(&mut self, groups: Vec<(usize, usize)>) -> bool {
+        self.deferred.push(Deferred::Format(groups));
         true
     }
 

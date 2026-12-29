@@ -128,6 +128,9 @@ impl App {
         if command == MenuCommand::CommitAllRepositories {
             return Some(self.commit_all_repositories());
         }
+        if command == MenuCommand::CommitGroupRepositories {
+            return Some(!self.state.commit_ungrouped_repositories);
+        }
         if command == MenuCommand::CommitStagingArea {
             return Some(self.git.commit.staging());
         }

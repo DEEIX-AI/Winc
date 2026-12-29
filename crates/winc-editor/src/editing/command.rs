@@ -271,6 +271,11 @@ impl Document {
             return;
         }
 
+        if command == Command::ExpandSelection {
+            self.expand_selections(&[], false);
+            return;
+        }
+
         // 移动选区的命令记下移动前的选区，供光标撤销（`⌘U`）退回。
         if !command.is_edit() {
             self.record_cursors();
@@ -291,6 +296,63 @@ impl Document {
             self.execute_each(command, page_lines, tab_width, auto_pairs);
         } else {
             self.execute_one(command, page_lines, tab_width, auto_pairs);
+        }
+    }
+
+    /// 扩大各个选区。
+    ///
+    /// `syntax` 是各选区处的语法结构（字符偏移），取其中最窄的一个，没有更宽的结构时按文本扩大。
+    /// 没有选中文本时先选中光标所在的词。`block` 为真时光标占一个字符，扩大的结果多于该字符。
+    pub fn expand_selections(&mut self, syntax: &[Vec<(usize, usize)>], block: bool) {
+        self.record_cursors();
+        self.goal_cell = None;
+        // 光标或选区被其他操作改动过，此前记录的扩大层级作废。
+        let before = self.selection;
+        if self.grown.last().map(|&(_, to)| to) != Some(before) {
+            self.grown.clear();
+        }
+        let (mut all, primary) = self.selections();
+        for (i, selection) in all.iter_mut().enumerate() {
+            let ranges = syntax.get(i).map_or(&[][..], Vec::as_slice);
+            let Some(mut next) = self.wider(*selection, ranges) else {
+                continue;
+            };
+            let at = selection.from();
+            let cell = Selection::new(at, movement::next_grapheme(&self.text, at));
+            if block && selection.is_empty() && next == cell {
+                next = self.wider(next, ranges).unwrap_or(next);
+            }
+            *selection = next;
+        }
+        let next = all[primary];
+        if self.has_cursors() {
+            self.set_selections(all, primary);
+            self.grown.clear();
+        } else if next != before {
+            self.grown.push((before, next));
+            self.selection = next;
+        }
+    }
+
+    /// 返回比 `selection` 宽的最窄范围，规则见 [`Self::expand_selections`]。
+    fn wider(&mut self, selection: Selection, syntax: &[(usize, usize)]) -> Option<Selection> {
+        let (from, to) = (selection.from(), selection.to());
+        let syntax = (syntax.iter())
+            .filter(|&&(a, b)| a <= from && to <= b && (a, b) != (from, to))
+            .min_by_key(|&&(a, b)| b - a)
+            .map(|&(a, b)| Selection::new(a, b));
+        if syntax.is_some() && !selection.is_empty() {
+            return syntax;
+        }
+        let quoted = self.highlighter.quoted_brackets(&self.text);
+        let text = transform::expand_selection(&self.text, selection, quoted);
+        match (syntax, text) {
+            (Some(syntax), Some(text))
+                if text.to() - text.from() >= syntax.to() - syntax.from() =>
+            {
+                Some(syntax)
+            }
+            (syntax, text) => text.or(syntax),
         }
     }
 
@@ -320,19 +382,6 @@ impl Document {
         self.goal_cell = None;
 
         match command {
-            Command::ExpandSelection => {
-                // 光标或选区被其他操作改动过，此前记录的扩大层级作废。
-                if self.grown.last().map(|&(_, to)| to) != Some(self.selection) {
-                    self.grown.clear();
-                }
-                let quoted = self.highlighter.quoted_brackets(&self.text);
-                let next = transform::expand_selection(&self.text, self.selection, quoted);
-                if let Some(next) = next {
-                    self.grown.push((self.selection, next));
-                    self.selection = next;
-                }
-                return;
-            }
             Command::ShrinkSelection => {
                 match self.grown.pop() {
                     Some((before, to)) if to == self.selection => self.selection = before,

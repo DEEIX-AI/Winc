@@ -7,7 +7,13 @@ fn expose(scroll: f32, top: f32, h: f32, room: f32) -> f32 {
 }
 
 impl PageRow {
-    fn expose(&self, view: &mut PageView, (top, h): (f32, f32)) -> Option<(f32, f32)> {
+    /// `start` 为真时把目标滚到顶端，由第一个可以滚动的容器完成。
+    fn expose(
+        &self,
+        view: &mut PageView,
+        (top, h): (f32, f32),
+        start: &mut bool,
+    ) -> Option<(f32, f32)> {
         let RowKind::Container {
             key,
             content,
@@ -23,7 +29,13 @@ impl PageRow {
         let mut offset = 0.0;
         if let Some(id) = key {
             let old = view.offset(id, max, *end);
-            offset = expose(old, top, h, room).clamp(0.0, max);
+            let start = max > 0.0 && std::mem::take(start);
+            offset = if start {
+                top
+            } else {
+                expose(old, top, h, room)
+            }
+            .clamp(0.0, max);
             view.set_offset(id, offset, max, *end);
         }
         Some((self.y + pad + (top - offset).max(0.0), h.min(room)))
@@ -36,7 +48,7 @@ impl Laid {
         for row in &self.rows {
             if let RowKind::Container { content, .. } = &row.kind {
                 if let Some(span) = content.local_focus(key, view) {
-                    return row.expose(view, span);
+                    return row.expose(view, span, &mut false);
                 }
             } else if let Some(span) = row.focus_box(key, None) {
                 return Some(span);
@@ -72,6 +84,7 @@ impl PageLayout {
         key: &str,
         caret: Option<(f32, f32)>,
         (height, pad_top, pad_bottom): (f32, f32, f32),
+        mut start: bool,
     ) {
         let PageState::Ready(tree) = &page.state else {
             return;
@@ -107,7 +120,7 @@ impl PageLayout {
                 })
                 .unwrap_or((pos.y, pos.h));
             for row in parents.into_iter().rev().flatten() {
-                let Some(next) = row.expose(&mut page.view, span) else {
+                let Some(next) = row.expose(&mut page.view, span, &mut start) else {
                     return;
                 };
                 span = next;
@@ -125,13 +138,14 @@ impl PageLayout {
             let cap = ((height - h) * 0.5).max(0.0);
             let top_margin = caret.map_or(pad_top, |(_, line)| line).min(cap);
             let bottom_margin = caret.map_or(pad_bottom, |(_, line)| line).min(cap);
-            page.scroll = expose(
-                page.scroll,
-                top + pad_top - top_margin,
-                h,
-                height - top_margin - bottom_margin,
-            )
-            .clamp(0.0, self.max_scroll);
+            let top = top + pad_top - top_margin;
+            let room = height - top_margin - bottom_margin;
+            let scroll = if start {
+                top
+            } else {
+                expose(page.scroll, top, h, room)
+            };
+            page.scroll = scroll.clamp(0.0, self.max_scroll);
         }
     }
 

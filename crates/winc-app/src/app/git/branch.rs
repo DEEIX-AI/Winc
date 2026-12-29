@@ -212,6 +212,8 @@ pub(super) enum Then {
     /// 同步需要强制推送：确认以后推送（[`App::confirm_force_push`]），不说做完了；内容是上游将被
     /// 替换的提交数。随结果交回的说明不为空时是没有推送成功的其他仓库。
     ConfirmForcePush(usize),
+    /// 推送被拒绝，选择拉取的方式（[`App::choose_pull_mode`]）。随结果交回的是推送失败的原因。
+    ChoosePull(Arc<winc_editor::git::RejectedPush>),
     /// 操作已完成，但有需要用户处理的情况：显示这条提示，不说做完了。
     Warn(String),
     /// 要删除的分支未完全合并：确认以后强制删除（[`App::confirm_force_delete_branch`]），不说
@@ -1254,7 +1256,11 @@ impl App {
             if stale || self.git.root != done.root {
                 let root = done.root.unwrap_or_default();
                 let name = winc_editor::display_name(&root);
-                match done.result {
+                let result = match done.result {
+                    Ok((error, Then::ChoosePull(_))) => Err(error),
+                    result => result,
+                };
+                match result {
                     Ok((warning, Then::ConfirmForcePush(_))) => self.warn_unpushed(warning),
                     Ok((
                         _,
@@ -1297,6 +1303,7 @@ impl App {
             match done.result {
                 Ok((_, Then::ConfirmRemove(check))) => self.confirm_remove_worktree(check),
                 Ok((warning, Then::ConfirmForcePush(n))) => self.confirm_force_push(n, warning),
+                Ok((error, Then::ChoosePull(push))) => self.choose_pull_mode(push, error),
                 Ok((_, Then::Warn(warning))) => self.notify(NoticeKind::Warning, warning),
                 Ok((_, Then::RebasePlan(plan))) => self.open_rebase_dialog(*plan),
                 Ok((_, Then::History(loaded))) => self.history_loaded(*loaded),

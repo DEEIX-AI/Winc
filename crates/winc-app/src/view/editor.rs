@@ -45,7 +45,7 @@ use super::*;
 use crate::app::plugins::pages::PageState;
 use crate::app::{BraceKey, Focus, MARK_W, PlaceholderAction, fold_column, mark_x, ruler_rows};
 use crate::system;
-use winc_layout::{GIT_LANE, MARK_LANE, Ruler, editor_content_height};
+use winc_layout::{GIT_LANE, MARK_LANE, Ruler, scroll_content_height};
 
 /// 行号栏里问题圆点的直径（逻辑像素，6）：LaTeX 编译出错的行和带语言服务器诊断的行。
 ///

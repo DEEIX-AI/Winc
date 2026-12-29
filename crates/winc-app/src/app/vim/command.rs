@@ -224,10 +224,11 @@ impl App {
     }
 
     /// 打开命令行或查找模式的输入条；开启 `vim.findBar` 时查找改用查找条，当前文档不能打开
-    /// 查找条时仍用输入条。
+    /// 查找条或使用 Helix 键位时仍用输入条。
     pub(super) fn vim_open_prompt(&mut self, prompt: Prompt) {
         if let Prompt::Search { forward } = prompt
             && self.config.vim_find_bar == Some(true)
+            && self.config.vim_helix != Some(true)
             && self.vim_open_find(forward)
         {
             return;
@@ -236,6 +237,7 @@ impl App {
         let kind = match prompt {
             Prompt::Search { forward } => PromptKind::VimSearch { forward },
             Prompt::Command => PromptKind::VimCommand,
+            Prompt::Filter(filter) => PromptKind::VimFilter(filter),
         };
         if let Some(state) = &mut self.vim {
             let prefill = state.vim.prompt_prefill().to_owned();
@@ -611,6 +613,9 @@ impl App {
             AppCommand::Focus(focusing) => self.vim_focus(focusing),
             AppCommand::Alternate => self.vim_alternate(),
             AppCommand::GlobalMark { name, line } => self.vim_goto_global_mark(name, line),
+            AppCommand::Help if self.config.vim_helix == Some(true) => {
+                self.flash(t!("editor-vim-unsupported"));
+            }
             AppCommand::Help => self.vim_show_help(),
             AppCommand::Run(name) => {
                 let action = named_action(&name);
@@ -1146,7 +1151,8 @@ pub(in crate::app) fn named_action(name: &str) -> Option<Action> {
     let plain = |name: &str| name.trim().trim_end_matches(['…', '.']).to_lowercase();
     let name = plain(name);
     let find = |of: fn(Action) -> &'static str| {
-        let mut actions = crate::app::palette().iter().copied();
+        // 命令面板不列出自身。
+        let mut actions = (crate::app::palette().iter().copied()).chain([Action::ShowCommands]);
         actions.find(|&action| plain(of(action)) == name)
     };
     find(Action::english).or_else(|| find(Action::title))

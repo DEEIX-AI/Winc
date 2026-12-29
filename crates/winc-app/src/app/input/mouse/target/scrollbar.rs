@@ -42,10 +42,16 @@ impl App {
                 .bars(doc, revision, view)
                 .find(|b| {
                     b.clip.contains(x, y)
-                        && x >= b.track.right() - SCROLLBAR_HIT
+                        && match b.across {
+                            true => y >= b.track.bottom() - SCROLLBAR_HIT,
+                            false => x >= b.track.right() - SCROLLBAR_HIT,
+                        }
                         && popover.is_none_or(|pop| pop.contains(b.clip.x + 1.0, b.clip.y + 1.0))
                 })
-                .map(|b| (b.bar, grab(y, b.thumb.y, b.thumb.h)));
+                .map(|b| match b.across {
+                    true => (b.bar, grab(x, b.thumb.x, b.thumb.w)),
+                    false => (b.bar, grab(y, b.thumb.y, b.thumb.h)),
+                });
         }
         // 搜索视图的结果列表与文件树占用侧栏中的同一区域，先判断结果列表。
         if self.panel_shown() {
@@ -230,7 +236,7 @@ impl App {
 
         let editor = self.scroll_track();
         let doc = self.editor.active()?;
-        if editor.contains(x, y) && x >= editor.right() - SCROLLBAR_HIT {
+        if editor.contains(x, y) && x >= editor.right() - self.layout.scrollbar_hit() {
             let scroll = (doc.scroll_line * f64::from(self.fonts.line_height)) as f32;
             let thumb = scrollbar_thumb(editor, scroll, self.content_height())?;
             return Some((Scrollbar::Editor, grab(y, thumb.y, thumb.h)));

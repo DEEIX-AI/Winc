@@ -494,7 +494,8 @@ impl App {
             return Err(host::denied());
         };
         let grants = Arc::clone(&code.grants);
-        if !argv::permitted(&grants, &open.argv, cfg!(windows)) {
+        let folder = Some(code.launch.folder.as_path());
+        if !argv::permitted(&grants, &open.argv, cfg!(windows), folder) {
             return Err(host::denied());
         }
         if cfg!(windows) && !grants.contains(&Permission::Process) {

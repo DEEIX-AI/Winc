@@ -73,14 +73,34 @@ impl TopRow {
 }
 
 impl App {
-    /// 返回 `scroll_line` 的最大值（显示行）。普通文档使用 [`winc_layout::editor_max_scroll`]，
+    /// 返回 `scroll_line` 的最大值（显示行）。普通文档见 [`Self::text_max_scroll`]，
     /// 差异标签还需容纳展开折叠段后的阅读位置。
     pub(in crate::app) fn max_scroll_line(&self) -> f64 {
         let height = self.scroll_track().h;
         if let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) {
             return crate::app::diff::diff_max_scroll(view, height, self.fonts.line_height);
         }
-        winc_layout::editor_max_scroll(self.row_count(), height, self.fonts.line_height)
+        self.text_max_scroll(self.row_count(), height)
+    }
+
+    /// 返回有 `rows` 行、可见高度为 `height` 的当前视图的最大滚动位置（显示行）。
+    ///
+    /// `editor.scrollBeyondLastLine` 只扩展文本和十六进制视图的滚动范围。
+    /// 合并差异和提交日志沿用 [`winc_layout::editor_max_scroll`]，与滚动条绘制一致。
+    pub(crate) fn text_max_scroll(&self, rows: usize, height: f32) -> f64 {
+        let max = winc_layout::editor_max_scroll(rows, height, self.fonts.line_height);
+        if max > 0.0
+            && self.config.scroll_beyond_last_line == Some(true)
+            && self.text_scroll_active()
+        {
+            return (rows - 1) as f64;
+        }
+        max
+    }
+
+    /// 当前视图是否采用 `editor.scrollBeyondLastLine` 设置。
+    fn text_scroll_active(&self) -> bool {
+        self.active_shows_text() || self.hex_active()
     }
 
     /// 返回当前文档纵向滚动位置的上限（显示行）。
@@ -254,7 +274,7 @@ impl App {
     pub(in crate::app) fn ensure_caret_visible(&mut self) {
         let before = self.editor.active().map(|d| d.scroll_line);
         let typewriter = self.markdown_typewriter() && self.scroll.keyed;
-        self.reveal_position(self.vim_linewise_caret());
+        self.reveal_position(self.vim_scroll_caret());
         if let Some(before) = before {
             let min = if typewriter {
                 TYPEWRITER_MIN
@@ -268,7 +288,7 @@ impl App {
     /// 把光标所在行滚到编辑区的中间，光标位置不变；光标在折叠的块内时先展开。
     pub(in crate::app) fn recenter_caret(&mut self) {
         let before = self.editor.active().map(|doc| doc.scroll_line);
-        let Some(row) = self.reveal_position(self.vim_linewise_caret()) else {
+        let Some(row) = self.reveal_position(self.vim_scroll_caret()) else {
             return;
         };
         let visible = self.visible_lines() as f64;
@@ -308,6 +328,7 @@ impl App {
         let cell = self.metrics.cell;
         let tab_width = self.editor.active_tab_width();
         let max_scroll = self.max_scroll_line();
+        let bar = self.layout.scrollbar_hit();
 
         let doc = self.editor.active_mut()?;
 
@@ -335,7 +356,7 @@ impl App {
             .metrics
             .text_x(0.0)
             .x(doc.col_to_x(line, col, tab_width));
-        let room = (width - pad - SCROLLBAR_HIT).max(0.0);
+        let room = (width - pad - bar).max(0.0);
         let margin = (cell * 4.0).min(room / 2.0);
         let right = room - margin;
 
@@ -365,7 +386,15 @@ impl App {
         if need_left < doc.scroll_x + margin {
             doc.scroll_x = (need_left - margin).max(0.0);
         } else if need_right > doc.scroll_x + right {
-            doc.scroll_x = (need_right - right).max(0.0);
+            // 目标在视口之外时右侧留出三分之一，使其后的内容可见。
+            let jumped = need_right > doc.scroll_x + room + margin;
+            let right = if jumped {
+                right.min(room * 2.0 / 3.0)
+            } else {
+                right
+            };
+            // 起止两端放不进剩下的宽度时，以左端为准。
+            doc.scroll_x = (need_right - right).min(need_left - margin).max(0.0);
         }
         self.clamp_scroll_x();
         Some(row)
@@ -373,12 +402,23 @@ impl App {
 
     /// 把当前文档的纵向和横向滚动位置限制在有效范围内；纵向上限见 [`Self::scroll_limit`]。
     pub(in crate::app) fn clamp_scroll(&mut self) {
-        let max_scroll = self.scroll_limit();
-        let Some(doc) = self.editor.active_mut() else {
-            return;
-        };
-        set_scroll_line(doc, doc.scroll_line.clamp(0.0, max_scroll));
+        self.clamp_scroll_y();
         self.clamp_scroll_x();
+    }
+
+    /// 切换标签、窗格或更改滚过末行的设置后，只调整可见文本或十六进制视图的纵向位置。
+    pub(in crate::app) fn clamp_text_scroll(&mut self) {
+        if self.text_scroll_active() {
+            self.clamp_scroll_y();
+        }
+    }
+
+    /// 把当前文档的纵向滚动位置限制在有效范围内。
+    fn clamp_scroll_y(&mut self) {
+        let max_scroll = self.scroll_limit();
+        if let Some(doc) = self.editor.active_mut() {
+            set_scroll_line(doc, doc.scroll_line.clamp(0.0, max_scroll));
+        }
     }
 
     /// 把当前文档的横向滚动位置限制在有效范围内。

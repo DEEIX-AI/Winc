@@ -259,6 +259,7 @@ menu-git-branches = 分支
 menu-git-worktrees = 工作树
 menu-git-repositories = 仓库
 menu-commit-all-repositories = 显示全部仓库
+menu-commit-group-repositories = 按更改状态分组
 menu-git-show-output = 显示 Git 输出
 menu-commit-expand-all = 全部展开
 menu-commit-collapse-all = 全部折叠

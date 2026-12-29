@@ -10,7 +10,7 @@ use winc_editor::hex::{ROW, ascii};
 
 use super::*;
 use crate::app::editor::hex::HexParts;
-use winc_layout::editor_content_height;
+use winc_layout::scroll_content_height;
 
 /// 绘制第 `index` 个标签的十六进制视图。
 pub(super) fn draw_hex(app: &mut App, frame: &mut Frame<'_>, index: usize) {
@@ -98,7 +98,7 @@ pub(super) fn draw_hex(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         }
     }
 
-    let content = editor_content_height(rows, body.h, lh);
+    let content = scroll_content_height(app.text_max_scroll(rows, body.h), body.h, lh);
     let track = Rect::new(body.x, body.y, body.w, body.h);
     draw_scrollbar(
         app,

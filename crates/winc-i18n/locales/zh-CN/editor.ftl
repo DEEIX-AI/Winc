@@ -238,6 +238,7 @@ editor-vim-register-empty = 寄存器 { $name } 为空
 editor-vim-register-read-only = 寄存器 { $name } 为只读
 editor-vim-not-found = 未找到模式
 editor-vim-bad-pattern = 模式的第 { $column } 个字符处有无法识别的写法
+editor-vim-no-symbols = 语言服务器尚未给出此文件的函数和类型
 editor-vim-no-search = 尚未查找
 editor-vim-no-mark = 未设置标记 { $name }
 editor-vim-bad-command = 无法识别的命令

@@ -1042,7 +1042,8 @@ impl App {
             }
             FromHelper::Event { tab: id, event } => match event {
                 Event::Title(title) => {
-                    if let Some(tab) = t.by_id(id) {
+                    self.debug_terminal_ready(id, &title);
+                    if let Some(tab) = self.terminal.by_id(id) {
                         tab.set_title(title);
                     }
                 }

@@ -34,6 +34,9 @@ impl App {
                     Some(MenuTarget::PageSelect(_, _, options, ..)) => {
                         MenuLabel::plain(options.get(i).map_or("", String::as_str))
                     }
+                    Some(MenuTarget::PageCopy(_, _, items)) => {
+                        MenuLabel::plain(items.get(i).map_or("", |(_, text)| text.as_str()))
+                    }
                     Some(MenuTarget::PluginNotes(menu)) => MenuLabel::plain(menu.title(i)),
                     _ => MenuLabel::plain(""),
                 }

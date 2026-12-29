@@ -162,7 +162,11 @@ impl Vim {
     /// `q{寄存器}`：开始记录。
     pub(super) fn start_recording(&mut self, name: Option<char>) {
         match name {
-            Some(name) if name.is_ascii_alphanumeric() || name == '"' => {
+            Some(name)
+                if name.is_ascii_alphanumeric()
+                    || name == '"'
+                    || (self.helix.on && name == '@') =>
+            {
                 self.recording = Some(Recording {
                     name,
                     keys: Vec::new(),
@@ -176,8 +180,10 @@ impl Vim {
     pub(super) fn stop_recording(&mut self, shared: &mut Shared, key: Key) -> bool {
         let idle = self.mode != Mode::Insert
             && self.parser.at_start()
-            && !self.parser.is_operator_pending();
-        if !idle || key != Key::char('q') {
+            && !self.parser.is_operator_pending()
+            && self.helix.is_idle();
+        let stop = if self.helix.on { 'Q' } else { 'q' };
+        if !idle || key != Key::char(stop) {
             return false;
         }
         let Some(mut recording) = self.recording.take() else {
@@ -218,7 +224,7 @@ impl Vim {
         }
         let times = count.map_or(1, |n| usize::try_from(n).unwrap_or(usize::MAX));
         let name = match name {
-            Some('@') => shared.last_macro,
+            Some('@') if !self.helix.on => shared.last_macro,
             name => name,
         };
         let Some(name) = name else {

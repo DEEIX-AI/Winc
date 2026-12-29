@@ -76,6 +76,11 @@ fn wheel_speed_text(speed: f32) -> String {
 }
 
 impl App {
+    /// 编辑区竖直滚动条滑块平时的宽度（逻辑像素）。
+    pub(in crate::app) fn scrollbar_width(&self) -> f32 {
+        (self.config.scrollbar_width).unwrap_or(winc_theme::SCROLLBAR_THUMB)
+    }
+
     /// 返回数值设置当前的显示值，以及是否已到范围的下限、上限（到限的一侧按钮变淡）。
     pub(crate) fn setting_value(&self, setting: Setting) -> (String, bool, bool) {
         let (value, range) = match setting {
@@ -91,6 +96,7 @@ impl App {
                 self.config.mouse_wheel_scroll_sensitivity.unwrap_or(1.0),
                 Config::WHEEL_SPEED_RANGE,
             ),
+            Setting::ScrollbarWidth => (self.scrollbar_width(), Config::SCROLLBAR_WIDTH_RANGE),
             Setting::UiSize => (
                 self.config.ui_size.unwrap_or(UI_FONT),
                 Config::UI_SIZE_RANGE,
@@ -204,6 +210,11 @@ impl App {
                     up,
                     Config::WHEEL_SPEED_RANGE,
                 ));
+            }
+            Setting::ScrollbarWidth => {
+                let next = step(self.scrollbar_width(), up, Config::SCROLLBAR_WIDTH_RANGE);
+                self.config.scrollbar_width = Some(next);
+                self.relayout();
             }
             Setting::UiSize => {
                 let current = self.config.ui_size.unwrap_or(UI_FONT);

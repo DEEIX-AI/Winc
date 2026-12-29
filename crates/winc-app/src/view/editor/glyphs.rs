@@ -352,7 +352,10 @@ pub(in crate::view) fn draw_glyph_run(
         let color = if dim {
             p.text_dim
         } else {
-            bracket_color.unwrap_or_else(|| p.token(kind))
+            // 语言服务器标为注释的未启用代码中，括号与其余文字同色。
+            bracket_color
+                .filter(|_| kind != TokenKind::Comment)
+                .unwrap_or_else(|| p.token(kind))
         };
         let at = (x, baseline);
         // 连字只在同一种颜色之内：到所在记号的末尾，或到下一个记号的开头，也不跨过变淡的边界

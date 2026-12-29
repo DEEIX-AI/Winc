@@ -546,6 +546,8 @@ impl App {
         // 从只看预览换回来：文字滚到预览顶上的那一处，不回到换走之前的位置。
         if let Some(line) = top {
             self.scroll_text_to(line);
+        } else {
+            self.clamp_text_scroll();
         }
         self.request_redraw();
     }

@@ -63,6 +63,7 @@ pub const CONTRIBUTION_FIELDS: &[&str] = &[
     "localizations",
     "languages",
     "fileIcons",
+    "directoryIcons",
     "grammarFragments",
     "settings",
     "inputs",
@@ -89,6 +90,9 @@ pub const LANGUAGE_FILE_FIELDS: &[&str] =
 
 /// 文件图标条目的键。
 pub const FILE_ICON_FIELDS: &[&str] = &["icon", "extensions", "fileNames"];
+
+/// 目录图标条目的键。
+pub const DIRECTORY_ICON_FIELDS: &[&str] = &["icon", "directoryNames"];
 
 /// 声明新语言的语言条目的键。
 pub const LANGUAGE_DEFINITION_FIELDS: &[&str] = &[
@@ -136,6 +140,7 @@ pub const DEBUGGER_FIELDS: &[&str] = &[
     "port",
     "arguments",
     "commonArguments",
+    "terminalArguments",
     "envFormat",
     "program",
     "interpreter",
@@ -224,7 +229,10 @@ pub const COMMAND_STDIN: &[&str] = &[
 pub const COMMAND_SAVE: &[&str] = &["none", "file", "all"];
 
 /// 命令 `output` 写成对象时的键，出现其他键时命令无效。
-pub const OUTPUT_FIELDS: &[&str] = &["to", "path", "language", "title"];
+pub const OUTPUT_FIELDS: &[&str] = &["to", "path", "language", "split", "title"];
+
+/// 命令 `output` 的 `split` 取值。
+pub const OUTPUT_SPLITS: &[&str] = &["left", "right", "up", "down"];
 
 /// 命令输出的去向。
 pub const OUTPUT_TARGETS: &[&str] = &[
@@ -298,6 +306,7 @@ pub const MENU_LOCATIONS: &[&str] = &[
     "tag",
     "stash",
     "repository",
+    "terminal",
 ];
 
 /// 按钮条目的键。
@@ -484,7 +493,16 @@ pub const BINARY_TARGETS: &[&str] = &[
 pub const BINARY_FIELDS: &[&str] = &["url", "sha256", "size"];
 
 /// 页面条目的键。
-pub const PAGE_FIELDS: &[&str] = &["id", "title", "opens", "where", "icon", "preview"];
+pub const PAGE_FIELDS: &[&str] = &[
+    "id",
+    "title",
+    "opens",
+    "openWithOnly",
+    "where",
+    "when",
+    "icon",
+    "preview",
+];
 
 /// 页面 `where` 的取值。
 pub const PAGE_PLACES: &[&str] = &["tab", "sidebar", "section", "panel", "dock", "preview"];

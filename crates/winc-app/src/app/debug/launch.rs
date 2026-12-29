@@ -1,5 +1,6 @@
 //! 调试适配器的启动：选择适配器、拼出启动参数，并在项目所在的主机上运行适配器。
 
+use std::collections::BTreeMap;
 use std::io;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -71,7 +72,7 @@ impl Adapter {
 }
 
 /// 返回目录 `folder` 所在主机的系统，未知时为 `None`。Windows 主机的系统可以由路径得知。
-fn host_platform(folder: &Path) -> Option<Platform> {
+pub(super) fn host_platform(folder: &Path) -> Option<Platform> {
     program_platform(Some(folder)).or_else(|| on_windows(folder).then_some(Platform::Windows))
 }
 
@@ -136,12 +137,12 @@ fn expand(value: &mut Json, variables: &[(&str, String)]) {
     }
 }
 
-/// 检查 `value` 中是否引用了依赖当前文件的变量（`${file}` 或 `${fileDirname}`）。
-fn uses_file_variable(value: &Json) -> bool {
+/// 检查 `value` 中是否引用了 `variables` 中的变量。
+pub(super) fn uses(value: &Json, variables: &[&str]) -> bool {
     match value {
-        Json::String(text) => text.contains("${file}") || text.contains("${fileDirname}"),
-        Json::Array(items) => items.iter().any(uses_file_variable),
-        Json::Object(items) => items.values().any(uses_file_variable),
+        Json::String(text) => variables.iter().any(|name| text.contains(name)),
+        Json::Array(items) => items.iter().any(|item| uses(item, variables)),
+        Json::Object(items) => items.values().any(|item| uses(item, variables)),
         Json::Null | Json::Bool(_) | Json::Number(_) => false,
     }
 }
@@ -150,8 +151,13 @@ fn uses_file_variable(value: &Json) -> bool {
 /// 返回 `None`。
 ///
 /// 默认参数由 `adapter` 给出，配置中的同名参数优先。相对的 `program` 和 `cwd` 相对于配置所属的
-/// 目录，没有 `cwd` 时为该目录。
-pub(super) fn launch_arguments(adapter: &Adapter, entry: &DebugEntry) -> Option<String> {
+/// 目录，没有 `cwd` 时为该目录。`terminal` 是要并入的终端参数和终端的设备路径：列表接在同名列表
+/// 之前，其余的只补充缺少的参数。
+pub(super) fn launch_arguments(
+    adapter: &Adapter,
+    entry: &DebugEntry,
+    terminal: Option<(&BTreeMap<String, Json>, &str)>,
+) -> Option<String> {
     let folder = &entry.folder;
     let declared = &adapter.declared;
     let mut arguments = declared.common.clone();
@@ -159,7 +165,19 @@ pub(super) fn launch_arguments(adapter: &Adapter, entry: &DebugEntry) -> Option<
         arguments.extend(declared.arguments.clone());
     }
     arguments.extend(entry.config.arguments.clone());
-    if entry.target.is_none() && arguments.values().any(uses_file_variable) {
+    for (name, value) in terminal.iter().flat_map(|(added, _)| *added) {
+        match (arguments.get_mut(name), value) {
+            (Some(Json::Array(own)), Json::Array(items)) => {
+                own.splice(..0, items.iter().cloned());
+            }
+            (Some(_), _) => {}
+            (None, _) => {
+                arguments.insert(name.clone(), value.clone());
+            }
+        }
+    }
+    let of_file = |value: &Json| uses(value, &["${file}", "${fileDirname}"]);
+    if entry.target.is_none() && arguments.values().any(of_file) {
         return None;
     }
     let mut variables = vec![("${workspaceFolder}", host_text(folder))];
@@ -168,6 +186,7 @@ pub(super) fn launch_arguments(adapter: &Adapter, entry: &DebugEntry) -> Option<
         let dir = file.parent().unwrap_or(folder);
         variables.push(("${fileDirname}", host_text(dir)));
     }
+    variables.extend(terminal.map(|(_, path)| ("${terminal}", path.to_owned())));
     arguments
         .values_mut()
         .for_each(|value| expand(value, &variables));

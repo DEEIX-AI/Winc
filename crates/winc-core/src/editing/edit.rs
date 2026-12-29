@@ -63,6 +63,8 @@ pub struct Transaction {
     pub changes: Vec<Change>,
     /// 操作前的选区。
     pub before: Selection,
+    /// 撤销时是否保留零宽选区。文本对象内部为空时，端点相同的选区不代表普通光标。
+    keep_empty_before: bool,
     /// 操作后的选区。
     pub after: Selection,
     /// 多光标编辑时，操作前主选区以外的其余选区（按位置排序）；单光标时为空。
@@ -90,6 +92,7 @@ impl Transaction {
             changes,
             before,
             after,
+            keep_empty_before: false,
             extra_before: Vec::new(),
             extra_after: Vec::new(),
             kind,

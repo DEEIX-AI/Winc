@@ -29,7 +29,11 @@ impl App {
         }
         let mut menu_paths = Vec::new();
         let entries = match &target {
-            MenuTarget::PageCopy(..) => vec![MenuEntry::Item(MenuCommand::Copy, true)],
+            MenuTarget::PageCopy(_, _, items) => {
+                let mut entries = vec![MenuEntry::Item(MenuCommand::Copy, true)];
+                entries.extend(targets::page_options(items.len()));
+                entries
+            }
             MenuTarget::PageImage(..) => vec![MenuEntry::Item(MenuCommand::CopyImage, true)],
             MenuTarget::PreviewProviders(_, options, _) => targets::page_options(options.len()),
             MenuTarget::PageSelect(_, _, options, groups, _) => {
@@ -477,12 +481,13 @@ impl App {
                         MenuEntry::Item(MenuCommand::FindInFiles, true),
                     ]);
                 }
-                if self.preview.markdown.menu_picture.is_some() {
-                    menu.extend([
-                        MenuEntry::Separator,
-                        MenuEntry::Item(MenuCommand::OpenImage, true),
-                        MenuEntry::Item(MenuCommand::CopyImage, true),
-                    ]);
+                if let Some(path) = &self.preview.markdown.menu_picture {
+                    menu.push(MenuEntry::Separator);
+                    // 文档包中的图片在磁盘上没有文件，只能复制。
+                    if self.preview.markdown.embedded_image(path).is_none() {
+                        menu.push(MenuEntry::Item(MenuCommand::OpenImage, true));
+                    }
+                    menu.push(MenuEntry::Item(MenuCommand::CopyImage, true));
                 }
                 // docx、EPUB 的阅读视图由转换得到，阅读标签只有排版后的内容：都没有可以显示的
                 // 源代码。

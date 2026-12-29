@@ -14,6 +14,7 @@ pub(super) fn encode(out: &mut String, id: RequestId, uri: &str, request: &Inter
         Q::Folding => "textDocument/foldingRange",
         Q::PrepareRename(_) => "textDocument/prepareRename",
         Q::Highlights(_) => "textDocument/documentHighlight",
+        Q::SelectionRanges(_) => "textDocument/selectionRange",
         Q::LinkedEditing(_) => "textDocument/linkedEditingRange",
         Q::Rename { .. } => "textDocument/rename",
         Q::Actions { .. } => "textDocument/codeAction",
@@ -122,6 +123,13 @@ pub(super) fn encode(out: &mut String, id: RequestId, uri: &str, request: &Inter
         | Q::Highlights(pos)
         | Q::LinkedEditing(pos)
         | Q::PrepareTypeHierarchy(pos) => named_position(out, *pos),
+        Q::SelectionRanges(positions) => {
+            for (i, pos) in positions.iter().enumerate() {
+                out.push_str(if i == 0 { r#","positions":["# } else { "," });
+                position(out, *pos);
+            }
+            out.push(']');
+        }
         Q::Rename {
             position: pos,
             name,

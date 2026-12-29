@@ -39,7 +39,6 @@ pub fn tool_list(names: &[&str]) -> String {
 
 use std::borrow::Cow;
 use std::ffi::OsString;
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -49,7 +48,7 @@ use ropey::Rope;
 use winc_config::Json;
 use winc_core::diff;
 use winc_core::text::keeps_words;
-use winc_core::{Change, EditKind, LineEnding, Lines, Selection, Transaction, indent};
+use winc_core::{Change, EditKind, Indent, LineEnding, Lines, Selection, Transaction, indent};
 use winc_i18n::t;
 use winc_syntax::Language;
 
@@ -218,6 +217,10 @@ pub struct Plan {
     task: Task,
     /// 只格式化一部分时，是否只把所选内容交给命令（见 [`Fragment`]）。
     fragment: bool,
+    /// 命令对应的内置预设，含在设置中手动选中的预设。
+    preset: Option<&'static Preset>,
+    /// 文档的一级缩进及其宽度（显示列），见 [`Plan::set_indent`]。
+    indent: Option<(Indent, usize)>,
 }
 
 impl Plan {
@@ -325,6 +328,7 @@ impl Plan {
 
         Ok(Plan {
             exact_program,
+            preset: None,
             args,
             range: None,
             program,
@@ -334,6 +338,7 @@ impl Plan {
             language: "",
             task: Task::Format,
             fragment: false,
+            indent: None,
         })
     }
 
@@ -385,6 +390,8 @@ impl Plan {
                 .ok()?;
                 plan.language = self.language;
                 plan.task = self.task;
+                plan.preset = Some(preset);
+                plan.indent = self.indent;
                 if let Some(range) = &self.range
                     && let Err(e) = plan.restrict(range)
                 {
@@ -546,6 +553,7 @@ impl Survey {
             ));
         }
         let dir = file.parent().unwrap_or(Path::new("/"));
+        let mut selected = None;
         let (command, auto, guesses) = match configured {
             // 设置中停用了这种语言的工具：与无法执行一样，保存时不提示。
             Some(winc_config::NO_TOOL) => {
@@ -553,9 +561,16 @@ impl Survey {
                 let message = t!("format-tool-turned-off", language = language, task = task);
                 return Err(FormatError::Unavailable(message));
             }
-            Some(command) => (command, None, Vec::new()),
+            Some(command) => {
+                // 手选预设保存的是原始命令。自定义路径和插件命令即使程序名相同也按原样运行。
+                if matches!(origin, Origin::Settings) {
+                    selected = presets(task, language.id).find(|p| p.command == command);
+                }
+                (command, None, Vec::new())
+            }
             None => match tools::detect(self, task, language.id, dir) {
                 Detected::Preset(preset, reason) => {
+                    selected = Some(preset);
                     (preset.command, Some((preset.name, reason)), Vec::new())
                 }
                 Detected::Installed(presets) => {
@@ -583,6 +598,7 @@ impl Survey {
         // 运行前才确定工具时，使用系统中安装的程序，不在项目中查找（见 `Plan::settle`）。
         let survey = guesses.is_empty().then_some(self);
         let mut plan = Plan::with_command(command, auto, file, root, survey, origin)?;
+        plan.preset = selected;
         plan.language = language.name;
         plan.task = task;
         plan.guesses = guesses;
@@ -638,8 +654,6 @@ pub struct FormatRange {
     start_offset: usize,
     /// 区段终点的偏移（UTF-16 码元，从 0 起，不含该位置）。
     end_offset: usize,
-    /// 区段在文本中的字符偏移。
-    chars: Range<usize>,
 }
 
 impl FormatRange {
@@ -676,13 +690,16 @@ impl FormatRange {
             end_column: text.line_len(end) + 1,
             start_offset,
             end_offset,
-            chars: from..to,
         }
     }
 
-    /// 返回区段在创建时的文本中的字符偏移。
-    pub fn chars(&self) -> Range<usize> {
-        self.chars.clone()
+    /// 选区以外的文本未变时，只比较选中的行。相邻行相同时，全文差分可能把插入点推到选区之外。
+    fn changes(&self, text: &Rope, old: &str, new: &str) -> Option<Vec<Change>> {
+        let start = text.line_to_char(self.start_line - 1);
+        let from = text.char_to_byte(start);
+        let to = text.char_to_byte(text.line_end(self.end_line - 1));
+        let output = new.strip_prefix(&old[..from])?.strip_suffix(&old[to..])?;
+        Some(diff::line_changes_at(start, &old[from..to], output))
     }
 
     fn expand(&self, arg: &str) -> String {
@@ -741,11 +758,15 @@ pub struct Formatted {
 }
 
 impl Formatted {
-    /// 工具 `tool` 没有改动任何内容时的结果。
-    fn unchanged(tool: String) -> Formatted {
-        Formatted {
-            changes: Vec::new(),
-            lines: 0,
+    /// 汇总 `tool` 给出的逐行修改，按替换前后较多的行数统计。
+    pub fn new(changes: Vec<Change>, tool: String) -> Self {
+        let lines = changes
+            .iter()
+            .map(|c| c.removed.lines().count().max(c.inserted.lines().count()))
+            .sum();
+        Self {
+            changes,
+            lines,
             tool,
         }
     }
@@ -964,7 +985,7 @@ impl Formatter {
             .any(|arg| arg.contains(command::RUST_EDITION))
             .then(|| tools::rust_edition(dir))
             .flatten();
-        let args: Vec<_> = (plan.args.iter().enumerate().skip(1))
+        let mut args: Vec<_> = (plan.args.iter().enumerate().skip(1))
             .map(|(at, arg)| match snapshot {
                 Some(snapshot) if is_passed_file(&plan.args, at) => (snapshot, arg),
                 _ => (file, arg),
@@ -972,6 +993,7 @@ impl Formatter {
             .chain(range_args.iter().map(|arg| (file, arg)))
             .map(|(file, arg)| command::expand(arg, file, temp, edition.as_deref()))
             .collect();
+        plan.append_indent_args(&mut args);
         let cwd = dir
             .ancestors()
             .find(|d| winc_backend::fs::is_dir(d))
@@ -1099,7 +1121,7 @@ impl Formatter {
         let empty = stdout.is_empty() || stdout == winc_search::text::UTF8_BOM;
         // 副本没有被改写、也没有输出：原地改写的工具没有需要改动的地方。
         if empty && printed && snapshot.is_some() {
-            return Ok(Formatted::unchanged(tool));
+            return Ok(Formatted::new(Vec::new(), tool));
         }
         if empty && !old.is_empty() {
             let message = t!("format-no-output", tool = tool.as_str());
@@ -1126,7 +1148,7 @@ impl Formatter {
         if printed && !keeps_words(&old, formatted) {
             // 有副本时原文件没有变化；远端的命令直接处理原文件，是否改写过无从得知。
             return match snapshot {
-                Some(_) => Ok(Formatted::unchanged(tool)),
+                Some(_) => Ok(Formatted::new(Vec::new(), tool)),
                 None => Err(FormatError::Failed(t!(
                     "format-output-unrelated",
                     tool = tool.as_str()
@@ -1137,16 +1159,12 @@ impl Formatter {
             (fragment.zip(whole)).map(|(fragment, whole)| fragment.join(&whole, formatted));
         let formatted = joined.as_deref().unwrap_or(formatted);
         let new = crate::normalize_newlines(formatted, job.line_ending.as_str());
-        let changes = diff::line_changes(&old, &new);
-        let lines = changes
-            .iter()
-            .map(|c| line_count(&c.removed).max(line_count(&c.inserted)))
-            .sum();
-        Ok(Formatted {
-            changes,
-            lines,
-            tool,
-        })
+        let changes = plan
+            .range
+            .as_ref()
+            .and_then(|range| range.changes(&job.text, &old, &new))
+            .unwrap_or_else(|| diff::line_changes(&old, &new));
+        Ok(Formatted::new(changes, tool))
     }
 }
 
@@ -1270,10 +1288,6 @@ fn eslint_output(json: &str, input: &str, tool: &str) -> Result<String, FormatEr
         return Err(FormatError::Failed(message));
     }
     Ok(input.to_owned())
-}
-
-fn line_count(text: &str) -> usize {
-    text.lines().count()
 }
 
 /// 返回工具出错时提示给用户的一句话，取自标准错误中第一行有内容的。
@@ -1450,10 +1464,21 @@ impl Document {
         }
 
         let before = self.selection;
-        // `map_positions` 按输入的数量返回位置，因此这里正好取到三个。
-        let mapped = diff::map_positions(&changes, &[before.anchor, before.head, top]);
+        // 同一段改动中的各选区共用行对齐结果，撤销与重做都保留主、副选区。
+        let extra = self.extra_selections();
+        let mut positions = vec![before.anchor, before.head, top];
+        positions.extend(extra.iter().flat_map(|s| [s.anchor, s.head]));
+        let mapped = diff::map_positions(&changes, &positions);
         let after = Selection::new(mapped[0], mapped[1]);
-        self.apply(Transaction::new(changes, before, after, EditKind::Other));
+        let mut transaction = Transaction::new(changes, before, after, EditKind::Other);
+        transaction.extra_before = extra.to_vec();
+        transaction.extra_after = mapped[3..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[anchor, head]| Selection::new(anchor, head))
+            .collect();
+        self.apply(transaction);
         self.goal_cell = None;
         self.detected_indent = indent::detect(&self.text);
         Some(mapped[2])

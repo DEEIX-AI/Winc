@@ -11,8 +11,8 @@ pub enum MenuTarget {
         std::sync::Arc<[(Option<crate::app::plugins::file_pages::FilePage>, String)]>,
         Option<usize>,
     ),
-    /// 页面文字所在的标签和可选的输入框内容版本。
-    PageCopy(DocumentId, Option<u64>),
+    /// 页面文字所在的标签、可选的输入框内容版本和页面附加的菜单项（标识和文字）。
+    PageCopy(DocumentId, Option<u64>, std::sync::Arc<[(String, String)]>),
     /// 插件页面上右键点中的图片。
     PageImage(DocumentId, crate::app::plugins::pages::MediaSource),
     /// 插件页面下拉菜单的标签、标识、打开时的选项、可选分组名和选中项。

@@ -98,12 +98,17 @@ pub enum PromptKind {
     VimSearch { forward: bool },
     /// Vim 模式的命令行。
     VimCommand,
+    /// Helix 键位按匹配改动选区的模式。
+    VimFilter(winc_vim::Filter),
 }
 
 impl PromptKind {
     /// 是否为 Vim 模式的命令行或查找：输入条显示在状态栏所在的一行。
     pub fn is_vim(&self) -> bool {
-        matches!(self, Self::VimSearch { .. } | Self::VimCommand)
+        matches!(
+            self,
+            Self::VimSearch { .. } | Self::VimCommand | Self::VimFilter(_)
+        )
     }
 
     /// 是否输入一段文字（储藏说明、标签名、分支名）：输入条更宽。

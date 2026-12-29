@@ -39,6 +39,7 @@ fn vim_state(vim: &Vim) -> Json {
         (_, Some(VisualKind::Char)) => "visual",
         (_, Some(VisualKind::Line)) => "visualLine",
         (_, Some(VisualKind::Block)) => "visualBlock",
+        (Mode::Visual, None) => "visual",
         _ if vim.is_operator_pending() => "operatorPending",
         _ => "normal",
     };

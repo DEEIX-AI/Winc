@@ -95,7 +95,7 @@ impl App {
     }
 
     /// 页面被遮挡时不接受定位请求。
-    fn page_covered(&self) -> bool {
+    pub(super) fn page_covered(&self) -> bool {
         self.settings.open
             || self.modal_open()
             || self.overlays.has_dialog()
@@ -119,7 +119,7 @@ impl App {
         name: &str,
         tab: Option<u64>,
         id: String,
-        end: Option<bool>,
+        (end, top): (Option<bool>, bool),
         received: Instant,
     ) -> Result<(), Failure> {
         let section = (end.is_none())
@@ -185,7 +185,11 @@ impl App {
         self.plugin_page_mut(doc)
             .ok_or(Failure::PageDenied)?
             .view
-            .reveal = Some(Reveal::Node(id));
+            .reveal = Some(if top {
+            Reveal::Top(id)
+        } else {
+            Reveal::Node(id)
+        });
         self.request_redraw();
         Ok(())
     }

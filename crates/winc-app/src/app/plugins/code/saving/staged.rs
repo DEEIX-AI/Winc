@@ -240,14 +240,7 @@ impl App {
         let Some(path) = req.destination().map(Path::to_owned) else {
             return true;
         };
-        let all_files = plugins
-            .active
-            .code
-            .get(plugin)
-            .is_some_and(|spec| spec.grants.contains(&Permission::AllFiles));
-        let root = (!all_files)
-            .then(|| self.workspace_root_for(&path))
-            .flatten();
+        let root = self.code_page_root(plugin, &path);
         let protected = host::protected(self, &path, Some(req.tab));
         let order = plugins.code.writes.begin(Instant::now(), &path);
         let current = self.plugin_page_file(req.tab) == Some(&req.file)

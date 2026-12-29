@@ -124,7 +124,7 @@ impl App {
                 transform,
             },
             save,
-            partial: false,
+            sections: None,
             started: Instant::now(),
             shown: false,
             cancel: cancel.clone(),

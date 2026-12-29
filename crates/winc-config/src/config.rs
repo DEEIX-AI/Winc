@@ -175,6 +175,8 @@ pub struct Config {
     pub open_files_in_new_window: Option<bool>,
     /// 滚动时，把已滚出可视区域的函数、类、标题的开头行固定在编辑区顶部，默认为开。
     pub sticky_scroll: Option<bool>,
+    /// 是否可以把最后一行滚到编辑区顶部，默认为否：滚到底时下方留出可见高度 40% 的空白。
+    pub scroll_beyond_last_line: Option<bool>,
     /// 自动换行：按编辑区宽度把长行断开显示（不修改文件），默认为否。
     pub word_wrap: Option<bool>,
     /// CSV、TSV 按列对齐显示（不修改文件），默认为开；关闭时按原文排布，仍按列着色。
@@ -183,6 +185,10 @@ pub struct Config {
     pub whole_lines: Option<bool>,
     /// 在编辑区右侧显示缩略图，默认为否。
     pub minimap: Option<bool>,
+    /// 编辑区和差异的竖直滚动条滑块的宽度（逻辑像素），默认为 6。
+    ///
+    /// 可用范围见 [`Config::SCROLLBAR_WIDTH_RANGE`]。
+    pub scrollbar_width: Option<f32>,
     /// 在行号栏标出未保存的修改（与已保存的版本比较），默认为否；文件在 Git 仓库的 `HEAD` 中
     /// 时以 Git 的改动标记为准。
     pub mark_unsaved_changes: Option<bool>,
@@ -371,6 +377,8 @@ pub struct Config {
     pub external_terminal: Option<String>,
     /// 是否开启 Vim 模式，默认为否。
     pub vim_enabled: Option<bool>,
+    /// Vim 模式是否改用 Helix 键位（先选择、后操作），默认为否。
+    pub vim_helix: Option<bool>,
     /// Vim 模式下无名寄存器与系统剪贴板的同步方式；未设置时只有 `"+`、`"*` 使用系统剪贴板。
     pub vim_clipboard: Option<VimClipboard>,
     /// Vim 模式下 `/`、`?` 是否使用查找条，默认为否（使用 Vim 的查找输入条）。
@@ -493,6 +501,10 @@ pub struct Config {
     pub remote_env: BTreeMap<String, String>,
     /// 各台远端主机的设置，键是连接时输入的主机写法，见 [`RemoteHost`]。
     pub remote_hosts: BTreeMap<String, RemoteHost>,
+    /// 不记入最近列表的远端主机模式（`remote.ignoreRecentHosts`）：支持主机名、完整连接目标或含
+    /// `*`、`?` 通配符的模式（如 `*@cloud-dev.example`、`sandbox.example`、`*.ephemeral.example`），
+    /// 按 ASCII 不区分大小写匹配。
+    pub remote_ignore_recent_hosts: Vec<String>,
     /// 键位方案：`idea`、`vscode` 或 `eclipse`；没写时用 `idea`。
     pub keymap: Option<String>,
     /// 改过的快捷键：命令名 → 按键写法的数组，空数组表示不设快捷键。
@@ -1162,6 +1174,8 @@ impl Config {
     /// 留出约 0.2 个字号的间隙。上限 2 即双倍行距，取自调参：一屏的行数已降到默认的约 77%。
     /// 超出范围的值在读入时忽略并报告。
     pub const LINE_HEIGHT_RANGE: std::ops::RangeInclusive<f32> = 1.2..=2.0;
+    /// 编辑区竖直滚动条滑块宽度的合法范围（逻辑像素）。
+    pub const SCROLLBAR_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 4.0..=20.0;
     /// 鼠标滚轮每格滚动距离倍数的合法范围。
     pub const WHEEL_SPEED_RANGE: std::ops::RangeInclusive<f32> = 0.25..=5.0;
     /// 界面字号的合法范围（点）。
@@ -1333,6 +1347,12 @@ impl Config {
             }
         }
         (Some(config), pending.finish(path, text))
+    }
+
+    /// 远端连接目标 `target` 是否命中 `remote.ignoreRecentHosts`，命中时不写入最近目录与最近
+    /// 文件列表。
+    pub fn ignores_recent_host(&self, target: &winc_backend::Target) -> bool {
+        fields::hosts::matches_ignored_host(&self.remote_ignore_recent_hosts, target)
     }
 
     /// 名为 `name` 的设置（节名加键名如 `editor.size`，或顶层的键如 `theme`）是否写了值；

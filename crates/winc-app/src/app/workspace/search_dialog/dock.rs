@@ -2,16 +2,6 @@
 
 use super::*;
 
-/// 复制或导出一次列表时从磁盘读取的内容。
-#[derive(Default)]
-struct DiskLines<'a> {
-    /// 最近读取的文件和它的各行，没有读取成功时没有行。
-    path: Option<&'a std::path::Path>,
-    lines: Vec<String>,
-    /// 累计读取的字节数。
-    read: u64,
-}
-
 impl App {
     /// 返回正在显示的结果列表的区域、滚动量和全部行的高度，供滚动条使用；对话框和辅助栏的
     /// 「搜索」标签都没有显示时返回 `None`。
@@ -385,42 +375,43 @@ impl App {
         let Some(place) = d.places.as_ref().and_then(|p| p.items.get(d.selected)) else {
             return;
         };
-        let text = self
-            .place_line_text(place)
-            .unwrap_or_else(|| place.preview.clone());
-        self.copy_search_text(text);
+        let files = self.export_places(
+            std::slice::from_ref(place),
+            d.pinned_bookmarks.and_then(|p| p.first),
+        );
+        self.export_results(files, None);
     }
 
     /// 复制辅助栏结果列表中的全部匹配行（同一行多处匹配仅输出一次）。
     pub(in crate::app) fn copy_all_docked_results(&mut self) {
-        if !self.docked_has_results() {
-            return;
-        }
-        let text = if self.search_dialog.pinned.is_none() {
-            self.collect_engine_lines(&self.search_dialog.engine)
-        } else {
-            self.collect_docked_places_lines()
-        };
-        self.copy_search_text(text);
+        self.export_docked_results(false);
     }
 
     /// 将辅助栏结果列表整理后打开到新的可编辑未命名标签页，便于复制、筛选或保存。
     pub(in crate::app) fn open_docked_results_in_editor(&mut self) {
-        if !self.docked_has_results() {
-            return;
-        }
-        if self.search_dialog.pinned.is_none() {
-            let query = self.search_dialog.query.text().to_owned();
-            let (text, targets) = self.format_engine_results(&self.search_dialog.engine, &query);
-            self.open_formatted_search_results(&query, &text, targets);
-            return;
-        }
-        let Some(places) = self.search_dialog.places.as_ref() else {
+        self.export_docked_results(true);
+    }
+
+    fn export_docked_results(&mut self, open: bool) {
+        let d = &self.search_dialog;
+        let Some(places) = d.places.as_ref().filter(|_| self.docked_has_results()) else {
             return;
         };
-        let title = places.name.clone();
-        let (text, targets) = self.format_docked_places_results(places);
-        self.open_formatted_search_results(&title, &text, targets);
+        let files = self.export_places(&places.items, d.pinned_bookmarks.and_then(|p| p.first));
+        let document = open.then(|| {
+            if d.pinned.is_some() {
+                let name = crate::field::single_line(&places.name);
+                (
+                    places.name.clone(),
+                    format!("# {name} ({})", places.items.len()),
+                )
+            } else {
+                let query = d.query.text().to_owned();
+                let summary = crate::app::workspace::global::export_summary(&d.engine, &query);
+                (query, summary)
+            }
+        });
+        self.export_results(files, document);
     }
 
     /// 对选中的一条执行辅助栏结果列表的右键菜单命令：弹出菜单时已选中点到的一行，菜单打开期间
@@ -459,124 +450,5 @@ impl App {
             MenuCommand::OpenSearchInEditor => self.open_docked_results_in_editor(),
             _ => {}
         }
-    }
-
-    fn place_line_text(&self, place: &Place) -> Option<String> {
-        if place.path.as_os_str().is_empty() {
-            let id = self.search_dialog.pinned_bookmarks.and_then(|p| p.first)?;
-            let doc = self.editor.document(id)?;
-            let rope = doc.text().rope()?;
-            return (place.line < rope.len_lines())
-                .then(|| winc_core::text::line_slice(rope, place.line).to_string());
-        }
-        self.line_text(&place.path, place.line)
-    }
-
-    /// 同 [`App::place_line_text`]，从磁盘读取的文件按行缓存在 `disk` 中：同一文件相邻的各条只读
-    /// 一次，单个文件或累计读取超过上限时返回 `None`。
-    fn export_place_line<'a>(&self, place: &'a Place, disk: &mut DiskLines<'a>) -> Option<String> {
-        use crate::app::workspace::global::{EXPORT_MAX_FILE_BYTES, EXPORT_MAX_TOTAL_BYTES};
-        let path = place.path.as_path();
-        if path.as_os_str().is_empty() || self.result_document(path).is_some() {
-            return self.place_line_text(place);
-        }
-        if disk.path != Some(path) {
-            let left = EXPORT_MAX_TOTAL_BYTES.saturating_sub(disk.read);
-            disk.path = Some(path);
-            disk.lines = (!winc_backend::is_remote(path))
-                .then(|| winc_backend::fs::metadata(path).ok())
-                .flatten()
-                .filter(|m| m.len <= EXPORT_MAX_FILE_BYTES.min(left))
-                .and_then(|m| {
-                    let bytes = winc_backend::fs::read(path).ok()?;
-                    disk.read += m.len;
-                    let (decoded, _) = winc_editor::encoding::decode_unknown(&bytes);
-                    Some(decoded.lines().map(str::to_owned).collect())
-                })
-                .unwrap_or_default();
-        }
-        disk.lines.get(place.line).cloned()
-    }
-
-    fn collect_docked_places_lines(&self) -> String {
-        let Some(places) = self.search_dialog.places.as_ref() else {
-            return String::new();
-        };
-        let mut out = String::new();
-        let mut last: Option<(&std::path::Path, usize)> = None;
-        let mut disk = DiskLines::default();
-        for place in &places.items {
-            if last == Some((place.path.as_path(), place.line)) {
-                continue;
-            }
-            last = Some((place.path.as_path(), place.line));
-            let text =
-                (self.export_place_line(place, &mut disk)).unwrap_or_else(|| place.preview.clone());
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            out.push_str(&text);
-        }
-        out
-    }
-
-    fn format_docked_places_results(
-        &self,
-        places: &Places,
-    ) -> (
-        String,
-        Vec<Option<crate::app::workspace::global::SearchEditorTarget>>,
-    ) {
-        use crate::app::workspace::global::SearchEditorTarget;
-        use std::fmt::Write;
-        let mut out = String::new();
-        let mut targets = Vec::new();
-        let _ = writeln!(out, "# {} ({})", places.name, places.items.len());
-        targets.push(None);
-        let mut last_path: Option<&std::path::Path> = None;
-        let mut last_line: Option<(&std::path::Path, usize)> = None;
-        let mut disk = DiskLines::default();
-        let untitled = self
-            .search_dialog
-            .pinned_bookmarks
-            .and_then(|p| p.first)
-            .map(winc_editor::untitled_key);
-        for place in &places.items {
-            if last_line == Some((place.path.as_path(), place.line)) {
-                continue;
-            }
-            last_line = Some((place.path.as_path(), place.line));
-            let target_path = if place.path.as_os_str().is_empty() {
-                untitled.clone()
-            } else {
-                Some(place.path.clone())
-            };
-            if last_path != Some(place.path.as_path()) {
-                let label = if place.relative.is_empty() {
-                    place.path.to_string_lossy()
-                } else {
-                    std::borrow::Cow::Borrowed(place.relative.as_str())
-                };
-                out.push('\n');
-                targets.push(None);
-                let _ = writeln!(out, "{label}:");
-                targets.push(target_path.as_ref().map(|path| SearchEditorTarget {
-                    path: path.clone(),
-                    line: None,
-                    text_col: None,
-                }));
-                last_path = Some(place.path.as_path());
-            }
-            let full = self.export_place_line(place, &mut disk);
-            let text = full.as_deref().unwrap_or(&place.preview);
-            let prefix = format!("  {:>4}: ", place.line + 1);
-            let _ = writeln!(out, "{prefix}{text}");
-            targets.push(target_path.map(|path| SearchEditorTarget {
-                path,
-                line: Some(place.line),
-                text_col: full.is_some().then_some(prefix.len()),
-            }));
-        }
-        (out, targets)
     }
 }

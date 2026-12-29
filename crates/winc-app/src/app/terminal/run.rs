@@ -439,13 +439,26 @@ impl Launch {
     }
 }
 
+/// 命令行中显示的参数 `arg`：有换行或超过 200 个字符的是整段的脚本，显示为 `...`。
+fn shown_arg(arg: &str) -> String {
+    if arg.contains('\n') || arg.chars().nth(200).is_some() {
+        "...".to_owned()
+    } else {
+        arg.to_owned()
+    }
+}
+
 /// 返回写在输出之前的一行：淡色的命令行，工作目录不是打开的目录时写在后面。
 ///
 /// 这一行带 shell 集成的命令边界标记（OSC 133 `A`、`B`，行尾 `C`），与终端里输入的命令一样
 /// 成为一个命令块：滚动时命令行吸顶，程序退出后由辅助进程写入结束标记和退出码。配置来自项目
-/// 仓库，控制字符换成空格，不能借此改写终端的内容。
+/// 仓库，控制字符换成空格，不能借此改写终端的内容。整段的脚本不逐字写出，见 [`shown_arg`]。
 fn banner(config: &RunConfig, kind: ShellKind) -> Vec<u8> {
-    let mut line = format!("▶ {}", command_line(config, kind));
+    let shown = RunConfig {
+        args: config.args.iter().map(|arg| shown_arg(arg)).collect(),
+        ..config.clone()
+    };
+    let mut line = format!("▶ {}", command_line(&shown, kind));
     if let Some(cwd) = config.cwd.as_deref().filter(|cwd| *cwd != ".") {
         line.push_str(&format!("  ({cwd})"));
     }

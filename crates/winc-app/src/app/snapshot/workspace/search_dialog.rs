@@ -84,8 +84,9 @@ fn dock_find_in_current_file_works_on_untitled_and_exports_or_copies() {
         crate::app::workspace::search_dialog::SearchScope::File
     );
     assert_eq!(app.search_dialog.hits.len(), 3);
+    app.copy_all_docked_results();
     assert_eq!(
-        app.collect_engine_lines(&app.search_dialog.engine),
+        app.clipboard.copied.as_deref().unwrap(),
         "ERROR first ERROR repeat\nERROR second"
     );
 
@@ -141,10 +142,8 @@ fn open_search_dialog_in_dir_scopes_results_and_docks_to_panel() {
     assert!(app.state.search_history.is_empty());
     assert!(app.docked_search_shown());
     assert_eq!(app.search_dialog.hits.len(), 1);
-    assert_eq!(
-        app.collect_engine_lines(&app.search_dialog.engine),
-        "needle in alpha"
-    );
+    app.copy_all_docked_results();
+    assert_eq!(app.clipboard.copied.as_deref().unwrap(), "needle in alpha");
 
     app.open_docked_results_in_editor();
     let exported = app
@@ -355,7 +354,8 @@ fn search_dialog_tracks_the_sidebar_directory_and_open_files_scope() {
         app.open_search_dialog_from_panel();
         app.search_dialog.engine.wait();
         app.poll_search_dialog(Instant::now());
-        let lines = app.collect_engine_lines(&app.search_dialog.engine);
+        app.copy_all_docked_results();
+        let lines = app.clipboard.copied.take().unwrap_or_default();
         app.close_search_dialog();
         lines
     };

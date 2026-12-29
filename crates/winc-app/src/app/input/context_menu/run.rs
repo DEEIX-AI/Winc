@@ -55,12 +55,17 @@ impl App {
         }
 
         match menu.target {
-            MenuTarget::PageCopy(doc, field) => {
-                if command == MenuCommand::Copy
-                    && self.page_visible(doc)
-                    && self.page_copy_target(doc) == Some(MenuTarget::PageCopy(doc, field))
+            MenuTarget::PageCopy(doc, field, items) => {
+                if self.page_visible(doc)
+                    && let target = MenuTarget::PageCopy(doc, field, items.clone())
+                    && self.page_copy_target(doc) == Some(target)
                 {
-                    if field.is_some() {
+                    if let MenuCommand::PageOption(i) = command {
+                        if let Some((id, _)) = items.get(i) {
+                            self.run_page_selection_item(doc, id.clone());
+                        }
+                    } else if command != MenuCommand::Copy {
+                    } else if field.is_some() {
                         self.copy_field(false);
                     } else {
                         self.page_text_action(doc, false);
@@ -253,7 +258,7 @@ impl App {
                 }
                 MenuCommand::CopyImage => {
                     if let Some(path) = self.preview.markdown.menu_picture.take() {
-                        self.copy_image_file(path);
+                        self.copy_markdown_image(path);
                     }
                 }
                 _ => {}

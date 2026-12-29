@@ -742,7 +742,13 @@ fn draw_tree_entry(
         shift,
     };
     let (arrow, icon) = match entry.kind {
-        EntryKind::Dir => (Some(open), RowIcon::Folder(entry.expanded)),
+        EntryKind::Dir => (
+            Some(open),
+            RowIcon::Folder {
+                name: &entry.name,
+                open: entry.expanded,
+            },
+        ),
         _ => (None, RowIcon::File(&entry.name)),
     };
     place.draw_lead(app, frame, arrow, Some(icon));
@@ -979,7 +985,10 @@ fn draw_name_input(
     let (arrow, icon) = match kind {
         EntryKind::Dir => (
             renamed.map(|expanded| f32::from(u8::from(expanded))),
-            RowIcon::Folder(renamed.unwrap_or(true)),
+            RowIcon::Folder {
+                name: entry.field.text(),
+                open: renamed.unwrap_or(true),
+            },
         ),
         _ => (None, RowIcon::File(entry.field.text())),
     };

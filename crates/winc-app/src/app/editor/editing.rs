@@ -125,7 +125,7 @@ impl App {
     /// 可用宽度为文本区宽度减去左侧留白和右侧滚动条宽度。
     /// 下限取自调参：窗口极窄时每个显示行仍能显示若干字符。
     fn wrap_cells(&self) -> usize {
-        let room = self.layout.text.w - self.text_pad() - SCROLLBAR_HIT;
+        let room = self.layout.text.w - self.text_pad() - self.layout.scrollbar_hit();
         ((room / self.metrics.cell).floor() as usize).max(10)
     }
 
@@ -494,7 +494,7 @@ impl App {
     /// 返回编辑区水平滚动条的轨道：文字区，右端让出竖直滚动条。
     pub(crate) fn text_hscroll_track(&self) -> Rect {
         let t = self.layout.text;
-        Rect::new(t.x, t.y, (t.w - SCROLLBAR_HIT).max(0.0), t.h)
+        Rect::new(t.x, t.y, (t.w - self.layout.scrollbar_hit()).max(0.0), t.h)
     }
 
     /// 返回当前文档文字的最大横向滚动量（逻辑像素）；差异视图和自动换行时为 0。

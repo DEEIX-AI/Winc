@@ -548,7 +548,7 @@ impl Document {
             }
             return Some(copy);
         }
-        let mut copy = Self::from_content(id, replaced::snapshot(&self.text)?);
+        let mut copy = Self::from_content(id, self.text.snapshot()?);
         copy.path = self.path.clone();
         copy.opened_path = self.opened_path.clone();
         copy.untitled_name = self.untitled_name.clone();

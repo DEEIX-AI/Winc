@@ -48,6 +48,8 @@ pub(super) enum Lane {
     Rename,
     /// 重命名时符号在文档内的其他出现。
     Highlights,
+    /// 选区所在的各层语法结构。
+    Expand,
     /// 光标处的联动编辑范围。
     Linked,
     /// 完整语义标记及增量。
@@ -127,6 +129,8 @@ pub(super) enum Feature {
         /// 负责重命名的服务器。
         server: ServerKey,
     },
+    /// 查询各选区所在的语法结构，应答后扩大选区。
+    ExpandSelection,
     /// 查询光标处的联动编辑范围，应答后交给文档同步修改。
     LinkedEditing,
     /// 更新完整语义标记。
@@ -186,6 +190,7 @@ impl Feature {
             Self::ResolveAction(_) => Lane::ResolveAction,
             Self::PrepareRename | Self::Rename => Lane::Rename,
             Self::Highlights { .. } => Lane::Highlights,
+            Self::ExpandSelection => Lane::Expand,
             Self::LinkedEditing => Lane::Linked,
             Self::SemanticFull => Lane::SemanticFull,
             Self::Symbols => Lane::Symbols,
@@ -480,6 +485,7 @@ impl App {
             .flatten();
         let i = self.lsp_pull_tick(now);
         let k = folding.then(|| self.lsp_folding_tick(now)).flatten();
+        let m = self.lsp_expand_tick(now);
         let l = linked.then(|| self.lsp_linked_tick(now)).flatten();
         a.into_iter()
             .chain(b)
@@ -493,6 +499,7 @@ impl App {
             .chain(i)
             .chain(k)
             .chain(l)
+            .chain(m)
             .chain(manifest)
             .min()
     }
@@ -1077,6 +1084,7 @@ impl App {
                 };
                 self.lsp_rename_target(key, encoding, target);
             }
+            Feature::ExpandSelection => self.lsp_expand_result(encoding, result),
             Feature::LinkedEditing => {
                 if let Ok(Response::Interactive(InteractiveResponse::LinkedEditing(linked))) =
                     result

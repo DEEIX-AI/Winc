@@ -50,7 +50,11 @@ impl Vim {
 
     /// 返回当前可以开始一条映射的模式；正在输入多键命令或其参数时返回 `None`。
     fn map_mode(&self) -> Option<Mode> {
-        if self.prompt().is_some() || self.confirm.is_some() || !self.parser.at_start() {
+        if self.prompt().is_some()
+            || self.confirm.is_some()
+            || !self.parser.at_start()
+            || !self.helix.is_idle()
+        {
             return None;
         }
         Some(match self.mode {

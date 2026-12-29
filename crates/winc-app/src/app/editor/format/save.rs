@@ -187,7 +187,7 @@ impl App {
                 return false;
             };
             let step = LspTaskStep::Source(kind.clone(), configured);
-            if self.start_lsp_task(step, id, sent, true, None, None, Some(kind)) {
+            if self.start_lsp_task(step, id, sent, true, &mut None, None, Some(kind)) {
                 return true;
             }
         }

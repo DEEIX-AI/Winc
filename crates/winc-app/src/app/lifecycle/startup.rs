@@ -228,6 +228,7 @@ impl App {
             search_dialog: Default::default(),
             hits: Default::default(),
             disk: crate::app::workspace::DiskState {
+                project_watch: None,
                 watcher: None,
                 extra_watchers: Vec::new(),
                 doc_watchers: Vec::new(),
@@ -283,6 +284,8 @@ impl App {
                 frame_log: crate::frame_log::FrameLog::from_env(),
                 presented: 0,
                 dirty: true,
+                page_moving: false,
+                page_spinning: false,
                 incremental: Default::default(),
                 after_paint: None,
             },

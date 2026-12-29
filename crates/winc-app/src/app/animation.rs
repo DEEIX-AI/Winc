@@ -552,6 +552,16 @@ impl App {
         }
     }
 
+    /// 绘制插件页面时调用：页面中的过渡没有结束，按显示器的刷新率绘制下一帧。
+    pub(crate) fn keep_page_moving(&mut self) {
+        self.frame.page_moving = true;
+    }
+
+    /// 绘制插件页面时调用：页面中有加载图标或加载条，每隔 [`SPIN_INTERVAL`] 绘制一帧。
+    pub(crate) fn keep_page_spinning(&mut self) {
+        self.frame.page_spinning = true;
+    }
+
     /// 本帧未能绘制时（呈现缓冲均被合成器占用，见 `Renderer::draw`）安排重绘。
     ///
     /// 不立即重试，避免界面线程空转等待。存在显示链接时由显示链接在下一次刷新时请求重绘；
@@ -570,7 +580,8 @@ impl App {
     /// 是否有加载图标在转动，或有插件市场的加载占位在闪动。持续到操作结束，时长没有上限，与
     /// [`Self::animating`] 中的过渡分开判断。
     pub(super) fn spinning(&self) -> bool {
-        self.notices.spinning()
+        self.frame.page_spinning
+            || self.notices.spinning()
             || self.http_animating()
             || self.plugin_buttons_spinning()
             || self.plugin_settings_spinning()
@@ -582,7 +593,8 @@ impl App {
 
     /// 是否有过渡动画正在进行，包括滚动条的淡入、淡出和变色。
     pub(super) fn animating(&self) -> bool {
-        self.panels.sidebar.motion.is_some()
+        self.frame.page_moving
+            || self.panels.sidebar.motion.is_some()
             || self.plugin_panel_moving()
             || self.panels.tree.motion.is_some()
             || self.panes.motion.is_some()

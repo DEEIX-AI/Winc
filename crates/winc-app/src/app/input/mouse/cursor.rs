@@ -171,7 +171,7 @@ impl App {
         let target = self.target_at(x, y);
         let in_text = ((self.active_shows_text() && self.layout.text.contains(x, y)
             || self.over_diff_text(x, y))
-            && x < self.layout.editor.right() - SCROLLBAR_HIT
+            && x < self.layout.editor.right() - self.layout.scrollbar_hit()
             || self.over_merge_side_text(x, y))
             && matches!(
                 target,

@@ -379,7 +379,7 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
     assert_eq!(events[0].get("method"), Some(&text("winc/paste")));
     assert_eq!(
         app.notices.top().unwrap().text,
-        t!("plugin-page-image-too-large")
+        t!("plugin-page-image-too-large", pixels = 33_177_600)
     );
 
     // 文件不含图片时，旧操作不能把文字插入后来获得焦点的输入框。

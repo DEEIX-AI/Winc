@@ -136,6 +136,9 @@ pub struct State {
     /// `None`（没有选过）时由提交视图的样式决定：勾选式列出，暂存区视图只显示当前仓库。所有
     /// 窗口共用，下次启动沿用。
     pub commit_all_repositories: Option<bool>,
+    /// 提交视图列出多个仓库时是否一律按仓库列表的顺序排列，默认为否：没有更改的仓库收在末尾的一组
+    /// 里。所有窗口共用，下次启动沿用。
+    pub commit_ungrouped_repositories: bool,
     /// Git 日志左侧是否显示分支面板；`None`（没有选过）时显示。所有窗口共用，下次启动沿用。
     pub log_branches: Option<bool>,
     /// Git 日志是否显示提交详情栏，`None`（没有选过）时显示。所有窗口共用，下次启动沿用。
@@ -649,6 +652,10 @@ impl State {
             .unwrap_or_default()
             .to_owned();
         state.commit_all_repositories = root.get("commitAllRepositories").and_then(Json::as_bool);
+        state.commit_ungrouped_repositories = root
+            .get("commitUngroupedRepositories")
+            .and_then(Json::as_bool)
+            .unwrap_or(false);
         state.log_branches = root.get("logBranches").and_then(Json::as_bool);
         state.log_details = root.get("logDetails").and_then(Json::as_bool);
         state.log_files_tree = root.get("logFilesTree").and_then(Json::as_bool);
@@ -816,8 +823,8 @@ impl State {
     ///
     /// `last` 没有值，`previewMode` 为空，`recentFiles`、`otherWindows`、`signOffRepos`、
     /// `toolChoices`、`approvedCommands`、`trustedRepos`、`vimMarks`、`vimCommands`、`vimSearches`
-    /// 为空，`commitTree`、`commitAllRepositories`、`pdfThumbnailsHidden`、
-    /// `stayOutsideApplications` 为假时省略对应的键。
+    /// 为空，`commitTree`、`commitAllRepositories`、`commitUngroupedRepositories`、
+    /// `pdfThumbnailsHidden`、`stayOutsideApplications` 为假时省略对应的键。
     pub fn to_json(&self) -> String {
         let path = |p: &PathBuf| Json::String(p.to_string_lossy().into_owned());
         let mut fields = vec![(
@@ -899,6 +906,9 @@ impl State {
         }
         if let Some(all) = self.commit_all_repositories {
             fields.push(("commitAllRepositories", Json::Bool(all)));
+        }
+        if self.commit_ungrouped_repositories {
+            fields.push(("commitUngroupedRepositories", Json::Bool(true)));
         }
         if let Some(shown) = self.log_branches {
             fields.push(("logBranches", Json::Bool(shown)));

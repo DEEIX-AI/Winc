@@ -236,6 +236,54 @@ impl Session {
         Ok((self.checked_virtual_path(real)?, metadata))
     }
 
+    /// 读取范围内的文件从 `offset` 起至多 `len` 字节，返回数据和文件信息。
+    ///
+    /// # Errors
+    ///
+    /// 读取期间文件有变化、传输失败、超出限制或请求已取消时返回错误。
+    pub(crate) fn read_range(
+        &self,
+        path: &Path,
+        access: &crate::fs::FileAccess<'_>,
+        offset: u64,
+        len: u32,
+    ) -> io::Result<(Vec<u8>, Metadata)> {
+        let before = self.inspect(path, access)?;
+        let at = crate::locate(&before.0).ok_or(io::ErrorKind::PermissionDenied)?;
+        let request = Writer::default().bytes(&at.path).u64(offset).u32(len);
+        let (id, replies) = self.submit(
+            kind::READ,
+            request.finish(),
+            access.deadline,
+            access.cancelled,
+        )?;
+        let result = (|| {
+            let mut data = Vec::new();
+            loop {
+                let frame = receive(&replies, access.deadline, access.cancelled)?;
+                let last = frame.kind != kind::CHUNK;
+                let payload = if last { finish(frame)? } else { frame.payload };
+                let mut reply = Reader::new(&payload);
+                let part = if last { reply.bytes()? } else { &payload };
+                if part.len() > len as usize - data.len() {
+                    return Err(wire::invalid("read returned more than requested"));
+                }
+                data.extend_from_slice(part);
+                if last {
+                    return Ok(data);
+                }
+            }
+        })();
+        if result.is_err() && self.connection.link.forget(id) {
+            self.connection.link.cancel(id);
+        }
+        let data = result?;
+        if self.inspect(path, access)? != before {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        Ok((data, before.1))
+    }
+
     /// 在指定连接上解析文件位置。
     ///
     /// # Errors

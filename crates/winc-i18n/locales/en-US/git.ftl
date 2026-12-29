@@ -489,6 +489,14 @@ git-force-push-confirm-detail = { $count ->
    *[other] { $count } upstream commits will be replaced with your rewritten local versions. If others have pushed new commits since, the push is rejected.
 }
 git-force-push-confirm-button = Force Push
+git-push-rejected = { $count ->
+    [one] The push was rejected because the upstream has 1 new commit
+   *[other] The push was rejected because the upstream has { $count } new commits
+}
+git-push-rejected-detail = Choose how to combine them with your local commits. The push is then tried again.
+git-push-rejected-rebase = Rebase
+git-push-rejected-merge = Merge
+git-push-remote-changed = The remote URL changed. Confirm the push destination again.
 git-force-push-to-confirm = Force push to “{ $remote }/{ $target }”?
 git-force-push-to-confirm-detail =
     Replacing the remote branch with “{ $source }” may discard remote-only commits.

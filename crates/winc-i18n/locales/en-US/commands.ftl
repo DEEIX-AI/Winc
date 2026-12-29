@@ -541,7 +541,7 @@ cmd-cli-plugin-import-converted =
 ## Keyboard Shortcuts page: command scopes and groups
 
 cmd-when-editor = Editor
-cmd-when-markdown = Markdown preview
+cmd-when-markdown = Markdown editing
 cmd-when-editor-or-find = Editor, Find Bar
 cmd-when-replace-input = Replace Field
 cmd-when-panel = Search View

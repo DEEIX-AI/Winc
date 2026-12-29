@@ -22,6 +22,11 @@ impl App {
     pub(in crate::app) fn run_action(&mut self, action: Action) -> bool {
         use Action::*;
 
+        if matches!(action, Copy | Cut | Paste | SelectAll | Undo | Redo)
+            && self.canvas_edit(action)
+        {
+            return true;
+        }
         if !self.action_available(action) {
             return false;
         }
@@ -413,7 +418,7 @@ impl App {
             }
             DuplicateLineOrSelection => editing(self, Command::Duplicate),
             JoinLines => editing(self, Command::JoinLines),
-            ExpandSelection => editing(self, Command::ExpandSelection),
+            ExpandSelection => self.expand_selection(),
             ShrinkSelection => editing(self, Command::ShrinkSelection),
             SelectLine => editing(self, Command::SelectLine),
             AddCursorAbove => self.add_cursor_vertically(false),

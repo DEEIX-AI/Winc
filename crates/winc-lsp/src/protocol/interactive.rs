@@ -19,6 +19,8 @@ pub struct InteractiveOptions {
     pub prepare_rename: bool,
     /// 是否支持查找文档内同一符号的其他出现。
     pub highlights: bool,
+    /// 是否支持查询位置所在的各层语法结构。
+    pub selection_ranges: bool,
     /// 是否支持代码操作。
     pub code_actions: bool,
     /// 是否声明了全文自动修复（`codeActionKinds` 含 `source.fixAll` 或其子类别）。
@@ -454,6 +456,7 @@ pub(super) fn options(caps: Value<'_>, provider: impl Fn(&str) -> bool) -> Inter
             .field("renameProvider")
             .is_some_and(|v| flag(v, "prepareProvider")),
         highlights: provider("documentHighlightProvider"),
+        selection_ranges: provider("selectionRangeProvider"),
         code_actions: provider("codeActionProvider"),
         fix_all: declares("source.fixAll"),
         organize_imports: declares("source.organizeImports"),
@@ -622,6 +625,28 @@ pub(crate) fn highlights(value: Value<'_>) -> Option<Vec<Range>> {
     } else {
         list(value, |item| range(item.field("range")?))
     }
+}
+
+/// 解码各位置所在的语法结构，每个位置的范围由内到外排列。空值表示没有结果。
+pub(crate) fn selection_ranges(value: Value<'_>) -> Option<Vec<Vec<Range>>> {
+    if value.is_null() {
+        return Some(Vec::new());
+    }
+    let chain = |item: Value<'_>| {
+        let mut chain = Vec::new();
+        let mut next = Some(item);
+        while let Some(item) = next.filter(|item| !item.is_null()) {
+            chain.push(range(item.field("range")?)?);
+            next = item.field("parent");
+        }
+        Some(chain)
+    };
+    Some(
+        value
+            .array()?
+            .map(|item| chain(item).unwrap_or_default())
+            .collect(),
+    )
 }
 
 /// 解码联动编辑的范围，空值或没有范围表示该处没有联动。
@@ -823,6 +848,8 @@ pub enum InteractiveRequest {
     PrepareRename(Position),
     /// 查找该位置的符号在文档内的各处出现。
     Highlights(Position),
+    /// 查询各位置所在的各层语法结构。
+    SelectionRanges(Vec<Position>),
     /// 查询该位置的联动编辑范围，例如成对的标签名。
     LinkedEditing(Position),
     /// 请求修改名称。
@@ -895,6 +922,8 @@ pub enum InteractiveResponse {
     PrepareRename(Option<RenameTarget>),
     /// 同一符号在文档内各处出现的范围。
     Highlights(Vec<Range>),
+    /// 各位置所在的语法结构，由内到外排列。
+    SelectionRanges(Vec<Vec<Range>>),
     /// 联动编辑的范围。
     LinkedEditing(LinkedRanges),
     /// 重命名带来的工作区修改。
@@ -948,6 +977,8 @@ pub(crate) enum InteractiveKind {
     PrepareRename,
     /// 符号的各处出现。
     Highlights,
+    /// 各层语法结构。
+    SelectionRanges,
     /// 联动编辑的范围。
     LinkedEditing,
     /// 重命名。
@@ -994,6 +1025,7 @@ impl InteractiveRequest {
             Self::Folding => K::Folding,
             Self::PrepareRename(_) => K::PrepareRename,
             Self::Highlights(_) => K::Highlights,
+            Self::SelectionRanges(_) => K::SelectionRanges,
             Self::LinkedEditing(_) => K::LinkedEditing,
             Self::Rename { .. } => K::Rename,
             Self::Actions { .. } => K::Actions,
@@ -1023,6 +1055,7 @@ impl InteractiveRequest {
             Self::Folding => caps.folding,
             Self::PrepareRename(_) => caps.prepare_rename,
             Self::Highlights(_) => caps.highlights,
+            Self::SelectionRanges(_) => caps.selection_ranges,
             Self::LinkedEditing(_) => caps.linked_editing,
             Self::Rename { .. } => caps.rename,
             Self::Actions {
@@ -1066,6 +1099,7 @@ pub(crate) fn interactive_response(
         K::PrepareRename if value.is_null() => R::PrepareRename(None),
         K::PrepareRename => R::PrepareRename(Some(prepare_rename(value)?)),
         K::Highlights => R::Highlights(highlights(value)?),
+        K::SelectionRanges => R::SelectionRanges(selection_ranges(value)?),
         K::LinkedEditing => R::LinkedEditing(linked_ranges(value)?),
         K::Rename if value.is_null() => R::Rename(None),
         K::Rename => R::Rename(Some(workspace_edit(value, windows)?)),

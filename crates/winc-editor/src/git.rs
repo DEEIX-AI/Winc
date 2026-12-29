@@ -39,8 +39,8 @@ pub use remote::{
     CloneProgress, PluginTrees, Remote, TagTarget, repository_dir_name, valid_dir_name,
 };
 pub use sync::{
-    Carried, MINIMUM_VERSION, Outgoing, REVIEW_PREFIX, SyncSettings, Synced, TransferPreview,
-    review_branch,
+    Carried, MINIMUM_VERSION, Outgoing, Pushed, REVIEW_PREFIX, RejectedPush, SyncSettings, Synced,
+    TransferPreview, review_branch,
 };
 pub use web::{Forge, WebRepo};
 mod discover;

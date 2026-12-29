@@ -137,6 +137,8 @@ struct CatalogAssets {
     page_icons: Vec<Option<interface::Icon>>,
     /// 各文件图标条目的 SVG 图标，顺序同清单中的条目。
     file_icons: Vec<Option<interface::Icon>>,
+    /// 各目录图标条目的 SVG 图标，顺序同清单中的条目。
+    directory_icons: Vec<Option<interface::Icon>>,
 }
 
 /// 一个安装目录及其清单读取结果。

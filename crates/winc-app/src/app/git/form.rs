@@ -313,7 +313,7 @@ impl App {
             repos,
         } = preview;
         let (branch, tracked) = match &source {
-            PushSource::Branch(name) => self.tracking(Some(name)),
+            PushSource::Current(name) | PushSource::Branch(name) => self.tracking(Some(name)),
             PushSource::Head | PushSource::Commit(_) => self.tracking(None),
         };
         let (remote, target) = match (&intent, destination, tracked) {
@@ -506,6 +506,7 @@ impl App {
         if self.picker_chooses_form_base() {
             self.close_picker();
         }
+        self.cancel_clone_connection();
         let Some(dialog) = self.overlays.form_dialog.take() else {
             return;
         };
@@ -971,9 +972,12 @@ impl App {
             }
             return;
         }
+        let kind = dialog.kind.clone();
+        if matches!(kind, FormKind::Clone(_)) && self.connect_clone_parent() {
+            return;
+        }
         // 须在发起操作前记录编号：没有窗口时（测试中）后台操作会同步完成。
         let next = self.git.branch.started + 1;
-        let kind = dialog.kind.clone();
         if let Some(dialog) = &mut self.overlays.form_dialog {
             dialog.running = Some(next);
             dialog.error = None;

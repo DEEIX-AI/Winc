@@ -392,8 +392,9 @@ impl App {
             ScrollTarget::Table => self.scroll_table(sx, sy, origin),
             ScrollTarget::Page(id) => {
                 self.pan_document(id, (x, y), sx);
-                // 表格优先接收横向滚动，代码框优先接收纵向滚动。
+                // 树形列表只取主方向，表格优先接收横向滚动，代码框优先接收纵向滚动。
                 if !self.preview_error_input(id, (x, y), Some(dy))
+                    && (sx.abs() <= sy.abs() || !self.scroll_page_across(id, (x, y), sx))
                     && (sx == 0.0 || !self.scroll_page_table(id, (x, y), sx))
                     && !self.scroll_code_cell(id, (x, y), dy)
                 {

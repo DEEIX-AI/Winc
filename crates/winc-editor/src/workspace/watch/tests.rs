@@ -175,6 +175,10 @@ fn distribution_watchers_become_reliable_only_after_starting_and_rescan_once() {
     assert_eq!(seen.paths, [file]);
     assert!(seen.git);
     assert!(!seen.rescan);
+    // 只监视未被忽略的目录时断线，恢复连接后仍应重新启动监视。
+    let (filtered, _) = in_distro(&dir, r#"printf 'S\0I\0'"#);
+    assert!(eventually(|| filtered.exited()));
+    assert!(!filtered.take_limit());
     let _ = fs::remove_dir_all(&dir);
 }
 

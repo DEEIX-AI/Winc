@@ -207,6 +207,8 @@ impl App {
         if self.git.repositories.len() >= 2 {
             let all = MenuCommand::CommitAllRepositories;
             view.push(MenuEntry::Item(all, true));
+            let group = MenuCommand::CommitGroupRepositories;
+            view.push(MenuEntry::Item(group, self.commit_all_repositories()));
         }
         view.extend([
             MenuEntry::Item(MenuCommand::CommitExpandAll, !all_expanded),
@@ -354,6 +356,7 @@ impl App {
                 }
             }
             MenuCommand::CommitAllRepositories => self.toggle_all_repositories(),
+            MenuCommand::CommitGroupRepositories => self.toggle_repository_groups(),
             MenuCommand::CommitStagingArea | MenuCommand::CommitChangeList => {
                 if self.git.commit.staging() != (command == MenuCommand::CommitStagingArea) {
                     self.toggle_staging_area();

@@ -202,3 +202,51 @@ fn settings_remembers_page_and_scroll_without_overriding_explicit_targets() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 查找命令在编辑区优先于全局单键和以此键开头的组合键。只有同范围改绑才会让出该键。
+#[test]
+fn shortcut_editor_distinguishes_scope_priority_from_reassignment() {
+    use winc_keymap::{Action, RowId, When};
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Keys);
+    let (key, _) = app.current_keys(Action::FindNext)[0];
+    let table = winc_keymap::current();
+    let matches = |app: &App| app.settings.key_edit.as_ref().unwrap().matches(&table);
+
+    app.start_key_edit(RowId::Action(Action::GitShowLog), true);
+    for _ in 0..2 {
+        app.key_edit_stroke(key);
+        let found = matches(&app);
+        assert_eq!(found.priorities, [(Action::FindNext, When::EditorOrFind)]);
+        assert!(found.conflicts.is_empty());
+    }
+
+    app.start_key_edit(RowId::Action(Action::FindPrevious), true);
+    app.key_edit_stroke(key);
+    let found = matches(&app);
+    assert!(found.priorities.is_empty());
+    assert!(found.conflicts.contains(&Action::FindNext));
+}
+
+/// 「新建终端」的终端专用键被占用后，再改绑仍会覆盖同范围的「滚动到顶部」。
+#[test]
+fn shortcut_reassignment_uses_all_preset_scopes() {
+    use winc_keymap::{Action, Context, Custom, Lookup, Os, Preset, parse_spec};
+    let mut custom = Custom::default();
+    custom.set(Action::CloseTerminal, vec![parse_spec("cmd+t").unwrap()]);
+    let table = custom.apply(Preset::VsCode, Os::Mac);
+    let key = parse_spec("cmd+home").unwrap();
+    let mut edit = KeyEdit::for_action(Action::NewTerminal, Preset::VsCode, Os::Mac);
+    edit.recorded = Some(key);
+    let found = edit.matches(&table);
+    assert_eq!(found.conflicts, [Action::ScrollTerminalTop]);
+    assert!(found.priorities.is_empty());
+
+    custom.set(Action::NewTerminal, vec![key]);
+    let saved = custom.apply(Preset::VsCode, Os::Mac);
+    assert_eq!(
+        winc_keymap::lookup(&saved, key.0, None, Context::Terminal),
+        Lookup::Run(vec![Action::NewTerminal])
+    );
+}

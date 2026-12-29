@@ -276,7 +276,7 @@ pub struct FileIndex {
     files: Arc<Files>,
     /// 本窗口打开过、属于工作区但未被遍历收录的相对路径。排在索引文件的下标之后。
     opened: Vec<String>,
-    /// 快速打开中输入的工作区以外的文件：显示的路径（以 `/` 分隔）和完整路径，排在 `opened`
+    /// 快速打开中输入的文件表以外的文件：显示的路径（以 `/` 分隔）和完整路径，排在 `opened`
     /// 之后，见 [`Self::outside`]。
     outside: Option<(String, PathBuf)>,
     narrowing: Narrowing,
@@ -649,7 +649,7 @@ impl FileIndex {
         self.opened = missing;
     }
 
-    /// 把工作区以外的文件 `path` 列为一项，返回它在快速打开结果中的下标；它不参与查找，
+    /// 把文件表以外的文件 `path` 列为一项，返回它在快速打开结果中的下标；它不参与查找，
     /// 下一次列出时换成新输入的。
     pub fn outside(&mut self, path: PathBuf) -> usize {
         let shown = winc_backend::display(&path)
@@ -722,7 +722,7 @@ impl FileIndex {
     }
 
     /// 返回绝对路径在工作区文件表中的显示路径，附加目录带有各自的前缀。
-    fn relative(&self, path: &Path) -> Option<String> {
+    pub fn relative(&self, path: &Path) -> Option<String> {
         let inside = |(label, folder): &(String, PathBuf)| {
             let relative = relative_in(folder, path)?;
             Some(format!("{label}/{relative}"))

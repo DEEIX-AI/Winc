@@ -961,7 +961,7 @@ impl App {
             PromptKind::RenameChangelist { root, id } => {
                 self.rename_changelist(root, id, &input);
             }
-            PromptKind::VimSearch { .. } | PromptKind::VimCommand => {
+            PromptKind::VimSearch { .. } | PromptKind::VimCommand | PromptKind::VimFilter(_) => {
                 self.vim_prompt_submit(&input);
             }
         }

@@ -356,8 +356,8 @@ pub(super) enum Answer {
     Error(Box<live::Failure>, Option<f64>),
     Map(Box<mapping::Response>),
     Pixels(Pixels),
-    /// 画布的新图片，内容没有变化时留空。
-    Frame(Option<Pixels>),
+    /// 画布的新图片，内容没有变化时留空，和插件交出的要复制的文字。
+    Frame(Option<Pixels>, Option<String>),
     Text(Box<text::Layer>),
 }
 
@@ -429,7 +429,10 @@ pub(super) fn decode(
         }
         Kind::Vector(_) if body.len() <= 1 << 20 => Answer::Vector(vector::Page::parse(result)?),
         Kind::Vector(_) => return None,
-        Kind::Frame(shot) => Answer::Frame(shot.read(result, token, lease)?),
+        Kind::Frame(shot) => {
+            let copied = result.get("clipboard").and_then(Json::as_str);
+            Answer::Frame(shot.read(result, token, lease)?, copied.map(str::to_owned))
+        }
         Kind::Map(_) => Answer::Map(Box::new(mapping::Response::read(result)?)),
         Kind::Tile(d) => {
             let tile = d.tile;

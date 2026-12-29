@@ -1213,6 +1213,7 @@ impl App {
                 self.remember_session();
             }
             self.relayout();
+            self.clamp_text_scroll();
             self.request_redraw();
         }
         taken

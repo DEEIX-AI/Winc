@@ -597,7 +597,7 @@ impl App {
             Drag::Scrollbar {
                 bar: bar @ Scrollbar::Page(_),
                 grab,
-            } => self.drag_page_bar(bar, y, grab),
+            } => self.drag_page_bar(bar, (x, y), grab),
             Drag::Scrollbar {
                 bar: Scrollbar::Markdown,
                 grab,

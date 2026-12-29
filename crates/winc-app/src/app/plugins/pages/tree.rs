@@ -773,6 +773,8 @@ pub(crate) struct PageTree {
     pub roots: Nodes,
     /// 是否使用宽正文列。
     pub wide: bool,
+    /// 选中文字的右键菜单中附加的菜单项：标识和文字。
+    pub selection_menu: Arc<[(String, String)]>,
     /// 内容的版本号，每棵新的或改过的树各不相同，布局据此判断是否重排。
     pub revision: u64,
     /// 内容中是否有动画节点（含未显示的标签页中的），没有时不必为播放做任何事。
@@ -791,6 +793,7 @@ impl PageTree {
         let mut tree = Self {
             roots: roots.into(),
             wide: false,
+            selection_menu: Arc::default(),
             revision: 0,
             animated: false,
             players: Vec::new(),
@@ -819,6 +822,7 @@ impl PageTree {
     pub(in crate::app::plugins) fn hash(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
         self.wide.hash(&mut hasher);
+        self.selection_menu.hash(&mut hasher);
         self.roots.hash(&mut hasher);
         hasher.finish()
     }

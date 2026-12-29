@@ -285,6 +285,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
             crate::app::CommitSort::Status => t!("menu-commit-sort-status"),
         },
         MenuCommand::CommitAllRepositories => t!("menu-commit-all-repositories"),
+        MenuCommand::CommitGroupRepositories => t!("menu-commit-group-repositories"),
         MenuCommand::CommitStagingArea => t!("menu-commit-staging-area"),
         MenuCommand::CommitExpandAll => t!("menu-commit-expand-all"),
         MenuCommand::CommitCollapseAll => t!("menu-commit-collapse-all"),

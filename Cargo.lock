@@ -3599,6 +3599,7 @@ dependencies = [
  "notify 9.0.1",
  "winc-backend",
  "winc-config",
+ "winc-search",
 ]
 
 [[package]]

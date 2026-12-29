@@ -4,7 +4,7 @@ use super::*;
 use crate::app::{App, Reveal, ThumbLook};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
-use winc_layout::{Scrollbar, scrollbar_thumb};
+use winc_layout::{Scrollbar, hscrollbar_thumb, scrollbar_thumb};
 
 /// 一条可见的滚动条。
 #[derive(Debug)]
@@ -15,6 +15,8 @@ pub(crate) struct PageBar {
     pub key: Option<Arc<str>>,
     /// 容器是否在末尾跟随新增内容。
     pub end: bool,
+    /// 是否为树形列表的横向滚动条。
+    pub across: bool,
     /// 完整轨道。
     pub track: Rect,
     /// 与外层视口的交集。
@@ -46,9 +48,37 @@ impl PageBars {
         scroll: f32,
         max: f32,
     ) -> Option<(Rect, ThumbLook)> {
-        static SERIAL: AtomicU64 = AtomicU64::new(0);
         let thumb = scrollbar_thumb(track, scroll, track.h + max)?;
+        let end = container.is_some_and(|(_, end)| end);
         let key = container.map(|(id, _)| id);
+        let look = self.add(app, (key, end, false), (track, clip), thumb, (scroll, max));
+        Some((thumb, look))
+    }
+
+    /// 记录可横向滚动的树形列表 `id`，`track` 是它的可见范围。
+    pub(crate) fn show_across(
+        &mut self,
+        app: &mut App,
+        id: &Arc<str>,
+        track: Rect,
+        (scroll, max): (f32, f32),
+    ) -> Option<(Rect, ThumbLook)> {
+        let thumb = hscrollbar_thumb(track, scroll, track.w + max)?;
+        let place = (track, track);
+        let look = self.add(app, (Some(id), false, true), place, thumb, (scroll, max));
+        Some((thumb, look))
+    }
+
+    /// 记下滑块为 `thumb` 的滚动条，返回滑块的显示状态。
+    fn add(
+        &mut self,
+        app: &mut App,
+        (key, end, across): (Option<&Arc<str>>, bool, bool),
+        (track, clip): (Rect, Rect),
+        thumb: Rect,
+        (scroll, max): (f32, f32),
+    ) -> ThumbLook {
+        static SERIAL: AtomicU64 = AtomicU64::new(0);
         let previous = self.items.get(self.used).filter(|b| b.key.as_ref() == key);
         let (bar, mut reveal) = match previous {
             Some(b) => (b.bar, b.reveal),
@@ -75,7 +105,8 @@ impl PageBars {
         let item = PageBar {
             bar,
             key: key.cloned(),
-            end: container.is_some_and(|(_, end)| end),
+            end,
+            across,
             track,
             clip: track.intersect(clip),
             thumb,
@@ -88,7 +119,7 @@ impl PageBars {
             self.items[self.used] = item;
         }
         self.used += 1;
-        Some((thumb, look))
+        look
     }
 
     /// 与滚动条共用下一次唤醒时刻。

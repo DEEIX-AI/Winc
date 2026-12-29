@@ -1,7 +1,9 @@
 //! 在文件所在的主机上核对访问范围和文件大小。
 
 pub(super) mod anchor;
+mod range;
 pub use anchor::{same_path, strip_root_relative};
+pub use range::Patch;
 
 use std::ffi::OsStr;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -364,7 +366,7 @@ impl FileAccess<'_> {
             }
             Ok(())
         };
-        self.local(path, Some(copy), Some(version), protected, None)
+        self.local(path, Some(copy), Some(version), protected, None, None)
             .map(drop)
     }
 
@@ -385,7 +387,7 @@ impl FileAccess<'_> {
             return session.file(path, self, data, version, protected, out);
         }
         let write = data.map(|bytes| move |out: &mut dyn io::Write| out.write_all(bytes));
-        self.local(path, write, version, protected, out)
+        self.local(path, write, version, protected, out, None)
     }
 
     fn local(
@@ -395,6 +397,7 @@ impl FileAccess<'_> {
         version: Option<&mut Option<Metadata>>,
         protected: &[PathBuf],
         mut out: Option<&mut dyn io::Write>,
+        range: Option<(u64, usize)>,
     ) -> io::Result<Vec<u8>> {
         let writing = write.is_some();
         let (resolved, anchor) = self.target(path, writing)?;
@@ -527,7 +530,12 @@ impl FileAccess<'_> {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
         }
-        let mut input = file.take((self.limit as u64).saturating_add(1));
+        let mut length = (self.limit as u64).saturating_add(1);
+        if let Some((offset, len)) = range {
+            io::Seek::seek(&mut &file, io::SeekFrom::Start(offset))?;
+            length = len as u64;
+        }
+        let mut input = file.take(length);
         let mut bytes = Vec::new();
         let mut count = 0;
         let mut buffer = vec![0; 64 << 10];

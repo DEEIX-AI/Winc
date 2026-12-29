@@ -3,6 +3,33 @@
 
 use super::*;
 
+#[test]
+fn an_absolute_path_in_an_extra_folder_opens_the_exact_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = winc_config::files::canonicalize(dir.path()).unwrap();
+    let main = root.join("main");
+    let other = root.join("other");
+    std::fs::create_dir(&main).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let path = other.join("a b.rs");
+    std::fs::write(&path, "first\nsecond").unwrap();
+    std::fs::write(other.join("ab.rs"), "").unwrap();
+
+    let mut app = app_with(&main, false);
+    app.add_folder(&other);
+    app.open_picker();
+    assert_eq!(app.overlays.picker.index.indexed(&path), Some(true));
+    app.overlays
+        .picker
+        .input
+        .set_text(&format!("{}:2:3", path.display()));
+    app.picker_refresh();
+    app.picker_accept();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_ref(), Some(&path));
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (1, 2));
+}
+
 /// 选中的是只在最近打开中的文件（被忽略）时后台换了文件表：换表以后仍选中它，回车打开的
 /// 还是它。
 #[test]

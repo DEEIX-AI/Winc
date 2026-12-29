@@ -54,7 +54,7 @@ impl Document {
             self.history.seal();
             return true;
         }
-        let Some(saved) = snapshot(&self.text) else {
+        let Some(saved) = self.text.snapshot() else {
             return false;
         };
         Tracked {
@@ -114,7 +114,7 @@ impl Document {
         let Some(inserted) = self.replacement(command).filter(|_| size > EDIT_LIMIT) else {
             return false;
         };
-        let Some(snapshot) = snapshot(&self.text) else {
+        let Some(snapshot) = self.text.snapshot() else {
             return false;
         };
         self.keep_provisional_for_command();
@@ -200,12 +200,4 @@ impl Document {
             _ => return None,
         })
     }
-}
-
-/// 复制文本 `text`：大文件只复制片段表，复制文件句柄失败（打开的文件太多）时返回 `None`。
-pub(super) fn snapshot(text: &Content) -> Option<Content> {
-    Some(match text {
-        Content::Rope(rope) => Content::Rope(rope.clone()),
-        Content::Large(large) => Content::Large(Box::new(large.try_clone().ok()?)),
-    })
 }

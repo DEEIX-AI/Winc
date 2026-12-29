@@ -814,6 +814,8 @@ pub enum MenuCommand {
     CommitSortBy(crate::app::CommitSort),
     /// 提交视图：在当前仓库的更改之后列出其他仓库的更改（开着时打勾）。
     CommitAllRepositories,
+    /// 提交视图：列出多个仓库时把没有更改的仓库收在末尾的一组里（开着时打勾）。
+    CommitGroupRepositories,
     /// 提交视图：显示暂存区，列表分出「已暂存的更改」一组（开着时打勾）。
     CommitStagingArea,
     /// 提交视图的「⋯」：展开所有组和目录。

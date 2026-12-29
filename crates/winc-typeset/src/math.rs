@@ -606,7 +606,7 @@ impl Math<'_, '_, '_> {
         if !big {
             return Laid::new(self.glyphs(text, Font::Roman, env), Class::Op);
         }
-        let integral = matches!(text, "∫" | "∬" | "∭" | "∮" | "∯");
+        let integral = matches!(text, "∫" | "∬" | "∭" | "⨌" | "∮" | "∯" | "∰");
         let factor = match (env.level == Level::Display, integral) {
             (true, true) => 2.0,
             (true, false) => 1.45,

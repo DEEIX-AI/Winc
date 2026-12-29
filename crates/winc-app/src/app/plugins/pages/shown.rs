@@ -171,6 +171,8 @@ type ScrollAnchor = (Option<Arc<str>>, Arc<str>, Option<Arc<str>>, f32);
 pub(crate) enum Reveal {
     /// 仅定位节点。
     Node(String),
+    /// 定位节点并使其位于可见范围的顶端。
+    Top(String),
     /// 定位后接收输入，可指定将光标移至开头或末尾。
     Field(String, Option<bool>),
 }
@@ -179,7 +181,7 @@ impl std::ops::Deref for Reveal {
     type Target = str;
     fn deref(&self) -> &str {
         match self {
-            Self::Node(id) | Self::Field(id, _) => id,
+            Self::Node(id) | Self::Top(id) | Self::Field(id, _) => id,
         }
     }
 }
@@ -624,16 +626,19 @@ impl PluginPage {
             return;
         };
         if self.view.anim_revision != tree.revision {
+            let mut across = tree.item_trees();
+            across.retain(|(_, list)| list.scroll_x);
             self.view.offsets.retain(|id, _| {
-                matches!(
-                    tree.scroll_box(id).map(|node| &node.kind),
-                    Some(NodeKind::DocumentView(_))
-                        | Some(NodeKind::Box {
-                            max_height: Some(_),
-                            ..
-                        })
-                        | Some(NodeKind::Box { grow: true, .. })
-                )
+                across.iter().any(|(key, _)| *key == id)
+                    || matches!(
+                        tree.scroll_box(id).map(|node| &node.kind),
+                        Some(NodeKind::DocumentView(_))
+                            | Some(NodeKind::Box {
+                                max_height: Some(_),
+                                ..
+                            })
+                            | Some(NodeKind::Box { grow: true, .. })
+                    )
             });
         }
         if !self.view.toggled.is_empty() || !self.view.links.is_empty() {
@@ -826,6 +831,14 @@ impl PluginPage {
             current.is_some_and(|i| index.order[i].1),
             *lands,
         ))
+    }
+
+    /// 选中文字的右键菜单中附加的菜单项，页面脱离进程后没有。
+    pub(in crate::app::plugins) fn selection_menu(&self) -> Arc<[(String, String)]> {
+        match &self.state {
+            PageState::Ready(tree) if !self.detached() => tree.selection_menu.clone(),
+            _ => Arc::default(),
+        }
     }
 
     /// 等待附件期间节点可能被替换、隐藏或禁用。富文本链接和图片热点没有独立的节点。

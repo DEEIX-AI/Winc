@@ -807,6 +807,7 @@ impl App {
             | UserEvent::Counted
             | UserEvent::BackedUp
             | UserEvent::Replaced
+            | UserEvent::SearchExported
             | UserEvent::Wrapped
             | UserEvent::Compared
             | UserEvent::FilesCompared
@@ -827,6 +828,10 @@ impl App {
             }
             UserEvent::GitSwitchBranch(branch, stash) => self.switch_branch(branch, stash),
             UserEvent::GitForcePush => self.run_git_sync(true),
+            UserEvent::GitPullAndPush(push, rebase) => self.pull_and_push(push, rebase),
+            UserEvent::GitPushCanceled(message) => {
+                self.notify_with(NoticeKind::Error, message, NoticeAction::GitOutput);
+            }
             UserEvent::GitForcePushDialog => self.submit_forced_push(),
             UserEvent::GitCommitTodo(ok) => self.todo_confirmed(ok),
             UserEvent::GitSyncConfirmed(never) => self.sync_confirmed(never),

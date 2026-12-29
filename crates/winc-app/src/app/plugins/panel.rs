@@ -257,7 +257,7 @@ impl App {
 
     /// 展开面板并显示插件 `plugin` 的面板页面 `page`，键盘焦点交给页面。页面第一次显示时登记
     /// 页面，进程已在运行时告诉进程页面已打开，没有运行时启动它。
-    fn show_plugin_panel_page(&mut self, plugin: &str, page: &str) {
+    pub(super) fn show_plugin_panel_page(&mut self, plugin: &str, page: &str) {
         if !self.code_page_in_panel(plugin, page) {
             return;
         }
