@@ -21,6 +21,29 @@ fn active_name(app: &App) -> String {
     app.editor.active().unwrap().name().into_owned()
 }
 
+/// 后退时复用预览标签，编辑后再前进时保留未保存的修改。
+#[test]
+fn history_reuses_preview_tabs_but_keeps_edits() {
+    let dir = sample_folder("history-preview");
+    let mut app = app_with(&dir, false);
+    app.config.preview_on_click = Some(true);
+    for file in ["a.txt", "short.rs"] {
+        app.preview_path(&dir.join(file));
+        app.track_navigation();
+    }
+
+    app.navigate_history(false);
+    assert_eq!(active_name(&app), "a.txt");
+    assert_eq!(app.editor.tab_count(), 1);
+    let edited = app.editor.active().unwrap().id;
+    app.run(winc_editor::Command::Insert("draft".into()));
+    app.navigate_history(true);
+    assert_eq!(active_name(&app), "short.rs");
+    assert_eq!(app.preview_index(), app.editor.active);
+    assert!(app.editor.document(edited).unwrap().is_dirty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn a_member_call_goes_to_the_receiver_type_not_the_same_name_here() {
     let dir = winc_config::files::canonicalize(sample_folder("definition-receiver")).unwrap();
