@@ -1,6 +1,8 @@
 //! 智能体插件的事件循环。输入线程只拆帧，全部任务和标签状态由主循环维护。
+mod context;
 mod events;
 mod pages;
+mod review;
 #[cfg(test)]
 mod tests;
 mod wire;
@@ -41,6 +43,7 @@ struct Tab {
     width: u64,
     options_open: bool,
     draft: String,
+    mentions: Vec<String>,
     images: Vec<Json>,
     auto: bool,
     previous: Vec<Json>,
@@ -60,6 +63,9 @@ struct Host {
     preferred: String,
     available: Vec<&'static catalog::Agent>,
     next: u64,
+    editor_request: Option<(u64, Option<String>)>,
+    reviews: BTreeMap<String, review::Review>,
+    drafts: BTreeMap<String, String>,
     out: Vec<Json>,
 }
 impl Host {
@@ -107,6 +113,9 @@ impl Host {
             r.shutdown();
         }
         self.tabs.clear();
+        self.editor_request = None;
+        self.drafts.clear();
+        self.reviews.clear();
         self.active = None;
         self.places.clear();
         self.search.clear();
@@ -150,6 +159,11 @@ impl Host {
             match change {
                 Signal::List => redraw = true,
                 Signal::Task(id) => {
+                    if let Some(review) = self.reviews.get_mut(&id)
+                        && let Some(task) = self.runner.as_ref().and_then(|r| r.task(&id))
+                    {
+                        review.finish(task);
+                    }
                     let tabs: Vec<_> = self
                         .tabs
                         .iter()
@@ -251,6 +265,7 @@ pub fn run() -> io::Result<()> {
                         host.setup(&settings);
                         host.panel();
                     }
+                    "" => host.reply(&msg),
                     _ => host.handle(method, p),
                 }
             }

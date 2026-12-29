@@ -7,6 +7,7 @@
   "version": "0.1.0",
   "winc": ">=0.4.0",
   "permissions": [
+    "edit",
     {
       "kind": "process",
       "command": "${plugin:dir}/.winc-bin/winc-agent"
@@ -51,6 +52,14 @@
         "opens": [
           "*.wincagent"
         ]
+      }
+    ],
+    "menus": [
+      {
+        "command": "main:winc.agents.selection",
+        "where": ["selection"],
+        "title": "%selection%",
+        "icon": "winc:generate"
       }
     ],
     "buttons": [

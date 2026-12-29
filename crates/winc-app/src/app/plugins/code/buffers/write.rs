@@ -235,10 +235,41 @@ impl Resolved {
     }
 }
 
+/// 比较原始字节和编辑器解码后的文字。拒绝换行转换、重定向、编码变化或缺失文件。
+fn check_expected(
+    resolved: &Resolved,
+    snapshot: Option<&Snapshot>,
+    expected: &str,
+    replacement: &str,
+) -> Result<(), Failure> {
+    let (rope, ending) = match (&resolved.disk, snapshot) {
+        (Disk::Current, Some(doc)) if doc.encoding == winc_editor::Encoding::Utf8 => {
+            (&doc.text, doc.ending)
+        }
+        (Disk::Text(opened), None) => {
+            let rope = opened.editable_rope().ok_or_else(changed)?;
+            (rope, LineEnding::detect(rope))
+        }
+        _ => return Err(changed()),
+    };
+    if rope != expected
+        || winc_editor::normalize_newlines(replacement, ending.as_str()) != replacement
+        || disk_digest(&resolved.path).map_err(|_| changed())?
+            != <[u8; 32]>::from(Sha256::digest(expected.as_bytes()))
+    {
+        return Err(changed());
+    }
+    resolved.check_version(&resolved.requested)
+}
+
 /// 排队等待执行的请求内容。
 pub(super) enum Kind {
     /// `winc/writeFile`。
-    Write { file: FileRef, text: String },
+    Write {
+        file: FileRef,
+        text: String,
+        expected: Option<String>,
+    },
     /// `winc/rejectChanges`，`None` 表示全部。
     Reject(Option<Vec<FileRef>>),
     /// 保留此前所有已排队写入的结果。
@@ -465,13 +496,19 @@ impl App {
                     }
                     Ok(Prepared::Write(result)) => result.and_then(|pair| {
                         let (resolved, written) = *pair;
+                        let guarded = job.method == "winc/replaceIfUnchanged";
+                        let key = self.editor.document_path(&resolved.path);
                         self.write_buffer(
                             plugin,
                             resolved,
                             written.text.clone(),
                             Some(written),
                             None,
-                        )
+                        )?;
+                        if guarded {
+                            self.code_changes(plugin).forget(Some(&[key]));
+                        }
+                        Ok(())
                     }),
                     Ok(Prepared::Reject(path, result)) => {
                         let outcome = match result {
@@ -536,7 +573,11 @@ impl App {
         let root = self.editor.root().map(Path::to_owned);
         let mut remaining = Vec::new().into_iter();
         let result = match &mut job.kind {
-            Kind::Write { file, text } => {
+            Kind::Write {
+                file,
+                text,
+                expected,
+            } => {
                 let path = (self.code_reach(file).ok()).filter(|p| !winc_backend::is_remote(p));
                 let Some(path) = path else {
                     let shown = match file {
@@ -570,12 +611,19 @@ impl App {
                     .and_then(|p| p.code.changes.get(plugin))
                     .and_then(|changes| changes.get(&key))
                     .map(|b| b.saved);
+                let expected = expected.take();
+                if expected.is_some() && saved.is_some() {
+                    return Err(changed());
+                }
                 let text = std::mem::take(text);
                 self.prepare_write(plugin, move || {
                     let result = prepare(&path, &workspace, Mode::Write, saved, snapshot.as_ref());
-                    Prepared::Write(
-                        result.map(|resolved| resolved.writing(text, snapshot, saved.is_none())),
-                    )
+                    Prepared::Write(result.and_then(|resolved| {
+                        if let Some(expected) = expected {
+                            check_expected(&resolved, snapshot.as_ref(), &expected, &text)?;
+                        }
+                        Ok(resolved.writing(text, snapshot, saved.is_none()))
+                    }))
                 })
             }
             Kind::Keep(paths) => {
@@ -950,5 +998,26 @@ impl App {
     pub(super) fn code_changes(&mut self, plugin: &str) -> &mut Changes {
         let code = &mut self.plugins.get_or_insert_with(Box::default).code;
         code.changes.entry(plugin.to_owned()).or_default()
+    }
+}
+
+#[cfg(test)]
+mod guarded_tests {
+    use super::*;
+
+    #[test]
+    fn guarded_write_checks_exact_bytes_and_existence() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("example.txt");
+        std::fs::write(&path, "after\n").unwrap();
+        let read = || prepare(&path, dir.path(), Mode::Write, None, None).unwrap();
+        let prepared = read();
+        assert!(check_expected(&prepared, None, "after\n", "before\n").is_ok());
+        assert!(check_expected(&prepared, None, "wrong", "before").is_err());
+        std::fs::write(&path, "later\n").unwrap();
+        assert!(check_expected(&prepared, None, "after\n", "before").is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(check_expected(&read(), None, "", "before").is_err());
+        assert!(!path.exists());
     }
 }

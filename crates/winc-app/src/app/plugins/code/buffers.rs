@@ -36,6 +36,12 @@ pub(super) enum BufferRequest {
     ReadUnsaved(FileRef),
     /// 只带文字的 `winc/writeFile`：有 `edit` 权限时经缓冲区写入。
     Write { file: FileRef, text: String },
+    /// 仅当已有本地文件仍为指定内容时替换，不回退到普通文件写入。
+    Replace {
+        file: FileRef,
+        text: String,
+        expected: String,
+    },
     /// `winc/getBaseline`。
     Baseline(FileRef),
     /// `winc/listChanges`。
@@ -78,6 +84,24 @@ pub(super) fn plain_write(params: &Json, file: &FileRef) -> Option<Request> {
     Some(Request::Buffers(BufferRequest::Write {
         file: file.clone(),
         text: text.to_owned(),
+    }))
+}
+
+pub(super) fn replace_if_unchanged(params: &Json) -> Result<Request, Reason> {
+    let method = "winc/replaceIfUnchanged";
+    let file = super::place::read_file_ref(params, method, None)?;
+    let read = |field| {
+        params
+            .get(field)
+            .and_then(Json::as_str)
+            .filter(|text| text.len() <= PLUGIN_TEXT_LIMIT)
+            .map(str::to_owned)
+            .ok_or(Reason::BadParams { method, field })
+    };
+    Ok(Request::Buffers(BufferRequest::Replace {
+        file,
+        text: read("text")?,
+        expected: read("expected")?,
     }))
 }
 
@@ -224,10 +248,35 @@ impl App {
                 self.code_host(plugin, id, method, write, received, receipt);
             }
             BufferRequest::Write { file, text } => {
-                self.code_queue(plugin, (id, method), Kind::Write { file, text }, receipt);
+                self.code_queue(
+                    plugin,
+                    (id, method),
+                    Kind::Write {
+                        file,
+                        text,
+                        expected: None,
+                    },
+                    receipt,
+                );
             }
             _ if !self.code_has_permission(plugin, &Permission::Edit) => {
                 self.code_answer(plugin, id, method, Err(host::denied()));
+            }
+            BufferRequest::Replace {
+                file,
+                text,
+                expected,
+            } => {
+                self.code_queue(
+                    plugin,
+                    (id, method),
+                    Kind::Write {
+                        file,
+                        text,
+                        expected: Some(expected),
+                    },
+                    receipt,
+                );
             }
             BufferRequest::Baseline(file) => self.code_baseline(plugin, id, method, &file, receipt),
             BufferRequest::List => {

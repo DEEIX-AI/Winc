@@ -5,7 +5,7 @@ impl Host {
     fn open_file(&mut self, path: PathBuf) {
         self.send("winc/openFile", obj([("path", s(path.to_string_lossy()))]));
     }
-    fn create(&mut self) {
+    pub(super) fn create(&mut self, draft: String) {
         let Some(r) = &mut self.runner else {
             self.notify(self.tr("请先打开本机文件夹", "Open a local folder first"));
             return;
@@ -13,6 +13,9 @@ impl Host {
         let agent = catalog::find(&self.preferred).map_or("claude", |a| a.id);
         if let Some(task) = r.create(agent, &self.root) {
             let file = r.file(&task.id);
+            if !draft.is_empty() {
+                self.drafts.insert(task.id, draft);
+            }
             self.open_file(file);
         } else {
             self.notify(self.tr("无法创建会话文件", "Could not create session file"));
@@ -56,7 +59,11 @@ impl Host {
         let value = text(p, "value").unwrap_or_default();
         let page = text(p, "page").unwrap_or_default();
         if method == "winc/action" && text(p, "action") == Some("new") {
-            self.create();
+            self.create(String::new());
+            return;
+        }
+        if method == "winc/action" && text(p, "action") == Some("selection") {
+            self.read_selection(p);
             return;
         }
         if page == "agents" {
@@ -73,7 +80,7 @@ impl Host {
                     self.search = value.into();
                     self.panel();
                 }
-                ("winc/click", "new") => self.create(),
+                ("winc/click", "new") => self.create(String::new()),
                 ("winc/click", "settings") => self.notify(self.tr(
                     "在设置 → 插件 → 智能体中修改默认智能体和 ACP 命令。",
                     "Edit the default agent and ACP commands under Settings → Plugins → Agents.",
@@ -110,6 +117,7 @@ impl Host {
                     tab,
                     Tab {
                         task: key.into(),
+                        draft: self.drafts.remove(key).unwrap_or_default(),
                         width: count(p, "width").unwrap_or(520),
                         ..Tab::default()
                     },
@@ -154,9 +162,31 @@ impl Host {
         match (method, id) {
             ("winc/input", "prompt") => {
                 t.draft = value.into();
+                let hits = context::candidates(&task.cwd, value);
+                if hits != t.mentions {
+                    t.mentions = hits;
+                    self.render(tab);
+                }
+                return;
+            }
+            ("winc/click", _) if id.starts_with("mention-") || id.starts_with("browse-") => {
+                let browse = id.starts_with("browse-");
+                let Some(path) = number(id, if browse { "browse-" } else { "mention-" })
+                    .and_then(|i| t.mentions.get(i))
+                else {
+                    return;
+                };
+                let Some(new) = context::insert(&t.draft, path, browse) else {
+                    return;
+                };
+                let old = std::mem::replace(&mut t.draft, new.clone());
+                t.mentions = context::candidates(&task.cwd, &new);
+                self.replace_prompt(tab, old, new);
+                self.render(tab);
                 return;
             }
             ("winc/drop", "composer") => {
+                t.mentions.clear();
                 let old = t.draft.clone();
                 for path in list(p, "paths").iter().filter_map(Json::as_str) {
                     if !t.draft.is_empty() {
@@ -188,15 +218,36 @@ impl Host {
                 if !matches!(task.state, State::Ready | State::Failed { .. }) {
                     return;
                 }
+                if self.reviews.get(&key).is_some_and(review::Review::pending) {
+                    self.notify(self.tr("请等待撤销完成", "Wait for the undo to finish"));
+                    return;
+                }
                 let mut prompt = t.draft.clone();
                 if !t.images.is_empty() {
                     prompt.push_str(&format!(" [📎 × {}]", t.images.len()));
+                }
+                if prompt.trim().is_empty() {
+                    return;
+                }
+                let baseline = review::Baseline::capture(task);
+                if !t.images.is_empty() {
                     r.attach(&key, std::mem::take(&mut t.images));
                 }
                 if r.prompt(&key, &prompt).is_ok() {
+                    self.reviews.entry(key.clone()).or_default().begin(baseline);
+                    t.mentions.clear();
                     t.options_open = false;
                     let old = std::mem::take(&mut t.draft);
                     self.replace_prompt(tab, old, String::new());
+                }
+                return;
+            }
+            ("winc/click", "usage") => {
+                if let Some((used, size)) = task.usage
+                    && size > 0
+                {
+                    let message = self.usage_tip(used, size);
+                    self.notify(&message);
                 }
                 return;
             }
@@ -213,7 +264,9 @@ impl Host {
             ("winc/change", "place") => {
                 if let Some(place) = index.and_then(|i| self.places.get(i)) {
                     let agent = task.agent.clone();
-                    r.prepare(&key, &agent, &place.path);
+                    if r.prepare(&key, &agent, &place.path) {
+                        t.mentions = context::candidates(&place.path, &t.draft);
+                    }
                 }
             }
             ("winc/change", _) => {
@@ -226,6 +279,12 @@ impl Host {
                 } else {
                     return;
                 }
+            }
+            ("winc/click", _) if id.starts_with("taskfile-") => {
+                if matches!(task.state, State::Ready | State::Failed { .. }) {
+                    self.review_action(&key, id);
+                }
+                return;
             }
             ("winc/click", "review") => r.reviewed(&key),
             ("winc/click", "login") => {
@@ -302,7 +361,7 @@ impl Host {
             ]),
         );
     }
-    fn diff(&mut self, path: &str, old: &str, new: &str) {
+    pub(super) fn diff(&mut self, path: &str, old: &str, new: &str) {
         let side = |title: &str, body: &str| obj([("title", s(title)), ("text", s(body))]);
         self.request(
             "winc/showDiff",

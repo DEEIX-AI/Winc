@@ -1,6 +1,7 @@
 {
   "name": "智能体",
   "description": "在任务标签页中使用本机的编程智能体。",
+  "selection": "将选中代码加入新智能体任务",
   "task": "新建智能体任务",
   "defaultAgent": "默认智能体 ID",
   "claude": "Claude Code 的 ACP 命令",

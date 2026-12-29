@@ -515,7 +515,7 @@ impl Runner {
     }
 
     /// 在后台统计任务工作目录里的改动。
-    fn measure(&mut self, id: &str) {
+    pub(crate) fn measure(&mut self, id: &str) {
         let Some(cwd) = self.tasks.get(id).map(|task| task.cwd.clone()) else {
             return;
         };

@@ -156,6 +156,10 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/pasteTerminalText", terminals::paste),
     ("winc/readFile", host::read_file),
     ("winc/writeFile", host::write_file),
+    (
+        "winc/replaceIfUnchanged",
+        super::buffers::replace_if_unchanged,
+    ),
     ("winc/getBaseline", super::buffers::get_baseline),
     ("winc/listChanges", super::buffers::list_changes),
     ("winc/keepChanges", super::buffers::keep_changes),

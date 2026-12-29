@@ -451,3 +451,41 @@ fn edit_buffers_do_not_clobber_file_pages_and_close_created_across_panes() {
 
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn guarded_replace_preserves_drafts_and_uses_editor_undo() {
+    let dir = sample_folder("settings-plugin-guarded-replace");
+    let path = dir.join("short.rs");
+    let original = winc_backend::fs::read_to_string(&path).unwrap();
+    let replace = |app: &mut App, expected: &str| {
+        call(
+            app,
+            "winc/replaceIfUnchanged",
+            Json::object([
+                ("path", text(&path.to_string_lossy())),
+                ("expected", text(expected)),
+                ("text", text("prior user changes\n")),
+            ]),
+        )
+    };
+    let mut app = app_with_edit(&dir);
+    assert_eq!(code(&replace(&mut app, "stale")), Some(-32002.0));
+    app.open_path(&path);
+    app.paste_text_as("draft".into(), true);
+    assert_eq!(code(&replace(&mut app, &original)), Some(-32002.0));
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(winc_backend::fs::read_to_string(&path).unwrap(), original);
+    app.run(Command::Undo);
+    let result = replace(&mut app, &original);
+    assert!(result.get("result").is_some(), "{}", result.compact());
+    assert_eq!(
+        winc_backend::fs::read_to_string(&path).unwrap(),
+        "prior user changes\n"
+    );
+    app.run(Command::Undo);
+    assert_eq!(
+        app.editor.active().unwrap().text().rope().unwrap(),
+        original.as_str()
+    );
+    delete_for_test(&dir).unwrap();
+}

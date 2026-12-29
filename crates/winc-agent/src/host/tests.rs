@@ -585,3 +585,238 @@ fn sign_in_is_offered_only_when_it_would_help() {
     assert!(!pages::login_helps(Fail::Exited, "Exited(Code(101))"));
     assert!(!pages::login_helps(Fail::Program, "please login"));
 }
+
+#[test]
+fn selection_is_a_draft_for_one_new_task_only() {
+    let (mut h, _, root) = conversing(true, |_| {});
+    let path = s(root.join("例.rs").to_string_lossy());
+    let action = obj([
+        ("action", s("selection")),
+        ("context", obj([("path", path.clone())])),
+    ]);
+    h.handle("winc/action", &action);
+    let id = h.out.last().unwrap().get("id").unwrap().clone();
+    let mut doc = Json::parse(r#"{"text":"a🎉中\nbcd","selections":[{"start":{"line":1,"column":2},"end":{"line":2,"column":2}}]}"#).unwrap();
+    if let Json::Object(fields) = &mut doc {
+        fields.insert("path".into(), path);
+    }
+    let reply = obj([("id", id), ("result", doc)]);
+    h.reply(&reply);
+    let open = h.out.last().unwrap();
+    assert_eq!(text(open, "method"), Some("winc/openFile"));
+    let task = open.get("params").unwrap().get("path").unwrap().clone();
+    let page = obj([("tab", num(2.)), ("page", s("task")), ("path", task)]);
+    h.handle("winc/pageOpened", &page);
+    assert_eq!(h.tabs[&2].draft, "例.rs L1–2\n~~~\n🎉中\nb\n~~~\n\n");
+    assert!(
+        h.runner
+            .as_ref()
+            .unwrap()
+            .task(&h.tabs[&2].task)
+            .unwrap()
+            .timeline
+            .entries()
+            .is_empty()
+    );
+    assert!(h.tabs[&1].draft.is_empty());
+    h.out.clear();
+    h.reply(&reply);
+    assert!(h.out.is_empty());
+    finish(h, &root);
+}
+
+#[test]
+fn mentions_complete_paths_including_spaces_and_ignore_escapes() {
+    let (mut h, _, root) = conversing(true, |_| {});
+    std::fs::create_dir(root.join("my src")).unwrap();
+    std::fs::write(root.join("my src/例.rs"), "private contents").unwrap();
+    for query in ["test@my", "@../", "@/", "@.git/", "@C:/"] {
+        assert!(context::candidates(&root, query).is_empty());
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("my src"), root.join("alias")).unwrap();
+        assert!(context::candidates(&root, "@alias/").is_empty());
+    }
+    h.handle(
+        "winc/input",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("id", s("prompt")),
+            ("value", s("看 @my")),
+        ]),
+    );
+    assert_eq!(h.tabs[&1].mentions, ["my src/"]);
+    h.handle("winc/click", &click("browse-0"));
+    assert_eq!(h.tabs[&1].mentions, ["my src/例.rs"]);
+    h.handle("winc/click", &click("mention-0"));
+    assert_eq!(h.tabs[&1].draft, "看 @\"my src/例.rs\" ");
+    assert_eq!(
+        context::insert("看 @my", "my src/", false).unwrap(),
+        "看 @\"my src/\" "
+    );
+    finish(h, &root);
+}
+
+fn edit_turn(h: &mut Host, fake: &crate::fake::Fake, old: &str, new: &str) {
+    std::fs::write(h.root.join("file.rs"), new).unwrap();
+    fake.send(&format!(r#"{{"method":"session/update","params":{{"sessionId":"S","update":{{"sessionUpdate":"tool_call","toolCallId":"T","kind":"edit","title":"edit","status":"completed","content":[{{"type":"diff","path":"file.rs","oldText":{},"newText":{}}}]}}}}}}"#,s(old).compact(),s(new).compact()));
+    fake.ok("session/prompt", r#"{"stopReason":"end_turn"}"#);
+    h.refresh();
+}
+
+fn button(h: &Host, prefix: &str) -> String {
+    shown(h)
+        .into_iter()
+        .filter_map(|n| text(n, "id"))
+        .find(|id| id.starts_with(prefix))
+        .unwrap_or_else(|| panic!("missing {prefix}"))
+        .to_owned()
+}
+
+#[test]
+fn review_merges_turns_rejects_stale_actions_and_preserves_initial_dirty_text() {
+    let (mut h, fake, root) = conversing(true, |h| {
+        std::fs::write(h.root.join("file.rs"), "user").unwrap()
+    });
+    edit_turn(&mut h, &fake, "user", "one");
+    let stale = button(&h, "taskfile-accept-");
+    h.handle(
+        "winc/submit",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("id", s("prompt")),
+            ("value", s("second")),
+        ]),
+    );
+    edit_turn(&mut h, &fake, "one", "two");
+    h.handle("winc/click", &click(&stale));
+    let show = button(&h, "taskfile-diff-");
+    h.handle("winc/click", &click(&show));
+    let diff = h.out.last().unwrap();
+    assert_eq!(text(diff, "method"), Some("winc/showDiff"));
+    let params = diff.get("params").unwrap();
+    assert_eq!(text(params.get("left").unwrap(), "text"), Some("user"));
+    assert_eq!(text(params.get("right").unwrap(), "text"), Some("two"));
+    let undo = button(&h, "taskfile-undo-");
+    h.handle("winc/click", &click(&undo));
+    let confirm = button(&h, "taskfile-confirm-");
+    h.out.clear();
+    h.handle("winc/click", &click(&confirm));
+    h.handle("winc/click", &click(&confirm));
+    let mut writes = h
+        .out
+        .iter()
+        .filter(|m| text(m, "method") == Some("winc/replaceIfUnchanged"));
+    let msg = writes.next().unwrap();
+    assert!(writes.next().is_none());
+    let params = msg.get("params").unwrap();
+    assert_eq!(text(params, "expected"), Some("two"));
+    assert_eq!(text(params, "text"), Some("user"));
+    let id = msg.get("id").unwrap().clone();
+    h.reply(&obj([("id", id), ("error", Json::Null)]));
+    let accept = button(&h, "taskfile-accept-");
+    h.handle("winc/click", &click(&accept));
+    assert!(h.reviews[&h.tabs[&1].task].files.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(root.join("file.rs")).unwrap(),
+        "two"
+    );
+    finish(h, &root);
+}
+
+#[test]
+fn review_refuses_new_unverified_and_subsequently_edited_files() {
+    for original in [None, Some("dirty"), Some("old")] {
+        let (mut h, fake, root) = conversing(true, |h| {
+            if let Some(s) = original {
+                std::fs::write(h.root.join("file.rs"), s).unwrap();
+            }
+        });
+        edit_turn(&mut h, &fake, "old", "agent");
+        if original == Some("old") {
+            let undo = button(&h, "taskfile-undo-");
+            h.handle("winc/click", &click(&undo));
+            let confirm = button(&h, "taskfile-confirm-");
+            std::fs::write(root.join("file.rs"), "later").unwrap();
+            h.handle("winc/click", &click(&confirm));
+            assert_eq!(
+                std::fs::read_to_string(root.join("file.rs")).unwrap(),
+                "later"
+            );
+        } else {
+            assert!(
+                !shown(&h)
+                    .iter()
+                    .any(|n| text(n, "id").is_some_and(|a| a.starts_with("taskfile-undo-")))
+            );
+        }
+        assert!(
+            !h.out
+                .iter()
+                .any(|m| text(m, "method") == Some("winc/replaceIfUnchanged"))
+        );
+        finish(h, &root);
+    }
+}
+
+#[test]
+fn usage_chip_precedes_the_active_composer_action() {
+    let (mut host, fake, root) = conversing(true, |_| {});
+    fake.send(r#"{"method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"usage_update","used":3000,"size":100000}}}"#);
+    host.refresh();
+    let check = |host: &Host, action: &str| {
+        let nodes = shown(host);
+        let i = nodes
+            .iter()
+            .position(|n| text(n, "id") == Some("usage"))
+            .unwrap();
+        assert_eq!(text(nodes[i], "style"), Some("chip"));
+        assert_eq!(text(nodes[i], "text"), Some("3%"));
+        assert_eq!(text(nodes[i + 1], "id"), Some(action));
+    };
+    check(&host, "stop");
+    fake.ok("session/prompt", r#"{"stopReason":"end_turn"}"#);
+    host.refresh();
+    check(&host, "send");
+    host.handle("winc/click", &click("usage"));
+    assert_eq!(
+        toasts(&host).last().unwrap(),
+        "上下文用量 · 3000 / 100000 tokens"
+    );
+    host.handle(
+        "winc/pageResized",
+        &obj([("tab", num(1.)), ("page", s("task")), ("width", num(320.))]),
+    );
+    assert!(!shown(&host).iter().any(|n| text(n, "id") == Some("usage")));
+    finish(host, &root);
+}
+
+#[test]
+fn tool_output_scroll_ids_survive_streaming_updates() {
+    let (mut host, fake, root) = conversing(true, |_| {});
+    for id in ["first", "second"] {
+        fake.send(&format!(r#"{{"method":"session/update","params":{{"sessionId":"S","update":{{"sessionUpdate":"tool_call","kind":"execute","toolCallId":"{id}","title":"Run","content":[{{"type":"content","content":{{"type":"text","text":{}}}}}]}}}}}}"#, s("output\n".repeat(56)).compact()));
+    }
+    host.refresh();
+    let ids = |host: &Host| {
+        shown(host)
+            .into_iter()
+            .filter(|n| count(n, "maxHeight") == Some(320))
+            .map(|n| {
+                text(n, "id")
+                    .expect("scrollable tool output needs a stable id")
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = ids(&host);
+    assert_eq!(before.len(), 2);
+    assert_ne!(before[0], before[1]);
+    fake.send(r#"{"method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"streaming"}}}}"#);
+    host.refresh();
+    assert_eq!(ids(&host), before);
+    finish(host, &root);
+}

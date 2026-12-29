@@ -167,6 +167,7 @@ impl Timeline {
         self.close();
         // 上一轮的消息编号到此为止：有的 agent 每一轮都沿用同一个编号，新一轮的片段不能接进旧回复。
         self.messages.clear();
+        self.tools.clear();
         self.entries.push(Entry::User { text, at });
         self.turn_tools.clear();
         self.turn_plan = None;

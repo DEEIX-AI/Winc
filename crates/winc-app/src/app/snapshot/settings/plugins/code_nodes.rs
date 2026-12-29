@@ -622,9 +622,10 @@ fn compact_toolbar_keeps_trailing_button_on_resize() {
     let nodes=Json::parse(r#"[
         {"type":"box","style":"card","maxWidth":680,"children":[
             {"type":"input","multiline":true,"id":"prompt"},
-            {"type":"box","direction":"row","style":"toolbar","children":[
+            {"type":"box","direction":"row","style":"toolbar","gap":4,"children":[
                 {"type":"select","compact":true,"id":"model","value":0,"options":["A very long model name with a context size and a long provider name that cannot fit a narrow pane"]},
                 {"type":"box"},
+                {"type":"button","style":"chip","id":"usage","text":"3%"},
                 {"type":"button","compact":true,"icon":"winc:send","id":"send","text":"Send"}
             ]}
         ]}
@@ -632,7 +633,7 @@ fn compact_toolbar_keeps_trailing_button_on_resize() {
     render_nodes(&mut app, nodes.as_array().unwrap().to_vec());
     for width in [1330., 855., 660.] {
         app.frame.renderer = Some(offscreen(&app, (width, 760.), 1.));
-        paint(&mut app);
+        shoot_if_asked(&mut app, &format!("usage-toolbar-{width}"));
         let rect = |id: &str| {
             app.hits
                 .plugin_page
@@ -643,9 +644,77 @@ fn compact_toolbar_keeps_trailing_button_on_resize() {
         };
         let (model, send, prompt) = (rect("model"), rect("send"), rect("prompt"));
         assert_eq!(model.y, send.y);
-        assert!(model.right() <= send.x);
+        let usage = rect("usage");
+        assert!(model.right() <= usage.x);
+        assert_eq!(usage.right() + 4., send.x);
+        assert_eq!(usage.y + usage.h / 2., send.y + send.h / 2.);
         assert_eq!(send.right(), prompt.right());
         assert!(prompt.w <= 660.);
     }
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn nested_output_thumb_follows_downward_drag() {
+    let (mut app, dir) = page_app("plugin-output-drag");
+    let doc = app.editor.active().unwrap().id;
+    // 与智能体页一致，回复每增加一段就替换整个 log，保留正在拖动的工具输出框。
+    let history = text(&"chat\n".repeat(65)).compact();
+    let output = text(&"example output\n".repeat(56)).compact();
+    let log = |step: usize| {
+        Json::parse(&format!(r#"{{
+            "type":"box","id":"log","grow":true,"anchor":"end","children":[
+                {{"type":"code","text":{history}}},
+                {{"type":"tabs","kind":"disclosure","id":"tool-0","selected":0,"titles":["Run"],"children":[
+                    {{"type":"box","id":"body-tool-0","maxHeight":320,"children":[{{"type":"code","text":{output}}}]}}
+                ]}},
+                {{"type":"text","id":"reply","text":"streaming {step}"}}
+            ]
+        }}"#)).unwrap()
+    };
+    render_nodes(
+        &mut app,
+        vec![
+            log(0),
+            node(
+                "input",
+                &[("id", text("prompt")), ("multiline", Json::Bool(true))],
+            ),
+        ],
+    );
+    paint(&mut app);
+    let thumb = |app: &App| {
+        let (revision, view, ..) = app.page_hit_stamp(doc);
+        app.preview
+            .pages
+            .bars(doc, revision, view)
+            .find(|b| b.key.is_some() && !b.end)
+            .expect("inner track")
+            .thumb
+    };
+    let first = thumb(&app);
+    let (x, y) = (first.x + first.w / 2., first.y + first.h / 2.);
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(matches!(app.pointer.drag, Drag::Scrollbar { .. }));
+    for i in 1..=20 {
+        let dy = i as f32 * 5.;
+        app.on_mouse_move(x, y + dy);
+        paint(&mut app);
+        let pos = thumb(&app).y;
+        assert!(
+            (pos - first.y - dy).abs() < 1.,
+            "drag {dy}: initial {}, now {pos}",
+            first.y
+        );
+        update_node(&mut app, "log", log(i));
+        paint(&mut app);
+        assert_eq!(
+            thumb(&app).y,
+            pos,
+            "thumb jumped on redraw after dragging down {dy}"
+        );
+    }
+    app.on_mouse_up(MouseButton::Left);
     delete_for_test(&dir).unwrap();
 }

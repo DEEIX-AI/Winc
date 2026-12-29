@@ -3321,7 +3321,9 @@ dependencies = [
 name = "winc-agent"
 version = "0.0.0"
 dependencies = [
+ "ignore",
  "libc",
+ "sha2",
  "winc-config",
  "winc-lsp",
 ]

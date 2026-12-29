@@ -41,15 +41,17 @@ fn fold(id: &str, title: &str, children: Vec<Json>) -> Json {
         ("id", s(id)),
         ("kind", s("disclosure")),
         ("titles", arr(vec![s(title)])),
-        ("children", arr(vec![clipped(children)])),
+        ("children", arr(vec![clipped(id, children)])),
     ])
 }
 /// 折叠起来的内容超过这个高度（逻辑像素）时在框内滚动：一段很长的输出不该把后面的对话挤出视野。
 const CLIP: f64 = 320.;
 /// 纵排的框；`children` 可能很长时限制高度，超出部分滚动查看。
-fn clipped(children: Vec<Json>) -> Json {
+fn clipped(owner: &str, children: Vec<Json>) -> Json {
     let mut box_ = vec![("type", s("box"))];
     if !children.is_empty() {
+        // 流式回复会替换整个对话列表，匿名滚动框的偏移会在更新时丢失。
+        box_.push(("id", s(format!("body-{owner}"))));
         box_.push(("maxHeight", num(CLIP)));
     }
     box_.push(("children", arr(children)));
@@ -434,6 +436,61 @@ impl Host {
         }
         log.extend(history.into_iter().rev().flatten());
         log.extend(pending.into_iter().rev().flatten());
+        if let Some(review) = self.reviews.get(&task.id)
+            && !task.elsewhere
+            && task.turn.is_none()
+            && !review.files.is_empty()
+        {
+            let mut rows = vec![muted(self.tr(
+                "接受仅保留改动，不会暂存文件。",
+                "Accept keeps the change without staging it.",
+            ))];
+            for (path, file) in &review.files {
+                let action = |name: &str| format!("taskfile-{name}-{}", file.token);
+                let name = path.to_string_lossy();
+                rows.push(chip(
+                    &action("diff"),
+                    &name,
+                    self.tr("查看任务差异", "View task diff"),
+                ));
+                if review.pending() {
+                    if review.writing.as_ref().is_some_and(|(_, p)| p == path) {
+                        rows.push(muted(self.tr("正在撤销…", "Undoing…")));
+                    }
+                } else if review.confirm.as_ref() == Some(&file.token) {
+                    rows.push(muted(self.tr(
+                        "恢复到此任务修改前的内容？",
+                        "Restore the text from before this task?",
+                    )));
+                    rows.push(row(vec![
+                        btn(&action("cancel"), self.tr("取消", "Cancel"), false),
+                        btn(
+                            &action("confirm"),
+                            self.tr("确认撤销", "Confirm undo"),
+                            false,
+                        ),
+                    ]));
+                } else {
+                    let mut actions =
+                        vec![btn(&action("accept"), self.tr("接受", "Accept"), false)];
+                    if file.safe && task.cwd == self.root {
+                        actions.push(btn(&action("undo"), self.tr("撤销", "Undo"), false));
+                    } else {
+                        actions.push(muted(self.tr("无法安全撤销", "Undo unavailable")));
+                    }
+                    rows.push(row(actions));
+                }
+            }
+            log.push(fold(
+                "task-changes",
+                &format!(
+                    "{} · {}",
+                    self.tr("本任务改动", "Task changes"),
+                    review.files.len()
+                ),
+                rows,
+            ));
+        }
         if let Some(changes) = &task.changes
             && !changes.files.is_empty()
         {
@@ -473,7 +530,7 @@ impl Host {
                 ("text", s(message)),
                 ("tone", s(tone)),
             ])];
-            notice.push(clipped(code(detail)));
+            notice.push(clipped("failure", code(detail)));
             let mut help = Vec::new();
             if let Some(a) = catalog::find(&task.agent) {
                 // 登录只在可能解决问题时才提：没有登录，或者 agent 没按协议报告，只在标准错误的
@@ -560,12 +617,33 @@ impl Host {
                 (
                     "placeholder",
                     s(if fresh {
-                        self.tr("描述任务，或拖入文件…", "Describe a task or drop files…")
+                        self.tr(
+                            "描述任务，输入 @ 引用文件或目录…",
+                            "Describe a task or type @ to reference a path…",
+                        )
                     } else {
-                        self.tr("回复智能体…", "Reply to the agent…")
+                        self.tr(
+                            "回复智能体，输入 @ 引用路径…",
+                            "Reply or type @ to reference a path…",
+                        )
                     }),
                 ),
             ]));
+            for (i, path) in t.mentions.iter().enumerate() {
+                let mut line = vec![chip(
+                    &format!("mention-{i}"),
+                    path,
+                    self.tr("引用路径", "Reference path"),
+                )];
+                if path.ends_with('/') {
+                    line.push(chip(
+                        &format!("browse-{i}"),
+                        self.tr("进入", "Browse"),
+                        path,
+                    ));
+                }
+                controls.push(row(line));
+            }
             if !t.images.is_empty() {
                 controls.push(btn(
                     "clear",
@@ -651,7 +729,9 @@ impl Host {
                 && size > 0
                 && t.width >= 380
             {
-                bar.push(muted(&format!("{:.0}%", used as f64 * 100.0 / size as f64)));
+                // 旧版宿主将普通文本和空白等分剩余宽度。用按内容定宽的标签紧邻发送按钮。
+                let percent = format!("{:.0}%", used as f64 * 100.0 / size as f64);
+                bar.push(chip("usage", &percent, &self.usage_tip(used, size)));
             }
             if busy {
                 bar.push(icon("stop", self.tr("停止", "Stop"), "winc:stop", true));
@@ -669,6 +749,12 @@ impl Host {
             ("gap", num(4.)),
             ("children", arr(controls)),
         ])
+    }
+    pub(super) fn usage_tip(&self, used: u64, size: u64) -> String {
+        format!(
+            "{} · {used} / {size} tokens",
+            self.tr("上下文用量", "Context usage")
+        )
     }
     /// 工具种类的名称。
     fn tool_kind(&self, kind: ToolKind) -> &'static str {
@@ -870,7 +956,10 @@ impl Host {
                         ));
                     }
                     None => {
-                        let mut fields = vec![label(&title), clipped(code(&pretty(&a.input)))];
+                        let mut fields = vec![
+                            label(&title),
+                            clipped(&format!("permission-{i}"), code(&pretty(&a.input))),
+                        ];
                         if !a.paths.is_empty() {
                             fields.push(row(files));
                         }
