@@ -357,6 +357,14 @@ const BADGES_LIGHT: [(Color, Color); BADGE_COLORS] = [
     (Color::hex(0x637189), WHITE),
 ];
 
+/// 主题中一种差异改动的颜色：基准色按默认比例混入卡片底色，`line`/`word` 可覆盖整行和改动字。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DiffColor {
+    base: Option<Color>,
+    line: Option<Color>,
+    word: Option<Color>,
+}
+
 /// 一套主题的基本颜色。
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Tokens {
@@ -389,8 +397,8 @@ struct Tokens {
     /// 文件名、行号栏标记、差异的底色都从这里来，同一种改动在哪里都是同一个颜色；差异里的删除
     /// 正文默认用中性灰（见 [`DELETED_DARK`]），可通过 `diff` 单独覆盖。
     git: [Color; 5],
-    /// 差异视图的自定义基准色：修改、新增、删除；为 `None` 时沿用默认推导。
-    diff: [Option<Color>; 3],
+    /// 差异视图的自定义颜色：修改、新增、删除；为 `None` 时沿用默认推导。
+    diff: [Option<DiffColor>; 3],
     /// 在内置主题的调整之后应用的可选颜色。
     overrides: custom::Overrides,
     /// 当前标签是否带强调色；为 `false` 时是凸起的一块灰。
@@ -454,6 +462,44 @@ const fn shade(mark: Color, card: Color, dark: bool) -> DiffShade {
         head: mix(mark, card, t[2]),
         edge: mix(mark, card, t[3]),
         mark: mix(mark, card, t[4]),
+    }
+}
+
+/// 返回 `shade` 上应用 `entry` 整行和改动字覆盖后的颜色。
+const fn override_shade(shade: DiffShade, entry: DiffColor) -> DiffShade {
+    DiffShade {
+        line: match entry.line {
+            Some(line) => line,
+            None => shade.line,
+        },
+        word: match entry.word {
+            Some(word) => word,
+            None => shade.word,
+        },
+        head: shade.head,
+        edge: shade.edge,
+        mark: shade.mark,
+    }
+}
+
+/// 返回一处改动的颜色：主题可覆盖基准色以及整行和改动字的颜色。
+const fn diff_shade(
+    entry: Option<DiffColor>,
+    fallback: Color,
+    card: Color,
+    dark: bool,
+) -> DiffShade {
+    let base = match entry {
+        Some(entry) => match entry.base {
+            Some(base) => base,
+            None => fallback,
+        },
+        None => fallback,
+    };
+    let shade = shade(base, card, dark);
+    match entry {
+        Some(entry) => override_shade(shade, entry),
+        None => shade,
     }
 }
 
@@ -625,27 +671,23 @@ impl Palette {
             git_untracked: t.git[4],
             git_deleted: t.git[2],
             git_conflict: t.git[3],
-            diff_modified: shade(
-                match t.diff[0] {
-                    Some(color) => color,
-                    None => t.git[0],
-                },
-                t.card,
-                dark,
-            ),
-            diff_added: shade(
-                match t.diff[1] {
-                    Some(color) => color,
-                    None => t.git[1],
-                },
-                t.card,
-                dark,
-            ),
+            diff_modified: diff_shade(t.diff[0], t.git[0], t.card, dark),
+            diff_added: diff_shade(t.diff[1], t.git[1], t.card, dark),
             // 未单独配置 `colors.diff.deleted` 时，差异正文保持中性灰（红色留给合并冲突），
             // 而滚动条/行号栏的小标记使用柔和的 `git.deleted` 混色，避免深色主题下灰色短块
             // 混入滚动条滑块难以辨认。
             diff_deleted: match t.diff[2] {
-                Some(deleted) => shade(deleted, t.card, dark),
+                Some(deleted) => {
+                    let gray = if dark { DELETED_DARK } else { DELETED_LIGHT };
+                    let base = match deleted.base {
+                        Some(base) => shade(base, t.card, dark),
+                        None => DiffShade {
+                            mark: shade(t.git[2], t.card, dark).mark,
+                            ..shade(gray, t.card, dark)
+                        },
+                    };
+                    override_shade(base, deleted)
+                }
                 None => {
                     let gray = if dark { DELETED_DARK } else { DELETED_LIGHT };
                     DiffShade {

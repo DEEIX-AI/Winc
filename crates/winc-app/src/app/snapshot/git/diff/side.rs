@@ -371,8 +371,12 @@ fn side_by_side_diff_reclaims_hidden_line_numbers_and_readonly_columns() {
     let with_numbers = app.diff_parts(view);
     assert!(with_numbers.line_checks[LEFT].w > 0.0);
     assert!(with_numbers.line_checks[RIGHT].w > 0.0);
-    assert!(with_numbers.revert_x < with_numbers.panes[LEFT].gutter.x);
-    assert!(with_numbers.include_x > with_numbers.panes[RIGHT].gutter.right());
+    assert!(with_numbers.panes[LEFT].gutter.right() <= with_numbers.panes[LEFT].text.x);
+    assert!(with_numbers.panes[LEFT].text.right() < with_numbers.revert_x);
+    assert!(with_numbers.revert_x < with_numbers.ribbon.x);
+    assert!(with_numbers.ribbon.right() < with_numbers.include_x);
+    assert!(with_numbers.include_x < with_numbers.panes[RIGHT].gutter.x);
+    assert!(with_numbers.panes[RIGHT].gutter.right() <= with_numbers.panes[RIGHT].text.x);
 
     app.config.line_numbers = Some(false);
     app.relayout();

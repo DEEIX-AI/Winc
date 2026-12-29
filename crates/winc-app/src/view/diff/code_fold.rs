@@ -38,23 +38,7 @@ pub(super) fn foldable_lines(
     let tab_width = app.editor.tab_width;
     [LEFT, RIGHT].map(|side| {
         let pane = parts.panes[side];
-        let margin = if view.is_unified() {
-            pane.gutter
-        } else if side == LEFT {
-            Rect::new(
-                pane.text.right(),
-                pane.gutter.y,
-                (pane.gutter.right() - pane.text.right()).max(0.0),
-                pane.gutter.h,
-            )
-        } else {
-            Rect::new(
-                pane.gutter.x,
-                pane.gutter.y,
-                (pane.text.x - pane.gutter.x).max(0.0),
-                pane.gutter.h,
-            )
-        };
+        let margin = pane.gutter;
         if !margin.contains(x, y) {
             return Vec::new();
         }
@@ -84,16 +68,10 @@ pub(super) fn draw_arrow(
     }
     let lh = app.fonts.line_height;
     let pad = crate::app::diff::diff_fold_pad(view.is_unified());
-    let x = if view.is_unified() {
-        if side == LEFT {
-            pane.gutter.x
-        } else {
-            pane.gutter.right() - pad
-        }
-    } else if side == LEFT {
-        pane.text.right()
+    let x = if view.is_unified() && side == LEFT {
+        pane.gutter.x
     } else {
-        pane.text.x - pad
+        pane.gutter.right() - pad
     };
     let target = DiffTarget::CodeFold(side, line);
     let mark = Rect::new(x, y, pad, lh);

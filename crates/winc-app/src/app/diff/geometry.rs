@@ -165,10 +165,10 @@ pub(crate) fn diff_body_height(area: Rect, view: &DiffView) -> f32 {
 
 /// 在区域 `area` 中计算差异 `view` 的几何布局。
 ///
-/// 中间从左到右依次是「»」、左侧行号栏、连接带、右侧行号栏、勾选框，行号栏按两侧最大行号的
-/// 位数定宽；关闭行号时省略数字列，只保留折叠与按行操作所需的最窄留白。并排时左侧文字区按
-/// 比例 `layout.share` 分得剩余宽度（规则见 `split::left_width`），右侧占其余宽度；单栏布局
-/// 不受比例影响。
+/// 并排时从左到右依次是左侧行号栏、左侧文字区、「»」、逐行追溯栏、分隔带、右侧逐行追溯栏、
+/// 勾选框、右侧行号栏、右侧文字区；行号栏按两侧最大行号的位数定宽，并留出折叠/勾选/加减号所需
+/// 的留白。左侧文字区按比例 `layout.share` 分得剩余宽度（规则见 `split::left_width`），右侧
+/// 占其余宽度。单栏时依次是「»」、两侧行号栏、追溯、勾选框、加减号和共用文字区，不受比例影响。
 pub(crate) fn diff_parts(area: Rect, view: &DiffView, layout: DiffLayout) -> DiffParts {
     let cell = layout.cell;
     let share = layout.share;
@@ -266,13 +266,19 @@ pub(crate) fn diff_parts(area: Rect, view: &DiffView, layout: DiffLayout) -> Dif
     } else {
         0.0
     };
-    let inner_pad = line_w.max(DIFF_SPLIT_FOLD);
     let (digits_w, number_gap) = if layout.line_numbers {
         (digits * cell, DIFF_SPLIT_NUMBER_GAP)
     } else {
         (0.0, 0.0)
     };
-    let gutter_w = (digits_w + inner_pad + number_gap).round();
+    let lead = line_w.max(DIFF_SPLIT_FOLD);
+    let tail = DIFF_SPLIT_FOLD
+        + if layout.line_numbers {
+            (DIFF_SIGN_CELLS * cell).ceil() + number_gap
+        } else {
+            0.0
+        };
+    let gutter_w = (lead + digits_w + tail).ceil();
     let outer = |buttons: bool| {
         if buttons {
             DIFF_SPLIT_BUTTONS
@@ -289,15 +295,19 @@ pub(crate) fn diff_parts(area: Rect, view: &DiffView, layout: DiffLayout) -> Dif
     let free = (editor.w - middle).max(0.0);
     let left_w = split::left_width(free, share);
 
-    let left_text = column(editor.x, left_w);
+    // 与 VS Code 一样：每侧的行号在其文字左边，操作按钮和分隔线在两侧之间。
+    let left_gutter = column(editor.x, gutter_w);
+    let left_text = column(left_gutter.right(), left_w);
     let arrows = column(left_text.right(), arrows_w);
-    let left_gutter = column(arrows.right(), gutter_w);
-    let left_blame = column(left_gutter.right(), blame_w[LEFT]);
+    let left_blame = column(arrows.right(), blame_w[LEFT]);
     let ribbon = column(left_blame.right(), DIFF_RIBBON);
     let right_blame = column(ribbon.right(), blame_w[RIGHT]);
-    let right_gutter = column(right_blame.right(), gutter_w);
-    let checks = column(right_gutter.right(), checks_w);
-    let right_text = column(checks.right(), (editor.right() - checks.right()).max(0.0));
+    let checks = column(right_blame.right(), checks_w);
+    let right_gutter = column(checks.right(), gutter_w);
+    let right_text = column(
+        right_gutter.right(),
+        (editor.right() - right_gutter.right()).max(0.0),
+    );
     DiffParts {
         banner,
         files,
@@ -308,14 +318,14 @@ pub(crate) fn diff_parts(area: Rect, view: &DiffView, layout: DiffLayout) -> Dif
             DiffPane {
                 rect: column(editor.x, (left_blame.right() - editor.x).max(0.0)),
                 gutter: left_gutter,
-                number_end: left_gutter.right() - inner_pad,
+                number_end: left_gutter.right() - tail,
                 blame: left_blame,
                 text: left_text,
             },
             DiffPane {
                 rect: column(right_blame.x, (editor.right() - right_blame.x).max(0.0)),
                 gutter: right_gutter,
-                number_end: right_gutter.right() - number_gap,
+                number_end: right_gutter.right() - tail,
                 blame: right_blame,
                 text: right_text,
             },
@@ -324,12 +334,11 @@ pub(crate) fn diff_parts(area: Rect, view: &DiffView, layout: DiffLayout) -> Dif
         split_free: free,
         checks,
         line_checks: [
-            column(left_gutter.right() - line_w, line_w),
+            column(left_gutter.x, line_w),
             column(right_gutter.x, line_w),
         ],
-        // 按钮在外侧一栏靠行号的部分居中。
-        revert_x: arrows.right() - (DIFF_SPLIT_BUTTONS - DIFF_SPLIT_FOLD) / 2.0,
-        include_x: checks.x + (DIFF_SPLIT_BUTTONS - DIFF_SPLIT_FOLD) / 2.0,
+        revert_x: arrows.x + arrows.w / 2.0,
+        include_x: checks.x + checks.w / 2.0,
     }
 }
 

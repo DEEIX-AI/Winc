@@ -66,16 +66,16 @@ pub(crate) const DIFF_FILES_MIN: f32 = 200.0;
 const DIFF_ARROWS: f32 = 22.0;
 /// 单栏时行号右边放置勾选框的列宽（逻辑像素），用于按块提交时勾选每处改动。
 const DIFF_CHECKS: f32 = 22.0;
-/// 并排时两侧行号外侧折叠箭头的列宽，以及无行勾选框时行号内侧留白的最小宽度（逻辑像素）。
+/// 并排时行号栏中折叠箭头与加减号的宽度（逻辑像素）。
 const DIFF_SPLIT_FOLD: f32 = 8.0;
-/// 并排时两侧行号外侧一栏的宽度（逻辑像素）：靠文字一侧是折叠箭头（宽 [`DIFF_SPLIT_FOLD`]），
-/// 靠行号一侧是「»」或改动勾选框（见 [`crate::icons::LINE_BUTTON`]）。
+/// 并排时「»」或改动勾选框一栏的宽度（逻辑像素）：折叠箭头（宽 [`DIFF_SPLIT_FOLD`]）在行号栏内，
+/// 其余是按钮（见 [`crate::icons::LINE_BUTTON`]）。
 const DIFF_SPLIT_BUTTONS: f32 = DIFF_SPLIT_FOLD + crate::icons::LINE_BUTTON;
-/// 并排时行号与外侧按钮之间的空白（逻辑像素）。
+/// 并排时行号与加号/折叠槽之间的空白（逻辑像素）。
 const DIFF_SPLIT_NUMBER_GAP: f32 = 2.0;
 /// 并排时行号栏中行勾选框的宽度（逻辑像素）：容纳边长 11 的勾选框和两侧留白。
 const DIFF_LINE_CHECK: f32 = 14.0;
-/// 两侧行号之间连接改动的连接带宽度（逻辑像素）。
+/// 并排时两侧面板之间放置操作按钮的宽度（逻辑像素）。
 const DIFF_RIBBON: f32 = 18.0;
 /// 单栏时行号左右各留的空白（逻辑像素）。
 const DIFF_GUTTER_PAD: f32 = 10.0;

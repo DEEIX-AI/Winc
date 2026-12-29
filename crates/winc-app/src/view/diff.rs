@@ -1,10 +1,10 @@
 //! 并排差异标签的绘制：标题栏（两侧标题、改动处数、增删行数和导航按钮），左右两栏的代码和行号，
-//! 中间连接对应改动的带子，以及滚动条上每处改动的位置。
+//! 中间的操作按钮与项目分隔线，以及滚动条上每处改动的位置。
 //!
-//! 两侧分别绘制各自的行，行号靠近中间的带子。每段改动按类型使用主题中的柔和色（新增为绿、删除为灰、
-//! 修改为蓝），两侧底色与带子同色；一侧没有行时，在该侧的插入位置绘制一道线；改动的字符再加深
-//! 一层。并排时「»」和改动勾选框位于带子上，「»」用左侧的一段替换右侧；行勾选框位于行号栏靠近
-//! 文字的一侧。折叠的一段同样用带子连接。
+//! 两侧分别绘制各自的行，行号位于文字左侧。并排时左侧旧行使用删除色、右侧新行使用新增色（修改的
+//! 一段两侧各用各的颜色）；一侧没有行时，该侧在空出的行上绘制对角斜线；改动的字符再加深一层。
+//! 并排时「»」和改动勾选框位于两栏之间，「»」用左侧的一段替换右侧；行勾选框位于行号栏靠近外侧的
+//! 一栏。
 
 mod blame;
 mod caret;
@@ -78,8 +78,45 @@ fn kind_shade(p: &Palette, kind: HunkKind) -> DiffShade {
     }
 }
 
-/// 绘制「»」替换后的改动在原处的淡出效果：两侧对应的行铺上原来的颜色，中间以带子连接，
-/// 不透明度随进度降到 0。
+/// 并排差异两侧的配色：左侧是删除/旧行，右侧是新增/新行。
+fn side_shades(p: &Palette) -> [DiffShade; 2] {
+    [p.diff_deleted, p.diff_added]
+}
+
+/// 按 VS Code 的 `diffEditor.diagonalFill` 绘制空出的一侧：45° 斜线宽 2、间隔 8 逻辑像素。
+fn draw_diagonal_fill(frame: &mut Frame<'_>, area: Rect, clip: Rect, color: Color) {
+    const PERIOD: f32 = 8.0;
+    const WIDTH: f32 = 2.0;
+    let left = area.x.max(clip.x);
+    let right = area.right().min(clip.right());
+    let top = area.y.max(clip.y);
+    let bottom = area.bottom().min(clip.bottom());
+    if right <= left || bottom <= top {
+        return;
+    }
+    let mut x = left.floor();
+    while x < right {
+        let x0 = x.max(left);
+        let x1 = (x + 1.0).min(right);
+        let mut k = ((top + x - WIDTH) / PERIOD).floor() as i32;
+        loop {
+            let y0 = k as f32 * PERIOD - x;
+            if y0 >= bottom {
+                break;
+            }
+            let y1 = y0 + WIDTH;
+            let a = y0.max(top);
+            let b = y1.min(bottom);
+            if b > a {
+                frame.rect_clipped(Rect::new(x0, a, x1 - x0, b - a), 0.0, color, clip);
+            }
+            k += 1;
+        }
+        x += 1.0;
+    }
+}
+
+/// 绘制「»」替换后的改动在原处的淡出效果：两侧对应的行铺上原来的颜色，不透明度随进度降到 0。
 ///
 /// 该效果先于文字绘制，文字位于其上方。
 fn draw_fade(
@@ -97,14 +134,23 @@ fn draw_fade(
     }
     let left = 1.0 - fade.clock.linear();
     let alpha = left * left;
-    let shade = kind_shade(&app.palette, fade.kind);
-    let shade = DiffShade {
-        line: shade.line.alpha(alpha),
-        word: shade.word.alpha(alpha),
-        head: shade.head.alpha(alpha),
-        edge: shade.edge.alpha(alpha),
-        mark: shade.mark.alpha(alpha),
-    };
+    let shades = if view.is_unified() {
+        [kind_shade(&app.palette, fade.kind); 2]
+    } else {
+        let base = side_shades(&app.palette);
+        match fade.kind {
+            HunkKind::Added => [base[RIGHT]; 2],
+            HunkKind::Deleted => [base[LEFT]; 2],
+            HunkKind::Modified => base,
+        }
+    }
+    .map(|shade| DiffShade {
+        line: shade.line.alpha(shade.line.a * alpha),
+        word: shade.word.alpha(shade.word.a * alpha),
+        head: shade.head.alpha(shade.head.a * alpha),
+        edge: shade.edge.alpha(shade.edge.a * alpha),
+        mark: shade.mark.alpha(shade.mark.a * alpha),
+    });
     let span = |side: usize, lines: &Range<usize>| {
         (
             row_y(side, view.row_of(side, lines.start)),
@@ -113,7 +159,12 @@ fn draw_fade(
     };
     let spans = [span(LEFT, &fade.left), span(RIGHT, &fade.right)];
     for (side, &(y0, y1)) in spans.iter().enumerate() {
-        let pane = parts.panes[side].rect;
+        let pane = if view.is_unified() {
+            parts.panes[side].rect
+        } else {
+            parts.panes[side].text
+        };
+        let shade = shades[side];
         if y1 > y0 {
             frame.rect_clipped(
                 Rect::new(pane.x, y0, pane.w, y1 - y0),
@@ -126,7 +177,6 @@ fn draw_fade(
             frame.rect_clipped(line, 0.0, shade.edge, parts.body);
         }
     }
-    draw_ribbon(frame, parts.ribbon, spans[0], spans[1], shade, parts.body);
 }
 
 /// 标出跳转到的改动：在该侧边缘绘制强调色竖线，该侧没有行时在插入位置绘制横线；刚跳转时
@@ -490,16 +540,18 @@ fn draw_pane_rules(
     let p = &*app.palette;
     let body = parts.body;
     let rule = p.separator.alpha(p.separator.a * 0.7);
-    for (side, x) in [
-        (LEFT, parts.panes[LEFT].text.right()),
-        (RIGHT, parts.panes[RIGHT].text.x - 1.0),
-    ] {
-        if view.is_unified() && side == LEFT {
-            continue;
-        }
-        let end = ends[side].clamp(body.y, body.bottom());
-        frame.rect(Rect::new(x, body.y, 1.0, end - body.y), rule);
+    if view.is_unified() {
+        let end = ends[RIGHT].clamp(body.y, body.bottom());
+        frame.rect(
+            Rect::new(parts.panes[RIGHT].text.x - 1.0, body.y, 1.0, end - body.y),
+            rule,
+        );
+        return;
     }
+    // 与 VS Code 一样，并排时只有一条分隔两侧的竖向边界线。
+    let end = ends[LEFT].max(ends[RIGHT]).clamp(body.y, body.bottom());
+    let x = (parts.ribbon.x + parts.ribbon.w / 2.0).floor();
+    frame.rect(Rect::new(x, body.y, 1.0, end - body.y), rule);
 }
 
 /// 在 `pane` 的行号栏中靠文字一侧右对齐绘制行号（`line` 从 0 起，显示时加 1）；
@@ -511,21 +563,33 @@ fn draw_line_number(
     line: usize,
     baseline: f32,
     number: &mut String,
+    mark: Option<(char, Color)>,
 ) {
     if !app.line_numbers_shown() {
         return;
     }
+    let color = mark.map_or(app.palette.gutter_text, |(_, color)| color);
     number.clear();
     let _ = write!(number, "{}", line + 1);
     let x = pane.number_end - number.chars().count() as f32 * app.metrics.cell;
-    let p = &*app.palette;
     frame.text(
         Font::mono(app.fonts.code),
         (x, baseline),
         number,
-        p.gutter_text,
+        color,
         pane.gutter,
     );
+    if let Some((sign, _)) = mark {
+        let mut buf = [0u8; 4];
+        let sign = sign.encode_utf8(&mut buf);
+        frame.text(
+            Font::mono(app.fonts.code),
+            (pane.number_end + 2.0, baseline),
+            &*sign,
+            color,
+            pane.gutter,
+        );
+    }
 }
 
 /// 绘制两侧的代码与行号、改动的底色和带子、查找结果与选区、光标，以及勾选框和「»」按钮；返回
@@ -584,10 +648,11 @@ fn draw_body(
     let barred = |side: usize| edit.modal.is_none_or(|m| m.0 != side);
     let read_caret = (edit.read_caret).filter(|c| app.focus == Focus::Editor && barred(c.0));
     let unified = view.is_unified();
+    let shades = side_shades(p);
     // 预先取出单栏时的换算表：绘制过程中需要修改差异两侧的着色状态。
     let map = view.unified_map();
     // 第 `side` 侧显示行 `row` 的顶边；展开或折叠的过渡期间，变化的行之后的行上移。
-    let aligned = view.aligned;
+    let aligned = view.is_aligned();
     let row_y = |side: usize, row: usize| {
         let y = if unified {
             body.y + (map.pos_of(side, row as f64) - pos) as f32 * lh
@@ -654,6 +719,11 @@ fn draw_body(
     {
         let pane = parts.panes[side];
         let band = Rect::new(pane.rect.x, y, pane.rect.w, lh);
+        let fill_band = if unified {
+            band
+        } else {
+            Rect::new(pane.text.x, y, pane.text.w, lh)
+        };
         let baseline = baseline_in(band, ascent, descent);
         let (line, hunk, part) = match view.rows[side][row] {
             SideRow::Fold { gap, ref lines } => {
@@ -666,7 +736,7 @@ fn draw_body(
                 } else {
                     p.hover.alpha(p.hover.a * 0.6)
                 };
-                frame.rect_clipped(band, 0.0, fill, body);
+                frame.rect_clipped(fill_band, 0.0, fill, body);
                 let icon_x = if app.line_numbers_shown() {
                     pane.number_end - app.metrics.cell / 2.0
                 } else {
@@ -684,22 +754,8 @@ fn draw_body(
             SideRow::Line { line, hunk, part } => (line, hunk, part),
         };
 
-        // 单栏时左右两侧的行上下排列，需要以颜色区分：删除行与新增行使用不同的颜色。
-        let row_shade = |view: &DiffView, h: usize| {
-            if unified {
-                kind_shade(
-                    p,
-                    if side == LEFT {
-                        HunkKind::Deleted
-                    } else {
-                        HunkKind::Added
-                    },
-                )
-            } else {
-                hunk_shade(p, &view.hunks[h])
-            }
-        };
-        let shade = hunk.map(|h| row_shade(view, h));
+        // 左侧是旧行（删除/修改），右侧是新行（新增/修改）：两列各用各的颜色。
+        let shade = hunk.map(|_| shades[side]);
         // 只提交部分行的改动中，不提交的行底色变淡。
         let line_skipped = hunk.is_some_and(|h| {
             let start = if side == LEFT {
@@ -716,7 +772,7 @@ fn draw_body(
             } else {
                 shade.line
             };
-            frame.rect_clipped(band, 0.0, fill, body);
+            frame.rect_clipped(fill_band, 0.0, fill, body);
             // 单栏时行勾选框显示在加减号的位置。
             let line_check = hunk
                 .and_then(|h| inclusions.get(h))
@@ -735,12 +791,25 @@ fn draw_body(
                 );
             }
         }
-        // 行号在靠近中间带子的一侧右对齐；后续各段不绘制行号。
+        // 行号在行号栏内右对齐；并排时改动行在行号后标 −/+，右侧改动行更亮，与 VS Code 一致。
         if part == 0 {
             if let Some(line) = old_line {
-                draw_line_number(app, frame, &parts.panes[LEFT], line, baseline, &mut number);
+                draw_line_number(
+                    app,
+                    frame,
+                    &parts.panes[LEFT],
+                    line,
+                    baseline,
+                    &mut number,
+                    None,
+                );
             }
-            draw_line_number(app, frame, &pane, line, baseline, &mut number);
+            let mark = match (unified, side, hunk) {
+                (false, LEFT, Some(_)) => Some(('-', p.gutter_text)),
+                (false, RIGHT, Some(_)) => Some(('+', p.gutter_text_current)),
+                _ => None,
+            };
+            draw_line_number(app, frame, &pane, line, baseline, &mut number, mark);
 
             let fold = (side, line, foldable[side].binary_search(&line).is_ok());
             code_fold::draw_arrow(app, frame, view, (&pane, body), fold, y, hits);
@@ -1234,50 +1303,13 @@ fn draw_body(
         ui_text_small(frame, app, x, row, note, p.text_dim, text);
     }
 
-    // 带子：每段改动从左侧的改动行连接到右侧的改动行；一侧没有行时该侧绘制一道线。
-    let ribbon = parts.ribbon;
-    // 并排时给行号栏的上下沿也画上与连接带相同的边线，使描边从左侧边线贯通到右侧边线。
-    let draw_gutter_edges =
-        |frame: &mut Frame<'_>, side: usize, (y0, y1): (f32, f32), edge: Color| {
-            let (x0, x1) = if side == LEFT {
-                (parts.panes[LEFT].text.right(), ribbon.x)
-            } else {
-                (ribbon.right(), parts.panes[RIGHT].text.x)
-            };
-            let w = (x1 - x0).max(0.0);
-            if w <= 0.0 || y1 <= y0 {
-                return;
-            }
-            for y in [y0, y1] {
-                frame.rect_clipped(Rect::new(x0, y - 0.5, w, 1.0), 0.0, edge, body);
-            }
-        };
-    // 折叠的一段在两侧的位置不一定相同：用与折叠行相同的淡色底连接，表示两侧为同一段。
-    if !unified {
-        let fill = p.hover.alpha(p.hover.a * 0.6);
-        let shade = DiffShade {
-            line: fill,
-            word: fill,
-            head: fill,
-            edge: fill,
-            mark: fill,
-        };
-        for &(left, right) in &view.fold_rows {
-            let (l0, r0) = (row_y(LEFT, left), row_y(RIGHT, right));
-            if (l0 + lh).max(r0 + lh) < body.y || l0.min(r0) > body.bottom() {
-                continue;
-            }
-            draw_ribbon(frame, ribbon, (l0, l0 + lh), (r0, r0 + lh), shade, body);
-            draw_gutter_edges(frame, LEFT, (l0, l0 + lh), shade.edge);
-            draw_gutter_edges(frame, RIGHT, (r0, r0 + lh), shade.edge);
-        }
-    }
-    let hunks = if view.one_side_empty() {
+    // 与 VS Code 一样，并排时不绘制连接两侧改动的彩色带子，只保留空出的一侧上的对角斜线。
+    let hunks = if view.one_side_empty() && !aligned {
         &[][..]
     } else {
         &view.hunks[..]
     };
-    for (h, hunk) in hunks.iter().enumerate() {
+    for (h, _hunk) in hunks.iter().enumerate() {
         let (l, r) = (&view.hunk_rows[LEFT][h], &view.hunk_rows[RIGHT][h]);
         let ((l0, l1), (r0, r1)) = match hunk_y(view, h).filter(|_| aligned && !unified) {
             // 两侧从同一个上沿排起，各占自己的行数。
@@ -1293,34 +1325,28 @@ fn draw_body(
         if l1.max(r1) < body.y || l0.min(r0) > body.bottom() {
             continue;
         }
-        let shade = hunk_shade(p, hunk);
-        // 两侧按改动对齐时整段等高：带子是一块矩形，较短的一侧在下面留空处铺一层淡色。
         let end = l1.max(r1);
-        if !unified && aligned {
-            draw_ribbon(frame, ribbon, (l0, end), (r0, end), shade, body);
-            draw_gutter_edges(frame, LEFT, (l0, end), shade.edge);
-            draw_gutter_edges(frame, RIGHT, (r0, end), shade.edge);
-        } else if !unified {
-            draw_ribbon(frame, ribbon, (l0, l1), (r0, r1), shade, body);
-            draw_gutter_edges(frame, LEFT, (l0, l1), shade.edge);
-            draw_gutter_edges(frame, RIGHT, (r0, r1), shade.edge);
-        }
         for (side, (y0, y1)) in [(LEFT, (l0, l1)), (RIGHT, (r0, r1))] {
             if !unified && aligned && y1 < end {
                 let pane = parts.panes[side];
-                let pad = Rect::new(pane.rect.x, y1, pane.rect.w, end - y1);
-                frame.rect_clipped(pad, 0.0, shade.line.alpha(shade.line.a * 0.5), body);
+                let pad = Rect::new(pane.text.x, y1, pane.text.w, end - y1);
+                draw_diagonal_fill(frame, pad, body, p.text.alpha(0.2));
             } else if y0 == y1 && !unified {
                 let pane = parts.panes[side];
-                let line = Rect::new(pane.rect.x, y0 - 0.5, pane.rect.w, 1.0);
-                frame.rect_clipped(line, 0.0, shade.edge, body);
+                let line = Rect::new(pane.text.x, y0 - 0.5, pane.text.w, 1.0);
+                frame.rect_clipped(line, 0.0, shades[side].edge, body);
             }
         }
         if view.focus.is_some_and(|(focus, _)| focus == h) {
             for (side, span) in [(LEFT, (l0, l1)), (RIGHT, (r0, r1))] {
                 // 单栏时另一侧的行显示在同一位置，没有行的一侧无需绘制插入线。
                 if !unified || span.1 > span.0 {
-                    draw_hunk_focus(app, frame, parts.panes[side].rect, span, body);
+                    let pane = if unified {
+                        parts.panes[side].rect
+                    } else {
+                        parts.panes[side].text
+                    };
+                    draw_hunk_focus(app, frame, pane, span, body);
                 }
             }
         }
