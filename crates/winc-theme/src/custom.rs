@@ -4,7 +4,7 @@ use winc_config::Json;
 use winc_i18n::t;
 
 use super::list::BuiltIn;
-use super::{Color, Palette, Tokens};
+use super::{Color, DiffColor, Palette, Tokens};
 
 /// 用户主题的标识、显示名、外观及配色。
 #[derive(Debug)]
@@ -293,9 +293,7 @@ fn apply_colors(tokens: &mut Tokens, value: &Json, problems: &mut Vec<String>) {
                     tokens.git[4] = tokens.git[1];
                 }
             }
-            "diff" => apply_group(&DIFF_KEYS, value, &path, problems, |i, c| {
-                tokens.diff[i] = Some(c);
-            }),
+            "diff" => apply_diff(tokens, value, &path, problems),
             "syntax" => apply_group(&SYNTAX_KEYS, value, &path, problems, |i, c| {
                 tokens.set_syntax(i, c);
             }),
@@ -311,6 +309,58 @@ fn apply_colors(tokens: &mut Tokens, value: &Json, problems: &mut Vec<String>) {
                 Some(target) => apply_color(target, value, &path, problems),
                 None => problems.push(t!("config-unknown-key", key = path)),
             },
+        }
+    }
+}
+
+/// 解析 `colors.diff`：每项可以是颜色字符串，也可以是带可选 `base`、`line`、`word` 的对象。
+fn apply_diff(tokens: &mut Tokens, value: &Json, path: &str, problems: &mut Vec<String>) {
+    let Some(fields) = value.as_object() else {
+        problems.push(t!("config-not-object", name = path));
+        return;
+    };
+    for (key, value) in fields {
+        let field_path = format!("{path}.{key}");
+        let Some(index) = DIFF_KEYS.iter().position(|&name| name == key) else {
+            problems.push(t!("config-unknown-key", key = field_path));
+            continue;
+        };
+        let entry = if let Some(text) = value.as_str() {
+            parse_color(text).map(|base| DiffColor {
+                base: Some(base),
+                line: None,
+                word: None,
+            })
+        } else if let Some(fields) = value.as_object() {
+            let mut entry = DiffColor {
+                base: None,
+                line: None,
+                word: None,
+            };
+            for (name, value) in fields {
+                let sub_path = format!("{field_path}.{name}");
+                let target = match name.as_str() {
+                    "base" => &mut entry.base,
+                    "line" => &mut entry.line,
+                    "word" => &mut entry.word,
+                    _ => {
+                        problems.push(t!("config-unknown-key", key = sub_path));
+                        continue;
+                    }
+                };
+                if let Some(color) = value.as_str().and_then(parse_color) {
+                    *target = Some(color);
+                } else {
+                    problems.push(t!("config-custom-theme-invalid-color", name = sub_path));
+                }
+            }
+            (entry.base.is_some() || entry.line.is_some() || entry.word.is_some()).then_some(entry)
+        } else {
+            None
+        };
+        match entry {
+            Some(entry) => tokens.diff[index] = Some(entry),
+            None => problems.push(t!("config-custom-theme-invalid-color", name = field_path)),
         }
     }
 }
@@ -368,15 +418,36 @@ pub(super) fn theme_file(name: &str, base: &str, tokens: &Tokens, palette: &Pale
     for (key, keys, values) in groups {
         colors.push(format!("    \"{key}\": {}", group(keys, values)));
     }
-    // `diff` 单独写出：`deleted` 未覆盖时以注释提示，保持新主题文件与原内置主题配色完全一致。
-    let diff_modified = tokens.diff[0].unwrap_or(tokens.git[0]);
-    let diff_added = tokens.diff[1].unwrap_or(tokens.git[1]);
+    // `diff` 单独写出：基准色只写字符串，覆盖了整行/改动字时写对象；`deleted` 未覆盖时保留注释提示。
+    let diff_value = |entry: Option<DiffColor>, fallback: Color| -> String {
+        let base = entry.and_then(|entry| entry.base);
+        let line = entry.and_then(|entry| entry.line);
+        let word = entry.and_then(|entry| entry.word);
+        if line.is_some() || word.is_some() {
+            let mut fields = Vec::new();
+            if let Some(base) = base {
+                fields.push(format!("\"base\": {}", hex(base)));
+            }
+            if let Some(line) = line {
+                fields.push(format!("\"line\": {}", hex(line)));
+            }
+            if let Some(word) = word {
+                fields.push(format!("\"word\": {}", hex(word)));
+            }
+            format!("{{ {} }}", fields.join(", "))
+        } else {
+            hex(base.unwrap_or(fallback))
+        }
+    };
+    let diff_modified = diff_value(tokens.diff[0], tokens.git[0]);
+    let diff_added = diff_value(tokens.diff[1], tokens.git[1]);
     let diff_block = match tokens.diff[2] {
-        Some(deleted) => group(&DIFF_KEYS, &[diff_modified, diff_added, deleted]),
+        Some(deleted) => format!(
+            "{{\n      \"modified\": {diff_modified},\n      \"added\": {diff_added},\n      \"deleted\": {}\n    }}",
+            diff_value(Some(deleted), tokens.git[2]),
+        ),
         None => format!(
-            "{{\n      \"modified\": {},\n      \"added\": {},\n      // \"deleted\": {}\n    }}",
-            hex(diff_modified),
-            hex(diff_added),
+            "{{\n      \"modified\": {diff_modified},\n      \"added\": {diff_added},\n      // \"deleted\": {}\n    }}",
             hex(tokens.git[2]),
         ),
     };
@@ -660,6 +731,30 @@ mod tests {
             theme.palette.diff_deleted,
             super::super::shade(Color::hex(0xe5534b), night.tokens.card, true)
         );
+    }
+
+    #[test]
+    fn diff_colors_allow_line_and_word_overrides() {
+        let night = BuiltIn::by_id("winc-night").unwrap();
+        let text = r##"{
+            "base": "winc-night",
+            "colors": {
+                "diff": {
+                    "added": { "base": "#9BB955", "line": "#383E2A", "word": "#4C5A2A" },
+                    "deleted": { "line": "#4C1919", "word": "#701414" }
+                }
+            }
+        }"##;
+        let (theme, problems) = parse_theme("diff-shades", text).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(theme.palette.diff_added.line, Color::hex(0x383E2A));
+        assert_eq!(theme.palette.diff_added.word, Color::hex(0x4C5A2A));
+        assert_eq!(
+            theme.palette.diff_added.mark,
+            super::super::shade(Color::hex(0x9BB955), night.tokens.card, true).mark
+        );
+        assert_eq!(theme.palette.diff_deleted.line, Color::hex(0x4C1919));
+        assert_eq!(theme.palette.diff_deleted.word, Color::hex(0x701414));
     }
 
     #[test]
