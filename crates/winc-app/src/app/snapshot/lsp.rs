@@ -1003,3 +1003,30 @@ fn invalid_project_config_keeps_the_last_approved_server_options() {
     );
     finish_server_fixture(app, dir);
 }
+
+/// 差异两侧的文件都没有自己的标签时，第一次转到定义就询问语言服务器。
+#[test]
+fn definition_in_a_diff_asks_the_language_server() {
+    use winc_editor::diff_view::{LEFT, RIGHT};
+
+    let (mut app, dir, _, trace) = server_app("lsp-diff-definition", false);
+    app.run_top_notice_action();
+    let short = dir.join("short.rs");
+    wait_for(&mut app, |_| opened_on(&trace, &dir, &short));
+    let [old, new] = ["old.rs", "new.rs"].map(|name| dir.join(name));
+    std::fs::write(&old, "fn old() {}\nfn go() { old() }\n").unwrap();
+    std::fs::write(&new, "fn new() {}\nfn go() { new() }\n").unwrap();
+    app.compare_files(&old, &new);
+    let diff = app.editor.active().unwrap().id;
+    for (side, asked) in [(RIGHT, 1), (LEFT, 2)] {
+        app.editor.active = app.editor.index_of(diff);
+        app.diff_select(side, (1, 11), 0);
+        app.go_to_definition();
+        wait_for(&mut app, |_| {
+            let sent = methods(&trace);
+            let sent = sent.iter().filter(|m| *m == "textDocument/definition");
+            sent.count() == asked
+        });
+    }
+    finish_server_fixture(app, dir);
+}

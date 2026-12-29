@@ -330,8 +330,10 @@ impl App {
             .get(&probe.id)
             .is_some_and(|pending| std::sync::Arc::ptr_eq(&pending.ticket, &ticket))
         {
-            self.lsp.pending.remove(&probe.id);
+            let id = probe.id;
+            self.lsp.pending.remove(&id);
             self.lsp_probed(probe);
+            self.navigate_after_lookup(id);
         }
     }
 

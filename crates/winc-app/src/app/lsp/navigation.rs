@@ -191,12 +191,49 @@ impl App {
         self.lsp_any(|caps| kind.supported(caps))
     }
 
-    /// 向服务器查询光标处符号的位置，返回是否已发出请求。
+    /// 当前文档的服务器仍在查找时，把导航推迟到查找完成，返回是否推迟。
+    ///
+    /// 只在差异中打开的文件没有自己的标签，到导航时才开始查找。查找只需片刻，在此之前改用文本查找会
+    /// 搜索整个项目。
+    fn wait_for_lookup(&mut self, goal: Goal) -> bool {
+        self.lsp.after_lookup = None;
+        let Some(doc) = self.editor.active().filter(|doc| !doc.lsp_attached()) else {
+            return false;
+        };
+        let id = doc.id;
+        self.lsp_opened(id);
+        // 等待安装官方插件的查找没有期限，不推迟。
+        if !(self.lsp.pending.get(&id)).is_some_and(|lookup| !lookup.waiting) {
+            return false;
+        }
+        self.lsp.after_lookup = self.navigation_here().map(|origin| (goal, origin));
+        self.lsp.after_lookup.is_some()
+    }
+
+    /// 文档 `id` 的服务器查找完成，继续等待它的导航；标签、光标或文本已经改变时放弃。
+    pub(super) fn navigate_after_lookup(&mut self, id: DocumentId) {
+        let waiting = (self.lsp.after_lookup).take_if(|(_, origin)| origin.document == id);
+        let Some((goal, _)) = waiting.filter(|(_, origin)| self.navigation_here() == Some(*origin))
+        else {
+            return;
+        };
+        match goal {
+            Goal::Definition => self.go_to_definition(),
+            Goal::DefinitionBeside => self.go_to_definition_beside(),
+            Goal::Symbol(kind) => self.go_to_lsp_symbol(kind),
+            Goal::References => self.find_references(),
+        }
+    }
+
+    /// 向服务器查询光标处符号的位置，返回是否已发出请求或等待服务器查找完成。
     fn lsp_request_places(&mut self, goal: Goal) -> bool {
         use features::Feature;
 
         self.cancel_references();
         self.lsp.previews = None;
+        if self.wait_for_lookup(goal) {
+            return true;
+        }
         let Some(doc) = self.editor.active().filter(|doc| doc.lsp_attached()) else {
             return false;
         };

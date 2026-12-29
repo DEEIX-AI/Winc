@@ -338,3 +338,59 @@ fn remote_previews_preserve_targets_across_interleaved_files() {
         span(0, 2, 5)
     );
 }
+
+/// 服务器仍在查找时，转到定义等查找完成后再进行；其间光标移动过则不再跳转。
+#[test]
+fn definition_waits_for_the_server_lookup() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.rs");
+    std::fs::write(&file, "fn target() {}\nfn caller() { target(); }\n").unwrap();
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.open_path(&file);
+    let doc = app.editor.active().unwrap();
+    let (id, path) = (doc.id, doc.path.clone().unwrap());
+    let line = |app: &App| {
+        let doc = app.editor.active().unwrap();
+        doc.text().pos_to_line_col(doc.selection.head).0
+    };
+    for (moved, landed) in [(true, 1), (false, 0)] {
+        app.jump_to(1, 16, 0);
+        let ticket = Arc::new(());
+        app.lsp.pending.insert(
+            id,
+            Lookup {
+                ticket: ticket.clone(),
+                path: path.clone(),
+                language: "rust",
+                request: ProbeRequest {
+                    start: false,
+                    epoch: 0,
+                },
+                waiting: false,
+            },
+        );
+        app.go_to_definition();
+        assert_eq!(line(&app), 1);
+        if moved {
+            app.jump_to(1, 0, 0);
+        }
+        let probe = Probe {
+            id,
+            path: path.clone(),
+            language: "rust",
+            folder: None,
+            configured: None,
+            plugin: false,
+            platform: None,
+            epoch: 0,
+            start: false,
+            navigated: false,
+            fallback_root: false,
+            servers: Vec::new(),
+            missing: None,
+            selection_warning: None,
+        };
+        app.finish_lsp_lookup(ticket, probe);
+        assert_eq!(line(&app), landed);
+    }
+}

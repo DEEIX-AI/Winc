@@ -51,6 +51,7 @@ use winc_editor::{Document, DocumentId};
 use winc_i18n::t;
 use winc_lsp::{Capabilities, Client, Diagnostics, ProgressToken, ProgressValue, RequestError};
 
+use super::editor::definition::NavigationPoint;
 use super::plugins::requires::Need;
 use super::{App, UserEvent};
 pub(crate) use association::LspSource;
@@ -320,6 +321,8 @@ pub(crate) struct Manager {
     references: navigation::ReferenceProgress,
     /// 正在后台读取预览行的定义或引用列表。
     previews: Option<navigation::PlacePreviews>,
+    /// 等待文档的服务器查找完成的导航，以及发起时的位置。
+    after_lookup: Option<(navigation::Goal, NavigationPoint)>,
     /// 问题面板。
     pub(in crate::app) panel: problems::ProblemsPanel,
     /// 按插件清单检查的文档。
