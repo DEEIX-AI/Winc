@@ -92,7 +92,7 @@ pub(super) fn ellipse(
 /// 边框线宽为 1 逻辑像素。
 pub(super) fn draw_shape(shape: Shape, r: Rect, look: Look, out: &mut Vec<Item>) {
     let (fill, border) = (look.fill, look.border);
-    let width = 1.0;
+    let width = look.stroke_width.unwrap_or(1.0);
     let (x0, y0, x1, y1) = (r.x, r.y, r.right(), r.bottom());
     let (cx, cy) = (x0 + r.w / 2.0, y0 + r.h / 2.0);
     let polygon = |points: Vec<(f32, f32)>, out: &mut Vec<Item>| {

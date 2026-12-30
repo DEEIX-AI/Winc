@@ -638,7 +638,7 @@ fn color_at(text: &str, remaining: usize) -> Option<[u8; 4]> {
 }
 
 /// 按括号之外的逗号拆分函数的参数 `text`。
-fn arguments(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn arguments(text: &str) -> impl Iterator<Item = &str> {
     let mut depth = 0usize;
     text.split(move |c| {
         match c {

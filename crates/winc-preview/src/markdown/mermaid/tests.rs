@@ -4,6 +4,56 @@
 use super::*;
 
 #[test]
+fn flow_styles_resolve_forward_references_without_changing_graph_order() {
+    let Some(Diagram::Flow(flow)) = parse(
+        "flowchart LR
+         style C fill:#fee2e2; class B,C success
+         A -->|通过| B[继续处理]
+         A -->|失败| C[返回错误]
+         B --> D:::success
+         classDef success fill:#dcfce7,stroke:#15803d,color:#14532d
+         linkStyle 1 stroke:#dc2626,stroke-width:3px",
+    ) else {
+        panic!("expected flowchart");
+    };
+    let [a, b, c, d] = flow.nodes.as_slice() else {
+        panic!("style declarations must not add nodes");
+    };
+    assert_eq!(a.style, FlowStyle::default());
+    assert_eq!(b.style, d.style);
+    assert_eq!(b.style.fill, Some([220, 252, 231, 255]));
+    assert_eq!(c.style.fill, Some([254, 226, 226, 255]));
+    assert_eq!(c.style.stroke, b.style.stroke);
+    assert_eq!(c.style.color, Some([20, 83, 45, 255]));
+    assert_eq!(flow.edges[0].style, FlowStyle::default());
+    assert_eq!(flow.edges[1].style.width, Some(3.0));
+    assert_eq!(flow.edges[1].style.stroke, Some([220, 38, 38, 255]));
+}
+
+#[test]
+fn unsupported_flow_styles_do_not_discard_the_graph_or_valid_properties() {
+    let Some(Diagram::Flow(flow)) = parse(
+        "graph TD
+         A:::missing --> B
+         style A fill:url(x),unknown:value,stroke:rgb(1,2,3),stroke-width:NaN
+         linkStyle 0 stroke:red,stroke-width:5px
+         linkStyle 0 stroke:blue
+         linkStyle 99 stroke:red",
+    ) else {
+        panic!("expected flowchart");
+    };
+    assert_eq!(
+        flow.nodes[0].style,
+        FlowStyle {
+            stroke: Some([1, 2, 3, 255]),
+            ..FlowStyle::default()
+        }
+    );
+    assert_eq!(flow.edges[0].style.width, None);
+    assert_eq!(flow.edges[0].style.stroke, Some([0, 0, 255, 255]));
+}
+
+#[test]
 fn too_many_edges_are_left_as_source() {
     // `A & B --> C & D` 生成两组节点数之积条连线：20 × 20 = 400 条低于上限，正常绘制；
     // 30 × 30 = 900 条超过上限，不绘制，按代码块显示原文。

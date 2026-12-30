@@ -93,6 +93,8 @@ pub(crate) struct Look {
     fill: Color,
     /// 节点的边框色。
     border: Color,
+    /// 自定义边框或连线宽度。
+    stroke_width: Option<f32>,
     /// 连线和箭头的颜色。
     line: Color,
     /// 子图外的连线文字的底色，即预览的背景色；穿过文字的连线在文字处被底色遮住。
@@ -127,6 +129,7 @@ impl Look {
             soft_text: ink(0.72),
             fill: ink(if dark { 0.07 } else { 0.045 }),
             border: ink(0.2),
+            stroke_width: None,
             line: ink(0.48),
             label_bg: page,
             group_fill: ink(if dark { 0.03 } else { 0.018 }),
@@ -141,6 +144,20 @@ impl Look {
 }
 
 impl Look {
+    fn styled(self, style: mermaid::FlowStyle) -> Self {
+        let rgba = |[r, g, b, a]: [u8; 4]| {
+            Color::hex(u32::from_be_bytes([0, r, g, b])).alpha(f32::from(a) / 255.0)
+        };
+        Self {
+            fill: style.fill.map_or(self.fill, rgba),
+            text: style.color.map_or(self.text, rgba),
+            border: style.stroke.map_or(self.border, rgba),
+            line: style.stroke.map_or(self.line, rgba),
+            stroke_width: style.width,
+            ..self
+        }
+    }
+
     /// 连线文字的底色：文字在子图内时为子图的填充色，否则为预览的背景色。
     fn behind(&self, route: &Route) -> Color {
         if route.group.is_some() {
@@ -758,6 +775,7 @@ impl Cx<'_, '_> {
                 id: String::new(),
                 label: String::new(),
                 shape: Shape::Rect,
+                style: Default::default(),
             });
         }
         let mut outer_groups = Vec::new();
@@ -798,12 +816,17 @@ impl Cx<'_, '_> {
         let nodes = &f.nodes[..f.nodes.len() - embedded.len()];
         let labels: Vec<_> = nodes
             .iter()
-            .map(|n| self.label(&n.label, s, look.text, s * 14.0 * wrap))
+            .map(|n| self.label(&n.label, s, look.styled(n.style).text, s * 14.0 * wrap))
             .collect();
         let sizes: Vec<_> = nodes
             .iter()
             .zip(&labels)
-            .map(|(n, l)| shape_size(n.shape, l.w, l.h, s, vertical))
+            .map(|(n, l)| {
+                let (w, h) = shape_size(n.shape, l.w, l.h, s, vertical);
+                // 自定义边框占用两侧各一半线宽，让连线和箭头接在外沿。
+                let width = n.style.width.unwrap_or_default();
+                (w + width, h + width)
+            })
             .chain(embedded.iter().map(|(_, size)| *size))
             .collect();
         let (rects, w, h) = self.layered(
@@ -816,14 +839,29 @@ impl Cx<'_, '_> {
             Ports::Shared,
             |_, k, points, out| {
                 let e = &f.edges[k];
-                Self::edge(e.line, [e.tail, e.head], points, s, look, out);
+                Self::edge(
+                    e.line,
+                    [e.tail, e.head],
+                    points,
+                    s,
+                    look.styled(e.style),
+                    out,
+                );
             },
         );
 
         // 节点画在连线上面，独立子图按占位节点的位置放入。
         for (i, node) in nodes.iter().enumerate() {
-            let r = rects[i];
-            draw_shape(node.shape, r, look, out);
+            let mut r = rects[i];
+            if let Some(width) = node.style.width {
+                r = Rect::new(
+                    r.x + width / 2.0,
+                    r.y + width / 2.0,
+                    r.w - width,
+                    r.h - width,
+                );
+            }
+            draw_shape(node.shape, r, look.styled(node.style), out);
             let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
             let dy = if node.shape == Shape::Cylinder {
                 cylinder_ry(r.w) / 2.0
@@ -850,10 +888,10 @@ impl Cx<'_, '_> {
         if line == Line::Hidden {
             return;
         }
-        let width = match line {
+        let width = look.stroke_width.unwrap_or(match line {
             Line::Thick => EDGE_THICK,
             _ => EDGE_WIDTH,
-        };
+        });
         let len = s * 0.6;
         for (head, at_end) in [(head, true), (tail, false)] {
             if head == Head::None {

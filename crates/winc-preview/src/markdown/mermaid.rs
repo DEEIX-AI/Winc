@@ -3,7 +3,7 @@
 //! 支持的图：流程图（`graph`、`flowchart`，含 `subgraph`）、状态图（`stateDiagram`）、时序图
 //! （`sequenceDiagram`）、饼图（`pie`）、类图（`classDiagram`）、实体关系图（`erDiagram`）、
 //! 思维导图（`mindmap`）、Git 提交图（`gitGraph`）、甘特图（`gantt`）和架构图（`architecture-beta`）。
-//! 忽略样式设置与点击事件，其余种类的图返回 [`Diagram::Unsupported`]。
+//! 流程图支持节点和连线样式，忽略点击事件，其余种类的图返回 [`Diagram::Unsupported`]。
 
 use std::collections::HashMap;
 
@@ -13,6 +13,9 @@ mod er;
 mod gantt;
 mod git;
 mod mindmap;
+mod style;
+
+pub use style::FlowStyle;
 
 pub use class::{Class, ClassBox, End, Relation};
 pub use er::{Attribute, Card, Entity, Er, Link};
@@ -106,6 +109,8 @@ pub struct Node {
     pub label: String,
     /// 形状。
     pub shape: Shape,
+    /// 节点自行指定的样式。
+    pub style: FlowStyle,
 }
 
 /// 连线的线型样式。
@@ -160,6 +165,8 @@ pub struct Edge {
     pub tail: Head,
     /// 连线至少跨越的层数：连字符每多一个增加一层（`--->` 为 2，`-->` 为 1）。
     pub span: usize,
+    /// 连线自行指定的颜色和宽度。
+    pub style: FlowStyle,
 }
 
 /// `subgraph` 声明的一组节点及其外框。
@@ -638,6 +645,15 @@ fn closes_entity(before: &str) -> bool {
     let Some(hash) = before.rfind('#') else {
         return false;
     };
+    // 样式的十六进制色值后面也可以紧跟语句分隔符。
+    if before[..hash].trim_end().ends_with(':')
+        && matches!(
+            before.split_whitespace().next(),
+            Some("style" | "classDef" | "linkStyle")
+        )
+    {
+        return false;
+    }
     let tail = &before[hash + 1..];
     !tail.is_empty() && tail.len() <= 10 && tail.bytes().all(|b| b.is_ascii_alphanumeric())
 }
@@ -654,7 +670,8 @@ fn subgraph(s: &str) -> Option<(&str, &str)> {
     })
 }
 
-struct FlowBuilder {
+struct FlowBuilder<'a> {
+    styles: style::Styles<'a>,
     flow: Flow,
     /// 尚未遇到 `end` 的 `subgraph`，内容为 [`Flow::groups`] 的序号，用于确定嵌套层级。
     open: Vec<usize>,
@@ -666,9 +683,10 @@ struct FlowBuilder {
     invalid: bool,
 }
 
-impl FlowBuilder {
+impl<'a> FlowBuilder<'a> {
     fn new(dir: Dir) -> Self {
         Self {
+            styles: style::Styles::default(),
             flow: Flow {
                 dir,
                 nodes: Vec::new(),
@@ -688,6 +706,7 @@ impl FlowBuilder {
         if self.invalid || self.flow.edges.len() > MAX_EDGES {
             return None;
         }
+        self.styles.apply(&mut self.flow, &self.ids);
         // 删除空框后更新子图序号。成员在读取节点时已计入它的所有外层子图。
         let mut kept = 0;
         let mut remap = Vec::with_capacity(self.flow.groups.len());
@@ -750,6 +769,7 @@ impl FlowBuilder {
                     id: id.to_owned(),
                     label: id.to_owned(),
                     shape: Shape::Rect,
+                    style: FlowStyle::default(),
                 });
                 let i = self.flow.nodes.len() - 1;
                 self.ids.insert(id.to_owned(), i);
@@ -767,7 +787,7 @@ impl FlowBuilder {
         i
     }
 
-    fn statement(&mut self, s: &str) {
+    fn statement(&mut self, s: &'a str) {
         if s.is_empty() {
             return;
         }
@@ -798,7 +818,11 @@ impl FlowBuilder {
                 }
                 return;
             }
-            "classDef" | "class" | "style" | "linkStyle" | "click" | "accTitle" | "accDescr" => {
+            keyword @ ("classDef" | "class" | "style" | "linkStyle") => {
+                self.styles.declare(keyword, s[keyword.len()..].trim());
+                return;
+            }
+            "click" | "accTitle" | "accDescr" => {
                 return;
             }
             _ => {}
@@ -833,7 +857,7 @@ impl FlowBuilder {
     }
 
     /// `A & B[文字] & C` 这样的一组节点，返回序号和后面剩下的。
-    fn nodes<'s>(&mut self, s: &'s str) -> Option<(Vec<Endpoint>, &'s str)> {
+    fn nodes(&mut self, s: &'a str) -> Option<(Vec<Endpoint>, &'a str)> {
         let mut out = Vec::new();
         let mut rest = s.trim_start();
         loop {
@@ -848,7 +872,7 @@ impl FlowBuilder {
     }
 
     /// 一个节点：名字，后面可以跟形状括号和文字、`:::类名`。
-    fn one_node<'s>(&mut self, s: &'s str) -> Option<(Endpoint, &'s str)> {
+    fn one_node(&mut self, s: &'a str) -> Option<(Endpoint, &'a str)> {
         let end = id_end(s);
         if end == 0 {
             return None;
@@ -873,7 +897,9 @@ impl FlowBuilder {
             Endpoint::Node(i)
         };
         if let Some(after) = rest.strip_prefix(":::") {
-            rest = &after[id_end(after)..];
+            let (class, next) = after.split_at(id_end(after));
+            self.styles.declare_class(id, class);
+            rest = next;
         }
         Some((endpoint, rest))
     }
@@ -1024,6 +1050,7 @@ fn edge(s: &str) -> Option<(Edge, &str)> {
             line,
             head,
             tail,
+            style: FlowStyle::default(),
             span: dashes.saturating_sub(2).clamp(1, 16),
         },
         rest,
@@ -1096,7 +1123,7 @@ fn state(lines: &[&str]) -> Option<Flow> {
     let mut b = FlowBuilder::new(Dir::Down);
     // `[*]` 在每层框里各是一对开始、结束。
     let mut scope = String::new();
-    let state_node = |b: &mut FlowBuilder, name: &str, scope: &str, start: bool| -> usize {
+    let state_node = |b: &mut FlowBuilder<'_>, name: &str, scope: &str, start: bool| -> usize {
         if name == "[*]" {
             let id = format!("[*]{}{scope}", if start { "start" } else { "end" });
             let i = b.node(&id);
@@ -1188,6 +1215,7 @@ fn state(lines: &[&str]) -> Option<Flow> {
                 line: Line::Solid,
                 head: Head::Arrow,
                 tail: Head::None,
+                style: FlowStyle::default(),
                 span: 1,
             });
             continue;
