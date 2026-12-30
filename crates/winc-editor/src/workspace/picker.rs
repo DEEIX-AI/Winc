@@ -70,6 +70,8 @@ struct Files {
     truncated: bool,
     /// 有远端的目录没能列出文件，其中的文件不在表中。
     failed: bool,
+    /// 附加目录及其在这张表中的前缀。重新遍历时前缀可能改变，须与文件表一起替换。
+    extra: Arc<[(String, PathBuf)]>,
     /// 遍历过的目录（相对路径，不含根目录）。
     ///
     /// 被忽略的、因太深而未收录的目录不在其中，
@@ -235,6 +237,15 @@ impl Files {
             .ok()
     }
 
+    /// 根目录下的相对路径是否占用了附加目录的前缀。
+    fn conflicts(&self, path: &str) -> bool {
+        if self.extra.is_empty() {
+            return false;
+        }
+        let first = path.split('/').next().unwrap_or_default();
+        self.extra.iter().any(|(label, _)| label == first)
+    }
+
     /// 是否遍历过目录 `dir`（相对路径；根目录 `""` 总是遍历过）。
     fn walked(&self, dir: &str) -> bool {
         dir.is_empty() || self.dirs.contains(dir)
@@ -267,8 +278,6 @@ enum Job {
 #[derive(Default)]
 pub struct FileIndex {
     root: Option<PathBuf>,
-    /// 一并收录的附加目录：文件表中的路径前缀（其下的路径以它加 `/` 开头）和目录。
-    extra: Arc<[(String, PathBuf)]>,
     /// 后台更新时先取得可变引用再修改，改好后整张表替换。
     files: Arc<Files>,
     /// 本窗口打开过、属于工作区但未被遍历收录的相对路径。排在索引文件的下标之后。
@@ -317,7 +326,11 @@ impl FileIndex {
     ) -> FileIndex {
         let mut index = FileIndex {
             root: Some(root.to_path_buf()),
-            extra: extra_labels(root, extra),
+            files: Arc::new(Files {
+                // 建表前也可以列出最近打开的文件，先只区分各个附加目录。
+                extra: folder_prefixes(extra.iter(), |_| false).into(),
+                ..Files::default()
+            }),
             wake: Some(Arc::new(wake)),
             ..FileIndex::default()
         };
@@ -333,11 +346,9 @@ impl FileIndex {
     /// 在当前线程同步为 `root` 和附加的目录 `extra` 建索引（测试用）。
     pub fn collect_now_with(root: &Path, extra: &[PathBuf]) -> FileIndex {
         let cancel = AtomicBool::new(false);
-        let extra = extra_labels(root, extra);
-        let files = collect_all(root, &extra, MAX_FILES, &cancel);
+        let files = collect_all(root, extra.iter(), MAX_FILES, &cancel);
         FileIndex {
             root: Some(root.to_path_buf()),
-            extra,
             files: Arc::new(files),
             ..FileIndex::default()
         }
@@ -345,7 +356,8 @@ impl FileIndex {
 
     /// 文件表是否正是为 `root` 和附加的目录 `extra` 建的。
     pub fn covers(&self, root: &Path, extra: &[PathBuf]) -> bool {
-        self.root.as_deref() == Some(root) && self.extra.iter().map(|(_, folder)| folder).eq(extra)
+        self.root.as_deref() == Some(root)
+            && self.files.extra.iter().map(|(_, folder)| folder).eq(extra)
     }
 
     /// 把 `job` 交给后台线程执行，并取消正在进行的任务。
@@ -356,16 +368,10 @@ impl FileIndex {
             return;
         };
         self.cancel();
-        // 整个重新遍历时重新确定前缀：根目录下可能新出现了同名的项。
-        if matches!(job, Job::Walk) {
-            let folders: Vec<PathBuf> = self.extra.iter().map(|(_, f)| f.clone()).collect();
-            self.extra = extra_labels(&root, &folders);
-        }
         let cancel = Arc::new(AtomicBool::new(false));
         let (sender, receiver) = mpsc::channel();
         let worker_cancel = Arc::clone(&cancel);
         let base = Arc::clone(&self.files);
-        let extra = Arc::clone(&self.extra);
         let wake = self.wake.clone();
 
         // 远端的目录要等待网络，不占线程池中的线程。
@@ -377,11 +383,8 @@ impl FileIndex {
         self.started = matches!(job, Job::Patch(_)).then(Instant::now);
         spawn(Box::new(move || {
             let files = match job {
-                Job::Walk => Some(Patched {
-                    files: Some(collect_all(&root, &extra, MAX_FILES, &worker_cancel)),
-                    missing: Vec::new(),
-                }),
-                Job::Patch(paths) => patch(&root, &extra, &base, &paths, &worker_cancel),
+                Job::Walk => Some(walk(&root, &base, &worker_cancel)),
+                Job::Patch(paths) => patch(&root, &base, &paths, &worker_cancel),
             };
             // 发送失败说明界面一侧已不再需要结果，直接退出。
             if !worker_cancel.load(Ordering::Relaxed)
@@ -428,7 +431,7 @@ impl FileIndex {
         let changed = match receiver.try_recv() {
             Ok(Some(patched)) => {
                 if let Some(root) = &self.root {
-                    let extra = &self.extra;
+                    let extra = &self.files.extra;
                     self.missing.extend(
                         patched
                             .missing
@@ -496,7 +499,7 @@ impl FileIndex {
         // 附加目录内的变化按路径增量更新；只有根目录下出现与某个前缀同名的项时才需要重新确定前缀。
         let root = self.root.clone().unwrap_or_default();
         let label_collision = |path: &PathBuf| {
-            self.extra.iter().any(|(label, folder)| {
+            self.files.extra.iter().any(|(label, folder)| {
                 let collision = absolute_in(&root, label);
                 folder != &collision && path.starts_with(&collision)
             })
@@ -733,10 +736,14 @@ impl FileIndex {
             let relative = relative_in(folder, path)?;
             Some(format!("{label}/{relative}"))
         };
-        self.extra
-            .iter()
-            .find_map(inside)
-            .or_else(|| relative_in(self.root.as_ref()?, path))
+        self.files.extra.iter().find_map(inside).or_else(|| {
+            let relative = relative_in(self.root.as_ref()?, path)?;
+            // 建表前或目录被忽略时，根目录下的历史文件可能与附加目录同名，用 ./ 区分。
+            if self.files.conflicts(&relative) {
+                return Some(format!("./{relative}"));
+            }
+            Some(relative)
+        })
     }
 
     /// 绝对路径 `path` 是否在后台文件表中：不在工作区里时为 `None`，在工作区里而未收录（被忽略、
@@ -822,12 +829,15 @@ impl FileIndex {
     /// 返回表中的相对路径 `path` 对应的完整路径：以附加目录的前缀开头时在那个目录中，否则在根目录
     /// `root` 中。
     fn resolve(&self, root: &Path, path: &str) -> PathBuf {
-        resolve_in(&self.extra, root, path)
+        resolve_in(&self.files.extra, root, path)
     }
 }
 
 /// 返回表中的相对路径 `path` 对应的完整路径：以 `extra` 中某个前缀开头时在对应目录中，否则在 `root` 中。
 fn resolve_in(extra: &[(String, PathBuf)], root: &Path, path: &str) -> PathBuf {
+    if let Some(relative) = path.strip_prefix("./") {
+        return absolute_in(root, relative);
+    }
     let inside = |(label, folder): &(String, PathBuf)| {
         let rest = path.strip_prefix(label.as_str())?.strip_prefix('/')?;
         Some(absolute_in(folder, rest))
@@ -854,12 +864,6 @@ fn absolute_in(dir: &Path, relative: &str) -> PathBuf {
         true => winc_backend::join(dir, relative),
         false => dir.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR)),
     }
-}
-
-/// 返回各个附加目录在文件表中的路径前缀（见 [`folder_prefixes`]）和目录。
-fn extra_labels(root: &Path, extra: &[PathBuf]) -> Arc<[(String, PathBuf)]> {
-    let labels = folder_prefixes(root, extra);
-    labels.into_iter().zip(extra.iter().cloned()).collect()
 }
 
 #[cfg(test)]

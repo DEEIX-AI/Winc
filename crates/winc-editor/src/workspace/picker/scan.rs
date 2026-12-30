@@ -4,16 +4,38 @@ use winc_search::MATCHER_DIRS;
 
 use super::*;
 
-/// 遍历 `root` 和各个附加的目录 `extra`（路径前缀、目录），合成一张文件表。
+/// 重新遍历时根据根目录下当前的同名项确定附加目录的前缀。
+pub(super) fn walk(root: &Path, base: &Files, cancel: &AtomicBool) -> Patched {
+    let folders = base.extra.iter().map(|(_, folder)| folder);
+    Patched {
+        files: Some(collect_all(root, folders, MAX_FILES, cancel)),
+        missing: Vec::new(),
+    }
+}
+
+/// 遍历 `root` 和各个附加的目录 `extra`，合成一张文件表。
 ///
 /// 附加的目录中的路径以前缀加 `/` 开头；总数超过 `limit` 时先收根目录的。
-pub(super) fn collect_all(
+pub(super) fn collect_all<'a>(
     root: &Path,
-    extra: &[(String, PathBuf)],
+    extra: impl ExactSizeIterator<Item = &'a PathBuf>,
     limit: usize,
     cancel: &AtomicBool,
 ) -> Files {
-    with_parts(collect(root, limit, cancel), extra, limit, cancel)
+    let main = collect(root, limit, cancel);
+    if extra.len() == 0 {
+        return main;
+    }
+    // 表内的文件和目录可直接查到。本机也避开被忽略的同名项，远端不逐个前缀查询。
+    let remote = winc_backend::is_remote(root);
+    let extra = folder_prefixes(extra, |name| {
+        main.dirs.contains(name)
+            || main.position(name).is_some()
+            || !remote && winc_backend::fs::exists(root.join(name))
+    });
+    let mut files = with_parts(main, &extra, limit, cancel);
+    files.extra = extra.into();
+    files
 }
 
 /// 把各部分 `parts`（路径前缀、目录）各自遍历后并入 `main`：部分中的路径以前缀加 `/` 开头；
@@ -207,18 +229,12 @@ pub(super) struct Patched {
 /// 数超过 [`MAX_FILES`] 时也整个重新遍历。
 pub(super) fn patch(
     root: &Path,
-    extra: &[(String, PathBuf)],
     base: &Files,
     paths: &[PathBuf],
     cancel: &AtomicBool,
 ) -> Option<Patched> {
-    let whole = |cancel| {
-        Some(Patched {
-            files: Some(collect_all(root, extra, MAX_FILES, cancel)),
-            missing: Vec::new(),
-        })
-    };
-    let mut batches: Vec<(&str, &Path, Vec<String>)> = extra
+    let mut batches: Vec<(&str, &Path, Vec<String>)> = base
+        .extra
         .iter()
         .map(|(label, folder)| (label.as_str(), folder.as_path(), Vec::new()))
         .collect();
@@ -231,6 +247,10 @@ pub(super) fn patch(
         else {
             continue;
         };
+        // 遍历期间暂存的变化只对照过旧前缀，不能把同名目录的变化并入附加目录。
+        if prefix.is_empty() && base.conflicts(&rel) {
+            return Some(walk(root, base, cancel));
+        }
         let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel.as_str()));
         let walked_parent = prefix_path(prefix, parent);
         if !base.walked(&walked_parent) {
@@ -238,7 +258,7 @@ pub(super) fn patch(
         }
         if name == ".gitignore" || name == ".ignore" {
             if parent.is_empty() {
-                return whole(cancel);
+                return Some(walk(root, base, cancel));
             }
             wanted.push(parent.to_owned());
         } else {
@@ -316,7 +336,7 @@ pub(super) fn patch(
     }
     let files = merge(base, &removed, added, dirs);
     if files.len() > MAX_FILES {
-        return whole(cancel);
+        return Some(walk(root, base, cancel));
     }
     Some(Patched {
         files: Some(files),
@@ -372,6 +392,7 @@ fn merge(
         layers: base.layers,
         truncated: base.truncated,
         failed: base.failed,
+        extra: Arc::clone(&base.extra),
         dirs: DirSet::new(
             base.dirs
                 .iter()

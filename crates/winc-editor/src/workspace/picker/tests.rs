@@ -5,7 +5,7 @@ use super::*;
 
 /// 按变化的路径更新文件表，返回新表；表不需要变化时返回 `None`。
 fn updated(root: &Path, base: &Files, paths: &[PathBuf], cancel: &AtomicBool) -> Option<Files> {
-    patch(root, &[], base, paths, cancel)
+    patch(root, base, paths, cancel)
         .expect("本机的目录总能查看")
         .files
 }
@@ -198,7 +198,7 @@ fn too_many_changes_while_busy_become_one_walk() {
 fn files_on_a_remote_host_are_listed_by_one_command_there() {
     use std::os::unix::ffi::OsStrExt;
 
-    let local = crate::test_util::scratch("index-remote");
+    let local = crate::test_util::scratch("index-remote").join("main");
     for file in [
         "src/main.rs",
         "src/deep/lib.rs",
@@ -265,6 +265,29 @@ fn files_on_a_remote_host_are_listed_by_one_command_there() {
             ]
         );
     }
+    // 界面线程不能查询远端。附加目录与根目录下的 src 同名，两个 main.rs 仍须各自打开。
+    write(&local.with_file_name("src"), "main.rs");
+    let extra = root.with_file_name("src");
+    let before = winc_backend::remote::requests(&target);
+    winc_backend::remote::forbid_blocking();
+    let (sender, woken) = mpsc::channel();
+    let mut index = FileIndex::spawn_with(&root, std::slice::from_ref(&extra), move || {
+        let _ = sender.send(());
+    });
+    let main = root.join("src/main.rs");
+    let recent = index.search_among("", std::iter::once(main.as_path()));
+    assert_eq!(index.absolute(recent[0]).as_ref(), Some(&main));
+    woken
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    assert!(index.poll());
+    for path in [main, extra.join("main.rs")] {
+        assert_eq!(
+            index.absolute(index.position_of(&path).unwrap()),
+            Some(path)
+        );
+    }
+    assert_eq!(winc_backend::remote::requests(&target) - before, 2);
     winc_backend::remote::disconnect(&target);
 }
 
@@ -390,7 +413,7 @@ fn truncated_tracks_limit_across_collection_parts_and_patches() {
     assert!(patched.truncated && patched.layers == Some(1));
 
     // 主目录未超限，但附加目录使总数超限。
-    let combined = collect_all(&root, &[("extra".to_owned(), extra.clone())], 5, &cancel);
+    let combined = collect_all(&root, std::iter::once(&extra), 5, &cancel);
     assert!(combined.truncated);
 
     let _ = std::fs::remove_dir_all(&root);

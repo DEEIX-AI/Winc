@@ -299,8 +299,10 @@ impl ProjectSearch {
             Some(relative)
         } else {
             self.root = root.to_path_buf();
-            let labels = crate::workspace::tree::folder_prefixes(root, &self.extra);
-            self.labelled = labels.into_iter().zip(self.extra.iter().cloned()).collect();
+            self.labelled = crate::workspace::tree::folder_prefixes(self.extra.iter(), |name| {
+                winc_backend::fs::exists(root.join(name))
+            })
+            .into();
             None
         };
         let include = relative.as_deref().unwrap_or(&query.include);
