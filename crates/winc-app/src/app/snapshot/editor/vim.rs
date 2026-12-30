@@ -4,7 +4,7 @@
 use winc_config::{VimMapMode, VimMapping};
 use winc_editor::Command;
 use winc_vim::{Code, Mode, Named, notation};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::*;
 use crate::app::Focus;
@@ -215,6 +215,45 @@ fn ex(app: &mut App, line: &str) {
     keys(app, ":");
     app.edit_field(|field| field.insert(line));
     app.submit_prompt();
+}
+
+#[test]
+fn prompt_control_keys_edit_the_line_instead_of_running_shortcuts() {
+    let (mut app, dir) = vim_app("vim-prompt-control-keys", "target\n");
+    let line = |app: &App| app.bars.goto_input.as_ref().unwrap().text().to_owned();
+    let control = |app: &mut App, c: &str| {
+        app.pointer.modifiers = ModifiersState::CONTROL;
+        let handled = app.vim_prompt_shortcut(&Key::Character(c.into()), c);
+        app.pointer.modifiers = ModifiersState::empty();
+        handled
+    };
+    for prompt in ["/", "?", ":"] {
+        keys(&mut app, prompt);
+        app.edit_field(|field| field.insert("hello world"));
+        assert!(control(&mut app, "w"), "{prompt}");
+        assert_eq!(line(&app), "hello ", "{prompt}");
+        assert!(control(&mut app, "w"), "{prompt}");
+        // 输入条已空时仍占用按键，不关闭标签。
+        assert!(control(&mut app, "w"), "{prompt}");
+        assert_eq!(line(&app), "", "{prompt}");
+        // `Ctrl-R Ctrl-W` 插入光标处的词。
+        assert!(control(&mut app, "r") && control(&mut app, "w"), "{prompt}");
+        assert_eq!(line(&app), "target", "{prompt}");
+        assert_eq!(app.focus, Focus::Prompt);
+
+        app.close_prompt();
+        app.set_focus(Focus::Editor);
+        app.vim_prompt_cancel();
+        // 输入条收起后按键照常归编辑区。
+        assert!(!control(&mut app, "w"), "{prompt}");
+    }
+
+    // 划归应用的按键仍执行应用的快捷键。
+    app.config.vim_handle_keys = vec![("ctrl+w".to_owned(), false)];
+    keys(&mut app, ":");
+    assert!(!control(&mut app, "w"));
+
+    let _ = delete_for_test(&dir);
 }
 
 #[test]

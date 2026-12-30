@@ -245,7 +245,8 @@ impl App {
             && self.input.pending_chord.is_none()
             && (self.helix_takes_alt(event) || !self.reserved_alt(&event.logical_key, stroke))
             && ((!preview && !log || self.vim_in_field()) && self.vim_key_event(event)
-                || self.vim_list_key(&event.logical_key, &base))
+                || self.vim_list_key(&event.logical_key, &base)
+                || self.vim_prompt_shortcut(&event.logical_key, &base))
         {
             return;
         }

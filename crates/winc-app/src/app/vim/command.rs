@@ -11,12 +11,12 @@ use winc_editor::{DocumentId, editorconfig};
 use winc_i18n::t;
 use winc_vim::ex::{Completing, complete};
 use winc_vim::{AppCommand, HostOption, Listing, Mapped, Mapping, Mode, Prompt, Vim, notation};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::shared;
 use crate::app::NoticeKind;
 use crate::app::{App, CloseRequest, Focus, PromptKind, SavePrompt, UserEvent};
-use crate::field::TextField;
+use crate::field::{TextField, Unit};
 use winc_keymap::Action;
 
 /// 补全路径时列出的目录项上限（项）。
@@ -300,8 +300,24 @@ impl App {
         self.request_redraw();
     }
 
-    /// 处理命令行输入条特有的按键：上下键按前缀翻阅历史，`Tab` 补全，`Ctrl-R` 之后的按键插入
-    /// 寄存器或光标处的词。返回按键是否已处理。
+    /// 命令行与查找的输入条中，`Ctrl-W` 与 `Ctrl-R` 先于键位表中相同的快捷键（如关闭标签）处理，
+    /// 返回是否已处理。`vim.handleKeys` 把按键划归应用时不处理。
+    pub(in crate::app) fn vim_prompt_shortcut(&mut self, key: &Key, base: &str) -> bool {
+        let owned = match base {
+            "r" => self.vim_owns_key('r'),
+            "w" => self.vim_owns_key('w'),
+            _ => false,
+        };
+        owned
+            && self.pointer.modifiers == ModifiersState::CONTROL
+            && self.focus == Focus::Prompt
+            && self.panels.name_input.is_none()
+            && self.vim_prompt_open()
+            && self.vim_prompt_key(key, base)
+    }
+
+    /// 处理命令行输入条特有的按键：上下键按前缀翻阅历史，`Tab` 补全，`Ctrl-W` 删除光标之前的
+    /// 一个词，`Ctrl-R` 之后的按键插入寄存器或光标处的词。返回按键是否已处理。
     pub(in crate::app) fn vim_prompt_key(&mut self, key: &Key, base: &str) -> bool {
         let Some(mut line) = self
             .vim
@@ -320,6 +336,10 @@ impl App {
             true
         } else if ctrl && base == "r" {
             line.register = true;
+            true
+        } else if base == "w" && self.pointer.modifiers == ModifiersState::CONTROL {
+            line = Line::default();
+            self.edit_field(|field| field.delete(Unit::Word, false));
             true
         } else {
             match key {
