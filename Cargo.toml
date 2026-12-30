@@ -211,3 +211,9 @@ opt-level = 2
 
 [profile.release.package.encoding_rs]
 opt-level = 2
+
+# arboard 3.7.0 在 X11 上声明了 `text/plain;charset=utf-8` 和 `text/plain;charset=UTF-8`，却拒绝
+# 按这两个名称读取文本，GNOME 上的 Wayland 应用因此粘贴不出内容。此处固定到包含修复的上游提交
+# （1Password/arboard#261）；修复随 arboard 正式版发布后删除本节。
+[patch.crates-io]
+arboard = { git = "https://github.com/1Password/arboard", rev = "a7e55607b717f1aef7a080ace19cfb9daf1a28fb" }
