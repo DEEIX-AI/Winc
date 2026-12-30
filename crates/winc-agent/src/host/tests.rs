@@ -190,6 +190,58 @@ fn conversation_layout() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn switching_agent_keeps_the_local_conversation_as_context() {
+    let (mut host, fake, root) = conversing(true, |_| {});
+    fake.send(
+        r#"{"method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"first answer"}}}}"#,
+    );
+    end_turn(&mut host, &fake);
+
+    let key = host.tabs[&1].task.clone();
+    host.handle(
+        "winc/change",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("id", s("agent")),
+            ("value", num(1.)),
+        ]),
+    );
+
+    let task = host.runner.as_ref().unwrap().task(&key).unwrap();
+    assert_eq!(task.agent, "codex");
+    assert!(
+        task.session.is_none(),
+        "the old agent session must not be reused"
+    );
+    assert_eq!(task.restart_at, Some(task.timeline.entries().len()));
+    assert!(shown(&host).iter().any(|node| {
+        text(node, "id") == Some("agent") && node.get("value") == Some(&Json::Number(1.))
+    }));
+
+    send_text(&mut host, "follow up");
+    fake.ok(
+        "initialize",
+        r#"{"protocolVersion":1,"agentCapabilities":{}}"#,
+    );
+    host.refresh();
+    fake.ok("session/new", r#"{"sessionId":"C"}"#);
+    host.refresh();
+
+    let prompt = prompts(&fake).last().unwrap().clone();
+    assert!(
+        prompt.contains("user: hello"),
+        "previous user message was lost: {prompt}"
+    );
+    assert!(
+        prompt.contains("assistant: first answer"),
+        "previous agent reply was lost: {prompt}"
+    );
+    assert!(prompt.contains("Current user message:\nfollow up"));
+    finish(host, &root);
+}
+
 /// 页面里所有节点，按出现的顺序。
 fn flat(nodes: &[Json]) -> Vec<&Json> {
     fn walk<'a>(nodes: &'a [Json], out: &mut Vec<&'a Json>) {

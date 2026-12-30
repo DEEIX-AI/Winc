@@ -1198,15 +1198,15 @@ impl Host {
             }
             let mut bar = vec![];
             let mut extra = vec![];
-            if fresh {
-                bar.push(select(
-                    "agent",
-                    self.available.iter().map(|a| s(a.name)).collect(),
-                    self.available.iter().position(|a| a.id == task.agent),
-                    self.tr("智能体", "Agent"),
-                    "winc:generate",
-                ));
-            }
+            // Agent 选择器一直留在输入框工具栏里。已有对话切换后会在下一条消息发送时
+            // 把本地时间线作为上下文交给新的 agent。
+            bar.push(select(
+                "agent",
+                self.available.iter().map(|a| s(a.name)).collect(),
+                self.available.iter().position(|a| a.id == task.agent),
+                self.tr("切换智能体", "Switch agent"),
+                "winc:generate",
+            ));
             if let Some(session) = &task.session {
                 for (i, o) in session.options.iter().enumerate() {
                     if o.values.is_empty() {
@@ -1232,7 +1232,11 @@ impl Host {
                         "thought_level" => t.width >= 680,
                         _ => false,
                     };
-                    if visible && current.is_some() && bar.len() < 2 {
+                    let visible_configs = bar
+                        .iter()
+                        .filter(|node| text(node, "id").is_some_and(|id| id.starts_with("config-")))
+                        .count();
+                    if visible && current.is_some() && visible_configs < 2 {
                         bar.push(menu);
                     } else {
                         extra.push(toolbar(vec![muted(name), spacer(), menu]));
