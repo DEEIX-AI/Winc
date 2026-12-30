@@ -116,6 +116,7 @@ const NOTIFICATIONS: &[(&str, Handler)] = &[
     }),
     ("winc/putImage", assets::put_image),
     ("winc/notify", notify),
+    ("winc/setClipboard", set_clipboard),
     ("winc/setTitle", set_title),
     ("winc/setDirty", super::saving::set_dirty),
     ("winc/openUrl", open_url),
@@ -339,6 +340,11 @@ pub(super) enum Inbound {
         message: String,
         /// 是否为错误。
         error: bool,
+    },
+    /// 把文字放入系统剪贴板。
+    SetClipboard {
+        /// 要复制的文字。
+        text: String,
     },
     /// 页面 `page` 的标签标题，空串表示恢复清单中的标题。
     SetTitle {
@@ -749,6 +755,21 @@ fn notify(params: &Json) -> Result<Inbound, Reason> {
         })?;
     let error = params.get("level").and_then(Json::as_str) == Some("error");
     Ok(Inbound::Notify { message, error })
+}
+
+/// 读取 `winc/setClipboard` 的参数。
+fn set_clipboard(params: &Json) -> Result<Inbound, Reason> {
+    let text = params
+        .get("text")
+        .and_then(Json::as_str)
+        .filter(|text| text.len() <= MAX_BODY)
+        .ok_or(Reason::BadParams {
+            method: "winc/setClipboard",
+            field: "text",
+        })?;
+    Ok(Inbound::SetClipboard {
+        text: text.to_owned(),
+    })
 }
 
 /// 读取 `winc/setTitle` 的参数。

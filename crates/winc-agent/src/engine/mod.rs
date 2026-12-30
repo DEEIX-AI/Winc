@@ -360,6 +360,57 @@ impl Runner {
         Ok(())
     }
 
+    /// 保留指定的用户消息及之前的记录。
+    pub fn rollback(&mut self, id: &str, entry: usize) -> bool {
+        self.trim_to(id, entry.saturating_add(1))
+    }
+
+    /// 删除指定的用户消息及之后的记录，并返回原消息供编辑器填入。
+    pub fn edit(&mut self, id: &str, entry: usize) -> Option<String> {
+        let text = self
+            .task(id)
+            .and_then(|task| match task.timeline.entries().get(entry) {
+                Some(crate::timeline::Entry::User { text, .. }) => Some(text.clone()),
+                _ => None,
+            })?;
+        self.trim_to(id, entry).then_some(text)
+    }
+
+    /// 从指定的用户消息重新开始一轮。
+    pub fn rerun(&mut self, id: &str, entry: usize) -> bool {
+        let text = self
+            .task(id)
+            .and_then(|task| match task.timeline.entries().get(entry) {
+                Some(crate::timeline::Entry::User { text, .. }) => Some(text.clone()),
+                _ => None,
+            });
+        let Some(text) = text else { return false };
+        if !self.trim_to(id, entry) {
+            return false;
+        }
+        self.begin(id, &text);
+        true
+    }
+
+    fn trim_to(&mut self, id: &str, len: usize) -> bool {
+        let Some(task) = self.tasks.get_mut(id) else {
+            return false;
+        };
+        if task.elsewhere || !matches!(task.state, State::Ready | State::Failed { .. }) {
+            return false;
+        }
+        if len > task.timeline.entries().len() {
+            return false;
+        }
+        task.timeline.truncate(len);
+        task.state = State::Ready;
+        task.turn = None;
+        task.updated = now_ms();
+        self.touch(id);
+        self.save(id);
+        true
+    }
+
     /// 用户要求停止：取消当前的一轮，或者中止还在进行的启动。
     pub fn cancel(&mut self, id: &str) {
         self.stop(id);

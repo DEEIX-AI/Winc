@@ -412,6 +412,42 @@ fn a_stopped_turn_is_not_announced() {
     finish(host, &root);
 }
 
+/// 对话消息带有元数据、悬停操作和回复结束信息。
+#[test]
+fn conversation_messages_have_metadata_and_actions() {
+    let (mut host, fake, root) = conversing(true, |_| {});
+    fake.send(
+        r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"好的"}}}}"#,
+    );
+    fake.ok("session/prompt", r#"{"stopReason":"end_turn"}"#);
+    host.refresh();
+    let nodes = shown(&host);
+    assert!(nodes.iter().any(|node| {
+        text(node, "type") == Some("text") && text(node, "text").is_some_and(|t| t.contains("你"))
+    }));
+    assert!(
+        nodes
+            .iter()
+            .any(|node| text(node, "id") == Some("agent-meta-1"))
+    );
+    assert!(
+        nodes
+            .iter()
+            .any(|node| text(node, "id") == Some("user-copy-0"))
+    );
+    assert!(
+        nodes
+            .iter()
+            .any(|node| text(node, "id") == Some("regenerate-0"))
+    );
+    host.handle("winc/click", &click("user-copy-0"));
+    assert!(host.out.iter().any(|message| {
+        text(message, "method") == Some("winc/setClipboard")
+            && text(message.get("params").unwrap(), "text") == Some("hello")
+    }));
+    finish(host, &root);
+}
+
 /// 等批准的工具调用由它的权限卡片代表，不另列一行；卡片上的文件点得开；有了结果以后卡片收成一行。
 /// 标题已经以种类开头时不重复种类。
 #[test]

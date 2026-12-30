@@ -124,6 +124,21 @@ impl Host {
             }
             return;
         }
+        if method == "winc/click"
+            && let Some(i) = number(id, "user-copy-")
+            && let Some(text) = self
+                .runner
+                .as_ref()
+                .and_then(|runner| runner.task(&self.tabs.get(&tab)?.task))
+                .and_then(|task| task.timeline.entries().get(i))
+                .and_then(|entry| match entry {
+                    Entry::User { text, .. } => Some(text.as_str()),
+                    _ => None,
+                })
+        {
+            self.send("winc/setClipboard", obj([("text", s(text))]));
+            return;
+        }
         let (Some(t), Some(r)) = (self.tabs.get_mut(&tab), &mut self.runner) else {
             return;
         };
@@ -243,7 +258,24 @@ impl Host {
                 return;
             }
             ("winc/click", _) => {
-                if let Some((token, choice)) =
+                if let Some(i) = number(id, "user-edit-") {
+                    if let Some(text) = r.edit(&key, i) {
+                        let old = t.draft.clone();
+                        t.draft = text.clone();
+                        self.replace_prompt(tab, old, text);
+                    }
+                    return;
+                } else if let Some(i) = number(id, "user-rollback-") {
+                    r.rollback(&key, i);
+                    return;
+                } else if number(id, "user-rerun-").is_some() || number(id, "regenerate-").is_some()
+                {
+                    let i = number(id, "user-rerun-").or_else(|| number(id, "regenerate-"));
+                    if let Some(i) = i {
+                        r.rerun(&key, i);
+                    }
+                    return;
+                } else if let Some((token, choice)) =
                     id.strip_prefix("answer-").and_then(|a| a.rsplit_once('-'))
                 {
                     r.answer(&key, token, choice.parse().ok());

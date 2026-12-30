@@ -148,6 +148,25 @@ impl Timeline {
         &self.entries
     }
 
+    /// 丢弃从指定条目开始的后续记录，并重建用于合并更新的索引。
+    pub fn truncate(&mut self, len: usize) {
+        self.entries.truncate(len);
+        self.tools.clear();
+        self.messages.clear();
+        self.agent = None;
+        self.thought = None;
+        self.turn_tools.clear();
+        self.turn_plan = None;
+        for (at, entry) in self.entries.iter().enumerate() {
+            if let Entry::Tool { id, .. } = entry {
+                self.tools.insert(id.clone(), at);
+                self.turn_tools.push(at);
+            } else if matches!(entry, Entry::End(_)) {
+                self.turn_tools.clear();
+            }
+        }
+    }
+
     /// 是否有权限请求还在等用户选择。
     pub fn pending(&self) -> bool {
         self.entries
