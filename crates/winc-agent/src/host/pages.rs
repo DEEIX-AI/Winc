@@ -57,6 +57,67 @@ fn clipped(owner: &str, children: Vec<Json>) -> Json {
     box_.push(("children", arr(children)));
     Json::object(box_)
 }
+fn clock(ms: u64) -> String {
+    let seconds = (ms / 1000).min(i64::MAX as u64) as i64;
+    let (hour, minute) = local_clock(seconds);
+    format!("{hour:02}:{minute:02}")
+}
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn local_clock(seconds: i64) -> (i32, i32) {
+    let time = seconds as libc::time_t;
+    let mut tm = std::mem::MaybeUninit::<libc::tm>::zeroed();
+    // SAFETY: localtime_r writes only to the initialized output buffer.
+    if unsafe { libc::localtime_r(&time, tm.as_mut_ptr()).is_null() } {
+        return (0, 0);
+    }
+    // SAFETY: localtime_r succeeded and initialized the output buffer.
+    let tm = unsafe { tm.assume_init() };
+    (tm.tm_hour, tm.tm_min)
+}
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn local_clock(seconds: i64) -> (i32, i32) {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    let Some(ticks) = seconds
+        .checked_add(11_644_473_600)
+        .and_then(|s| u64::try_from(s).ok())
+        .and_then(|s| s.checked_mul(10_000_000))
+    else {
+        return (0, 0);
+    };
+    let file = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let (mut utc, mut local) = (
+        std::mem::MaybeUninit::<SYSTEMTIME>::zeroed(),
+        std::mem::MaybeUninit::<SYSTEMTIME>::zeroed(),
+    );
+    let ok = unsafe {
+        FileTimeToSystemTime(&file, utc.as_mut_ptr()) != 0
+            && SystemTimeToTzSpecificLocalTime(std::ptr::null(), utc.as_ptr(), local.as_mut_ptr())
+                != 0
+    };
+    if !ok {
+        return (0, 0);
+    }
+    let local = unsafe { local.assume_init() };
+    (i32::from(local.wHour), i32::from(local.wMinute))
+}
+#[cfg(not(any(unix, windows)))]
+fn local_clock(seconds: i64) -> (i32, i32) {
+    (((seconds / 3600) % 24) as i32, ((seconds / 60) % 60) as i32)
+}
+fn duration(started: u64, ended: u64) -> String {
+    let seconds = ended.saturating_sub(started) as f64 / 1000.0;
+    if seconds < 60.0 {
+        format!("{seconds:.1} s")
+    } else {
+        format!("{}m {:.0}s", seconds as u64 / 60, seconds % 60.0)
+    }
+}
 /// 小号文字的按钮：文件名这类次要的入口。
 fn chip(id: &str, t: &str, tip: &str) -> Json {
     obj([
@@ -68,6 +129,9 @@ fn chip(id: &str, t: &str, tip: &str) -> Json {
     ])
 }
 fn muted(t: &str) -> Json {
+    obj([("type", s("text")), ("text", s(t)), ("muted", flag(true))])
+}
+fn message_meta(t: &str) -> Json {
     obj([("type", s("text")), ("text", s(t)), ("muted", flag(true))])
 }
 fn spacer() -> Json {
@@ -82,6 +146,17 @@ fn icon(id: &str, t: &str, icon: &str, primary: bool) -> Json {
         ("primary", flag(primary)),
         ("compact", flag(true)),
         ("subtle", flag(!primary)),
+    ])
+}
+fn disabled_icon(id: &str, t: &str, icon: &str) -> Json {
+    obj([
+        ("type", s("button")),
+        ("id", s(id)),
+        ("text", s(t)),
+        ("icon", s(icon)),
+        ("compact", flag(true)),
+        ("disabled", flag(true)),
+        ("subtle", flag(true)),
     ])
 }
 fn toolbar(nodes: Vec<Json>) -> Json {
@@ -396,17 +471,6 @@ impl Host {
                 continue;
             }
             let mut group = Vec::new();
-            // 智能体的名字标在一轮里显示出来的第一个条目前面。
-            let mut before = i;
-            while before > 0 && hidden[before - 1] {
-                before -= 1;
-            }
-            if before > 0
-                && matches!(entries[before - 1], Entry::User { .. })
-                && !matches!(e, Entry::User { .. } | Entry::End(_))
-            {
-                group.push(muted(agent));
-            }
             let choice = merged
                 .iter()
                 .position(|tool| *tool == Some(i))
@@ -414,7 +478,7 @@ impl Host {
                     Entry::Ask(a) => Some((at, a)),
                     _ => None,
                 });
-            self.entry(&mut group, i, e, &task.cwd, choice);
+            self.entry(&mut group, i, e, entries, agent, &task.cwd, choice);
             if ask {
                 pending.push(group);
                 continue;
@@ -825,37 +889,99 @@ impl Host {
         chip(id, &format!("{prefix}{}", paths::relative(path, cwd)), path)
     }
     /// `choice` 是并进这一行的权限请求（它的下标和内容），只在 `e` 是工具调用时有。
+    #[allow(clippy::too_many_arguments)]
     fn entry(
         &self,
         log: &mut Vec<Json>,
         i: usize,
         e: &Entry,
+        entries: &[Entry],
+        agent: &str,
         cwd: &Path,
         choice: Option<(usize, &Ask)>,
     ) {
         match e {
-            Entry::User { text, .. } => log.push(obj([
-                ("type", s("box")),
-                ("style", s("surface")),
-                ("align", s("end")),
-                ("maxWidth", num(660.)),
-                (
-                    "children",
-                    arr(if text.len() > 1900 {
-                        code(text)
-                    } else {
-                        vec![label(text)]
-                    }),
-                ),
-            ])),
-            Entry::Agent { text } => log.push(obj([
-                ("type", s("markdown")),
-                (
-                    "source",
-                    s(&text[text.ceil_char_boundary(text.len().saturating_sub(250_000))..]),
-                ),
-                ("id", s(format!("reply-{i}"))),
-            ])),
+            Entry::User { text, at } => {
+                let mut body = vec![obj([
+                    ("type", s("box")),
+                    ("style", s("surface")),
+                    (
+                        "children",
+                        arr(if text.len() > 1900 {
+                            code(text)
+                        } else {
+                            vec![label(text)]
+                        }),
+                    ),
+                ])];
+                body.insert(
+                    0,
+                    message_meta(&format!("{} · {}", clock(*at), self.tr("你", "You"))),
+                );
+                body.push(obj([
+                    ("type", s("box")),
+                    ("direction", s("row")),
+                    ("reveal", s("hover")),
+                    (
+                        "children",
+                        arr(vec![
+                            icon(
+                                &format!("user-copy-{i}"),
+                                self.tr("复制", "Copy"),
+                                "winc:copy",
+                                false,
+                            ),
+                            icon(
+                                &format!("user-edit-{i}"),
+                                self.tr("编辑", "Edit"),
+                                "winc:format",
+                                false,
+                            ),
+                            icon(
+                                &format!("user-rollback-{i}"),
+                                self.tr("回滚到这里", "Roll back here"),
+                                "winc:history",
+                                false,
+                            ),
+                            icon(
+                                &format!("user-rerun-{i}"),
+                                self.tr("从此处重新运行", "Run again from here"),
+                                "winc:restart",
+                                false,
+                            ),
+                        ]),
+                    ),
+                ]));
+                log.push(obj([
+                    ("type", s("box")),
+                    ("align", s("end")),
+                    ("maxWidth", num(660.)),
+                    ("gap", num(2.)),
+                    ("children", arr(body)),
+                ]));
+            }
+            Entry::Agent { text } => {
+                let source = &text[text.ceil_char_boundary(text.len().saturating_sub(250_000))..];
+                log.push(obj([
+                    ("type", s("box")),
+                    ("gap", num(4.)),
+                    (
+                        "children",
+                        arr(vec![
+                            row(vec![disabled_icon(
+                                &format!("agent-meta-{i}"),
+                                agent,
+                                "winc:generate",
+                            )]),
+                            obj([
+                                ("type", s("markdown")),
+                                ("source", s(source)),
+                                ("id", s(format!("reply-{i}"))),
+                            ]),
+                        ]),
+                    ),
+                ]));
+            }
             // 思考是散文，按正文显示成次要颜色；标题带上第一句，不展开也能认出是哪一段。
             Entry::Thought { text } => {
                 let first = preview(text, 40);
@@ -986,17 +1112,25 @@ impl Host {
                     StopReason::Interrupted => self.tr("已中断", "Interrupted"),
                     other => other.name(),
                 };
-                log.push(obj([
-                    ("type", s("text")),
-                    (
-                        "text",
-                        s(format!(
-                            "{reason} · {:.1} s",
-                            end.ended.saturating_sub(end.started) as f64 / 1000.
-                        )),
-                    ),
-                    ("muted", flag(true)),
-                ]));
+                let user = entries[..i]
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find_map(|(at, entry)| matches!(entry, Entry::User { .. }).then_some(at));
+                let mut footer = vec![message_meta(&format!(
+                    "{reason} · {} · {}",
+                    clock(end.ended),
+                    duration(end.started, end.ended)
+                ))];
+                if let Some(user) = user {
+                    footer.push(icon(
+                        &format!("regenerate-{user}"),
+                        self.tr("重新生成回复", "Regenerate reply"),
+                        "winc:restart",
+                        false,
+                    ));
+                }
+                log.push(row(footer));
             }
             Entry::Note { note, detail } => {
                 let name = match note {

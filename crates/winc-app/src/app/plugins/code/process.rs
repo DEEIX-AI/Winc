@@ -823,6 +823,7 @@ impl App {
             }
             Inbound::PutImage { key, blob } => self.code_put_image(plugin, &key, blob),
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
+            Inbound::SetClipboard { text } => self.set_clipboard(text, false),
             Inbound::SetTitle { page, tab, title } => {
                 self.broadcast(plugin, page, tab, Operation::Title(title), bytes, work);
             }
