@@ -1,8 +1,8 @@
 //! SVG 预览：自行解析 SVG，用 zeno 绘制，不依赖完整的 SVG 渲染库。
 //!
 //! 支持路径与基本形状、填充、描边、变换、整组透明度、线性和径向渐变、图案、裁剪、蒙版、
-//! 常用滤镜、`<use>`、`<symbol>`、嵌套的 `<svg>`、`<switch>`、位图、`<style>` 里的 CSS、
-//! 文字（字形由调用方提供，见 [`Glyphs`]）。
+//! 常用滤镜、`<use>`、`<symbol>`、嵌套的 `<svg>`、`<switch>`、位图和一层内嵌的 SVG 图片、
+//! `<style>` 里的 CSS、文字（字形由调用方提供，见 [`Glyphs`]）。
 //!
 //! 不支持的内容（箭头标记、动画、少见的滤镜等）跳过并记在 [`Drawing::missing`] 中，由状态栏显示。
 
@@ -19,6 +19,7 @@ use crate::image::{Picture, Pixels, Source};
 mod bitmap;
 mod css;
 mod dtd;
+mod embedded;
 mod filter;
 mod masking;
 mod paint;
@@ -66,6 +67,10 @@ const MAX_EFFECT_WORK: usize = 3_000;
 ///
 /// 超过时其余的滤镜不再生效。
 const MAX_FILTER_WORK: usize = 300;
+/// `<image>` 引用的 SVG 图片一共最多解析的文本（字节，20 MiB，取自调参），每引用一次算一遍。
+///
+/// 每次引用都要重新解析，体积不大的图片被 `<use>` 引用上万次时同样耗时。超过时其余的不绘制。
+const MAX_EMBEDDED: usize = 20 << 20;
 /// 图案里最多再嵌套几层图案（层）：图案每层引用十个上一层时，绘制的图块数按层数指数增长。
 const MAX_PATTERN_NESTING: usize = 2;
 /// `XLink` 的命名空间 URI，用于识别 `xlink:href` 属性。
@@ -442,14 +447,18 @@ struct Parser<'a, 'input> {
     base: Option<&'a Path>,
     /// 页面图片对内嵌位图使用的像素上限。
     image_limit: Option<u64>,
-    /// 已解码的位图，按 `href` 索引：同一张图被多次引用（`<use>`）时只解码一次，内存中也只
+    /// 已读取的图片，按 `href` 索引：同一张图被多次引用（`<use>`）时只解码一次，内存中也只
     /// 保留一个副本。
-    images: HashMap<&'a str, Option<Arc<Pixels>>>,
+    images: HashMap<&'a str, Option<bitmap::Loaded>>,
     /// 调用方预先解码并共享的位图（如 PPTX 多页共用的母版背景图），优先按 `href` 命中，
     /// 避免 base64 往返与重复解码。
     preloaded: Option<&'a HashMap<String, Arc<Pixels>>>,
     /// `images` 中已解码的位图合计占用的字节数，上限见 [`Parser::image`]。
     image_bytes: u64,
+    /// 是否正在解析 `<image>` 引用的 SVG 图片：其中不再绘制下一层 SVG 图片。
+    embedded: bool,
+    /// 已解析的 SVG 图片的文本长度合计，见 [`MAX_EMBEDDED`]。
+    embedded_bytes: usize,
     /// 已解析的渐变色标，按（含色标的渐变元素，透明度的二进制位，`currentColor`）索引：一个渐变
     /// 常被成千上万个形状引用，色标只解析一次，颜色表只存一张。
     ///
@@ -527,51 +536,11 @@ impl Drawing {
     ) -> Result<Drawing, String> {
         // 先展开 DOCTYPE 中的实体，之后的 XML 解析不支持 DTD（见 `dtd`）。
         let text = dtd::expand(text)?;
-        // 格式错误的 DOCTYPE 由解析器在读到时报错，其后的元素不会解析。
-        if crate::xml::checked_nesting_exceeds(&text, crate::xml::MAX_NESTING) == Some(true) {
-            return Err(winc_i18n::t!(
-                "preview-svg-nesting-too-deep",
-                max = crate::xml::MAX_NESTING
-            ));
-        }
-        let document = roxmltree::Document::parse(&text)
-            .map_err(|e| winc_i18n::t!("preview-svg-xml-error", error = e.to_string()))?;
+        let document = document(&text)?;
         let root = document.root_element();
-        if root.tag_name().name() != "svg" {
-            return Err(winc_i18n::t!("preview-svg-not-svg").to_owned());
-        }
-
-        let view_box = view_box(root);
-        // 百分比、无法解析和不大于 0 的宽高都按没写处理。
-        let size = |name: &str| {
-            root.attribute(name)
-                .map(str::trim)
-                .filter(|v| !v.ends_with('%'))
-                .and_then(|v| length(v, 0.0))
-                .filter(|l| *l > 0.0)
-        };
-        let (width, height) = match (size("width"), size("height"), view_box) {
-            (Some(w), Some(h), _) => (w, h),
-            // 只写了宽或高且有 viewBox 时：另一边按 viewBox 的宽高比推算。
-            (Some(w), None, Some(v)) => (w, w * v[3] / v[2]),
-            (None, Some(h), Some(v)) => (h * v[2] / v[3], h),
-            (None, None, Some(v)) => (v[2], v[3]),
-            (w, h, None) => (w.unwrap_or(DEFAULT_SIZE.0), h.unwrap_or(DEFAULT_SIZE.1)),
-        };
-        let view_box = view_box.unwrap_or([0.0, 0.0, width, height]);
-
-        let mut ids = HashMap::new();
+        let (width, height, view_box) = root_size(root);
         let mut sheet = css::Sheet::default();
-        let mut unknown_css = false;
-        for node in root.descendants().filter(Node::is_element) {
-            if let Some(id) = node.attribute("id") {
-                ids.entry(id).or_insert(node);
-            }
-            if node.tag_name().name() == "style" {
-                let css: String = node.children().filter_map(|c| c.text()).collect();
-                unknown_css |= sheet.add(&css);
-            }
-        }
+        let (ids, unknown_css) = index(root, &mut sheet);
 
         let mut parser = Parser {
             ids,
@@ -589,6 +558,8 @@ impl Drawing {
             images: HashMap::new(),
             preloaded,
             image_bytes: 0,
+            embedded: false,
+            embedded_bytes: 0,
             ramps: HashMap::new(),
             active: Vec::new(),
             glyphs,
@@ -598,26 +569,77 @@ impl Drawing {
         }
 
         let mut items = Vec::new();
-        let inherited = Props {
-            color: current,
-            ..Props::default()
-        };
-        let props = parser.props(root, &inherited);
-        let own = parser.own(root);
-        parser.children(root, &props, Affine::IDENTITY, &mut items, 0);
-        // 根元素上的裁剪、蒙版、滤镜、透明度同样生效。
-        let mut root_items = Vec::new();
-        parser.finish(&own, Affine::IDENTITY, items, &mut root_items);
+        parser.root(root, current, Affine::IDENTITY, &mut items);
         let aspect = aspect(root.attribute("preserveAspectRatio"));
         Ok(Drawing {
             width,
             height,
             view_box,
             aspect,
-            items: root_items,
+            items,
             missing: parser.missing,
         })
     }
+}
+
+/// 解析已展开实体的 SVG 文本 `text`，根元素不是 `<svg>` 或嵌套过深时返回原因。
+fn document(text: &str) -> Result<roxmltree::Document<'_>, String> {
+    // 格式错误的 DOCTYPE 由解析器在读到时报错，其后的元素不会解析。
+    if crate::xml::checked_nesting_exceeds(text, crate::xml::MAX_NESTING) == Some(true) {
+        return Err(winc_i18n::t!(
+            "preview-svg-nesting-too-deep",
+            max = crate::xml::MAX_NESTING
+        ));
+    }
+    let document = roxmltree::Document::parse(text)
+        .map_err(|e| winc_i18n::t!("preview-svg-xml-error", error = e.to_string()))?;
+    if document.root_element().tag_name().name() != "svg" {
+        return Err(winc_i18n::t!("preview-svg-not-svg").to_owned());
+    }
+    Ok(document)
+}
+
+/// 返回根元素的宽、高和 `viewBox`。
+fn root_size(root: Node) -> (f32, f32, [f32; 4]) {
+    let view_box = view_box(root);
+    // 百分比、无法解析和不大于 0 的宽高都按没写处理。
+    let size = |name: &str| {
+        root.attribute(name)
+            .map(str::trim)
+            .filter(|v| !v.ends_with('%'))
+            .and_then(|v| length(v, 0.0))
+            .filter(|l| *l > 0.0)
+    };
+    let (width, height) = match (size("width"), size("height"), view_box) {
+        (Some(w), Some(h), _) => (w, h),
+        // 只写了宽或高且有 viewBox 时：另一边按 viewBox 的宽高比推算。
+        (Some(w), None, Some(v)) => (w, w * v[3] / v[2]),
+        (None, Some(h), Some(v)) => (h * v[2] / v[3], h),
+        (None, None, Some(v)) => (v[2], v[3]),
+        (w, h, None) => (w.unwrap_or(DEFAULT_SIZE.0), h.unwrap_or(DEFAULT_SIZE.1)),
+    };
+    let view_box = view_box.unwrap_or([0.0, 0.0, width, height]);
+    (width, height, view_box)
+}
+
+/// 按 `id` 索引 `root` 中的元素，并把 `<style>` 的规则收集到 `sheet`；同时返回是否有不支持的
+/// 选择器。
+fn index<'a, 'input>(
+    root: Node<'a, 'input>,
+    sheet: &mut css::Sheet,
+) -> (HashMap<&'a str, Node<'a, 'input>>, bool) {
+    let mut ids = HashMap::new();
+    let mut unknown_css = false;
+    for node in root.descendants().filter(Node::is_element) {
+        if let Some(id) = node.attribute("id") {
+            ids.entry(id).or_insert(node);
+        }
+        if node.tag_name().name() == "style" {
+            let css: String = node.children().filter_map(|c| c.text()).collect();
+            unknown_css |= sheet.add(&css);
+        }
+    }
+    (ids, unknown_css)
 }
 
 fn view_box(node: Node) -> Option<[f32; 4]> {
@@ -659,6 +681,20 @@ impl<'a, 'input> Parser<'a, 'input> {
     fn diagonal(&self) -> f32 {
         let (w, h) = self.viewport;
         ((w * w + h * h) / 2.0).sqrt()
+    }
+
+    /// 展开根元素 `root` 的内容，继承的 `color` 取 `current`；`ctm` 是从根元素的 `viewBox` 坐标到
+    /// 图元坐标的变换。根元素上的裁剪、蒙版、滤镜、透明度同样生效。
+    fn root(&mut self, root: Node<'a, 'input>, current: [u8; 4], ctm: Affine, out: &mut Vec<Item>) {
+        let inherited = Props {
+            color: current,
+            ..Props::default()
+        };
+        let props = self.props(root, &inherited);
+        let own = self.own(root);
+        let mut items = Vec::new();
+        self.children(root, &props, ctm, &mut items, 0);
+        self.finish(&own, ctm, items, out);
     }
 
     fn children(

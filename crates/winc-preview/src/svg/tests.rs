@@ -155,6 +155,46 @@ fn embedded_svg_cannot_read_a_local_file_by_absolute_path() {
 }
 
 #[test]
+fn embedded_svg_images_are_drawn_within_the_outer_limits() {
+    let image = |svg: &str| {
+        let data: String = svg.bytes().map(|b| format!("%{b:02X}")).collect();
+        format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10" fill="blue"><image id="i" x="2" y="2" width="6" height="6" href="data:image/svg+xml,{data}"/><use href="#i" x="10"/></svg>"##
+        )
+    };
+    // shields.io 徽章的图标：只有 `viewBox`，颜色写在根元素上；超出图标边界的部分不绘制。
+    let badge = image(
+        r#"<svg fill="white" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M0 0H12V99H0z"/></svg>"#,
+    );
+    assert_eq!(pixel(&badge, 20, 10, 3, 4), [255, 255, 255, 255]);
+    assert_eq!(pixel(&badge, 20, 10, 13, 4), [255, 255, 255, 255]);
+    for (x, y) in [(6, 4), (3, 9), (3, 1)] {
+        assert_eq!(alpha(&badge, 20, 10, x, y), 0, "({x}, {y})");
+    }
+
+    // 图片中的 SVG 图片不再展开，格式错误的图片不影响其余内容，两者都要报告。
+    let missing = |svg: &str| Drawing::parse(svg, None, None).unwrap().missing;
+    assert_eq!(
+        missing(&image(&badge)),
+        [winc_i18n::t!("preview-svg-missing-nested-svg")]
+    );
+    assert_eq!(
+        missing(&image("<svg><g></svg>")),
+        [winc_i18n::t!("preview-svg-missing-image-undecodable")]
+    );
+
+    // 滤镜的用量与外层合并计算：两次引用各用 200 个原语，合计超过 `MAX_FILTER_WORK`。
+    let work = image(&format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><filter id="f">{}</filter><rect width="1" height="1" filter="url(#f)"/></svg>"##,
+        "<feOffset/>".repeat(200)
+    ));
+    assert_eq!(
+        missing(&work),
+        [winc_i18n::t!("preview-svg-missing-too-many-effects")]
+    );
+}
+
+#[test]
 fn malformed_numbers_and_colors_do_not_panic() {
     // 含非 ASCII 字符时按字节扫描可能停在字符中间：切分字符串、按字节切十六进制数字都不能
     // 落在非字符边界上。
