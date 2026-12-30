@@ -11,7 +11,7 @@ use crate::json::{count, list, string, text};
 impl Tool {
     /// 会话文件中的写法。
     pub(crate) fn save(&self) -> Json {
-        Json::object([
+        let mut fields = vec![
             ("title", string(&self.title)),
             ("kind", string(self.kind.name())),
             (
@@ -29,7 +29,11 @@ impl Tool {
                 "locations",
                 Json::Array(self.locations.iter().map(save_location).collect()),
             ),
-        ])
+        ];
+        if self.mcp {
+            fields.push(("mcp", Json::Bool(true)));
+        }
+        Json::object(fields)
     }
 
     /// 从会话文件读回；字段不对时为 `None`。
@@ -51,6 +55,7 @@ impl Tool {
                 .iter()
                 .filter_map(load_location)
                 .collect(),
+            mcp: value.get("mcp").and_then(Json::as_bool) == Some(true),
         })
     }
 }

@@ -14,6 +14,11 @@ impl App {
             || matches!(self.pointer.drag, Drag::Scrollbar { bar, .. } if view.dragged == Some(bar))
     }
 
+    pub(crate) fn dragging_page_bar(&self, doc: DocumentId) -> bool {
+        matches!(self.pointer.drag, Drag::Scrollbar {bar,..}
+            if self.plugin_page(doc).is_some_and(|p| p.view.dragged==Some(bar)))
+    }
+
     /// 滚动时只改变容器偏移和命中版本，保留排好的各行。
     pub(in crate::app) fn scroll_page_boxes(
         &mut self,
@@ -85,6 +90,24 @@ impl App {
             };
             page.view.dragged = Some(bar);
             if let Some(key) = &hit.key {
+                // 内层在先，包含它的末尾跟随框在后。拖动期间锁住外层所在位置，
+                // 否则后续回复增加一行就会把抓住的轨道往上推一行。
+                for parent in self
+                    .preview
+                    .pages
+                    .bars(doc, revision, view)
+                    .skip_while(|b| b.bar != bar)
+                    .skip(1)
+                {
+                    if parent.end
+                        && let Some(id) = &parent.key
+                        && parent
+                            .clip
+                            .contains(hit.clip.x + hit.clip.w / 2., hit.clip.y + hit.clip.h / 2.)
+                    {
+                        page.view.offsets.entry(id.clone()).or_insert(parent.max);
+                    }
+                }
                 page.view.set_offset(key, offset, hit.max, hit.end);
             } else {
                 page.scroll = offset;

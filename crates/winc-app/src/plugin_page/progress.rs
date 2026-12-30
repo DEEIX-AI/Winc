@@ -21,8 +21,8 @@ impl Lines {
     /// 按排版顺序返回每行的原文起点和文字。
     pub(crate) fn iter(&self) -> impl ExactSizeIterator<Item = (usize, &str)> {
         let text = match &self.node.kind {
-            NodeKind::Text(s)
-            | NodeKind::Muted(s)
+            NodeKind::Text(s, _)
+            | NodeKind::Muted(s, _)
             | NodeKind::Heading(s)
             | NodeKind::Progress { text: s, .. }
             | NodeKind::Link { text: s, .. } => s.as_str(),

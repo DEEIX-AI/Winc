@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use super::item_tree::TreeState;
 use super::media::{Anim, Repeat};
-use super::tree::{NodeKind, Nodes, PageNode, tabs_key};
-use super::{LinkTarget, PageAction, PageEvent, PageState, PluginPage, URL_KEY};
+use super::tree::{NodeKind, Nodes, PageNode, PageTree, tabs_key};
+use super::{ButtonImage, LinkTarget, PageAction, PageEvent, PageState, PluginPage, Tone, URL_KEY};
+use crate::app::animation::Clock;
 use crate::system::openable_url;
 
 /// 一个页面计入焦点顺序的文字段链接最多的个数。
@@ -54,6 +55,22 @@ pub(crate) fn tab_title(titles: &[String], at: usize) -> Cow<'_, str> {
         Some(title) => Cow::Borrowed(title),
         None => Cow::Owned((at + 1).to_string()),
     }
+}
+
+/// 一个页面里同时保留的图标过渡上限，超出的直接换成新图标。
+pub(crate) const MAX_ICON_SWAPS: usize = 64;
+
+/// 按钮更换图标时的过渡：离开的图标、它当时的色调和过渡的时钟。
+///
+/// 时钟等到新图标的位图绘好才开始，为 `None` 时按钮里仍然画着旧图标。
+#[derive(Debug, Clone)]
+pub(crate) struct IconSwap {
+    /// 离开的图标。
+    pub icon: ButtonImage,
+    /// 离开的图标当时的色调。
+    pub tone: Option<Tone>,
+    /// 过渡的时钟。
+    pub clock: Option<Clock>,
 }
 
 /// 用户在一个标签组中的选择。
@@ -214,6 +231,8 @@ pub(crate) struct PageView {
     anim_revision: u64,
     /// 各动画的播放状态，键为动画的焦点键。
     pub anims: HashMap<Arc<str>, AnimState>,
+    /// 正在更换图标的按钮，键为按钮的标识，见 [`PluginPage::swapping_icons`]。
+    pub swaps: HashMap<Arc<str>, IconSwap>,
     /// 各标签组中用户的选择。
     choices: Vec<TabChoice>,
     /// 轻量披露行最近一次开合变化的时间，用于平滑旋转小箭头。
@@ -618,11 +637,72 @@ impl PageView {
 }
 
 impl PluginPage {
+    /// 新内容 `next` 换下当前内容时，记下图标更换了的按钮：旧图标留在 [`PageView::swaps`] 里，
+    /// 绘制时由 [`crate::app::animation::icon_swap`] 过渡到新图标。`animate` 为假（设置里关掉了
+    /// 动画）、按钮是新出现的或图标没有更换时不记录。按钮已经不在或过渡已经结束的记录一并清除。
+    pub(in crate::app::plugins) fn swapping_icons(&mut self, next: &PageTree, animate: bool) {
+        if self.view.swaps.is_empty() && next.icon_buttons.is_empty() {
+            return;
+        }
+        self.view.swaps.retain(|id, swap| {
+            next.icon_buttons.contains(id) && !swap.clock.is_some_and(|clock| clock.done())
+        });
+        let PageState::Ready(old) = &self.state else {
+            self.view.swaps.clear();
+            return;
+        };
+        if !animate {
+            self.view.swaps.clear();
+            return;
+        }
+        for id in &next.icon_buttons {
+            let (was, now) = (old.find(id), next.find(id));
+            let (
+                Some(NodeKind::Button {
+                    icon: Some(was),
+                    tone,
+                    ..
+                }),
+                Some(NodeKind::Button {
+                    icon: Some(now), ..
+                }),
+            ) = (was.map(|node| &node.kind), now.map(|node| &node.kind))
+            else {
+                continue;
+            };
+            if was == now {
+                continue;
+            }
+            // 还没开始画的过渡被新的更换打断时直接换成最新的图标，不从没显示过的图标过渡过来。
+            let unshown = self
+                .view
+                .swaps
+                .get(id)
+                .is_some_and(|swap| swap.clock.is_none());
+            if self.view.swaps.len() < MAX_ICON_SWAPS || unshown {
+                self.view.swaps.insert(
+                    id.clone(),
+                    IconSwap {
+                        icon: was.clone(),
+                        tone: *tone,
+                        clock: None,
+                    },
+                );
+            }
+        }
+    }
+
     /// 内容变化之后去掉已经作废的选择：标签组已不在内容中，或插件给出了别的取值。
     pub(crate) fn sync_view(&mut self) {
         let PageState::Ready(tree) = &self.state else {
+            self.view.swaps.clear();
             return;
         };
+        if !self.view.swaps.is_empty() {
+            self.view
+                .swaps
+                .retain(|id, _| tree.icon_buttons.contains(id));
+        }
         if self.view.anim_revision != tree.revision {
             self.view.offsets.retain(|id, _| {
                 matches!(

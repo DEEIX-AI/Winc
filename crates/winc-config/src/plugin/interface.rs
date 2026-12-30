@@ -92,11 +92,27 @@ pub enum ButtonLocation {
     Toolbar,
     /// 侧栏文件视图的标题行，位于文件树工具按钮左侧。
     Sidebar,
+    /// 窗口右边缘的竖向工具栏，未打开文档时也可使用。
+    RightBar,
 }
 
 impl ButtonLocation {
     /// 插件按钮栏的数量。
-    pub const COUNT: usize = Self::Sidebar as usize + 1;
+    pub const COUNT: usize = Self::RightBar as usize + 1;
+
+    /// 各栏按枚举下标排列，供按栏收集和遍历按钮。
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::TabBar,
+        Self::StatusBar,
+        Self::Toolbar,
+        Self::Sidebar,
+        Self::RightBar,
+    ];
+
+    /// 此栏的按钮是否只在有可用文档时显示。
+    pub fn requires_document(self) -> bool {
+        !matches!(self, Self::Sidebar | Self::RightBar)
+    }
 }
 
 /// 插件菜单项及其显示条件。
@@ -254,6 +270,7 @@ impl Button {
             "tabBar" => ButtonLocation::TabBar,
             "statusBar" => ButtonLocation::StatusBar,
             "sidebar" => ButtonLocation::Sidebar,
+            "rightBar" => ButtonLocation::RightBar,
             _ => ButtonLocation::Toolbar,
         };
         let icon = (item.get("icon").map(button_icon).transpose()).map_err(|i| i.at("icon"))?;

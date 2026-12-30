@@ -1,6 +1,5 @@
 //! 选区只在用户执行菜单命令时读取。引用只插入路径，不自动展开文件内容。
 use super::*;
-use std::path::Component;
 
 fn offset(body: &str, pos: &Json) -> Option<usize> {
     let line = usize::try_from(count(pos, "line")?).ok()?.checked_sub(1)?;
@@ -98,8 +97,8 @@ impl Host {
     }
 }
 
-// 只补全草稿末尾的词。逐级列目录，避免在输入时遍历整个仓库。
-fn query(draft: &str) -> Option<(usize, &str)> {
+// 只补全草稿末尾的词。
+pub(super) fn query(draft: &str) -> Option<(usize, &str)> {
     let at = draft.rfind('@')?;
     if at > 0 && !draft[..at].ends_with(char::is_whitespace) {
         return None;
@@ -115,70 +114,10 @@ fn query(draft: &str) -> Option<(usize, &str)> {
     (!value.contains(['"', '\\', '\n', '\r', ':'])).then_some((at, value))
 }
 
-pub(super) fn candidates(root: &Path, draft: &str) -> Vec<String> {
-    let Some((_, q)) = query(draft) else {
-        return vec![];
-    };
-    let (dir, leaf) = q.rfind('/').map_or(("", q), |i| q.split_at(i + 1));
-    let mut folder = root.to_owned();
-    for part in Path::new(dir).components() {
-        let Component::Normal(name) = part else {
-            return vec![];
-        };
-        if name.to_string_lossy().starts_with('.') {
-            return vec![];
-        }
-        folder.push(name);
-        if !folder.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-            return vec![];
-        }
-    }
-    let Ok(entries) = folder.read_dir() else {
-        return vec![];
-    };
-    let leaf = leaf.to_lowercase();
-    let mut hits = Vec::new();
-    for e in entries.take(4096).flatten() {
-        let Ok(name) = e.file_name().into_string() else {
-            continue;
-        };
-        if name.starts_with('.')
-            || name.contains(['"', '\\', '@', ':'])
-            || name.contains(char::is_control)
-            || !name.to_lowercase().contains(&leaf)
-        {
-            continue;
-        }
-        let Ok(kind) = e.file_type() else {
-            continue;
-        };
-        if kind.is_dir() || kind.is_file() {
-            let suffix = if kind.is_dir() { "/" } else { "" };
-            hits.push(format!("{dir}{name}{suffix}"));
-        }
-    }
-    hits.sort_by_key(|v| {
-        (
-            !v[dir.len()..].to_lowercase().starts_with(&leaf),
-            v.to_lowercase(),
-        )
-    });
-    hits.truncate(6);
-    hits
-}
-
-pub(super) fn insert(draft: &str, path: &str, browse: bool) -> Option<String> {
-    let (at, _) = query(draft)?;
-    let prefix = &draft[..at];
-    let quoted = path.contains(char::is_whitespace);
-    let left = if quoted { "\"" } else { "" };
-    let right = if browse {
-        ""
-    } else if quoted {
-        "\" "
+pub(super) fn reference(path: &str) -> String {
+    if path.contains(char::is_whitespace) {
+        format!("@\"{path}\"")
     } else {
-        " "
-    };
-    let result = format!("{prefix}@{left}{path}{right}");
-    (result.chars().count() <= 10_000).then_some(result)
+        format!("@{path}")
+    }
 }

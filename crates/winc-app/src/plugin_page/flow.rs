@@ -13,7 +13,7 @@ use super::*;
 use crate::app::plugins::pages::{
     MAX_BOX, NodeKind, Nodes, PageNode, link_key, tab_title, tabs_key, title_mark,
 };
-use winc_theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W};
+use winc_theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W, DIALOG_FIELD_INSET};
 
 /// 同一排相邻两个按钮之间的间距（逻辑像素）。
 const BUTTON_GAP: f32 = 8.0;
@@ -21,8 +21,17 @@ const BUTTON_GAP: f32 = 8.0;
 const PROGRESS_GAP: f32 = 6.0;
 /// 横排容器中平分宽度的子节点最窄的宽度（逻辑像素）。
 const MIN_FILL: f32 = 160.0;
+/// 横排放不下时，声明了 `shrink` 的按钮、宽度随文字的输入框和菜单触发器缩短后的最小宽度
+/// （逻辑像素）。
+const SHRINK_MIN: f32 = 64.0;
+/// 宽度随文字的输入框至少有的宽度（逻辑像素）。
+const AUTO_FIELD_MIN: f32 = 120.0;
+/// 宽度随文字的输入框在初始文字两侧留白之外多留的余量（逻辑像素），够接着输入几个字。
+const AUTO_FIELD_SLACK: f32 = 24.0;
 /// 横排容器中子节点之间默认的间距（逻辑像素）。
 const ROW_GAP: f32 = 8.0;
+/// 段落前的图标占去的一列：16px 图标加 6px 间距。
+pub(crate) const TEXT_ICON: f32 = 22.0;
 /// 标签条与打开的标签页之间的间距（逻辑像素）。
 const TAB_GAP: f32 = 12.0;
 /// 标签条上标题文字两侧的留白（逻辑像素）。
@@ -99,8 +108,8 @@ fn key_walk(
         }
         NodeKind::Link { .. }
         | NodeKind::Rich(_)
-        | NodeKind::Text(_)
-        | NodeKind::Muted(_)
+        | NodeKind::Text(..)
+        | NodeKind::Muted(..)
         | NodeKind::Code { .. } => {
             node.scope(path).hash(hasher);
         }
@@ -258,6 +267,14 @@ impl Flow<'_> {
         widest.ceil().clamp(1.0, width)
     }
 
+    /// 宽度随文字的输入框（`autoWidth`）的宽度：初始文字、两侧留白和一些余量，至少
+    /// [`AUTO_FIELD_MIN`]。
+    fn field_fit(&mut self, value: &str) -> f32 {
+        (self.m.text(Font::ui(self.size), value) + 2.0 * DIALOG_FIELD_INSET + AUTO_FIELD_SLACK)
+            .max(AUTO_FIELD_MIN)
+            .ceil()
+    }
+
     /// 返回文字为 `text` 的按钮在宽度 `width` 中的宽度。
     fn button_width(&mut self, kind: &NodeKind, width: f32) -> f32 {
         let NodeKind::Button {
@@ -266,6 +283,7 @@ impl Flow<'_> {
             primary,
             subtle,
             chip,
+            ring,
             dismiss,
             icon,
             ..
@@ -275,7 +293,11 @@ impl Flow<'_> {
         };
         if *chip {
             let small = (self.size - 1.0).max(10.0);
-            let pad_l = if icon.is_some() { 24.0 } else { 8.0 };
+            let pad_l = if icon.is_some() || ring.is_some() {
+                24.0
+            } else {
+                8.0
+            };
             let pad_r = if *dismiss { 22.0 } else { 8.0 };
             let w = self.m.text(Font::ui(small), text) + pad_l + pad_r + 4.0;
             return w.min(200.0).min(width).ceil().max(24.0);
@@ -382,16 +404,22 @@ impl Flow<'_> {
                 NodeKind::Input {
                     caption,
                     language: None,
+                    auto_width: true,
+                    value,
+                    ..
+                } => Some((self.field_fit(value) + self.label_width(caption, width)).min(width)),
+                NodeKind::Input {
+                    caption,
+                    language: None,
                     ..
                 } => Some((200.0 + self.label_width(caption, width)).min(width)),
                 NodeKind::Media(media) => Some(self.media_box(media, None, width).0),
                 NodeKind::Anim(anim) => Some(self.animation_box(anim, width).0),
                 NodeKind::Progress { spinner: true, .. } => Some(16.0),
-                NodeKind::Muted(text) | NodeKind::Text(text) if toolbar => Some(
-                    self.m
-                        .text(Font::ui(self.size), text)
-                        .ceil()
-                        .clamp(1.0, width),
+                NodeKind::Muted(text, icon) | NodeKind::Text(text, icon) if toolbar => Some(
+                    (self.m.text(Font::ui(self.size), text).ceil()
+                        + if icon.is_some() { TEXT_ICON } else { 0.0 })
+                    .clamp(1.0, width),
                 ),
                 NodeKind::Link { text, .. } => Some(
                     self.m
@@ -404,31 +432,38 @@ impl Flow<'_> {
             self.widths.push(fixed);
         }
         self.width_at = end;
-        // 菜单弹层仍显示全名。先缩最长的触发器，保留图标按钮和短选项的自然宽度。
-        if toolbar {
-            let fixed = &mut self.widths[base..end];
-            let mut excess = fixed.iter().flatten().sum::<f32>()
-                + gap * nodes.len().saturating_sub(1) as f32
-                - width;
-            if excess > 0.0 {
-                let mut menus: Vec<_> = nodes
-                    .iter()
-                    .zip(fixed.iter_mut())
-                    .filter_map(|(n, w)| {
-                        matches!(
+        let fixed = &mut self.widths[base..end];
+        let mut excess = fixed.iter().flatten().sum::<f32>()
+            + gap * nodes.len().saturating_sub(1) as f32
+            - width;
+        // 放不下时先让声明了 `shrink` 的按钮缩短，文字以省略号结束，同排的图标和按钮留在这一排；
+        // 宽度随文字的输入框同样让出宽度。工具栏里再缩菜单的触发器，弹层里仍显示全名，图标按钮
+        // 和短选项保持自然宽度。都是最长的先让，让到 `SHRINK_MIN` 为止。
+        if excess > 0.0 {
+            let mut yielding: Vec<_> = nodes
+                .iter()
+                .zip(fixed.iter_mut())
+                .filter_map(|(n, w)| {
+                    let yields = matches!(
+                        n.kind,
+                        NodeKind::Button { shrink: true, .. }
+                            | NodeKind::Input {
+                                auto_width: true,
+                                ..
+                            }
+                    ) || (toolbar
+                        && matches!(
                             n.kind,
                             NodeKind::Control(_, Widget::Select { compact: true, .. })
-                        )
-                        .then_some(w.as_mut())
-                        .flatten()
-                    })
-                    .collect();
-                menus.sort_by(|a, b| b.total_cmp(a));
-                for w in menus {
-                    let cut = (*w - 64.0).max(0.0).min(excess);
-                    *w -= cut;
-                    excess -= cut;
-                }
+                        ));
+                    yields.then_some(w.as_mut()).flatten()
+                })
+                .collect();
+            yielding.sort_by(|a, b| b.total_cmp(a));
+            for w in yielding {
+                let cut = (*w - SHRINK_MIN).max(0.0).min(excess);
+                *w -= cut;
+                excess -= cut;
             }
         }
         let fixed = &self.widths[base..end];
@@ -530,6 +565,8 @@ impl Flow<'_> {
             self.anchors.push(Position {
                 id: id.clone(),
                 row: start as u16,
+                x: pos.0,
+                w: pos.2,
                 y: pos.1,
                 h: 0.0,
                 route: self.route,
@@ -606,9 +643,9 @@ impl Flow<'_> {
                 return 0.0;
             }
             let cost = match &node.kind {
-                NodeKind::Text(_)
+                NodeKind::Text(..)
                 | NodeKind::Heading(_)
-                | NodeKind::Muted(_)
+                | NodeKind::Muted(..)
                 | NodeKind::Link { .. }
                 | NodeKind::List { .. }
                 | NodeKind::Progress { .. } => 0,
@@ -652,16 +689,18 @@ impl Flow<'_> {
                 let width = self.block_width(&lines, heading, width);
                 (RowKind::Heading(lines), h, width)
             }
-            NodeKind::Text(text) | NodeKind::Muted(text) => {
-                let Some(lines) = self.lines(node, text, width, body) else {
+            NodeKind::Text(text, icon) | NodeKind::Muted(text, icon) => {
+                // 图标占去文字左边的一列，折行后仍与第一行对齐。
+                let indent = if icon.is_some() { TEXT_ICON } else { 0.0 };
+                let Some(lines) = self.lines(node, text, (width - indent).max(1.0), body) else {
                     return 0.0;
                 };
                 let h = lines.len() as f32 * text_h;
-                let width = self.block_width(&lines, body, width);
-                let kind = if matches!(node.kind, NodeKind::Muted(_)) {
-                    RowKind::Muted(lines)
+                let width = self.block_width(&lines, body, (width - indent).max(1.0)) + indent;
+                let kind = if matches!(node.kind, NodeKind::Muted(..)) {
+                    RowKind::Muted(lines, icon.clone())
                 } else {
-                    RowKind::Text(lines)
+                    RowKind::Text(lines, icon.clone())
                 };
                 (kind, h, width)
             }
@@ -773,11 +812,14 @@ impl Flow<'_> {
                 primary,
                 subtle,
                 chip,
+                ring,
                 dismiss,
                 disabled,
                 tooltip,
                 icon,
                 compact,
+                tone,
+                ..
             } => {
                 let w = self.button_width(&node.kind, width);
                 let Some(id) = &node.id else { return 0.0 };
@@ -787,9 +829,11 @@ impl Flow<'_> {
                     primary: *primary,
                     subtle: *subtle,
                     chip: *chip,
+                    ring: *ring,
                     dismiss: *dismiss,
                     disabled: *disabled,
                     icon: icon.clone(),
+                    tone: *tone,
                     compact: *compact,
                     tip: tooltip
                         .as_deref()
@@ -815,9 +859,17 @@ impl Flow<'_> {
                 placeholder,
                 multiline,
                 images,
+                auto_width,
+                value,
                 ..
             } => {
                 let Some(id) = &node.id else { return 0.0 };
+                // 宽度随文字的输入框只占初始文字需要的宽度，一列里也是如此。
+                let width = if *auto_width {
+                    self.field_fit(value).min(width)
+                } else {
+                    width
+                };
                 let label = self.label_width(caption, width);
                 let h = match multiline {
                     true => {
@@ -864,12 +916,14 @@ impl Flow<'_> {
             NodeKind::Box {
                 row,
                 gap,
+                pad: own_pad,
                 children,
                 card,
                 surface,
                 rail,
                 flush,
                 float_above,
+                float_anchor,
                 open,
                 max_height,
                 anchor_end,
@@ -879,6 +933,8 @@ impl Flow<'_> {
                 max_width,
                 toolbar,
                 hover_reveal,
+                reveal_previous,
+                hover,
                 backdrop,
                 click,
                 selected,
@@ -900,11 +956,19 @@ impl Flow<'_> {
                     && children.iter().all(|n| {
                         matches!(
                             n.kind,
-                            NodeKind::Text(_) | NodeKind::Muted(_) | NodeKind::Code { .. }
+                            NodeKind::Text(..) | NodeKind::Muted(..) | NodeKind::Code { .. }
                         )
                     });
                 if !fit_end {
                     x += ((available - width) / 2.0).floor();
+                }
+                if *float_above {
+                    if let Some(anchor) = float_anchor
+                        .as_ref()
+                        .and_then(|id| self.anchors.iter().rev().find(|anchor| &anchor.id == id))
+                    {
+                        x = anchor.x + anchor.w - width;
+                    }
                 }
                 let grows = *grow && self.grows && !*row && !*float_above;
                 let outer = std::mem::replace(&mut self.grows, grows);
@@ -919,8 +983,13 @@ impl Flow<'_> {
                     && !grows;
                 let click = node.id.clone().filter(|_| *click);
                 let drop = node.id.clone().filter(|_| *drop);
-                let plain =
-                    inherits && click.is_none() && drop.is_none() && !*selected && !*hover_reveal;
+                let plain = inherits
+                    && click.is_none()
+                    && drop.is_none()
+                    && !*selected
+                    && !*hover_reveal
+                    && !*hover
+                    && own_pad.is_none();
                 let centers = !*row && (*center || inherits && self.center);
                 let outer_center = std::mem::replace(&mut self.center, centers || fit_end);
                 let mut layout = |flow: &mut Self, pos, out: &mut Vec<PageRow>| match row {
@@ -943,15 +1012,17 @@ impl Flow<'_> {
                 };
                 // 卡片、表面与悬浮弹层上下留 8px、左右留 10px；引导轨上下 2px、左缩进 30px；
                 // 紧凑交互行（flush / 可点击 / 选中）上下 4px、左右 8px，确保悬停胶囊四周呼吸感均匀不贴边。
-                let pad = if *float_above || card.is_some() || *surface {
-                    8.0_f32.min((limit - 1.0) / 2.0)
+                // 插件给出 `pad` 时上下留白改用它，放不下的部分照旧收紧。
+                let default = if *float_above || card.is_some() || *surface {
+                    8.0
                 } else if *rail {
-                    2.0_f32.min((limit - 1.0) / 2.0)
+                    2.0
                 } else if *flush || click.is_some() || *selected {
-                    4.0_f32.min((limit - 1.0) / 2.0)
+                    4.0
                 } else {
                     0.0
                 };
+                let pad = own_pad.map_or(default, f32::from).min((limit - 1.0) / 2.0);
                 let (left_inset, right_inset) = if *rail {
                     (RAIL_PAD.min((width - 1.0).max(0.0)), 0.0)
                 } else if *float_above || card.is_some() || *surface {
@@ -1031,6 +1102,8 @@ impl Flow<'_> {
                     drop,
                     selected: *selected,
                     hover_reveal: *hover_reveal,
+                    reveal_previous: *reveal_previous,
+                    hover: *hover,
                     card: *card,
                     surface: *surface,
                     rail: *rail,
@@ -1042,6 +1115,16 @@ impl Flow<'_> {
                     content: Arc::new(content),
                 };
                 if *float_above {
+                    let y = float_anchor
+                        .as_ref()
+                        .and_then(|id| {
+                            self.anchors
+                                .iter()
+                                .rev()
+                                .find(|anchor| &anchor.id == id)
+                                .map(|anchor| anchor.y)
+                        })
+                        .unwrap_or(y);
                     rows.push(PageRow {
                         anchor: self.anchor,
                         x,
@@ -1090,6 +1173,7 @@ impl Flow<'_> {
             loading,
             closable,
             titles,
+            icons,
             selected,
             children,
         } = &node.kind
@@ -1117,12 +1201,14 @@ impl Flow<'_> {
                     top += HEAD_GAP;
                 }
                 let title = title(at);
+                let icon = icons.get(at).and_then(Option::clone);
                 let kind = RowKind::AccordionHead {
                     key: Arc::clone(&key),
                     index: at as u16,
                     mark: title_mark(&key, count, &title),
                     subtle: *subtle,
                     title,
+                    icon,
                     open: open == Some(at),
                     cursor: cursor == at,
                 };
@@ -1190,6 +1276,8 @@ impl Flow<'_> {
                                     drop: None,
                                     selected: false,
                                     hover_reveal: false,
+                                    reveal_previous: false,
+                                    hover: false,
                                     card: None,
                                     surface: false,
                                     rail: true,

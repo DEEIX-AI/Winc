@@ -165,6 +165,30 @@ impl PluginPage {
         dropped
     }
 
+    /// 新树里带 `focus` 的输入框中，头一次出现在页面上的那个：此前的树里没有同一个标识的输入框，
+    /// 且它没有被收起。每次渲染都带 `focus` 的输入框不会反复抢走焦点。
+    pub(in crate::app::plugins) fn arriving_focus(&self, tree: &PageTree) -> Option<String> {
+        tree.inputs().find_map(|(id, kind)| {
+            let NodeKind::Input {
+                focus: true,
+                caption,
+                ..
+            } = kind
+            else {
+                return None;
+            };
+            let fresh = match &self.state {
+                PageState::Ready(old) => !matches!(
+                    old.find(id).map(|node| &node.kind),
+                    Some(NodeKind::Input { .. })
+                ),
+                _ => true,
+            };
+            (fresh && !caption.disabled && tree.visible(id, &self.view).is_some())
+                .then(|| id.to_owned())
+        })
+    }
+
     /// 只访问已经创建的输入框。
     pub(in crate::app::plugins) fn active_inputs(
         &mut self,

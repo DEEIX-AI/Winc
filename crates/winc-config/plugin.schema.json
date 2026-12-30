@@ -1488,7 +1488,7 @@
           }
         },
         "buttons": {
-          "description": "Buttons on the tab bar, status bar or plugin toolbar.",
+          "description": "Buttons on the tab bar, status bar, plugin toolbar, sidebar or right toolbar.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/button"
@@ -3914,12 +3914,13 @@
           "minLength": 1
         },
         "where": {
-          "description": "Bar that shows the button. The plugin toolbar is below the tab bar and appears when the active document has at least one visible toolbar button. The sidebar shows its buttons above the file tree, also when no document is open.",
+          "description": "Bar that shows the button. The plugin toolbar appears in the tab bar. The sidebar shows buttons above the file tree. rightBar stacks buttons vertically at the right edge of the window. Both sidebar and rightBar work without an open document. Use an icon for rightBar and a descriptive title for the tooltip.",
           "enum": [
             "tabBar",
             "statusBar",
             "toolbar",
-            "sidebar"
+            "sidebar",
+            "rightBar"
           ]
         },
         "title": {
@@ -4007,12 +4008,18 @@
         "winc:layers",
         "winc:cpu",
         "winc:archive",
+        "winc:unarchive",
         "winc:container",
         "winc:send",
         "winc:share",
         "winc:generate",
         "winc:print",
-        "winc:add"
+        "winc:add",
+        "winc:edit",
+        "winc:fork",
+        "winc:mcp",
+        "winc:think",
+        "winc:move"
       ]
     },
     "setting": {

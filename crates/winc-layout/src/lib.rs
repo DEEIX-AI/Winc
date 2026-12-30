@@ -43,6 +43,8 @@ pub use wrap::{wrap_ranges, wrap_text};
 pub struct Layout {
     /// 整个窗口。
     pub window: Rect,
+    /// 窗口右侧工具栏，无可见工具时为空。
+    pub right_bar: Rect,
     /// 侧栏卡片，从窗口顶部的留白之下到状态栏。
     ///
     /// 宽度不随展开比例变化：未完全展开时左侧伸到窗口外，
@@ -136,6 +138,7 @@ impl Layout {
     ///   第二项为 0。
     /// - `gutter_width`：行号栏的宽度。
     /// - `status_height`：窗口底部留给状态栏的高度。
+    /// - `show_right_bar`：为右侧工具栏留出位置。
     /// - `left_end`：顶栏左端的窗口按钮（红绿灯或应用绘制的窗口按钮）的右端，左端没有按钮时
     ///   为 0，以及侧栏视图切换的段数。
     #[allow(clippy::too_many_arguments)]
@@ -147,11 +150,20 @@ impl Layout {
         search_rows: (f32, f32),
         gutter_width: f32,
         status_height: f32,
+        show_right_bar: bool,
         (left_end, views): (f32, usize),
     ) -> Layout {
         let window = Rect::new(0.0, 0.0, width, height);
         let status = Rect::new(0.0, height - status_height, width, status_height);
         let body_h = status.y.max(0.0);
+        // 工具栏复用窗口的右边距。状态栏仍然横跨整个窗口。
+        let right_bar = if show_right_bar {
+            let w = BUTTON + ISLAND_MARGIN * 2.0;
+            Rect::new(width - w, 0.0, w, body_h)
+        } else {
+            Rect::default()
+        };
+        let width = width - (right_bar.w - ISLAND_MARGIN).max(0.0);
 
         // 取整：拖动分隔条时宽度来自鼠标位置，可能是小数。`visible_w` 已取整；若 `full_w` 不取整，
         // 两者的小数差会计入侧栏起点，拖动时整个侧栏随鼠标左右抖动。
@@ -230,6 +242,7 @@ impl Layout {
 
         Layout {
             window,
+            right_bar,
             sidebar,
             sidebar_header,
             tree,

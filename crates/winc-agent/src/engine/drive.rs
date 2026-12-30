@@ -21,6 +21,33 @@ const METHOD_NOT_FOUND: i64 = -32601;
 /// 失败原因里保留的细节最多这么多个字符。
 const MAX_DETAIL: usize = 2000;
 
+/// ACP 没有通用的按轮回退接口，只把保留的近期问答文字作为上下文。
+fn with_history(entries: &[Entry], prompt: &str) -> String {
+    let mut recent = Vec::new();
+    let mut room = 64 * 1024;
+    for entry in entries.iter().rev() {
+        let (role, text) = match entry {
+            Entry::User { text, .. } => ("user", text),
+            Entry::Agent { text } => ("assistant", text),
+            _ => continue,
+        };
+        if room == 0 {
+            break;
+        }
+        let text = &text[text.ceil_char_boundary(text.len().saturating_sub(room))..];
+        room = room.saturating_sub(text.len() + 16);
+        recent.push(format!("{role}: {text}"));
+    }
+    if recent.is_empty() {
+        return prompt.to_owned();
+    }
+    recent.reverse();
+    format!(
+        "Previous conversation (context only):\n{}\n\nCurrent user message:\n{prompt}",
+        recent.join("\n")
+    )
+}
+
 impl Runner {
     /// 用户发了一条消息：先记进记录，再交给已经建立的会话，或者为此启动 agent。
     pub(super) fn begin(&mut self, id: &str, text: &str) {
@@ -77,6 +104,17 @@ impl Runner {
             State::Starting => {
                 self.images.remove(id);
                 self.list_dirty = true;
+                if self.pending_forks.remove(id).is_some() {
+                    let now = now_ms();
+                    if let Some(task) = self.tasks.get_mut(id) {
+                        task.state = State::Ready;
+                        task.updated = now;
+                    }
+                    self.touch(id);
+                    self.save(id);
+                    self.drop_link(id);
+                    return;
+                }
                 let now = now_ms();
                 if let Some(task) = self.tasks.get_mut(id) {
                     let started = task.turn.take().map_or(now, |turn| turn.started);
@@ -276,9 +314,29 @@ impl Runner {
                     self.note(id, Note::Restarted, error.message);
                     self.request_session(id, false);
                 }
-                (None, Some((session, options))) => self.session_ready(id, session, options),
+                (None, Some((session, options))) => {
+                    self.session_ready(id, session, options, false);
+                }
                 (None, None) => self.fail(id, Fail::Protocol, protocol(&result)),
             },
+            Waiting::Fork => {
+                self.pending_forks.remove(id);
+                match (error, acp::session(&result)) {
+                    (Some(error), _) => self.fail(
+                        id,
+                        if acp::auth_required(&error) {
+                            Fail::Auth
+                        } else {
+                            Fail::Session
+                        },
+                        error.message,
+                    ),
+                    (None, Some((session, options))) => {
+                        self.session_ready(id, session, options, true);
+                    }
+                    (None, None) => self.fail(id, Fail::Protocol, protocol(&result)),
+                }
+            }
             Waiting::Session => match (error, acp::session(&result)) {
                 (Some(error), _) => self.fail(
                     id,
@@ -289,7 +347,9 @@ impl Runner {
                     },
                     error.message,
                 ),
-                (None, Some((session, options))) => self.session_ready(id, session, options),
+                (None, Some((session, options))) => {
+                    self.session_ready(id, session, options, false);
+                }
                 (None, None) => self.fail(id, Fail::Protocol, protocol(&result)),
             },
             Waiting::Prompt => self.turn_ended(id, acp::stop(&result), error),
@@ -323,11 +383,14 @@ impl Runner {
         }
     }
 
-    /// `initialize` 成功：有保存的会话、agent 又能恢复时就恢复它，否则新建。
+    /// `initialize` 成功：等待分叉的新任务直接发出 `session/fork`；其余任务有保存的会话、
+    /// agent 又能恢复时就恢复它，否则新建。
     fn open_session(&mut self, id: &str, negotiated: &Negotiated) {
+        let pending = self.pending_forks.get(id).cloned();
         let saved = if negotiated.load_session {
             self.tasks
                 .get(id)
+                .filter(|task| task.restart_at.is_none())
                 .and_then(|task| task.session.as_ref())
                 .map(|session| session.id.clone())
         } else {
@@ -335,7 +398,32 @@ impl Runner {
         };
         if let Some(live) = self.links.get_mut(id) {
             live.resumable = negotiated.load_session;
+            live.fork_session = negotiated.fork_session;
             live.about = negotiated.about.clone();
+        }
+        if let Some(source) = pending {
+            if !negotiated.fork_session {
+                self.pending_forks.remove(id);
+                return self.fail(id, Fail::Session, "session/fork unsupported".to_owned());
+            }
+            let Some(cwd) = self
+                .tasks
+                .get(id)
+                .map(|task| task.cwd.to_string_lossy().into_owned())
+            else {
+                return;
+            };
+            let params = acp::fork_session(&cwd, &source);
+            let Some(live) = self.links.get_mut(id) else {
+                return;
+            };
+            match live.link.request(acp::FORK_SESSION, &params) {
+                Some(request) => {
+                    live.waiting.push((request, Waiting::Fork));
+                }
+                None => self.fail(id, Fail::Exited, String::new()),
+            }
+            return;
         }
         self.request_session(id, saved.is_some());
     }
@@ -374,7 +462,8 @@ impl Runner {
     }
 
     /// 会话建立了：记下编号与配置选项，补发用户在 agent 没有运行时做的选择，再发出等着的那条消息。
-    fn session_ready(&mut self, id: &str, session: String, options: Vec<ConfigOption>) {
+    /// `fork` 为真时这是分叉出的新任务：没有等着发送的消息，建立后直接可以继续。
+    fn session_ready(&mut self, id: &str, session: String, options: Vec<ConfigOption>, fork: bool) {
         let wanted: Vec<(String, String)> = self
             .tasks
             .get(id)
@@ -391,7 +480,11 @@ impl Runner {
                     .collect()
             })
             .unwrap_or_default();
-        let about = self.links.get_mut(id).and_then(|live| live.about.take());
+        let (about, fork_capable) = self
+            .links
+            .get_mut(id)
+            .map(|live| (live.about.take(), live.fork_session))
+            .unwrap_or((None, false));
         let waiting = self
             .tasks
             .get(id)
@@ -401,7 +494,11 @@ impl Runner {
                 id: session,
                 about,
                 options,
+                fork: fork_capable,
             });
+            if fork {
+                task.state = State::Ready;
+            }
             task.updated = now_ms();
         }
         for (config, value) in wanted {
@@ -428,10 +525,34 @@ impl Runner {
                     _ => None,
                 })
         });
-        if waiting && let Some(text) = text {
-            self.send_prompt(id, &text);
+        if !fork
+            && waiting
+            && let Some(text) = text
+        {
+            let replay = self.tasks.get(id).and_then(|task| {
+                let at = task.restart_at?;
+                Some(with_history(task.timeline.entries().get(..at)?, &text))
+            });
+            if let Some(body) = &replay
+                && body != &text
+                && let Some(live) = self.links.get_mut(id)
+            {
+                live.replay_prompt = Some(body.clone());
+            }
+            self.send_prompt(id, replay.as_deref().unwrap_or(&text));
+            if replay.is_some()
+                && let Some(task) = self.tasks.get_mut(id)
+                && task.state == State::Running
+            {
+                task.restart_at = None;
+                self.save(id);
+            }
         }
         self.touch(id);
+        if fork {
+            self.list_dirty = true;
+            self.save(id);
+        }
     }
 
     /// 发出 `session/prompt`，这一轮开始。
@@ -469,6 +590,16 @@ impl Runner {
 
     /// 并入一个会话更新。
     fn updated(&mut self, id: &str, update: &Update) {
+        if let Update::User(body) = update
+            && self
+                .links
+                .get(id)
+                .and_then(|live| live.replay_prompt.as_ref())
+                == Some(body)
+        {
+            return;
+        }
+        let previous = self.task(id).map_or(0, |t| t.timeline.entries().len());
         let edited = match update {
             Update::Config(options) => {
                 if let Some(session) = self
@@ -497,6 +628,19 @@ impl Runner {
                 turn.edited = true;
             }
             task.updated = now_ms();
+        }
+        // 一批事件中只要有结构变化或两条不同的回复，仍走完整刷新。
+        if matches!(update, Update::Agent { .. })
+            && let Some(at) = self.task(id).and_then(|t| t.timeline.reply_index())
+            && at < previous
+            && !self.dirty.contains(id)
+            && self.replies.get(id).is_none_or(|old| *old == at)
+        {
+            self.replies.insert(id.to_owned(), at);
+            if let Some(live) = self.links.get_mut(id) {
+                live.unsaved.get_or_insert_with(Instant::now);
+            }
+            return;
         }
         self.touch(id);
     }
@@ -546,6 +690,7 @@ impl Runner {
     fn turn_ended(&mut self, id: &str, stop: StopReason, error: Option<RpcError>) {
         let now = now_ms();
         if let Some(live) = self.links.get_mut(id) {
+            live.replay_prompt = None;
             for (_, request) in live.asks.drain(..) {
                 live.link.respond(&request, &acp::permission(None));
             }
@@ -622,6 +767,7 @@ impl Runner {
     /// 任务无法继续：没有做完的轮次按中断记下，结束进程。
     pub(super) fn fail(&mut self, id: &str, fail: Fail, detail: String) {
         self.images.remove(id);
+        self.pending_forks.remove(id);
         self.close_turn(id, StopReason::Interrupted);
         if let Some(live) = self.links.remove(id) {
             live.link.terminate();
@@ -642,6 +788,7 @@ impl Runner {
     /// 退出：没有做完的轮次按中断记下，结束进程。
     pub(super) fn disconnect(&mut self, id: &str) {
         self.images.remove(id);
+        self.pending_forks.remove(id);
         self.close_turn(id, StopReason::Interrupted);
         if let Some(live) = self.links.remove(id) {
             live.link.terminate();
@@ -712,7 +859,7 @@ pub(super) fn settling(live: &Live) -> bool {
     live.waiting.iter().any(|(_, kind)| {
         matches!(
             kind,
-            Waiting::Initialize | Waiting::Session | Waiting::Resume
+            Waiting::Initialize | Waiting::Session | Waiting::Resume | Waiting::Fork
         )
     })
 }

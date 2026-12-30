@@ -29,7 +29,7 @@ mod tree_menu;
 
 pub(crate) use bars::VisibleButton;
 pub(super) use bars::WindowInterface;
-pub(in crate::app) use builtin_icons::builtin_icon;
+pub(in crate::app) use builtin_icons::{builtin_icon, custom_icon};
 pub(crate) use git_menus::{GitMenuTarget, GitObject};
 pub(crate) use icons::ICON_EDGE;
 pub(crate) use icons::IconResult;

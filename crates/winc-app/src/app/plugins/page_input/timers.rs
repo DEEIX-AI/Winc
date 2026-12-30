@@ -2,6 +2,7 @@
 
 use super::super::pages::{PluginPage, controls::Widget};
 use super::*;
+use crate::app::animation::{self, ICON_SWAP};
 use crate::app::plugins::pages::{Anim, AnimState, PluginPages};
 use crate::app::plugins::pages::{NodeKind, PageTree};
 use std::collections::{BTreeSet, HashMap};
@@ -278,6 +279,37 @@ impl Timers {
 }
 
 impl App {
+    /// 按钮更换图标的过渡时钟（见 [`PluginPage::swapping_icons`]）：等到新图标的位图绘好的那一帧才开始
+    /// 计时。这个按钮不在更换图标，或者页面只由本窗口保留时为 `None`。
+    pub(crate) fn icon_swap_clock(
+        &mut self,
+        doc: DocumentId,
+        id: &Arc<str>,
+    ) -> Option<animation::Clock> {
+        let page = self
+            .plugins
+            .as_mut()
+            .and_then(|plugins| plugins.pages.get_mut(doc))
+            .filter(|page| !page.detached())?;
+        let swap = page.view.swaps.get_mut(id)?;
+        Some(
+            *swap
+                .clock
+                .get_or_insert_with(|| animation::Clock::new(ICON_SWAP)),
+        )
+    }
+
+    /// 按钮的图标过渡已经结束，或者新图标画不出来：清掉记录。
+    pub(crate) fn end_icon_swap(&mut self, doc: DocumentId, id: &Arc<str>) {
+        if let Some(page) = self
+            .plugins
+            .as_mut()
+            .and_then(|plugins| plugins.pages.get_mut(doc))
+        {
+            page.view.swaps.remove(id);
+        }
+    }
+
     /// 登记已经绘制的动画，等待解码期间不计时。
     pub(crate) fn schedule_animation(
         &mut self,

@@ -42,6 +42,8 @@ pub(super) const MAX_LIST_ITEMS: usize = 100;
 pub(super) const MAX_TABS: usize = 64;
 /// 容器子节点之间间距的上限（逻辑像素）。
 pub(super) const MAX_GAP: f64 = 64.0;
+/// 容器内容上下留白的上限（逻辑像素）。
+pub(super) const MAX_PAD: f64 = 32.0;
 
 /// 图标在每个进程的读取线程中解析，最多保留两代，每代至多 128 项。
 #[derive(Debug, Default)]
@@ -254,6 +256,7 @@ impl<'a> Reader<'a> {
             NodeKind::Tabs {
                 children,
                 titles,
+                icons,
                 selected,
                 accordion,
                 ..
@@ -270,11 +273,16 @@ impl<'a> Reader<'a> {
                 *children = kept.into();
                 let mut count = items.len().min(MAX_TABS);
                 let titles = Arc::make_mut(titles);
+                let icons = Arc::make_mut(icons);
                 titles.truncate(count);
+                icons.truncate(count);
                 for at in skipped.into_iter().rev() {
                     count -= 1;
                     if at < titles.len() {
                         titles.remove(at);
+                    }
+                    if at < icons.len() {
+                        icons.remove(at);
                     }
                     *selected =
                         super::super::pages::after_removal(*selected, at, count, *accordion);
@@ -427,7 +435,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
     let text = || item.get("text")?.as_str().map(|text| clip(text, MAX_TEXT));
     match kind {
         "heading" => Some(NodeKind::Heading(text()?)),
-        "text" => text_kind(item),
+        "text" => text_kind(item, reader),
         "documentView" => {
             super::views::declaration(item, |v| reader.icons.get(v)).map(NodeKind::DocumentView)
         }
@@ -489,6 +497,8 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 enter_submits: false,
                 keys: InputKeys::default(),
                 images: false,
+                focus: false,
+                auto_width: false,
             })
         }
         "link" => {
@@ -554,16 +564,25 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
             };
             let icon = item.get("icon").and_then(|value| reader.icons.get(value));
             let chip = item.get("style").and_then(Json::as_str) == Some("chip");
+            let primary = !chip && flag(item, "primary");
             Some(NodeKind::Button {
                 text,
                 compact: !chip && compact && icon.is_some(),
-                icon,
-                primary: !chip && flag(item, "primary"),
+                primary,
                 subtle: !chip && flag(item, "subtle"),
                 chip,
+                ring: item
+                    .get("ring")
+                    .and_then(Json::as_number)
+                    .filter(|n| chip && icon.is_none() && (0.0..=1.0).contains(n))
+                    .map(|n| (n * 1000.).round() as u16),
+                icon,
                 dismiss: chip && flag(item, "dismiss"),
                 disabled: flag(item, "disabled"),
                 tooltip,
+                shrink: flag(item, "shrink"),
+                // 强调色按钮自带底色和文字色，不再着色。
+                tone: if primary { None } else { tone(item) },
             })
         }
         "checkbox" | "select" | "slider" | "play" => controls::read(item, kind, reader.icons),
@@ -587,6 +606,8 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 enter_submits: multiline && field("submit") == "enter",
                 keys: controls::input_keys(item)?,
                 images: flag(item, "images"),
+                focus: flag(item, "focus"),
+                auto_width: flag(item, "autoWidth"),
             })
         }
         "box" => {
@@ -607,7 +628,13 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
             let rail = style == Some("rail");
             let flush = style == Some("flush");
             let float_above = item.get("float").and_then(Json::as_str) == Some("above");
+            let float_anchor = item
+                .get("floatAnchor")
+                .and_then(Json::as_str)
+                .filter(|id| valid_id(id))
+                .map(Arc::from);
             let open = item.get("open").and_then(Json::as_bool).unwrap_or(true);
+            let reveal = item.get("reveal").and_then(Json::as_str);
             Some(NodeKind::Box {
                 activate: flag(item, "activate"),
                 click: flag(item, "click") && id.is_some(),
@@ -618,6 +645,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 rail,
                 flush,
                 float_above,
+                float_anchor,
                 open,
                 anchor_end: item.get("anchor").and_then(Json::as_str) == Some("end"),
                 grow: flag(item, "grow"),
@@ -629,7 +657,9 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                     .filter(|n| n.is_finite() && *n > 0.0)
                     .map(|n| n.round().max(1.0) as u16),
                 toolbar: style == Some("toolbar"),
-                hover_reveal: item.get("reveal").and_then(Json::as_str) == Some("hover"),
+                hover_reveal: matches!(reveal, Some("hover" | "previous")),
+                reveal_previous: reveal == Some("previous"),
+                hover: flag(item, "hover"),
                 max_height: item
                     .get("maxHeight")
                     .and_then(Json::as_number)
@@ -638,6 +668,11 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 backdrop,
                 row: item.get("direction").and_then(Json::as_str) == Some("row"),
                 gap: gap.map(|gap| gap.clamp(0.0, MAX_GAP).round() as u16),
+                pad: item
+                    .get("pad")
+                    .and_then(Json::as_number)
+                    .filter(|pad| pad.is_finite() && *pad >= 0.0)
+                    .map(|pad| pad.min(MAX_PAD).round() as u8),
                 children: Default::default(),
             })
         }
@@ -656,7 +691,15 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                         .as_str()
                         .map_or_else(String::new, |t| plain(t, MAX_TEXT, false))
                 })
-                .collect();
+                .collect::<Vec<_>>();
+            let icons = (0..titles.len())
+                .map(|at| {
+                    item.get("icons")
+                        .and_then(Json::as_array)
+                        .and_then(|icons| icons.get(at))
+                        .and_then(|icon| reader.icons.get(icon))
+                })
+                .collect::<Vec<_>>();
             let selected = match item.get("selected") {
                 None | Some(Json::Null) => None,
                 Some(Json::Number(n)) if n.fract() == 0.0 && *n >= 0.0 => {
@@ -671,6 +714,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 loading: !accordion && flag(item, "loading"),
                 closable: !accordion && flag(item, "closable"),
                 titles: Arc::new(titles),
+                icons: Arc::new(icons),
                 selected,
                 children: Default::default(),
             })
@@ -681,8 +725,9 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
 }
 
 /// 读取 `text` 节点：有 `spans`、`mono` 或 `tone` 时为富文本，否则为普通或次要颜色的段落。
-fn text_kind(item: &Json) -> Option<NodeKind> {
+fn text_kind(item: &Json, reader: &mut Reader) -> Option<NodeKind> {
     let (mono, muted, tone) = (flag(item, "mono"), flag(item, "muted"), tone(item));
+    let icon = item.get("icon").and_then(|value| reader.icons.get(value));
     let mut rich = RichText {
         text: String::new(),
         controls: Vec::new(),
@@ -713,11 +758,12 @@ fn text_kind(item: &Json) -> Option<NodeKind> {
     let text = item.get("text")?.as_str()?;
     if !mono && tone.is_none() {
         let text = clip(text, MAX_RICH);
-        return Some(if muted {
-            NodeKind::Muted(text)
+        let plain = if muted {
+            NodeKind::Muted(text, icon)
         } else {
-            NodeKind::Text(text)
-        });
+            NodeKind::Text(text, icon)
+        };
+        return Some(plain);
     }
     push_span(
         &mut rich,

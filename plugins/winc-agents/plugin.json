@@ -4,7 +4,7 @@
   "id": "winc.agents",
   "name": "%name%",
   "description": "%description%",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "winc": ">=0.4.0",
   "permissions": [
     "edit",
@@ -65,9 +65,15 @@
     "buttons": [
       {
         "command": "page:winc.agents.agents",
-        "where": "tabBar",
+        "where": "rightBar",
         "title": "%name%",
         "icon": "winc:layers"
+      },
+      {
+        "command": "main:winc.agents.new",
+        "where": "rightBar",
+        "title": "%task%",
+        "icon": "winc:generate"
       }
     ],
     "keybindings": [

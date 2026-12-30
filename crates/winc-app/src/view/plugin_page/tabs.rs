@@ -12,6 +12,8 @@ const UNDERLINE: f32 = 2.0;
 const MARK_W: f32 = 24.0;
 /// 轻量披露行箭头旋转时长（秒）。
 const DISCLOSURE_ANIM_SECS: f32 = 0.15;
+/// 轻量披露行标题前图标的逻辑边长。
+const DISCLOSURE_ICON: f32 = 18.0;
 
 /// 在 `rect` 中绘制标签组 `key` 的标签条：各标题 `titles`，打开的标题 `open` 下方有强调线。
 pub(super) fn draw_strip(
@@ -180,7 +182,8 @@ fn disclosure_angle(app: &mut App, doc: DocumentId, key: &Arc<str>, index: u16, 
 
 /// 在 `rect` 中绘制折叠面板 `key` 第 `index` 个子节点的标题 `title`，`id` 是标题的标识。
 /// `open` 为真时记号朝下，`cursor` 为真且焦点在折叠面板上时显示焦点，`subtle` 为真时用
-/// 轻量无底色披露行样式。
+/// 轻量无底色披露行样式。轻量样式带图标时，图标左沿与正文左沿对齐，图标、标题和展开箭头
+/// 依次排列。
 pub(super) fn draw_head(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -193,6 +196,7 @@ pub(super) fn draw_head(
         bool,
         bool,
     ),
+    icon: Option<&crate::app::plugins::pages::ButtonImage>,
     rect: Rect,
 ) {
     let (size, area) = (app.fonts.ui, paint.area);
@@ -204,17 +208,25 @@ pub(super) fn draw_head(
             frame.rect_clipped(rect, RADIUS_ROW, p.hover, area);
         }
         let ink = if hovered { p.text } else { p.text_muted };
-        draw_rotating_chevron(
-            frame,
-            (rect.x + 16.0, rect.y + rect.h / 2.0),
-            angle,
-            ink,
-            area,
-        );
-        let text_x = rect.x + 30.0;
-        let room = (rect.w - 38.0).max(0.0);
-        let label = clipped(&mut paint.labels, frame, title, size, room);
-        ui_text(frame, app, text_x, rect, label, ink, area);
+        let cy = rect.y + rect.h / 2.0;
+        if let Some(icon) = icon {
+            // 图标笔画在 24 格中占 x=2..22；向左让出内边距使笔画左沿与正文左沿对齐。
+            let center = rect.x + DISCLOSURE_ICON * 5.0 / 12.0;
+            super::draw_coloured_icon_sized(app, frame, icon, ink, area, DISCLOSURE_ICON, |_| {
+                (center, cy)
+            });
+            let text_x = rect.x + DISCLOSURE_ICON + 6.0;
+            let room = (rect.w - (DISCLOSURE_ICON + 6.0) - 18.0).max(0.0);
+            let label = clipped(&mut paint.labels, frame, title, size, room);
+            let end = ui_text(frame, app, text_x, rect, label, ink, area);
+            draw_rotating_chevron(frame, (end + 10.0, cy), angle, ink, area);
+        } else {
+            draw_rotating_chevron(frame, (rect.x + 16.0, cy), angle, ink, area);
+            let text_x = rect.x + 30.0;
+            let room = (rect.w - 38.0).max(0.0);
+            let label = clipped(&mut paint.labels, frame, title, size, room);
+            ui_text(frame, app, text_x, rect, label, ink, area);
+        }
     } else {
         let p = &app.palette;
         let fill = match hovered {

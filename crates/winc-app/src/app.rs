@@ -282,7 +282,7 @@ pub enum UserEvent {
     /// 大文件的主选区已读出。
     PluginLargeSelection(plugins::LargeSelection),
     /// 插件按钮的图标已栅格化。
-    PluginIcons(plugins::IconResult),
+    PluginIcons(Box<plugins::IconResult>),
     /// 后台已读取当前项目中的插件设置。
     ProjectPlugins(Box<plugins::ProjectPlugins>),
     /// 后台已读出用户或项目的片段文件。

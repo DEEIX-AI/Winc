@@ -31,6 +31,17 @@ fn file_page(app: &mut App, plugin: &str, name: &str) -> DocumentId {
     id
 }
 
+/// 插件可用 `winc/setClipboard` 把文字写入剪贴板。
+#[test]
+fn clipboard_notification_copies_text() {
+    let mut app = running();
+    app.code_message(
+        ID,
+        r#"{"method":"winc/setClipboard","params":{"text":"复制\n内容"}}"#,
+    );
+    assert_eq!(app.clipboard.copied.as_deref(), Some("复制\n内容"));
+}
+
 /// 目录不能作为图片粘贴，附件读取完成后会回退到剪贴板文字。
 fn text_paste_page(name: &str) -> (App, DocumentId) {
     let mut app = running();

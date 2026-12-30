@@ -80,6 +80,11 @@ impl App {
             false => (0.0, 0.0),
         };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
+        self.sync_plugin_selection();
+        self.sync_plugin_buttons();
+        let right_bar = !self
+            .visible_plugin_buttons(ButtonLocation::RightBar)
+            .is_empty();
         self.layout = Layout::compute(
             w,
             h,
@@ -88,6 +93,7 @@ impl App {
             rows,
             self.gutter_width(),
             status_height,
+            right_bar,
             (self.left_end(), self.sidebar_view_count()),
         );
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
@@ -98,6 +104,7 @@ impl App {
         self.place_terminal();
         self.place_docked_outline();
         self.place_window_controls();
+        self.place_right_bar();
         self.place_panes();
         // 编辑区宽度已定：合并提交的审阅按它决定显示三栏还是两栏差异，之后的排布按结果进行。
         self.fit_merge_review();
@@ -113,8 +120,6 @@ impl App {
         if let Some(top) = top.filter(|_| self.layout.search.h > 0.0) {
             self.layout.search.y += top;
         }
-        self.sync_plugin_selection();
-        self.sync_plugin_buttons();
         // 快速打开面板至少显示一行，最多显示 `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
         if self.overlays.picker.open {
             let top = TOP_BAR_END;

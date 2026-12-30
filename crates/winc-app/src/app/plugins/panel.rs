@@ -265,7 +265,8 @@ impl App {
     /// 窗口坐标 (`x`, `y`) 落在面板正在显示的页面内时返回页面的标识。
     fn panel_page_at(&self, x: f32, y: f32) -> Option<DocumentId> {
         let doc = self.shown_panel_page()?;
-        self.panel_page_area().contains(x, y).then_some(doc)
+        (!self.layout.right_bar.contains(x, y) && self.panel_page_area().contains(x, y))
+            .then_some(doc)
     }
 
     /// 窗口坐标 (`x`, `y`) 落在侧栏、收缩栏、面板或终端停靠栏正在显示的页面内时返回页面的标识。
@@ -312,21 +313,23 @@ impl App {
         let Some((plugin, page)) = self.plugin_panel_pages().nth(usize::from(at)) else {
             return false;
         };
-        self.plugin_panel().is_some_and(|panel| {
-            panel.open && (panel.page.as_ref()).is_some_and(|(p, n)| p == plugin && *n == page.id)
-        })
+        self.panel_page_selected(plugin, &page.id)
     }
 
-    /// 页面 `page` 正显示在展开的面板中时收起面板，否则展开面板并显示这个页面。
-    pub(in crate::app) fn toggle_plugin_panel_page(&mut self, plugin: &str, page: &str) {
-        let shown = self.plugin_panel().is_some_and(|panel| {
+    /// 两处工具按钮和面板开关共用页面选中状态。
+    pub(super) fn panel_page_selected(&self, plugin: &str, page: &str) -> bool {
+        self.plugin_panel().is_some_and(|panel| {
             panel.open
                 && panel
                     .page
                     .as_ref()
                     .is_some_and(|(p, n)| p == plugin && n == page)
-        });
-        if shown {
+        })
+    }
+
+    /// 页面 `page` 正显示在展开的面板中时收起面板，否则展开面板并显示这个页面。
+    pub(in crate::app) fn toggle_plugin_panel_page(&mut self, plugin: &str, page: &str) {
+        if self.panel_page_selected(plugin, page) {
             self.set_plugin_panel_open(false);
         } else {
             self.show_plugin_panel_page(plugin, page);
@@ -466,6 +469,7 @@ mod tests {
             (0.0, 0.0),
             40.0,
             STATUS_HEIGHT,
+            false,
             (0.0, 3),
         );
         app.set_focus(Focus::Editor);
@@ -485,6 +489,7 @@ mod tests {
             (0.0, 0.0),
             40.0,
             STATUS_HEIGHT,
+            false,
             (0.0, 3),
         );
         app.show_plugin_panel_page(ID, "chat");

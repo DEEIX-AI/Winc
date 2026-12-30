@@ -66,8 +66,8 @@ impl NodeKind {
         let caption = |c: &Caption| c.label.capacity() + c.tip.as_ref().map_or(0, |s| 16 + s.len());
         match self {
             Self::Heading(s)
-            | Self::Text(s)
-            | Self::Muted(s)
+            | Self::Text(s, _)
+            | Self::Muted(s, _)
             | Self::Link { text: s, .. }
             | Self::Progress { text: s, .. } => s.capacity(),
             Self::Code {
@@ -78,8 +78,17 @@ impl NodeKind {
                 text.capacity() + language.capacity() + action.as_ref().map_or(0, CodeAction::bytes)
             }
             Self::Rich(rich) => rich.text.capacity(),
-            Self::Tabs { titles, .. } => {
-                strings(titles) + (titles.capacity() - titles.len()) * size_of::<String>()
+            Self::Tabs { titles, icons, .. } => {
+                strings(titles)
+                    + (titles.capacity() - titles.len()) * size_of::<String>()
+                    + size_of_val(icons.as_ref())
+                    + (icons.capacity() - icons.len())
+                        * size_of::<Option<crate::app::plugins::pages::ButtonImage>>()
+                    + icons
+                        .iter()
+                        .flatten()
+                        .map(crate::app::plugins::pages::ButtonImage::bytes)
+                        .sum::<usize>()
             }
             Self::List { items, .. } => {
                 strings(items) + (items.capacity() - items.len()) * size_of::<String>()

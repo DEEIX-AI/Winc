@@ -60,17 +60,22 @@ fn render_messages_fill_only_the_senders_page_and_obey_the_caps() {
             primary: true,
             subtle: false,
             chip: false,
+            ring: None,
             dismiss: false,
             disabled: false,
             tooltip: None,
+            shrink: false,
+            tone: None,
         }
     );
-    assert!(matches!(&content[1].kind, NodeKind::Text(text) if text.chars().count() == 100_000));
+    assert!(
+        matches!(&content[1].kind, NodeKind::Text(text, ..) if text.chars().count() == 100_000)
+    );
     assert!(
         content
             .iter()
             .skip(2)
-            .all(|node| matches!(&node.kind, NodeKind::Text(text) if text == "x"))
+            .all(|node| matches!(&node.kind, NodeKind::Text(text, ..) if text == "x"))
     );
     let content = state(&app, mine);
     assert_eq!(state(&app, other), PageState::Starting);

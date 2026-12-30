@@ -59,7 +59,11 @@ impl Icon {
             ButtonIcon::File(path) => Self::load(folder, path),
             ButtonIcon::Builtin(name) => {
                 let mut text = String::new();
-                super::builtin_icon(name)?.write_svg(&mut text).ok()?;
+                if let Some(svg) = super::custom_icon(name) {
+                    text.push_str(svg);
+                } else {
+                    super::builtin_icon(name)?.write_svg(&mut text).ok()?;
+                }
                 Self::parse(text)
             }
         }

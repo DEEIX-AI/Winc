@@ -1201,6 +1201,7 @@ settings-plugin-shown-toolbar = 插件栏按钮
 settings-plugin-shown-tab-bar = 标签栏按钮
 settings-plugin-shown-status-bar = 状态栏按钮
 settings-plugin-shown-sidebar = 侧栏按钮
+settings-plugin-shown-right-bar = 右侧工具栏按钮
 settings-plugin-shown-command = 命令
 settings-plugin-shown-systems = { $kind }（{ $platforms }）
 settings-plugin-shown-more = 收在「更多」菜单中

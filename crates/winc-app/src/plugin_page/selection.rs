@@ -32,10 +32,12 @@ impl PageRow {
             )
         };
         match &self.kind {
-            RowKind::Text(lines) | RowKind::Muted(lines) => {
+            RowKind::Text(lines, icon) | RowKind::Muted(lines, icon) => {
                 let i = index(0.0, text_line(size), lines.len())?;
                 let (start, text) = lines.iter().nth(i)?;
-                Some(start + caret(Font::ui(size), text, 0.0)?)
+                // 文字从图标右边起，指针位置先减去图标占去的一列。
+                let indent = if icon.is_some() { TEXT_ICON } else { 0.0 };
+                Some(start + caret(Font::ui(size), text, indent)?)
             }
             RowKind::Rich(lines) => {
                 let pad = if lines.tone.is_some() { TONE_PAD } else { 0.0 };

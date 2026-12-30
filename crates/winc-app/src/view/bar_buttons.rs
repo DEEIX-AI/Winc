@@ -220,8 +220,11 @@ fn draw(
     let p = &app.palette;
     let id = BarButtonId::Plugin(bar, content.index);
     let hovered = app.pointer.hover == Hover::BarButton(id);
-    let pressed = hovered && app.bar_button_pressed(id);
+    let selected =
+        bar == ButtonLocation::RightBar && app.plugin_button_selected(bar, content.index);
+    let pressed = selected || hovered && app.bar_button_pressed(id);
     draw_button(frame, p, rect, clip, hovered, pressed);
+    let highlighted = hovered || selected;
     let clip = rect.intersect(clip);
     // 命令正在后台运行时显示转动的圆弧，悬停时显示停止图标，点击即停止。
     if app.plugin_button_running(bar, content.index) {
@@ -231,10 +234,10 @@ fn draw(
             icons::spinner(frame, center(rect), 5.0, icons::spin_turn(), p.text, clip);
         }
     } else if let Some(icon) = content.builtin {
-        let color = if hovered { p.text } else { p.text_muted };
+        let color = if highlighted { p.text } else { p.text_muted };
         icons::stroke(frame, icon, center(rect), color, clip);
     } else if let Some(pixels) = &content.pixels {
-        let pixels = &pixels[usize::from(hovered)];
+        let pixels = &pixels[usize::from(highlighted)];
         let scale = ICON_EDGE / pixels.width.max(pixels.height) as f32;
         let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
         let (x, y) = center(rect);
@@ -253,7 +256,7 @@ fn draw(
             (rect.w - TAB_GAP * 2.0).max(0.0),
         );
         let x = rect.x + (rect.w - frame.measure(Font::ui(size), &text)) / 2.0;
-        let color = if hovered { p.text } else { p.text_muted };
+        let color = if highlighted { p.text } else { p.text_muted };
         label(frame, app, size, (x, rect), &text, color, clip);
     }
 }

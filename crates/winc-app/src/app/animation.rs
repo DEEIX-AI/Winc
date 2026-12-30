@@ -325,6 +325,33 @@ pub fn reveal(share: f32) -> f32 {
     stage(share, REVEAL_FROM, 1.0)
 }
 
+/// 插件页面里按钮更换图标时的过渡时长。
+///
+/// 取自调参：与 [`TREE_ANIMATION`] 同一节奏。旧图标先缩小淡出，新图标随后放大淡入并略微过冲，
+/// 刚好能看清“换了一个图标”，连续点击时也不会积压。
+pub(crate) const ICON_SWAP: Duration = Duration::from_millis(200);
+
+/// 按钮更换图标的过渡途中，旧图标与新图标的（不透明度，缩放）。`t` 是未加缓动的进度。
+///
+/// 前四成多时间里旧图标缩到三成并淡出；新图标从两成时间起由六成大放大淡入，收尾时略微超过
+/// 原大再落回，像弹出来一样。交接时新图标已经露出来，按钮里不会空白一瞬；旧图标缩得比新图标
+/// 小，两者短暂同屏时不会叠成一团。
+pub(crate) fn icon_swap(t: f32) -> [(f32, f32); 2] {
+    let outgoing = stage(t, 0.0, 0.45);
+    let incoming = ((t - 0.2) / 0.8).clamp(0.0, 1.0);
+    [
+        (1.0 - outgoing, 1.0 - 0.7 * outgoing),
+        (stage(t, 0.2, 0.55), 0.6 + 0.4 * back_out(incoming)),
+    ]
+}
+
+/// 回弹缓出：从 0 到 1，途中略微超过 1 再落回。
+fn back_out(t: f32) -> f32 {
+    const C1: f32 = 1.70158;
+    const C3: f32 = C1 + 1.0;
+    1.0 + C3 * (t - 1.0).powi(3) + C1 * (t - 1.0).powi(2)
+}
+
 impl App {
     /// 在绘制 `card` 之前与上一帧的状态比较：刚打开（`open`）时开始淡入，刚关闭时开始淡出。
     pub(crate) fn track_card(&mut self, card: Card, open: bool) {

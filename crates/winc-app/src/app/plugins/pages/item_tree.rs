@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::super::code::FileMark;
-use super::{ButtonImage, NodeKind, PageState, PluginPage};
+use super::{ButtonImage, CodeAction, NodeKind, PageState, PluginPage};
 
 /// 一个页面中各树形列表合计最多的项数。
 pub(crate) const MAX_TREE_ITEMS: usize = 10_000;
@@ -42,6 +42,8 @@ pub(crate) struct TreeItem {
     pub mark: Option<FileMark>,
     /// 右端的计数。
     pub count: Option<u64>,
+    /// 悬浮在行上时显示的紧凑操作按钮。
+    pub actions: Arc<[CodeAction]>,
     /// 悬停时的提示。
     pub tip: Option<Arc<str>>,
     /// 所在的层，从 0 起。
@@ -86,7 +88,14 @@ impl ItemTree {
         let count = |text: &str| text.chars().count();
         (self.items.iter())
             .map(|item| {
-                count(&item.text) + count(&item.detail) + item.tip.as_deref().map_or(0, count)
+                count(&item.text)
+                    + count(&item.detail)
+                    + item.tip.as_deref().map_or(0, count)
+                    + item
+                        .actions
+                        .iter()
+                        .map(|action| action.id.len() + action.tooltip.as_deref().map_or(0, count))
+                        .sum::<usize>()
             })
             .sum()
     }
@@ -106,6 +115,7 @@ impl ItemTree {
                     + item.detail.len()
                     + icon
                     + item.tip.as_deref().map_or(0, shared)
+                    + item.actions.iter().map(CodeAction::bytes).sum::<usize>()
             })
             .sum();
         let selected = self.selected.iter().flatten().map(|id| shared(id));

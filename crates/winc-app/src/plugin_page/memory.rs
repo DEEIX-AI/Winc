@@ -70,9 +70,10 @@ impl Laid {
 impl PageRow {
     pub(super) fn extra_bytes(&self) -> usize {
         128 + match &self.kind {
-            RowKind::Text(lines)
-            | RowKind::Muted(lines)
-            | RowKind::Heading(lines)
+            RowKind::Text(lines, icon) | RowKind::Muted(lines, icon) => {
+                lines.bytes() + icon.as_ref().map_or(0, |icon| icon.bytes())
+            }
+            RowKind::Heading(lines)
             | RowKind::Link { lines, .. }
             | RowKind::Progress { caption: lines, .. } => lines.bytes(),
             RowKind::Container { content, .. } => content.bytes(),

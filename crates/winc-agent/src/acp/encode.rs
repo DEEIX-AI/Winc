@@ -38,6 +38,15 @@ pub fn load_session(cwd: &str, id: &str) -> Json {
     session(cwd, Some(id))
 }
 
+/// 从源会话分叉出新会话。
+pub fn fork_session(cwd: &str, id: &str) -> Json {
+    Json::object([
+        ("cwd", string(cwd)),
+        ("mcpServers", Json::Array(Vec::new())),
+        ("sessionId", string(id)),
+    ])
+}
+
 /// 会话请求的参数。
 fn session(cwd: &str, id: Option<&str>) -> Json {
     let mut fields = vec![

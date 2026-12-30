@@ -824,7 +824,6 @@ impl App {
             }
             Inbound::PutImage { key, blob } => self.code_put_image(plugin, &key, blob),
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
-            Inbound::SetClipboard { text } => self.set_clipboard(text, false),
             Inbound::SetTitle { page, tab, title } => {
                 self.broadcast(plugin, page, tab, Operation::Title(title), bytes, work);
             }
@@ -870,6 +869,9 @@ impl App {
             Inbound::SetBadge(update) => self.code_set_badge(plugin, update),
             Inbound::RedrawCanvas { page, tab, id } => self.redraw_canvas(plugin, &page, tab, &id),
             Inbound::PostMessage(post) => self.code_post_message(plugin, post),
+            Inbound::SetClipboard { text } => {
+                self.set_clipboard(text, false);
+            }
             Inbound::WatchSelection(enabled) => self.code_watch_selection(plugin, enabled),
             Inbound::SetFileMarks(update) => self.code_set_file_marks(plugin, update),
             Inbound::SetLineMarks(update) => self.code_set_line_marks(plugin, update),

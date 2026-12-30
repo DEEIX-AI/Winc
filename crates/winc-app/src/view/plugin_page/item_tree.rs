@@ -13,6 +13,8 @@ use crate::view::workspace::sidebar::{NAME_FADE, git_color};
 const PILL_INSET: f32 = 8.0;
 /// 右端的标记离行右边的距离（逻辑像素），与文件树的 Git 状态相同。
 const END_INSET: f32 = 16.0;
+/// 行内动作按钮的逻辑尺寸。
+const ACTION_SIZE: f32 = 28.0;
 /// 没有标记时文字离行右边的距离（逻辑像素），见 [`label_overflows`]。
 const TEXT_INSET: f32 = 12.0;
 /// 名称与右端的标记、标记与计数之间的间距（逻辑像素）。
@@ -72,16 +74,64 @@ pub(super) fn draw(
             shift: 0.0,
         };
         let state = (app.plugin_page(paint.doc)).and_then(|page| page.view.trees.get(id));
+        let base_hit = app.hits.plugin_page.len();
         let look = Look {
             selected: state.is_some_and(|state| state.marks(item)),
             focused,
             flush,
-            hovered: app.pointer.hover == Hover::PluginPage(app.hits.plugin_page.len()),
+            hovered: matches!(
+                app.pointer.hover,
+                Hover::PluginPage(at) if (base_hit..=base_hit + item.actions.len()).contains(&at)
+            ),
             // 还没有选中的行时，焦点环标出按方向键将要选中的第一行。
             ringed: ringed && row == 0,
             open: state.is_some_and(|state| state.is_open(item)),
         };
         let cut = draw_item(app, frame, paint, rows, (item, place), look);
+
+        if look.hovered {
+            for (index, action) in item.actions.iter().enumerate() {
+                let x = place.rect.right()
+                    - END_INSET
+                    - ACTION_SIZE * (index as f32 + 1.0)
+                    - END_GAP * index as f32;
+                let button = Rect::new(
+                    x,
+                    place.rect.y + ((place.rect.h - ACTION_SIZE) / 2.0).round(),
+                    ACTION_SIZE,
+                    ACTION_SIZE,
+                );
+                let hit = app.hits.plugin_page.len();
+                let hovered = app.pointer.hover == Hover::PluginPage(hit);
+                if hovered {
+                    frame.rect_clipped(button, RADIUS_ROW, app.palette.hover, area);
+                }
+                let ink = if hovered {
+                    app.palette.text
+                } else {
+                    app.palette.text_muted
+                };
+                draw_coloured_icon(
+                    app,
+                    frame,
+                    &action.icon,
+                    ink,
+                    button.intersect(area),
+                    |_| center(button),
+                );
+                app.hits.plugin_page.push((
+                    button.intersect(area),
+                    PageHit {
+                        stamp: paint.stamp,
+                        doc: paint.doc,
+                        id: Arc::clone(&action.id),
+                        url: None,
+                        kind: HitKind::Button,
+                        tip: action.tooltip.clone(),
+                    },
+                ));
+            }
+        }
 
         let hit = PageHit {
             stamp: paint.stamp,
@@ -121,7 +171,7 @@ struct Look {
 ///
 /// 放不下时先截短说明，再让名称在末尾淡出。右端的标记和计数始终完整。
 fn draw_item(
-    app: &App,
+    app: &mut App,
     frame: &mut Frame<'_>,
     paint: &mut RowPaint,
     rows: &TreeRows,
@@ -152,6 +202,11 @@ fn draw_item(
         (text, end)
     });
     let marked = mark.is_some() || count.is_some();
+    let action_room = if item.actions.is_empty() {
+        0.0
+    } else {
+        ACTION_SIZE + END_GAP
+    };
 
     // 没有图标时名称从图标的位置起。
     let label_x = match item.icon {
@@ -161,12 +216,12 @@ fn draw_item(
     let label_end = label_x + frame.measure(Font::ui(size), &item.text);
     let overflows = look.flush && label_overflows(rect, label_end);
     let limit = match marked {
-        true => end - END_GAP,
-        false => rect.right() - TEXT_INSET,
+        true => end - END_GAP - action_room,
+        false => rect.right() - TEXT_INSET - action_room,
     };
     let cut = label_end > limit;
     let right = if overflows && !marked {
-        rect.right()
+        rect.right() - action_room
     } else {
         limit
     };

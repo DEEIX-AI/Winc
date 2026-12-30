@@ -330,11 +330,11 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 ("canvas", "id version formats height hover label"),
                 ("heading", "id text"),
-                ("text", "id text muted spans mono tone"),
+                ("text", "id text muted spans mono tone icon"),
                 ("separator", "id bleed"),
                 (
                     "button",
-                    "id text primary subtle style dismiss disabled tooltip icon compact",
+                    "id text primary subtle style dismiss disabled tooltip icon compact ring shrink tone",
                 ),
                 (
                     "code",
@@ -345,7 +345,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("progress", "id kind value text tone bleed"),
                 (
                     "input",
-                    "id label tooltip disabled kind multiline minLines submit placeholder value keys images",
+                    "id label tooltip disabled kind multiline minLines submit placeholder value keys images focus autoWidth",
                 ),
                 ("checkbox", "id label tooltip disabled value toggle"),
                 (
@@ -371,11 +371,11 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "box",
-                    "id direction gap children style selected maxHeight anchor grow align activate backdrop click drop reveal open float",
+                    "id direction gap pad children style selected maxHeight anchor grow align activate backdrop click drop reveal open float hover",
                 ),
                 (
                     "tabs",
-                    "id kind titles children selected bleed loading closable",
+                    "id kind titles icons children selected bleed loading closable",
                 ),
                 (
                     "tree",
@@ -467,6 +467,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/setTitle", "tab"),
                 ("winc/setInput", "tab"),
                 ("winc/notify", "level"),
+                ("winc/setClipboard", "text"),
                 ("winc/setStatus", "text tooltip align"),
                 (
                     "winc/getEditor",

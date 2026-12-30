@@ -35,15 +35,61 @@ fn row(nodes: Vec<Json>) -> Json {
         ("children", arr(nodes)),
     ])
 }
-fn fold(id: &str, title: &str, children: Vec<Json>) -> Json {
+fn fold(id: &str, title: &str, icon: &str, children: Vec<Json>) -> Json {
     obj([
         ("type", s("tabs")),
         ("id", s(id)),
         ("kind", s("disclosure")),
         ("titles", arr(vec![s(title)])),
+        ("icons", arr(vec![s(icon)])),
         ("children", arr(vec![clipped(id, children)])),
     ])
 }
+/// 工具调用标题前用的图标：MCP 调用用插头，其余按工具种类。
+fn tool_icon(kind: ToolKind, mcp: bool) -> &'static str {
+    if mcp {
+        return "winc:mcp";
+    }
+    match kind {
+        ToolKind::Read => "winc:document",
+        ToolKind::Edit | ToolKind::Delete | ToolKind::Move => "winc:edit",
+        ToolKind::Search => "winc:search",
+        ToolKind::Execute => "winc:terminal",
+        ToolKind::Think => "winc:think",
+        ToolKind::Fetch => "winc:globe",
+        ToolKind::SwitchMode => "winc:configure",
+        ToolKind::Other => "winc:build",
+    }
+}
+/// 一轮里助手写下的文字，按出现顺序合并成可复制的回复；没有文字时为 `None`。
+pub(super) fn reply_copy_text(entries: &[Entry], end: usize) -> Option<String> {
+    let start = entries[..end]
+        .iter()
+        .rposition(|entry| matches!(entry, Entry::User { .. }))
+        .map_or(0, |at| at + 1);
+    let parts: Vec<&str> = entries[start..end]
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Agent { text } if !text.trim().is_empty() => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+/// 任务页里每条记录要用到的上下文。
+struct EntryView<'a> {
+    entries: &'a [Entry],
+    /// 是否允许编辑自己的消息（未归档且不在别的窗口里）。
+    editable: bool,
+    can_rewind: bool,
+    /// 可以从哪一轮的结束处分叉；没有时为空。
+    fork_at: Option<usize>,
+    /// 刚复制过、正显示对勾的复制按钮。
+    copied: Option<&'a str>,
+}
+/// 复制之后按钮上的对勾停留的时间（取自调参）：够看清“已经复制”，又不会让人以为复制按钮
+/// 没了。
+pub(super) const COPIED: Duration = Duration::from_millis(1500);
 /// 折叠起来的内容超过这个高度（逻辑像素）时在框内滚动：一段很长的输出不该把后面的对话挤出视野。
 const CLIP: f64 = 320.;
 /// 纵排的框；`children` 可能很长时限制高度，超出部分滚动查看。
@@ -56,67 +102,6 @@ fn clipped(owner: &str, children: Vec<Json>) -> Json {
     }
     box_.push(("children", arr(children)));
     Json::object(box_)
-}
-fn clock(ms: u64) -> String {
-    let seconds = (ms / 1000).min(i64::MAX as u64) as i64;
-    let (hour, minute) = local_clock(seconds);
-    format!("{hour:02}:{minute:02}")
-}
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn local_clock(seconds: i64) -> (i32, i32) {
-    let time = seconds as libc::time_t;
-    let mut tm = std::mem::MaybeUninit::<libc::tm>::zeroed();
-    // SAFETY: localtime_r writes only to the initialized output buffer.
-    if unsafe { libc::localtime_r(&time, tm.as_mut_ptr()).is_null() } {
-        return (0, 0);
-    }
-    // SAFETY: localtime_r succeeded and initialized the output buffer.
-    let tm = unsafe { tm.assume_init() };
-    (tm.tm_hour, tm.tm_min)
-}
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn local_clock(seconds: i64) -> (i32, i32) {
-    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
-    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
-    let Some(ticks) = seconds
-        .checked_add(11_644_473_600)
-        .and_then(|s| u64::try_from(s).ok())
-        .and_then(|s| s.checked_mul(10_000_000))
-    else {
-        return (0, 0);
-    };
-    let file = FILETIME {
-        dwLowDateTime: ticks as u32,
-        dwHighDateTime: (ticks >> 32) as u32,
-    };
-    let (mut utc, mut local) = (
-        std::mem::MaybeUninit::<SYSTEMTIME>::zeroed(),
-        std::mem::MaybeUninit::<SYSTEMTIME>::zeroed(),
-    );
-    let ok = unsafe {
-        FileTimeToSystemTime(&file, utc.as_mut_ptr()) != 0
-            && SystemTimeToTzSpecificLocalTime(std::ptr::null(), utc.as_ptr(), local.as_mut_ptr())
-                != 0
-    };
-    if !ok {
-        return (0, 0);
-    }
-    let local = unsafe { local.assume_init() };
-    (i32::from(local.wHour), i32::from(local.wMinute))
-}
-#[cfg(not(any(unix, windows)))]
-fn local_clock(seconds: i64) -> (i32, i32) {
-    (((seconds / 3600) % 24) as i32, ((seconds / 60) % 60) as i32)
-}
-fn duration(started: u64, ended: u64) -> String {
-    let seconds = ended.saturating_sub(started) as f64 / 1000.0;
-    if seconds < 60.0 {
-        format!("{seconds:.1} s")
-    } else {
-        format!("{}m {:.0}s", seconds as u64 / 60, seconds % 60.0)
-    }
 }
 /// 小号文字的按钮：文件名这类次要的入口。
 fn chip(id: &str, t: &str, tip: &str) -> Json {
@@ -131,14 +116,15 @@ fn chip(id: &str, t: &str, tip: &str) -> Json {
 fn muted(t: &str) -> Json {
     obj([("type", s("text")), ("text", s(t)), ("muted", flag(true))])
 }
-fn message_meta(t: &str) -> Json {
-    obj([("type", s("text")), ("text", s(t)), ("muted", flag(true))])
-}
 fn spacer() -> Json {
     obj([("type", s("box"))])
 }
 fn icon(id: &str, t: &str, icon: &str, primary: bool) -> Json {
-    obj([
+    shaded(id, t, icon, primary, None)
+}
+/// 同 [`icon`]，`tone` 是图标和文字的色调。
+fn shaded(id: &str, t: &str, icon: &str, primary: bool, tone: Option<&str>) -> Json {
+    let mut fields = vec![
         ("type", s("button")),
         ("id", s(id)),
         ("text", s(t)),
@@ -146,18 +132,11 @@ fn icon(id: &str, t: &str, icon: &str, primary: bool) -> Json {
         ("primary", flag(primary)),
         ("compact", flag(true)),
         ("subtle", flag(!primary)),
-    ])
-}
-fn disabled_icon(id: &str, t: &str, icon: &str) -> Json {
-    obj([
-        ("type", s("button")),
-        ("id", s(id)),
-        ("text", s(t)),
-        ("icon", s(icon)),
-        ("compact", flag(true)),
-        ("disabled", flag(true)),
-        ("subtle", flag(true)),
-    ])
+    ];
+    if let Some(tone) = tone {
+        fields.push(("tone", s(tone)));
+    }
+    Json::object(fields)
 }
 fn toolbar(nodes: Vec<Json>) -> Json {
     obj([
@@ -167,6 +146,77 @@ fn toolbar(nodes: Vec<Json>) -> Json {
         ("gap", num(4.)),
         ("children", arr(nodes)),
     ])
+}
+/// 一条细提示条：左边是带图标的说明，右边是文字样的次要操作和一个带边框的按钮。上下只留
+/// 4 像素，与按钮悬停时的留白一致。
+fn banner(id: &str, note: Json, actions: Vec<Json>) -> Json {
+    let mut nodes = vec![note, spacer()];
+    nodes.extend(actions);
+    obj([
+        ("type", s("box")),
+        ("id", s(id)),
+        ("style", s("surface")),
+        ("pad", num(4.)),
+        ("children", arr(vec![toolbar(nodes)])),
+    ])
+}
+/// 文字样的按钮：没有边框和底色，悬停时才显现。
+fn plain_button(id: &str, text: &str) -> Json {
+    obj([
+        ("type", s("button")),
+        ("id", s(id)),
+        ("text", s(text)),
+        ("subtle", flag(true)),
+    ])
+}
+/// 编辑已发出的消息时，主输入区上方的提示条。`latest` 为真时编辑的是最后一条消息。
+fn editing_banner(zh: bool, latest: bool) -> Json {
+    let note = match (zh, latest) {
+        (true, true) => "正在编辑上一条消息",
+        (true, false) => "正在编辑之前的消息",
+        (false, true) => "Editing your last message",
+        (false, false) => "Editing an earlier message",
+    };
+    let note = obj([
+        ("type", s("text")),
+        ("id", s("edit-note")),
+        ("text", s(note)),
+        ("muted", flag(true)),
+        ("icon", s("winc:edit")),
+    ]);
+    banner(
+        "editing",
+        note,
+        vec![plain_button(
+            "discard-edit",
+            if zh { "取消" } else { "Cancel" },
+        )],
+    )
+}
+/// 点过删除图标后，标题下面的提示条：说明删掉的是什么，右边是「取消」和「删除」。
+fn delete_banner(zh: bool) -> Json {
+    let note = obj([
+        ("type", s("text")),
+        ("id", s("delete-note")),
+        (
+            "text",
+            s(if zh {
+                "删除这个任务？会话和草稿将永久删除，项目文件保留。"
+            } else {
+                "Delete this task? Its chat and drafts are removed for good. Project files are kept."
+            }),
+        ),
+        ("muted", flag(true)),
+        ("icon", s("winc:delete")),
+    ]);
+    banner(
+        "deleting",
+        note,
+        vec![
+            plain_button("delete-cancel", if zh { "取消" } else { "Cancel" }),
+            btn("delete-confirm", if zh { "删除" } else { "Delete" }, false),
+        ],
+    )
 }
 fn select(id: &str, options: Vec<Json>, current: Option<usize>, tip: &str, icon: &str) -> Json {
     obj([
@@ -178,6 +228,33 @@ fn select(id: &str, options: Vec<Json>, current: Option<usize>, tip: &str, icon:
         ("opens", s("up")),
         ("options", arr(options)),
         ("value", current.map_or(Json::Null, |i| num(i as f64))),
+    ])
+}
+fn matches_search(task: &Task, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let summary = format!(
+        "{} {} {}",
+        task.agent,
+        task.title().unwrap_or_default(),
+        task.cwd.display()
+    );
+    summary.to_lowercase().contains(query)
+        || task
+            .timeline
+            .entries()
+            .iter()
+            .any(|e| matches!(e, Entry::User{text,..} if text.to_lowercase().contains(query)))
+}
+fn reply(i: usize, text: &str) -> Json {
+    obj([
+        ("type", s("markdown")),
+        (
+            "source",
+            s(&text[text.ceil_char_boundary(text.len().saturating_sub(250_000))..]),
+        ),
+        ("id", s(format!("reply-{i}"))),
     ])
 }
 fn code(t: &str) -> Vec<Json> {
@@ -206,6 +283,67 @@ fn preview(text: &str, max: usize) -> &str {
         None => line,
     }
 }
+/// 一段经过的时间折成整秒。
+fn elapsed_secs(started: u64, ended: u64) -> u64 {
+    ended.saturating_sub(started) / 1000
+}
+/// 工作状态行的文字：启动阶段说正在启动，之后说工作中。
+fn working_label(zh: bool, starting: bool, secs: u64) -> String {
+    match (zh, starting) {
+        (true, true) => format!("正在启动 {secs} 秒"),
+        (true, false) => format!("工作中 {secs} 秒"),
+        (false, true) => format!("Starting {secs}s"),
+        (false, false) => format!("Working {secs}s"),
+    }
+}
+/// 工作状态行：转圈图标加已经过的秒数。每秒由 [`Host::tick`] 只替换这个节点。
+fn working_node(zh: bool, starting: bool, secs: u64) -> Json {
+    obj([
+        ("type", s("box")),
+        ("id", s("working")),
+        ("direction", s("row")),
+        ("gap", num(6.)),
+        (
+            "children",
+            arr(vec![
+                obj([("type", s("progress")), ("kind", s("spinner"))]),
+                obj([
+                    ("type", s("text")),
+                    ("text", s(working_label(zh, starting, secs))),
+                    ("muted", flag(true)),
+                ]),
+            ]),
+        ),
+    ])
+}
+/// 在节点树中按标识找到节点。
+pub(super) fn find<'a>(node: &'a Json, id: &str) -> Option<&'a Json> {
+    if node.get("id").and_then(Json::as_str) == Some(id) {
+        return Some(node);
+    }
+    if let Json::Object(fields) = node
+        && let Some(Json::Array(children)) = fields.get("children")
+    {
+        return children.iter().find_map(|child| find(child, id));
+    }
+    None
+}
+/// 在节点树中按标识找到节点，供原地替换。
+pub(super) fn find_mut<'a>(node: &'a mut Json, id: &str) -> Option<&'a mut Json> {
+    if node.get("id").and_then(Json::as_str) == Some(id) {
+        return Some(node);
+    }
+    if let Json::Object(fields) = node
+        && let Some(Json::Array(children)) = fields.get_mut("children")
+    {
+        for child in children {
+            if let Some(found) = find_mut(child, id) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
 impl Host {
     pub(super) fn draw(&mut self, tab: u64, page: &str, nodes: Vec<Json>) {
         self.send(
@@ -218,7 +356,7 @@ impl Host {
             ]),
         );
     }
-    fn update(&mut self, tab: u64, page: &str, id: &str, node: Json) {
+    pub(super) fn update(&mut self, tab: u64, page: &str, id: &str, node: Json) {
         self.send(
             "winc/update",
             obj([
@@ -245,10 +383,61 @@ impl Host {
         };
         let mut groups = Vec::new();
         let query = self.search.to_lowercase();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = now_ms() / 1000;
+        let item = |t: &Task| {
+            let mins = now.saturating_sub(t.updated / 1000) / 60;
+            let ago = match mins {
+                0 => self.tr("刚刚", "now").to_owned(),
+                1..60 => format!("{mins}{}", self.tr("分", "m")),
+                60..1440 => format!("{}{}", mins / 60, self.tr("小时", "h")),
+                _ => format!("{}{}", mins / 1440, self.tr("天", "d")),
+            };
+            obj([
+                ("id", s(&t.id)),
+                (
+                    "text",
+                    s(t.title().unwrap_or(self.tr("新任务", "New task"))),
+                ),
+                ("detail", s(ago)),
+                ("tooltip", s(format!("{} · {}", t.agent, t.cwd.display()))),
+                (
+                    "actions",
+                    arr(vec![obj([
+                        ("id", s(format!("archive:{}", t.id))),
+                        (
+                            "icon",
+                            s(if t.archived {
+                                "winc:unarchive"
+                            } else {
+                                "winc:archive"
+                            }),
+                        ),
+                        (
+                            "tooltip",
+                            s(if t.archived {
+                                self.tr("取消归档", "Unarchive")
+                            } else {
+                                self.tr("归档", "Archive")
+                            }),
+                        ),
+                    ])]),
+                ),
+            ])
+        };
+        let mut add_group = |id: &str, title: &str, mut tasks: Vec<&Task>| {
+            tasks.sort_by_key(|t| std::cmp::Reverse(t.updated));
+            if tasks.is_empty() {
+                return;
+            }
+            let count = tasks.len();
+            let items = tasks.iter().map(|t| item(t)).collect();
+            groups.push(obj([
+                ("id", s(id)),
+                ("text", s(format!("{title} {count}"))),
+                ("expanded", flag(true)),
+                ("items", arr(items)),
+            ]));
+        };
         for group in Group::ALL {
             let title = match group {
                 Group::Running => self.tr("运行中", "Running"),
@@ -257,47 +446,17 @@ impl Host {
                 Group::Failed => self.tr("失败", "Failed"),
                 Group::Earlier => self.tr("更早", "Earlier"),
             };
-            let mut tasks: Vec<_> = r
+            let tasks: Vec<_> = r
                 .tasks()
-                .filter(|t| {
-                    t.group() == group
-                        && format!("{} {}", t.agent, t.title().unwrap_or_default())
-                            .to_lowercase()
-                            .contains(&query)
-                })
+                .filter(|t| !t.archived && t.group() == group && matches_search(t, &query))
                 .collect();
-            tasks.sort_by_key(|t| std::cmp::Reverse(t.updated));
-            if tasks.is_empty() {
-                continue;
-            }
-            let items = tasks
-                .into_iter()
-                .map(|t| {
-                    let mins = now.saturating_sub(t.updated / 1000) / 60;
-                    let ago = match mins {
-                        0 => self.tr("刚刚", "now").to_owned(),
-                        1..60 => format!("{mins}{}", self.tr("分", "m")),
-                        60..1440 => format!("{}{}", mins / 60, self.tr("小时", "h")),
-                        _ => format!("{}{}", mins / 1440, self.tr("天", "d")),
-                    };
-                    obj([
-                        ("id", s(&t.id)),
-                        (
-                            "text",
-                            s(t.title().unwrap_or(self.tr("新任务", "New task"))),
-                        ),
-                        ("detail", s(ago)),
-                        ("tooltip", s(format!("{} · {}", t.agent, t.cwd.display()))),
-                    ])
-                })
-                .collect();
-            groups.push(obj([
-                ("id", s(group.name())),
-                ("text", s(title)),
-                ("expanded", flag(true)),
-                ("items", arr(items)),
-            ]));
+            add_group(group.name(), title, tasks);
         }
+        let archived: Vec<_> = r
+            .tasks()
+            .filter(|t| t.archived && matches_search(t, &query))
+            .collect();
+        add_group("archived", self.tr("已归档", "Archived"), archived);
         let nodes = vec![
             obj([
                 ("type", s("input")),
@@ -312,6 +471,94 @@ impl Host {
             ]),
         ];
         self.draw(tab, "agents", nodes);
+    }
+    // 只更新当前 Markdown 节点。同步本地渲染快照，使下一次完整刷新仍可比较。
+    pub(super) fn stream_reply(&mut self, tab: u64, at: usize) -> bool {
+        let Some(t) = self.tabs.get_mut(&tab) else {
+            return false;
+        };
+        let Some(Entry::Agent { text: body }) = self
+            .runner
+            .as_ref()
+            .and_then(|r| r.task(&t.task))
+            .and_then(|task| task.timeline.entries().get(at))
+        else {
+            return false;
+        };
+        let id = format!("reply-{at}");
+        let Some(Json::Object(log)) = t.previous.get_mut(1) else {
+            return false;
+        };
+        let Some(Json::Array(children)) = log.get_mut("children") else {
+            return false;
+        };
+        let Some(node) = children
+            .iter_mut()
+            .rev()
+            .find(|n| text(n, "id") == Some(&id))
+        else {
+            return false;
+        };
+        *node = reply(at, body);
+        let replacement = node.clone();
+        self.update(tab, "task", &id, replacement);
+        true
+    }
+    /// 进行中的轮次每过一秒只替换工作状态行，不重发整个对话。
+    pub(super) fn tick(&mut self) {
+        let Some(r) = &self.runner else {
+            return;
+        };
+        let now = now_ms();
+        let zh = self.zh;
+        let mut updates = Vec::new();
+        for (&tab, t) in &mut self.tabs {
+            let Some(task) = r.task(&t.task) else {
+                continue;
+            };
+            let Some(turn) = &task.turn else {
+                continue;
+            };
+            let node = working_node(
+                zh,
+                task.state == State::Starting,
+                elapsed_secs(turn.started, now),
+            );
+            let Some(slot) = t
+                .previous
+                .iter_mut()
+                .find_map(|node| find_mut(node, "working"))
+            else {
+                continue;
+            };
+            if *slot != node {
+                *slot = node.clone();
+                updates.push((tab, node));
+            }
+        }
+        for (tab, node) in updates {
+            self.update(tab, "task", "working", node);
+        }
+    }
+    pub(super) fn render_composer(&mut self, tab: u64) {
+        let Some(t) = self.tabs.get(&tab) else {
+            return;
+        };
+        if t.previous.last().and_then(|n| text(n, "id")) != Some("composer") {
+            self.render(tab);
+            return;
+        }
+        let Some(task) = self.runner.as_ref().and_then(|r| r.task(&t.task)) else {
+            return;
+        };
+        let node = self.composer(task, t, false);
+        if let Some(old) = self.tabs.get_mut(&tab).and_then(|t| t.previous.last_mut())
+            && *old != node
+        {
+            *old = node.clone();
+            self.update(tab, "task", "composer", node);
+        }
+        self.tabs.get_mut(&tab).unwrap().refocus = false;
     }
     pub(super) fn render(&mut self, tab: u64) {
         let Some(t) = self.tabs.get(&tab) else {
@@ -331,6 +578,7 @@ impl Host {
         let changed = title != t.title;
         t.title = title.clone();
         let old = std::mem::replace(&mut t.previous, nodes.clone());
+        t.refocus = false;
         if changed {
             self.send(
                 "winc/setTitle",
@@ -360,8 +608,8 @@ impl Host {
             .unwrap_or(task.cwd.as_os_str())
             .to_string_lossy();
         let place = self.places.iter().position(|p| p.path == task.cwd);
-        let branch = place.and_then(|i| self.places[i].branch.as_deref());
         if !task.elsewhere
+            && !task.archived
             && task.timeline.entries().is_empty()
             && matches!(task.state, State::Ready)
         {
@@ -391,6 +639,9 @@ impl Host {
                     "winc:git-branch",
                 ));
             }
+            context.push(spacer());
+            // 新任务归本窗口使用，也没有在运行：名称和两个图标都可以操作。
+            context.extend(self.title_controls(task, t, true));
             let footer = obj([
                 ("type", s("box")),
                 ("maxWidth", num(680.)),
@@ -404,6 +655,14 @@ impl Host {
                     s(self.tr("想让智能体做什么？", "What should the agent do?")),
                 ),
             ]);
+            // 点过删除图标时，名称那一行的下面多一条确认，和输入区一样宽。
+            let confirm = t.confirm_delete.then(|| {
+                obj([
+                    ("type", s("box")),
+                    ("maxWidth", num(680.)),
+                    ("children", arr(vec![delete_banner(self.zh)])),
+                ])
+            });
             return vec![obj([
                 ("type", s("box")),
                 ("id", s("welcome")),
@@ -412,12 +671,35 @@ impl Host {
                 ("gap", num(10.)),
                 (
                     "children",
-                    arr(vec![heading, self.composer(task, t, true), footer]),
+                    arr(vec![heading, self.composer(task, t, true), footer]
+                        .into_iter()
+                        .chain(confirm)
+                        .collect()),
                 ),
             ])];
         }
         let mut log = Vec::new();
         let entries = task.timeline.entries();
+        let editable = !task.elsewhere && !task.archived;
+        let last_end = entries
+            .iter()
+            .rposition(|entry| matches!(entry, Entry::End(_)));
+        let fork_at = (editable
+            && task.turn.is_none()
+            && task.session.as_ref().is_some_and(|session| session.fork))
+        .then_some(last_end)
+        .flatten();
+        let view = EntryView {
+            entries,
+            editable,
+            can_rewind: t.can_rewind(task)
+                && !self
+                    .reviews
+                    .get(&t.task)
+                    .is_some_and(review::Review::pending),
+            fork_at,
+            copied: t.copied.as_ref().map(|shown| shown.id.as_str()),
+        };
         // 权限请求和触发它的工具调用算一件事：等批准时工具行由卡片代表；有了结果就并进工具行，
         // 选择写在标题后面，同一件事不占两行。
         let is_tool = |title: &str, at: usize| matches!(entries.get(at), Some(Entry::Tool { tool, .. }) if tool.title == title);
@@ -437,16 +719,26 @@ impl Host {
                 merged[i] = Some(tool);
             }
         }
+        let mut choices = std::collections::BTreeMap::new();
+        for (ask, tool) in merged.iter().enumerate() {
+            if let Some(at) = tool {
+                choices.entry(*at).or_insert(ask);
+            }
+        }
+        let pending_titles: std::collections::HashSet<_> = entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Ask(a) if a.outcome.is_none() => Some(a.title.as_str()),
+                _ => None,
+            })
+            .collect();
         let hidden: Vec<bool> = entries
             .iter()
             .enumerate()
             .map(|(i, e)| match e {
                 // 还在等批准的工具调用由它的权限卡片代表。
                 Entry::Tool { tool, .. } => {
-                    tool.status == Status::Pending
-                        && entries.iter().any(
-                            |e| matches!(e, Entry::Ask(a) if a.outcome.is_none() && a.title == tool.title),
-                        )
+                    tool.status == Status::Pending && pending_titles.contains(tool.title.as_str())
                 }
                 Entry::Ask(_) => merged[i].is_some(),
                 _ => false,
@@ -467,14 +759,28 @@ impl Host {
                 continue;
             }
             let mut group = Vec::new();
-            let choice = merged
-                .iter()
-                .position(|tool| *tool == Some(i))
-                .and_then(|at| match &entries[at] {
-                    Entry::Ask(a) => Some((at, a)),
-                    _ => None,
-                });
-            self.entry(&mut group, i, e, entries, agent, &task.cwd, choice);
+            // 智能体的名字标在一轮里显示出来的第一个条目前面。
+            let mut before = i;
+            while before > 0 && hidden[before - 1] {
+                before -= 1;
+            }
+            if before > 0
+                && matches!(entries[before - 1], Entry::User { .. })
+                && !matches!(e, Entry::User { .. } | Entry::End(_))
+            {
+                group.push(obj([
+                    ("type", s("text")),
+                    ("id", s(format!("agent-meta-{i}"))),
+                    ("icon", s("winc:generate")),
+                    ("text", s(agent)),
+                    ("muted", flag(true)),
+                ]));
+            }
+            let choice = choices.get(&i).copied().and_then(|at| match &entries[at] {
+                Entry::Ask(a) => Some((at, a)),
+                _ => None,
+            });
+            self.entry(&mut group, i, e, &task.cwd, choice, &view);
             if ask {
                 pending.push(group);
                 continue;
@@ -495,9 +801,17 @@ impl Host {
             )));
         }
         log.extend(history.into_iter().rev().flatten());
+        if let Some(turn) = &task.turn {
+            log.push(working_node(
+                self.zh,
+                task.state == State::Starting,
+                elapsed_secs(turn.started, now_ms()),
+            ));
+        }
         log.extend(pending.into_iter().rev().flatten());
         if let Some(review) = self.reviews.get(&task.id)
             && !task.elsewhere
+            && !task.archived
             && task.turn.is_none()
             && !review.files.is_empty()
         {
@@ -548,6 +862,7 @@ impl Host {
                     self.tr("本任务改动", "Task changes"),
                     review.files.len()
                 ),
+                "winc:diff",
                 rows,
             ));
         }
@@ -569,7 +884,7 @@ impl Host {
                     false,
                 ));
             }
-            log.push(fold("changes", &title, files));
+            log.push(fold("changes", &title, "winc:git-branch", files));
         }
         if let State::Failed { fail, detail } = &task.state {
             let (message, tone) = match fail {
@@ -628,20 +943,51 @@ impl Host {
             }
             log.push(card(notice, false));
         }
-        if task.state == State::Starting {
+        if task.state == State::Starting && task.turn.is_none() {
             log.push(muted(self.tr("正在启动…", "Starting…")));
         }
-        let context = match branch {
-            Some(branch) => format!("{agent}   ·   {project}  /  {branch}"),
-            None => format!("{agent}   ·   {project}"),
-        };
+        // 顶部一行：智能体的名字，然后是任务名称和它后面的归档、删除图标。
+        let idle = !task.elsewhere && task.turn.is_none();
+        let mut top = vec![muted(&format!("{agent}   ·"))];
+        top.extend(self.title_controls(task, t, idle));
+        // 点过删除图标时，这一行的下面多一条确认。
+        let confirm = t.confirm_delete.then(|| delete_banner(self.zh)).into_iter();
+        let mut header_children = vec![toolbar(top)];
+        header_children.extend(confirm);
+        if view.can_rewind
+            && let Some((i, resend)) = t.history
+            && let Some(Entry::User { text, .. }) = entries.get(i)
+        {
+            let action = if resend {
+                self.tr("重新运行", "Run again")
+            } else {
+                self.tr("回滚", "Roll back")
+            };
+            header_children.push(card(
+                vec![
+                    label(&format!("{} · {}", action, preview(text, 30))),
+                    muted(self.tr(
+                        "将删除这条消息之后的对话。项目文件保留。",
+                        "Later messages will be removed. Project files are kept.",
+                    )),
+                    toolbar(vec![
+                        plain_button("history-cancel", self.tr("取消", "Cancel")),
+                        btn("history-confirm", action, false),
+                    ]),
+                ],
+                false,
+            ));
+        }
+        let header = obj([
+            ("type", s("box")),
+            ("id", s("header")),
+            ("direction", s("row")),
+            ("maxWidth", num(900.)),
+            ("gap", num(12.)),
+            ("children", arr(header_children)),
+        ]);
         vec![
-            obj([
-                ("type", s("box")),
-                ("id", s("header")),
-                ("maxWidth", num(900.)),
-                ("children", arr(vec![muted(&context)])),
-            ]),
+            header,
             obj([
                 ("type", s("box")),
                 ("id", s("log")),
@@ -654,66 +1000,224 @@ impl Host {
             self.composer(task, t, false),
         ]
     }
+    /// 任务名称和它后面的操作：空闲时点名称改名，改名时名称换成一个输入框，再往后是归档（已
+    /// 归档时是恢复）和删除两个图标。`idle` 为假（另一窗口占用或正在运行）时只显示名称。
+    fn title_controls(&self, task: &Task, t: &Tab, idle: bool) -> Vec<Json> {
+        let name = task.title().unwrap_or(self.tr("新任务", "New task"));
+        if !idle {
+            return vec![muted(name)];
+        }
+        let title = match &t.rename {
+            Some(value) => obj([
+                ("type", s("input")),
+                ("id", s("rename")),
+                ("value", s(value)),
+                ("placeholder", s(self.tr("任务名称", "Task name"))),
+                // 一出现就取得焦点，光标落在末尾；失去焦点时保存，Esc 放弃。
+                ("focus", flag(true)),
+                ("keys", arr(vec![s("escape")])),
+                // 输入框和名称差不多宽，名称两边的图标不用挪位置。
+                ("autoWidth", flag(true)),
+            ]),
+            None => obj([
+                ("type", s("button")),
+                ("id", s("rename")),
+                ("text", s(name)),
+                ("tooltip", s(self.tr("重命名", "Rename"))),
+                ("subtle", flag(true)),
+                // 名称很长时缩短它，后面的图标留在同一行。
+                ("shrink", flag(true)),
+            ]),
+        };
+        let mut nodes = vec![title];
+        // 还有待发消息时不能归档或删除：先处理队列。
+        if t.queue.is_empty() {
+            nodes.push(icon(
+                "archive",
+                if task.archived {
+                    self.tr("恢复任务", "Restore")
+                } else {
+                    self.tr("归档", "Archive")
+                },
+                if task.archived {
+                    "winc:unarchive"
+                } else {
+                    "winc:archive"
+                },
+                false,
+            ));
+            nodes.push(icon(
+                "delete",
+                self.tr("删除", "Delete"),
+                "winc:delete",
+                false,
+            ));
+        }
+        nodes
+    }
     fn composer(&self, task: &Task, t: &Tab, fresh: bool) -> Json {
         let mut controls = vec![];
         let busy = matches!(
             task.state,
             State::Running | State::Starting | State::Cancelling
         );
-        if task.elsewhere {
+        if task.archived {
+            controls.push(muted(self.tr(
+                "已归档 · 点名称旁的图标恢复后继续",
+                "Archived · Restore with the icon next to the name",
+            )));
+        } else if task.elsewhere {
             controls.push(muted(self.tr(
                 "另一窗口正在使用，只读",
                 "Read only · open in another window",
             )));
         } else {
-            controls.push(obj([
-                ("type", s("input")),
-                ("id", s("prompt")),
-                ("value", s(&t.draft)),
-                ("multiline", flag(true)),
-                ("minLines", num(if fresh { 3. } else { 2. })),
-                ("submit", s("enter")),
-                ("images", flag(true)),
-                (
-                    "placeholder",
-                    s(if fresh {
-                        self.tr(
-                            "描述任务，输入 @ 引用文件或目录…",
-                            "Describe a task or type @ to reference a path…",
-                        )
-                    } else {
-                        self.tr(
-                            "回复智能体，输入 @ 引用路径…",
-                            "Reply or type @ to reference a path…",
-                        )
-                    }),
-                ),
-            ]));
-            for (i, path) in t.mentions.iter().enumerate() {
-                let mut line = vec![chip(
-                    &format!("mention-{i}"),
-                    path,
-                    self.tr("引用路径", "Reference path"),
-                )];
-                if path.ends_with('/') {
-                    line.push(chip(
-                        &format!("browse-{i}"),
-                        self.tr("进入", "Browse"),
-                        path,
+            if !t.queue.is_empty() {
+                let mut queue = vec![];
+                for (id, v) in &t.queue {
+                    queue.push(row(vec![
+                        muted(preview(v, 58)),
+                        chip(
+                            &format!("dequeue-{id}"),
+                            self.tr("取消", "Cancel"),
+                            self.tr("从队列移除", "Remove from queue"),
+                        ),
+                    ]));
+                }
+                let name = if t.paused {
+                    self.tr("队列已暂停", "Queue paused")
+                } else {
+                    self.tr("待发送", "Queued")
+                };
+                controls.push(fold(
+                    "queue",
+                    &format!("{name} · {}", t.queue.len()),
+                    "winc:clock",
+                    queue,
+                ));
+                if !busy {
+                    controls.push(btn(
+                        "resume-queue",
+                        self.tr("继续发送", "Resume queue"),
+                        false,
                     ));
                 }
-                controls.push(row(line));
             }
-            if !t.images.is_empty() {
-                controls.push(btn(
-                    "clear",
-                    &format!(
-                        "{} × {}",
-                        self.tr("移除图片", "Remove images"),
-                        t.images.len()
-                    ),
-                    false,
+            if let Some((_, value)) = &t.edit {
+                // 编辑期间主输入区显示这条消息，草稿连同它的引用和图片留在状态里，结束编辑后原样回来。
+                controls.push(editing_banner(
+                    self.zh,
+                    task.timeline
+                        .entries()
+                        .iter()
+                        .rposition(|entry| matches!(entry, Entry::User { .. }))
+                        == t.edit.as_ref().map(|(at, _)| *at),
                 ));
+                // 输入框一出现就取得焦点：点完编辑图标可以直接修改，回车发送。
+                controls.push(obj([
+                    ("type", s("input")),
+                    ("id", s("revision")),
+                    ("multiline", flag(true)),
+                    ("minLines", num(if fresh { 3. } else { 2. })),
+                    ("submit", s("enter")),
+                    ("focus", flag(true)),
+                    (
+                        "placeholder",
+                        s(self.tr("输入修改后的消息…", "Type the edited message…")),
+                    ),
+                    ("value", s(value)),
+                ]));
+            }
+            // 编辑消息时只有它的文字在主输入区：草稿的引用、路径提示和图片先收起，结束编辑后回来。
+            if t.edit.is_none() {
+                if !t.paths.is_empty() {
+                    let refs = t
+                        .paths
+                        .iter()
+                        .enumerate()
+                        .map(|(i, path)| {
+                            obj([
+                                ("type", s("button")),
+                                ("style", s("chip")),
+                                ("id", s(format!("detach-{i}"))),
+                                ("text", s(path)),
+                                ("dismiss", flag(true)),
+                                (
+                                    "tooltip",
+                                    s(format!(
+                                        "{} · {path}",
+                                        self.tr("移除引用", "Remove reference")
+                                    )),
+                                ),
+                            ])
+                        })
+                        .collect();
+                    controls.push(obj([
+                        ("type", s("box")),
+                        ("id", s("attached")),
+                        ("maxHeight", num(88.)),
+                        ("gap", num(4.)),
+                        ("children", arr(refs)),
+                    ]));
+                }
+                controls.push(obj([
+                    ("type", s("input")),
+                    ("id", s("prompt")),
+                    ("value", s(&t.draft)),
+                    ("multiline", flag(true)),
+                    ("minLines", num(if fresh { 3. } else { 2. })),
+                    ("submit", s("enter")),
+                    ("images", flag(true)),
+                    ("focus", flag(t.refocus)),
+                    (
+                        "placeholder",
+                        s(if fresh {
+                            self.tr(
+                                "描述任务，输入 @ 引用文件或目录…",
+                                "Describe a task or type @ to reference a path…",
+                            )
+                        } else if busy {
+                            self.tr(
+                                "输入下一条消息，回车排队…",
+                                "Type your next message and press Enter to queue…",
+                            )
+                        } else {
+                            self.tr(
+                                "回复智能体，输入 @ 引用路径…",
+                                "Reply or type @ to reference a path…",
+                            )
+                        }),
+                    ),
+                ]));
+                if t.lookup.busy {
+                    controls.push(muted(self.tr("正在搜索路径…", "Finding paths…")));
+                }
+                for (i, path) in t.mentions.iter().enumerate() {
+                    let mut line = vec![chip(
+                        &format!("mention-{i}"),
+                        path,
+                        self.tr("引用路径", "Reference path"),
+                    )];
+                    if path.ends_with('/') {
+                        line.push(chip(
+                            &format!("browse-{i}"),
+                            self.tr("进入", "Browse"),
+                            path,
+                        ));
+                    }
+                    controls.push(row(line));
+                }
+                if !t.images.is_empty() {
+                    controls.push(btn(
+                        "clear",
+                        &format!(
+                            "{} × {}",
+                            self.tr("移除图片", "Remove images"),
+                            t.images.len()
+                        ),
+                        false,
+                    ));
+                }
             }
             let mut bar = vec![];
             let mut extra = vec![];
@@ -748,7 +1252,7 @@ impl Host {
                     );
                     let visible = match o.category.as_deref().unwrap_or(&o.id) {
                         "model" => t.width >= 300,
-                        "thought_level" => t.width >= 620,
+                        "thought_level" => t.width >= 680,
                         _ => false,
                     };
                     if visible && current.is_some() && bar.len() < 2 {
@@ -768,7 +1272,7 @@ impl Host {
                 self.tr("审批方式", "Approvals"),
                 "winc:lock",
             );
-            if t.width < 340 && !t.auto {
+            if t.width < 360 && !t.auto {
                 extra.push(toolbar(vec![approval]));
             } else {
                 bar.push(approval);
@@ -785,29 +1289,98 @@ impl Host {
                 }
             }
             bar.push(spacer());
+            if busy && task.state != State::Cancelling && t.width >= 420 {
+                bar.push(icon(
+                    "enqueue",
+                    self.tr("加入队列", "Queue message"),
+                    "winc:send",
+                    false,
+                ));
+            }
             if let Some((used, size)) = task.usage
                 && size > 0
                 && t.width >= 380
             {
                 // 旧版宿主将普通文本和空白等分剩余宽度。用按内容定宽的标签紧邻发送按钮。
                 let percent = format!("{:.0}%", used as f64 * 100.0 / size as f64);
-                bar.push(chip("usage", &percent, &self.usage_tip(used, size)));
+                let mut usage = chip("usage", &percent, &self.usage_tip(used, size));
+                if let Json::Object(fields) = &mut usage {
+                    fields.insert("ring".into(), num((used as f64 / size as f64).min(1.)));
+                }
+                bar.push(usage);
             }
             if busy {
                 bar.push(icon("stop", self.tr("停止", "Stop"), "winc:stop", true));
             } else {
-                bar.push(icon("send", self.tr("发送", "Send"), "winc:send", true));
+                bar.push(icon(
+                    "send",
+                    if t.queue.is_empty() {
+                        self.tr("发送", "Send")
+                    } else {
+                        self.tr("加入队列", "Queue message")
+                    },
+                    "winc:send",
+                    true,
+                ));
             }
             controls.push(toolbar(bar));
+            if t.usage_open
+                && t.width >= 380
+                && let Some((used, size)) = task.usage
+                && size > 0
+            {
+                // 放在工具栏之后，让悬浮层的锚点落在工具栏底部，贴着上下文按钮显示。
+                controls.push(self.usage_popup(used, size));
+            }
         }
         obj([
             ("type", s("box")),
             ("id", s("composer")),
-            ("drop", flag(true)),
+            // 编辑消息时不接收拖入的路径：它们属于草稿，这时看不见。
+            ("drop", flag(t.edit.is_none())),
             ("style", s("card")),
             ("maxWidth", num(if fresh { 680. } else { 900. })),
             ("gap", num(4.)),
             ("children", arr(controls)),
+        ])
+    }
+    /// 输入区上方的悬浮用量详情。只使用 agent 实际报告的上下文用量。
+    fn usage_popup(&self, used: u64, size: u64) -> Json {
+        let ratio = used as f64 / size as f64;
+        let percent = format!("{:.0}%", ratio * 100.0);
+        obj([
+            ("type", s("box")),
+            ("id", s("usage-popup")),
+            ("float", s("above")),
+            ("floatAnchor", s("usage")),
+            ("maxWidth", num(420.)),
+            ("pad", num(14.)),
+            ("gap", num(10.)),
+            (
+                "children",
+                arr(vec![
+                    toolbar(vec![
+                        label(self.tr("上下文用量", "Context usage")),
+                        spacer(),
+                        plain_button("usage-close", self.tr("关闭", "Close")),
+                    ]),
+                    toolbar(vec![
+                        label(&format!("{used} / {size} tokens")),
+                        spacer(),
+                        label(&percent),
+                    ]),
+                    obj([
+                        ("type", s("progress")),
+                        ("kind", s("bar")),
+                        ("value", num(ratio.min(1.))),
+                    ]),
+                    toolbar(vec![
+                        muted(self.tr("剩余", "Remaining")),
+                        spacer(),
+                        label(&format!("{} tokens", size.saturating_sub(used))),
+                    ]),
+                ]),
+            ),
         ])
     }
     pub(super) fn usage_tip(&self, used: u64, size: u64) -> String {
@@ -880,27 +1453,45 @@ impl Host {
             },
         }
     }
+    /// 复制按钮：`copied` 为真时刚复制过，换成绿色的对勾，提示改为「已复制」。
+    pub(super) fn copy_button(&self, id: &str, tip: &str, copied: bool) -> Json {
+        match copied {
+            true => shaded(
+                id,
+                self.tr("已复制", "Copied"),
+                "winc:check",
+                false,
+                Some("success"),
+            ),
+            false => icon(id, tip, "winc:copy", false),
+        }
+    }
     /// 文件的按钮：显示相对工作目录的写法，前面可带「差异」这样的 `prefix`，悬停提示给出完整路径。
     fn file_button(&self, id: &str, prefix: &str, path: &str, cwd: &Path) -> Json {
         chip(id, &format!("{prefix}{}", paths::relative(path, cwd)), path)
     }
     /// `choice` 是并进这一行的权限请求（它的下标和内容），只在 `e` 是工具调用时有。
-    #[allow(clippy::too_many_arguments)]
     fn entry(
         &self,
         log: &mut Vec<Json>,
         i: usize,
         e: &Entry,
-        entries: &[Entry],
-        agent: &str,
         cwd: &Path,
         choice: Option<(usize, &Ask)>,
+        view: &EntryView<'_>,
     ) {
         match e {
             Entry::User { text, at } => {
-                let mut body = vec![obj([
+                let meta = toolbar(vec![
+                    spacer(),
+                    muted(&format!("{} · {}", clock::stamp(*at), self.tr("你", "You"))),
+                ]);
+                let bubble = obj([
                     ("type", s("box")),
                     ("style", s("surface")),
+                    ("align", s("end")),
+                    ("maxWidth", num(660.)),
+                    ("hover", flag(true)),
                     (
                         "children",
                         arr(if text.len() > 1900 {
@@ -909,75 +1500,49 @@ impl Host {
                             vec![label(text)]
                         }),
                     ),
-                ])];
-                body.insert(
-                    0,
-                    message_meta(&format!("{} · {}", clock(*at), self.tr("你", "You"))),
-                );
-                body.push(obj([
+                ]);
+                let copy = format!("copy-user-{i}");
+                let mut actions = vec![
+                    spacer(),
+                    self.copy_button(&copy, self.tr("复制", "Copy"), view.copied == Some(&copy)),
+                ];
+                if view.editable {
+                    actions.push(icon(
+                        &format!("edit-user-{i}"),
+                        self.tr("编辑重发", "Edit & resend"),
+                        "winc:edit",
+                        false,
+                    ));
+                }
+                if view.can_rewind {
+                    actions.push(icon(
+                        &format!("user-rollback-{i}"),
+                        self.tr("回滚到这里", "Roll back here"),
+                        "winc:history",
+                        false,
+                    ));
+                    actions.push(icon(
+                        &format!("user-rerun-{i}"),
+                        self.tr("从此处重新运行", "Run again from here"),
+                        "winc:restart",
+                        false,
+                    ));
+                }
+                let actions = obj([
                     ("type", s("box")),
                     ("direction", s("row")),
-                    ("reveal", s("hover")),
-                    (
-                        "children",
-                        arr(vec![
-                            icon(
-                                &format!("user-copy-{i}"),
-                                self.tr("复制", "Copy"),
-                                "winc:copy",
-                                false,
-                            ),
-                            icon(
-                                &format!("user-edit-{i}"),
-                                self.tr("编辑", "Edit"),
-                                "winc:format",
-                                false,
-                            ),
-                            icon(
-                                &format!("user-rollback-{i}"),
-                                self.tr("回滚到这里", "Roll back here"),
-                                "winc:history",
-                                false,
-                            ),
-                            icon(
-                                &format!("user-rerun-{i}"),
-                                self.tr("从此处重新运行", "Run again from here"),
-                                "winc:restart",
-                                false,
-                            ),
-                        ]),
-                    ),
-                ]));
-                log.push(obj([
-                    ("type", s("box")),
-                    ("align", s("end")),
-                    ("maxWidth", num(660.)),
-                    ("gap", num(2.)),
-                    ("children", arr(body)),
-                ]));
-            }
-            Entry::Agent { text } => {
-                let source = &text[text.ceil_char_boundary(text.len().saturating_sub(250_000))..];
+                    ("style", s("toolbar")),
+                    ("gap", num(4.)),
+                    ("reveal", s("previous")),
+                    ("children", arr(actions)),
+                ]);
                 log.push(obj([
                     ("type", s("box")),
                     ("gap", num(4.)),
-                    (
-                        "children",
-                        arr(vec![
-                            row(vec![disabled_icon(
-                                &format!("agent-meta-{i}"),
-                                agent,
-                                "winc:generate",
-                            )]),
-                            obj([
-                                ("type", s("markdown")),
-                                ("source", s(source)),
-                                ("id", s(format!("reply-{i}"))),
-                            ]),
-                        ]),
-                    ),
+                    ("children", arr(vec![meta, bubble, actions])),
                 ]));
             }
+            Entry::Agent { text } => log.push(reply(i, text)),
             // 思考是散文，按正文显示成次要颜色；标题带上第一句，不展开也能认出是哪一段。
             Entry::Thought { text } => {
                 let first = preview(text, 40);
@@ -990,7 +1555,7 @@ impl Host {
                     .filter(|line| !line.trim().is_empty())
                     .map(muted)
                     .collect();
-                log.push(fold(&format!("thought-{i}"), &title, lines))
+                log.push(fold(&format!("thought-{i}"), &title, "winc:think", lines))
             }
             // 计划的各项排成一个紧凑的清单，行距比对话的条目小。
             Entry::Plan(plan) if !plan.is_empty() => {
@@ -1053,7 +1618,12 @@ impl Host {
                     children.push(row(files));
                 }
                 let title = self.tool_title(tool, choice.map(|(_, ask)| ask));
-                log.push(fold(&format!("tool-{i}"), &title, children));
+                log.push(fold(
+                    &format!("tool-{i}"),
+                    &title,
+                    tool_icon(tool.kind, tool.mcp),
+                    children,
+                ));
             }
             Entry::Ask(a) => {
                 let title = self.named(a.kind, &a.title);
@@ -1074,6 +1644,7 @@ impl Host {
                         log.push(fold(
                             &format!("ask-{i}"),
                             &format!("{title} · {result}"),
+                            tool_icon(a.kind, false),
                             children,
                         ));
                     }
@@ -1102,31 +1673,51 @@ impl Host {
                 }
             }
             Entry::End(end) => {
+                let time = clock::stamp(end.ended);
                 let reason = match &end.stop {
                     StopReason::EndTurn => self.tr("完成", "Done"),
                     StopReason::Cancelled => self.tr("已取消", "Cancelled"),
                     StopReason::Interrupted => self.tr("已中断", "Interrupted"),
                     other => other.name(),
                 };
-                let user = entries[..i]
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .find_map(|(at, entry)| matches!(entry, Entry::User { .. }).then_some(at));
-                let mut footer = vec![message_meta(&format!(
-                    "{reason} · {} · {}",
-                    clock(end.ended),
-                    duration(end.started, end.ended)
-                ))];
-                if let Some(user) = user {
-                    footer.push(icon(
+                let ms = end.ended.saturating_sub(end.started);
+                let duration = if ms < 60_000 {
+                    format!("{:.1}s", ms as f64 / 1000.)
+                } else {
+                    format!("{}m {}s", ms / 60_000, ms / 1000 % 60)
+                };
+                let mut actions = Vec::new();
+                if reply_copy_text(view.entries, i).is_some() {
+                    let copy = format!("copy-reply-{i}");
+                    actions.push(self.copy_button(
+                        &copy,
+                        self.tr("复制回复", "Copy reply"),
+                        view.copied == Some(&copy),
+                    ));
+                }
+                if view.fork_at == Some(i) {
+                    actions.push(icon(
+                        &format!("fork-reply-{i}"),
+                        self.tr("分叉对话", "Fork conversation"),
+                        "winc:fork",
+                        false,
+                    ));
+                }
+                if view.can_rewind
+                    && let Some(user) = view.entries[..i]
+                        .iter()
+                        .rposition(|entry| matches!(entry, Entry::User { .. }))
+                {
+                    actions.push(icon(
                         &format!("regenerate-{user}"),
                         self.tr("重新生成回复", "Regenerate reply"),
                         "winc:restart",
                         false,
                     ));
                 }
-                log.push(row(footer));
+                actions.push(muted(&format!("{reason} · {duration}")));
+                actions.push(muted(&time));
+                log.push(toolbar(actions));
             }
             Entry::Note { note, detail } => {
                 let name = match note {

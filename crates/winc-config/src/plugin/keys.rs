@@ -304,7 +304,7 @@ pub const MENU_LOCATIONS: &[&str] = &[
 pub const BUTTON_FIELDS: &[&str] = &["command", "where", "title", "icon", "when"];
 
 /// 按钮 `where` 的取值。
-pub const BUTTON_LOCATIONS: &[&str] = &["tabBar", "statusBar", "toolbar", "sidebar"];
+pub const BUTTON_LOCATIONS: &[&str] = &["tabBar", "statusBar", "toolbar", "sidebar", "rightBar"];
 
 /// 设置条目的键。
 pub const SETTING_FIELDS: &[&str] = &[

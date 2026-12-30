@@ -559,6 +559,55 @@ fn tree_click_never_lands_on_another_item() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 树形列表的行内动作只在悬浮时出现，移到按钮上仍保持可见并发出按钮标识。
+#[test]
+fn tree_row_actions_reveal_on_hover_and_click() {
+    let (mut app, dir) = page_app("plugin-page-tree-action");
+    let task = Json::object([
+        ("id", text("task")),
+        ("text", text("你好")),
+        (
+            "actions",
+            Json::Array(vec![Json::object([
+                ("id", text("archive:task")),
+                ("icon", text("winc:archive")),
+                ("tooltip", text("归档")),
+            ])]),
+        ),
+    ]);
+    render_nodes(&mut app, vec![tree(vec![task])]);
+    paint(&mut app);
+    let action = |app: &App| {
+        app.hits
+            .plugin_page
+            .iter()
+            .find(|(_, hit)| hit.id.as_ref() == "archive:task")
+            .map(|(rect, _)| *rect)
+    };
+    assert!(action(&app).is_none(), "动作默认隐藏");
+    let row = tree_rows(&app)
+        .into_iter()
+        .find(|(id, _)| id == "task")
+        .unwrap()
+        .1;
+    app.on_mouse_move(row.0, row.1);
+    paint(&mut app);
+    let button = action(&app).expect("悬浮行后显示动作");
+    app.on_mouse_move(button.x + button.w / 2.0, button.y + button.h / 2.0);
+    paint(&mut app);
+    let button = action(&app).expect("移到动作上仍保持显示");
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    let messages = sent_messages(&mut app);
+    assert!(messages.iter().any(|message| {
+        message.get("method") == Some(&text("winc/click"))
+            && message.get("params").and_then(|params| params.get("id"))
+                == Some(&text("archive:task"))
+    }));
+    let _ = button;
+    delete_for_test(&dir).unwrap();
+}
+
 /// 按住期间插件更新页面时，松开仍点击按下的控件，不点击已换掉、禁用或移到指针下的控件。
 #[test]
 fn page_clicks_follow_the_pressed_control_across_updates() {
@@ -625,8 +674,8 @@ fn compact_toolbar_keeps_trailing_button_on_resize() {
             {"type":"box","direction":"row","style":"toolbar","gap":4,"children":[
                 {"type":"select","compact":true,"id":"model","value":0,"options":["A very long model name with a context size and a long provider name that cannot fit a narrow pane"]},
                 {"type":"box"},
-                {"type":"button","style":"chip","id":"usage","text":"3%"},
-                {"type":"button","compact":true,"icon":"winc:send","id":"send","text":"Send"}
+                {"type":"button","style":"chip","id":"usage","text":"3%","ring":0.03},
+                {"type":"button","compact":true,"icon":"winc:send","primary":true,"id":"send","text":"Send"}
             ]}
         ]}
     ]"#).unwrap();
@@ -654,11 +703,64 @@ fn compact_toolbar_keeps_trailing_button_on_resize() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 对话保持窄列，滚动轨道贴着编辑区右缘。
+#[test]
+fn conversation_scrollbar_stays_at_page_edge() {
+    let (mut app, dir) = page_app("plugin-chat-edge-scroll");
+    let doc = app.editor.active().unwrap().id;
+    let history = text(&"long conversation\n".repeat(100)).compact();
+    let nodes = Json::parse(&format!(r#"[
+        {{"type":"box","id":"log","grow":true,"anchor":"end","maxWidth":900,"children":[
+            {{"type":"code","text":{history}}},
+            {{"type":"box","id":"message","click":true,"children":[{{"type":"text","text":"Hello"}}]}}
+        ]}},
+        {{"type":"box","maxWidth":900,"children":[{{"type":"input","id":"prompt"}}]}}
+    ]"#)).unwrap();
+    let params = Json::object([
+        ("page", text("main")),
+        ("width", text("wide")),
+        ("nodes", nodes),
+    ]);
+    app.code_message("acme.a", &notification("winc/render", params));
+    let bar = |app: &App| {
+        let (revision, view, ..) = app.page_hit_stamp(doc);
+        let bar = app
+            .preview
+            .pages
+            .bars(doc, revision, view)
+            .find(|bar| bar.end)
+            .unwrap();
+        let editor = app.layout.editor;
+        let message = agent_hit(app, "message").unwrap();
+        let prompt = agent_hit(app, "prompt").unwrap();
+        assert_eq!(bar.track.right(), editor.right());
+        assert!(bar.thumb.x > message.right());
+        assert_eq!((message.x, message.w), (prompt.x, prompt.w));
+        assert_eq!(message.w, (editor.w - 64.).min(900.));
+        (bar.thumb, bar.max)
+    };
+    for width in [1100., 1800.] {
+        app.frame.renderer = Some(offscreen(&app, (width, 760.), 1.));
+        paint(&mut app);
+        bar(&app);
+    }
+    let (thumb, max) = bar(&app);
+    let (x, y) = (thumb.x + thumb.w / 2., thumb.y + thumb.h / 2.);
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(matches!(app.pointer.drag, Drag::Scrollbar { .. }));
+    app.on_mouse_move(x, y - 40.);
+    paint(&mut app);
+    assert!(app.plugin_page(doc).unwrap().view.offset("log", max, true) < max);
+    app.on_mouse_up(MouseButton::Left);
+    delete_for_test(&dir).unwrap();
+}
+
 #[test]
 fn nested_output_thumb_follows_downward_drag() {
     let (mut app, dir) = page_app("plugin-output-drag");
     let doc = app.editor.active().unwrap().id;
-    // 与智能体页一致，回复每增加一段就替换整个 log，保留正在拖动的工具输出框。
+    // 交替模拟任务结构更新和单条回复增长，保留正在拖动的工具输出框。
     let history = text(&"chat\n".repeat(65)).compact();
     let output = text(&"example output\n".repeat(56)).compact();
     let log = |step: usize| {
@@ -707,7 +809,18 @@ fn nested_output_thumb_follows_downward_drag() {
             "drag {dy}: initial {}, now {pos}",
             first.y
         );
-        update_node(&mut app, "log", log(i));
+        if i % 2 == 0 {
+            update_node(&mut app, "log", log(i));
+        } else {
+            update_node(
+                &mut app,
+                "reply",
+                node(
+                    "text",
+                    &[("id", text("reply")), ("text", text("line one\nline two"))],
+                ),
+            );
+        }
         paint(&mut app);
         assert_eq!(
             thumb(&app).y,
@@ -717,4 +830,1536 @@ fn nested_output_thumb_follows_downward_drag() {
     }
     app.on_mouse_up(MouseButton::Left);
     delete_for_test(&dir).unwrap();
+}
+
+#[test]
+fn conversation_follows_only_after_scrolling_back_to_end() {
+    let (mut app, dir) = page_app("plugin-follow");
+    let doc = app.editor.active().unwrap().id;
+    let log = |n| {
+        node(
+            "box",
+            &[
+                ("id", text("log")),
+                ("grow", Json::Bool(true)),
+                ("anchor", text("end")),
+                (
+                    "children",
+                    Json::Array(vec![node("code", &[("text", text(&"line\n".repeat(n)))])]),
+                ),
+            ],
+        )
+    };
+    render_nodes(&mut app, vec![log(75)]);
+    paint(&mut app);
+    let state = |app: &App| {
+        let (revision, view, ..) = app.page_hit_stamp(doc);
+        let bar = app
+            .preview
+            .pages
+            .bars(doc, revision, view)
+            .find(|b| b.end)
+            .unwrap();
+        let offset = app
+            .plugin_page(doc)
+            .unwrap()
+            .view
+            .offset("log", bar.max, true);
+        ((bar.track.x + 10., bar.track.y + 30.), offset, bar.max)
+    };
+    let (at, start, max) = state(&app);
+    assert_eq!(start, max);
+    app.scroll_page_boxes(doc, at, 90.);
+    paint(&mut app);
+    let (_, up, _) = state(&app);
+    assert!(up < start);
+    update_node(&mut app, "log", log(80));
+    paint(&mut app);
+    assert_eq!(state(&app).1, up);
+    app.scroll_page_boxes(doc, at, -10000.);
+    paint(&mut app);
+    update_node(&mut app, "log", log(90));
+    paint(&mut app);
+    let (_, end, max) = state(&app);
+    assert_eq!(end, max);
+    assert!(end > start);
+    delete_for_test(&dir).unwrap();
+}
+
+/// 操作行仅在悬浮上一个兄弟行（文本气泡）时展示，移到操作上保持展示，离开后收起。
+#[test]
+fn hover_reveal_previous_shows_actions_for_bubble() {
+    let (mut app, dir) = page_app("plugin-hover-previous");
+    let bubble = node(
+        "box",
+        &[
+            ("style", text("surface")),
+            ("align", text("end")),
+            ("maxWidth", Json::Number(660.)),
+            ("hover", Json::Bool(true)),
+            (
+                "children",
+                Json::Array(vec![node("text", &[("text", text("hello"))])]),
+            ),
+        ],
+    );
+    let actions = node(
+        "box",
+        &[
+            ("direction", text("row")),
+            ("style", text("toolbar")),
+            ("gap", Json::Number(4.)),
+            ("reveal", text("previous")),
+            (
+                "children",
+                Json::Array(vec![
+                    node("box", &[]),
+                    node(
+                        "button",
+                        &[
+                            ("id", text("copy")),
+                            ("text", text("复制")),
+                            ("icon", text("winc:copy")),
+                            ("compact", Json::Bool(true)),
+                            ("subtle", Json::Bool(true)),
+                        ],
+                    ),
+                    node(
+                        "button",
+                        &[
+                            ("id", text("edit")),
+                            ("text", text("编辑重发")),
+                            ("icon", text("winc:edit")),
+                            ("compact", Json::Bool(true)),
+                            ("subtle", Json::Bool(true)),
+                        ],
+                    ),
+                ]),
+            ),
+        ],
+    );
+    render_nodes(
+        &mut app,
+        vec![node(
+            "box",
+            &[
+                ("gap", Json::Number(4.)),
+                ("children", Json::Array(vec![bubble, actions])),
+            ],
+        )],
+    );
+    paint(&mut app);
+    let has_copy = |app: &App| {
+        app.hits
+            .plugin_page
+            .iter()
+            .any(|(_, hit)| hit.id.as_ref() == "copy")
+    };
+    assert!(!has_copy(&app), "操作默认不展示");
+    let bubble = app
+        .hits
+        .plugin_page
+        .iter()
+        .filter(|(_, hit)| hit.kind == HitKind::Inert)
+        .min_by(|a, b| a.0.y.total_cmp(&b.0.y))
+        .map(|(rect, _)| *rect)
+        .expect("气泡接收悬停");
+    app.on_mouse_move(bubble.x + bubble.w / 2., bubble.y + bubble.h / 2.);
+    paint(&mut app);
+    assert!(has_copy(&app), "悬浮气泡后展示操作");
+    let target = app
+        .hits
+        .plugin_page
+        .iter()
+        .find(|(_, hit)| hit.id.as_ref() == "copy")
+        .unwrap()
+        .0;
+    let edit = app
+        .hits
+        .plugin_page
+        .iter()
+        .find(|(_, hit)| hit.id.as_ref() == "edit")
+        .unwrap()
+        .0;
+    assert_eq!((target.w, target.h), (28.0, 28.0), "图标按钮只画图标");
+    assert_eq!((edit.w, edit.h), (28.0, 28.0), "编辑图标按钮只画图标");
+    app.on_mouse_move(target.x + target.w / 2., target.y + target.h / 2.);
+    paint(&mut app);
+    assert!(has_copy(&app), "移到操作上保持展示");
+    app.on_mouse_move(0.0, 0.0);
+    paint(&mut app);
+    assert!(!has_copy(&app), "离开后收起");
+    delete_for_test(&dir).unwrap();
+}
+
+/// 渲染 `winc-agent` 的测试导出的一份页面样本。`action` 是要等到图标画出来的按钮。
+fn agent_fixture(app: &mut App, dir: &std::path::Path, name: &str, width: usize, action: &str) {
+    agent_page(app, dir, name, width, action, name);
+}
+
+/// 同 [`agent_fixture`]，截图另存为 `shot`。
+fn agent_page(
+    app: &mut App,
+    dir: &std::path::Path,
+    name: &str,
+    width: usize,
+    action: &str,
+    shot: &str,
+) {
+    agent_scaled(app, dir, name, width, action, shot, 1.);
+}
+
+/// 同 [`agent_page`]，离屏渲染的比例为 `scale`（放大看图标时用）。
+fn agent_scaled(
+    app: &mut App,
+    dir: &std::path::Path,
+    name: &str,
+    width: usize,
+    action: &str,
+    shot: &str,
+    scale: f32,
+) {
+    let content = std::fs::read_to_string(dir.join(format!("{name}.json"))).unwrap();
+    let nodes = Json::parse(&content).unwrap();
+    app.frame.renderer = Some(offscreen(app, (width as f32 + 310., 740.), scale));
+    app.code_message(
+        "acme.a",
+        &notification(
+            "winc/render",
+            Json::object([
+                ("page", text("main")),
+                ("width", text("wide")),
+                ("nodes", nodes),
+            ]),
+        ),
+    );
+    // 图标由后台栅格化。等到按钮中央出现与底色不同的图标像素再验收。
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        paint(app);
+        let rect = agent_hit(app, action).unwrap_or_else(|| panic!("{name}: {action}"));
+        let snap = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+        let scale = scale as usize;
+        let x = (rect.x + rect.w / 2.) as usize * scale;
+        let y = (rect.y + rect.h / 2.) as usize * scale;
+        let pixel = |x: usize, y: usize| snap.pixels[y * snap.width as usize + x];
+        let bg = pixel(x - 10 * scale, y);
+        if (y - 6 * scale..=y + 6 * scale)
+            .any(|j| (x - 6 * scale..=x + 6 * scale).any(|i| pixel(i, j) != bg))
+        {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "missing icon: {name}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    shoot_if_asked(app, shot);
+}
+
+/// 页面上标识为 `id` 的节点的区域。
+fn agent_hit(app: &App, id: &str) -> Option<Rect> {
+    app.hits
+        .plugin_page
+        .iter()
+        .find(|(_, hit)| hit.id.as_ref() == id)
+        .map(|(rect, _)| *rect)
+}
+
+/// 页面 `doc` 上标识为 `id` 的输入框的文字，输入框不在页面上时为空。
+fn page_field_text(app: &App, doc: DocumentId, id: &str) -> Option<String> {
+    app.plugin_page(doc)?
+        .inputs
+        .iter()
+        .find(|field| field.id == id)
+        .map(|field| field.field.text().to_owned())
+}
+
+/// 输入框带 `focus` 时，头一次出现在用户正在操作的页面上就取得焦点，光标落到文字末尾；之后
+/// 同样的内容再渲染不抢焦点，禁用的输入框和后台标签页里的输入框不取得焦点。
+#[test]
+fn focus_input_takes_the_keyboard_when_it_arrives() {
+    let (mut app, dir) = page_app("plugin-input-focus");
+    let doc = app.editor.active().unwrap().id;
+    let field = |id: &str, extra: &[(&str, Json)]| {
+        let mut fields = vec![("id", text(id))];
+        fields.extend(extra.iter().cloned());
+        node("input", &fields)
+    };
+    let wants = [("focus", Json::Bool(true))];
+    let focused = |app: &mut App| app.focused_page_field().map(|field| field.id.clone());
+    render_nodes(&mut app, vec![field("a", &[])]);
+    paint(&mut app);
+    assert_eq!(focused(&mut app), None);
+    // 定位只属于最近操作过的页面：相当于用户刚在这个页面上点了编辑图标。
+    app.page_interaction(Some(doc));
+    let hello = [("focus", Json::Bool(true)), ("value", text("hello"))];
+    update_node(&mut app, "a", field("b", &hello));
+    paint(&mut app);
+    let typing = app.focused_page_field().expect("新来的输入框取得焦点");
+    assert_eq!(typing.id, "b");
+    // 光标落在文字末尾，接着输入就是修改。
+    assert_eq!(typing.field.caret(), "hello".len());
+    // 焦点移到别处后，同样的内容再渲染一次不会把它抢回来。
+    app.leave_page_field(doc);
+    update_node(&mut app, "b", field("b", &wants));
+    paint(&mut app);
+    assert_eq!(focused(&mut app), None);
+    let disabled = [("focus", Json::Bool(true)), ("disabled", Json::Bool(true))];
+    update_node(&mut app, "b", field("c", &disabled));
+    paint(&mut app);
+    assert_eq!(focused(&mut app), None);
+    // 页面在后台标签页里时，新来的输入框不取得焦点。
+    app.open_plugin_page("acme.a", "other", "B").unwrap();
+    render_nodes(&mut app, vec![field("d", &wants)]);
+    paint(&mut app);
+    let page_focus = app
+        .plugin_page(doc)
+        .and_then(|page| page.focus.as_ref().map(|id| id.to_string()));
+    assert_ne!(page_focus.as_deref(), Some("d"));
+    delete_for_test(&dir).unwrap();
+}
+
+/// 带 `focus` 的输入框出现在视口之外时（点了较早消息的编辑图标），页面滚到它可见。
+#[test]
+fn focus_input_out_of_view_scrolls_the_page_to_it() {
+    let (mut app, dir) = page_app("plugin-input-focus-scroll");
+    app.frame.renderer = Some(offscreen(&app, (900., 600.), 1.));
+    let doc = app.editor.active().unwrap().id;
+    let composer = |id: &str, focus: bool| {
+        node(
+            "box",
+            &[
+                ("id", text("composer")),
+                (
+                    "children",
+                    Json::Array(vec![node(
+                        "input",
+                        &[("id", text(id)), ("focus", Json::Bool(focus))],
+                    )]),
+                ),
+            ],
+        )
+    };
+    render_nodes(
+        &mut app,
+        vec![
+            node("code", &[("text", text(&"line\n".repeat(200)))]),
+            composer("draft", false),
+        ],
+    );
+    paint(&mut app);
+    // 视口外的节点不登记可点区域。
+    let area = app.page_area(doc);
+    assert!(agent_hit(&app, "draft").is_none(), "输入框起初在视口之外");
+    app.page_interaction(Some(doc));
+    update_node(&mut app, "composer", composer("edit", true));
+    paint(&mut app);
+    let shown = agent_hit(&app, "edit").expect("输入框滚入视野");
+    assert!(
+        shown.y >= area.y && shown.bottom() <= area.bottom(),
+        "{shown:?} {area:?}"
+    );
+    let typing = app.focused_page_field().unwrap();
+    assert_eq!(typing.id, "edit");
+    delete_for_test(&dir).unwrap();
+}
+
+/// 局部替换把一个输入框换成另一个标识的输入框、再换回来时文字各归各位：离开的输入框再出现时
+/// 取节点给出的文字。
+#[test]
+fn update_can_swap_page_inputs_and_restore_their_text() {
+    use winit::keyboard::{Key, NamedKey};
+    let (mut app, dir) = page_app("plugin-swap-inputs");
+    let doc = app.editor.active().unwrap().id;
+    let composer = |id: &str, value: &str, focus: bool| {
+        node(
+            "box",
+            &[
+                ("id", text("composer")),
+                (
+                    "children",
+                    Json::Array(vec![node(
+                        "input",
+                        &[
+                            ("id", text(id)),
+                            ("value", text(value)),
+                            ("multiline", Json::Bool(true)),
+                            ("submit", text("enter")),
+                            ("focus", Json::Bool(focus)),
+                        ],
+                    )]),
+                ),
+            ],
+        )
+    };
+    render_nodes(&mut app, vec![composer("prompt", "", false)]);
+    paint(&mut app);
+    app.focus_page_field(doc, "prompt".into());
+    app.focused_page_field()
+        .unwrap()
+        .field
+        .set_text("unsent draft");
+    app.page_interaction(Some(doc));
+    update_node(&mut app, "composer", composer("revision", "hello", true));
+    paint(&mut app);
+    assert_eq!(page_field_text(&app, doc, "prompt"), None);
+    assert_eq!(
+        page_field_text(&app, doc, "revision").as_deref(),
+        Some("hello")
+    );
+    // 换进来的输入框接过键盘焦点，回车提交的是它自己的标识和文字。
+    let typing = app.focused_page_field().unwrap();
+    assert_eq!(typing.id, "revision");
+    typing.field.set_text("modified");
+    app.code_fake_sent("acme.a");
+    app.page_field_key(&Key::Named(NamedKey::Enter), false);
+    let sent = app.code_fake_sent("acme.a");
+    assert!(
+        sent.iter()
+            .any(|m| m.contains("winc/submit") && m.contains("revision") && m.contains("modified")),
+        "{sent:?}"
+    );
+    // 草稿框回来时不要求焦点：焦点随离开的编辑框一起离开页面。
+    update_node(
+        &mut app,
+        "composer",
+        composer("prompt", "unsent draft", false),
+    );
+    paint(&mut app);
+    assert!(app.focused_page_field().is_none(), "输入框离开后不再有焦点");
+    assert_eq!(page_field_text(&app, doc, "revision"), None);
+    assert_eq!(
+        page_field_text(&app, doc, "prompt").as_deref(),
+        Some("unsent draft")
+    );
+    delete_for_test(&dir).unwrap();
+}
+
+/// 一条提示条：带图标的说明、空白和文字样的“取消”。`pad` 为空时用容器的默认留白。
+fn strip(pad: Option<f64>, label: &str) -> Vec<Json> {
+    let mut fields = vec![
+        ("id", text("strip")),
+        ("style", text("surface")),
+        (
+            "children",
+            Json::Array(vec![node(
+                "box",
+                &[
+                    ("direction", text("row")),
+                    ("style", text("toolbar")),
+                    ("gap", Json::Number(4.)),
+                    (
+                        "children",
+                        Json::Array(vec![
+                            node(
+                                "text",
+                                &[
+                                    ("id", text("label")),
+                                    ("text", text(label)),
+                                    ("muted", Json::Bool(true)),
+                                    ("icon", text("winc:edit")),
+                                ],
+                            ),
+                            node("box", &[]),
+                            node(
+                                "button",
+                                &[
+                                    ("id", text("cancel")),
+                                    ("text", text("Cancel")),
+                                    ("subtle", Json::Bool(true)),
+                                ],
+                            ),
+                        ]),
+                    ),
+                ],
+            )]),
+        ),
+    ];
+    if let Some(pad) = pad {
+        fields.push(("pad", Json::Number(pad)));
+    }
+    vec![node("box", &fields)]
+}
+
+/// 提示条的像素几何。
+struct StripInk {
+    /// 条的高度。
+    height: usize,
+    /// 说明左边最左一列图标墨迹和其后第一列文字墨迹的横坐标，图标还没有画出来时为空。
+    ink: Option<(f32, f32)>,
+    /// 条的左沿和右沿（窗口坐标）。
+    edges: (f32, f32),
+}
+
+/// 从提示条里的“取消”按钮 `cancel` 量出条的像素几何，`last` 是条里最右边的按钮。图标由后台
+/// 栅格化，等到它出现或超时。
+fn strip_ink(app: &mut App, cancel: Rect, last: Rect) -> StripInk {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        paint(app);
+        let snap = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+        let pixel = |x: i32, y: i32| snap.pixels[y as usize * snap.width as usize + x as usize];
+        // `cancel` 左边 60 像素是条里的空白。
+        let (cx, cy) = (cancel.x as i32 - 60, (cancel.y + cancel.h / 2.) as i32);
+        let fill = pixel(cx, cy);
+        // 最右边的按钮与条的右沿之间是留白：向右数到底色之外的第一列就是右沿；再往右是条外的
+        // 底色。
+        let right = (1..4000)
+            .find(|d| pixel(last.right() as i32 + 2 + d, cy) != fill)
+            .map_or(0, |d| last.right() as i32 + 1 + d);
+        let outside = pixel(right + 6, cy);
+        // 沿按钮所在的这一行向左数到条外就是左沿，说明折成几行都不受影响。离左沿 5 像素的一列
+        // 上没有墨迹：从这一列向上下数到条外就是上下沿。
+        let left = (1..4000)
+            .find(|d| pixel(cx - d, cy) == outside)
+            .map_or(0, |d| cx - d + 1);
+        let (above, below) = (
+            (1..400)
+                .find(|d| pixel(left + 5, cy - d) == outside)
+                .unwrap_or(0)
+                - 1,
+            (1..400)
+                .find(|d| pixel(left + 5, cy + d) == outside)
+                .unwrap_or(0)
+                - 1,
+        );
+        // 条的上下各留 6 像素不找墨迹：圆角的过渡色在那里，图标和文字都不在。
+        let ink = |x: i32| (cy - above + 6..cy + below - 5).any(|y| pixel(x, y) != fill);
+        // 说明左边最靠左的墨迹是图标：在左沿之后的这一段里找，免得把后面的文字当成图标。
+        let Some(icon) = (3..30).find(|dx| ink(left + dx)) else {
+            assert!(std::time::Instant::now() < deadline, "说明左边没有画出图标");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            continue;
+        };
+        let word = (icon + 19..icon + 60).find(|x| ink(left + x));
+        return StripInk {
+            height: (above + below + 1) as usize,
+            ink: word.map(|word| ((left + icon) as f32, (left + word) as f32)),
+            edges: (left as f32, right as f32 + 1.0),
+        };
+    }
+}
+
+/// `rect`（逻辑像素）里与其中最常见的颜色不同的像素的 RGB，即图标和它抗锯齿边缘的墨迹。
+fn ink_pixels(app: &App, rect: Rect, scale: f32) -> Vec<(u8, u8, u8)> {
+    let snap = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+    let (x0, y0) = (
+        ((rect.x + 3.) * scale) as usize,
+        ((rect.y + 3.) * scale) as usize,
+    );
+    let (w, h) = (
+        ((rect.w - 6.) * scale) as usize,
+        ((rect.h - 6.) * scale) as usize,
+    );
+    let at = |x: usize, y: usize| snap.pixels[y * snap.width as usize + x];
+    let mut counts: std::collections::HashMap<u32, usize> = Default::default();
+    for y in y0..y0 + h {
+        for x in x0..x0 + w {
+            *counts.entry(at(x, y)).or_default() += 1;
+        }
+    }
+    let bg = counts
+        .iter()
+        .max_by_key(|(_, n)| **n)
+        .map_or(0, |(px, _)| *px);
+    (y0..y0 + h)
+        .flat_map(|y| (x0..x0 + w).map(move |x| at(x, y)))
+        .filter(|px| *px != bg)
+        .map(|px| ((px >> 16) as u8, (px >> 8) as u8, px as u8))
+        .collect()
+}
+
+/// 复制前后和过渡途中的复制按钮：位置和大小不变，对勾用成功色，过渡途中旧图标淡出、新图标
+/// 露出来。页面和按钮都来自 `winc-agent` 的 `title_states_for_wide_and_narrow_windows`，过渡停在
+/// 中途（固定的时钟）。
+#[test]
+#[ignore = "requires WINC_AGENT_FIXTURES from winc-agent"]
+fn agent_copy_fixtures() {
+    use crate::app::animation::Clock;
+    use crate::app::plugins::pages::Tone;
+    let dir = std::path::PathBuf::from(std::env::var_os("WINC_AGENT_FIXTURES").unwrap());
+    let (mut app, root) = page_app("agent-copy");
+    for width in [310, 940] {
+        agent_fixture(
+            &mut app,
+            &dir,
+            &format!("history-{width}"),
+            width,
+            "archive",
+        );
+        let cancel = agent_hit(&app, "history-cancel").expect("取消回滚");
+        let confirm = agent_hit(&app, "history-confirm").expect("确认回滚");
+        assert!(cancel.right() <= confirm.x && confirm.right() <= app.layout.window.right());
+    }
+    let doc = app.editor.active().unwrap().id;
+    // 放大一倍渲染，截图里看得清图标。
+    const SCALE: f32 = 2.;
+    let load = |name: &str| {
+        Json::parse(&std::fs::read_to_string(dir.join(format!("{name}.json"))).unwrap()).unwrap()
+    };
+    fn find<'a>(nodes: &'a [Json], id: &str) -> Option<&'a Json> {
+        nodes.iter().find_map(|node| {
+            if node.get("id").and_then(Json::as_str) == Some(id) {
+                return Some(node);
+            }
+            find(node.get("children").and_then(Json::as_array)?, id)
+        })
+    }
+    let button = |page: &str| {
+        let page = load(page);
+        let nodes = page.as_array().unwrap();
+        find(nodes, "copy-user-0")
+            .cloned()
+            .unwrap_or_else(|| panic!("{page:?}"))
+    };
+    let rgb = |colour: cpui_render::Color| {
+        [colour.r, colour.g, colour.b].map(|part| (part * 255.).round() as u8)
+    };
+    let greenish = |&(r, g, b): &(u8, u8, u8)| i32::from(g) - i32::from(r).max(i32::from(b)) > 6;
+    let near = |a: (u8, u8, u8), b: [u8; 3]| {
+        [a.0, a.1, a.2]
+            .iter()
+            .zip(b)
+            .all(|(x, y)| x.abs_diff(y) <= 3)
+    };
+    let swaps = |app: &App| app.plugin_page(doc).unwrap().view.swaps.len();
+    let target = |app: &App| agent_hit(app, "copy-user-0").expect("复制按钮");
+    let frozen = |app: &mut App, at: std::time::Duration, shot: &str| {
+        // 位图画好之后过渡才开始计时；把时钟停在 `at` 处，这一帧就是确定的中途画面。
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !app
+            .plugin_page(doc)
+            .unwrap()
+            .view
+            .swaps
+            .get("copy-user-0")
+            .is_some_and(|swap| swap.clock.is_some())
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{shot}: 图标没有画出来"
+            );
+            paint(app);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.plugin_page_mut(doc)
+            .unwrap()
+            .view
+            .swaps
+            .get_mut("copy-user-0")
+            .unwrap()
+            .clock = Some(Clock::frozen(at, crate::app::animation::ICON_SWAP));
+        paint_once(app);
+        shoot_if_asked(app, shot);
+    };
+    // 把时钟拨到过渡的终点，这一帧之后就不再有过渡。
+    let settle = |app: &mut App, shot: &str| {
+        if let Some(swap) = app
+            .plugin_page_mut(doc)
+            .and_then(|page| page.view.swaps.get_mut("copy-user-0"))
+        {
+            swap.clock = Some(Clock::frozen(
+                crate::app::animation::ICON_SWAP,
+                crate::app::animation::ICON_SWAP,
+            ));
+        }
+        paint(app);
+        assert_eq!(swaps(app), 0, "{shot}: 过渡结束");
+        shoot_if_asked(app, shot);
+    };
+    for (_, widths, label) in [((), vec![310, 940], "light"), ((), vec![940], "dark")] {
+        for width in widths {
+            let name = format!("copy-{label}-{width}");
+            let (idle, copied) = (
+                button(&format!("title-{width}")),
+                button(&format!("copied-{width}")),
+            );
+            agent_scaled(
+                &mut app,
+                &dir,
+                &format!("title-{width}"),
+                width,
+                "archive",
+                &format!("{name}-page"),
+                SCALE,
+            );
+            // 悬停自己的消息，操作行显现出来，再把鼠标移到复制按钮上。
+            let regions: Vec<Rect> = app
+                .hits
+                .plugin_page
+                .iter()
+                .filter(|(_, hit)| hit.kind == HitKind::Inert)
+                .map(|(rect, _)| *rect)
+                .collect();
+            for rect in regions {
+                app.on_mouse_move(rect.x + rect.w / 2., rect.y + rect.h / 2.);
+                paint(&mut app);
+                if agent_hit(&app, "copy-user-0").is_some() {
+                    break;
+                }
+            }
+            let place = target(&app);
+            app.on_mouse_move(place.x + place.w / 2., place.y + place.h / 2.);
+            paint(&mut app);
+            let place = target(&app);
+            shoot_if_asked(&mut app, &format!("{name}-idle"));
+            let success = rgb(Tone::Success.color(&app.palette));
+            assert!(
+                !ink_pixels(&app, place, SCALE).iter().any(greenish),
+                "{name}: 复制图标不带绿色"
+            );
+            // 复制之后换成对勾。过渡的前半段旧图标还在淡出，随后新图标露出来。
+            update_node(&mut app, "copy-user-0", copied.clone());
+            frozen(
+                &mut app,
+                std::time::Duration::from_millis(40),
+                &format!("{name}-swap-1"),
+            );
+            assert_eq!(target(&app), place, "{name}: 位置和大小不变");
+            let early = ink_pixels(&app, place, SCALE);
+            assert!(!early.is_empty(), "{name}: 旧图标还在");
+            frozen(
+                &mut app,
+                std::time::Duration::from_millis(70),
+                &format!("{name}-swap-2"),
+            );
+            let middle = ink_pixels(&app, place, SCALE);
+            assert!(
+                middle.iter().any(greenish),
+                "{name}: 新图标露出来：{middle:?}"
+            );
+            // 过渡结束：按钮里只剩成功色的对勾。
+            frozen(
+                &mut app,
+                std::time::Duration::from_millis(200),
+                &format!("{name}-copied"),
+            );
+            let ink = ink_pixels(&app, place, SCALE);
+            assert!(
+                ink.iter().any(|pixel| near(*pixel, success)),
+                "{name}: 对勾用成功色 {success:?}：{ink:?}"
+            );
+            assert_eq!(target(&app), place, "{name}: 位置和大小不变");
+            settle(&mut app, &format!("{name}-copied"));
+            // 停留够了时间换回复制图标，同样过渡一次。
+            update_node(&mut app, "copy-user-0", idle);
+            frozen(
+                &mut app,
+                std::time::Duration::from_millis(70),
+                &format!("{name}-back"),
+            );
+            settle(&mut app, &format!("{name}-restored"));
+            let ink = ink_pixels(&app, target(&app), SCALE);
+            assert!(!ink.iter().any(greenish), "{name}: 换回了复制图标：{ink:?}");
+        }
+        app.apply_theme(winc_config::ThemeChoice::Dark);
+    }
+    delete_for_test(&root).unwrap();
+}
+
+/// 段落带图标时，图标画在第一行文字的左侧，文字右移一列；容器给出 `pad` 时上下留白随之改变。
+#[test]
+fn text_icon_and_box_pad() {
+    let (mut app, dir) = page_app("plugin-text-icon");
+    app.frame.renderer = Some(offscreen(&app, (900., 600.), 1.));
+    for (pad, height) in [(None, 44), (Some(2.), 32), (Some(0.), 28)] {
+        render_nodes(&mut app, strip(pad, "menu"));
+        paint(&mut app);
+        let cancel = agent_hit(&app, "cancel").unwrap_or_else(|| panic!("pad {pad:?}"));
+        let StripInk {
+            height: measured,
+            ink,
+            ..
+        } = strip_ink(&mut app, cancel, cancel);
+        assert_eq!(measured, height, "pad {pad:?}: 上下留白");
+        let (icon, word) = ink.expect("说明左边有图标");
+        // 量的是墨迹，图标和字形各有不到 1 像素的边距。
+        assert!(
+            (20.0..=24.0).contains(&(word - icon)),
+            "pad {pad:?}: 文字在图标右边 22 像素，实为 {}",
+            word - icon
+        );
+    }
+    // 拖动选区时指针落到图标上，选区的端点停在文字开头。
+    render_nodes(&mut app, strip(Some(2.), "menu"));
+    paint(&mut app);
+    let cancel = agent_hit(&app, "cancel").unwrap();
+    let (icon, word) = strip_ink(&mut app, cancel, cancel).ink.unwrap();
+    let y = cancel.y + cancel.h / 2.;
+    app.on_mouse_move(word + 16., y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(icon + 13., y);
+    app.on_mouse_up(MouseButton::Left);
+    let doc = app.editor.active().unwrap().id;
+    let range = app
+        .plugin_page(doc)
+        .and_then(|page| page.view.selection.as_ref().map(|s| s.range()))
+        .unwrap_or_else(|| panic!("拖动后留下选区"));
+    assert_eq!(range.start, 0, "选区从文字开头起");
+    assert!(
+        (1..4).contains(&range.end),
+        "选区到按下的位置为止：{range:?}"
+    );
+    delete_for_test(&dir).unwrap();
+}
+
+/// 可选的跨进程页面验收。使用 `winc-agent` 的 `composer_states_for_wide_and_narrow_windows` 生成数据。
+#[test]
+#[ignore = "requires WINC_AGENT_FIXTURES from winc-agent"]
+fn agent_composer_fixtures() {
+    use winit::keyboard::{Key, NamedKey};
+    let dir = std::path::PathBuf::from(std::env::var_os("WINC_AGENT_FIXTURES").unwrap());
+    let (mut app, root) = page_app("agent-composer");
+    for action in ["stop", "send"] {
+        for width in [310, 390, 480, 940] {
+            let name = format!("{action}-{width}");
+            agent_fixture(&mut app, &dir, &name, width, action);
+            let rect = |id| agent_hit(&app, id).unwrap_or_else(|| panic!("{name}: {id}"));
+            let button = rect(action);
+            assert_eq!(button.right(), rect("prompt").right(), "{name}");
+            assert_eq!(button.y, rect("config-0").y, "{name}");
+            if width >= 380 {
+                let usage = rect("usage");
+                assert_eq!(usage.right() + 4., button.x, "{name}");
+                assert_eq!(usage.y + usage.h / 2., button.y + button.h / 2., "{name}");
+            }
+        }
+    }
+    for width in [390, 480, 940] {
+        let name = format!("usage-{width}");
+        agent_fixture(&mut app, &dir, &name, width, "archive");
+        assert!(
+            !app.hits.page_popovers.is_empty(),
+            "{name}: 上下文弹窗没有进入悬浮层绘制队列"
+        );
+        let usage = agent_hit(&app, "usage").unwrap();
+        let (popover, _) = app.hits.page_popovers.last().unwrap();
+        assert!(
+            (usage.y - popover.bottom()).abs() <= 8.0,
+            "{name}: 上下文弹窗没有贴着用量按钮，按钮上沿 {}，弹窗下沿 {}",
+            usage.y,
+            popover.bottom()
+        );
+        assert!(
+            (usage.right() - popover.right()).abs() <= 8.0,
+            "{name}: 上下文弹窗没有贴着用量按钮右侧，按钮 x={} w={} 右沿 {}，弹窗 x={} w={} 右沿 {}",
+            usage.x,
+            usage.w,
+            usage.right(),
+            popover.x,
+            popover.w,
+            popover.right()
+        );
+    }
+    // 编辑消息：提示条在主输入区上方，是上下各留 4 像素的细条，铅笔图标从提示条左缘画起，
+    // “取消”贴着提示条右缘，工具栏仍在最下面。
+    for width in [310, 390, 480, 940] {
+        let name = format!("edit-{width}");
+        agent_fixture(&mut app, &dir, &name, width, "send");
+        let rect = |id| agent_hit(&app, id).unwrap_or_else(|| panic!("{name}: {id}"));
+        let (cancel, field, send) = (rect("discard-edit"), rect("revision"), rect("send"));
+        assert!(cancel.bottom() <= field.y, "{name}: 提示条在输入区上方");
+        assert_eq!(
+            cancel.right() + 10.,
+            send.right(),
+            "{name}: 取消贴着提示条右缘"
+        );
+        assert!(send.y >= field.bottom(), "{name}: 工具栏在输入区下面");
+        assert_eq!(field.right(), send.right(), "{name}: 输入区与工具栏同宽");
+        let StripInk { height, ink, .. } = strip_ink(&mut app, cancel, cancel);
+        assert_eq!(height, 36, "{name}: 提示条上下各留 4 像素");
+        let (icon, _) = ink.unwrap_or_else(|| panic!("{name}: 说明左边没有画出铅笔"));
+        // 量的是墨迹，离图标的左边有 1 到 2 像素的边距。
+        assert!(
+            (icon - field.x - 10.).abs() <= 2.5,
+            "{name}: 铅笔从提示条左缘画起，实为 {icon}"
+        );
+    }
+    // 用辅助程序画出的输入区走一遍切换。点编辑图标、回车提交和点“取消”都是页面上的一次操作。
+    let composer = |name: &str| {
+        let page = Json::parse(&std::fs::read_to_string(dir.join(format!("{name}.json"))).unwrap())
+            .unwrap();
+        page.as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n.get("id").and_then(Json::as_str) == Some("composer"))
+            .cloned()
+            .unwrap()
+    };
+    let (editing, idle, back) = (
+        composer("edit-940"),
+        composer("send-940"),
+        composer("back-940"),
+    );
+    let typing = |app: &mut App| app.focused_page_field().map(|field| field.id.clone());
+    agent_fixture(&mut app, &dir, "send-940", 940, "send");
+    let doc = app.editor.active().unwrap().id;
+    app.focus_page_field(doc, "prompt".into());
+    app.focused_page_field()
+        .unwrap()
+        .field
+        .set_text("unsent draft");
+    // 点编辑图标：草稿输入框让位给编辑框，焦点交给它，回车提交的是它自己的文字。
+    app.page_interaction(Some(doc));
+    update_node(&mut app, "composer", editing.clone());
+    paint(&mut app);
+    assert_eq!(page_field_text(&app, doc, "prompt"), None);
+    assert_eq!(
+        page_field_text(&app, doc, "revision").as_deref(),
+        Some("hello")
+    );
+    assert_eq!(typing(&mut app).as_deref(), Some("revision"));
+    shoot_if_asked(&mut app, "edit-focused-940");
+    app.focused_page_field().unwrap().field.set_text("modified");
+    app.code_fake_sent("acme.a");
+    app.page_field_key(&Key::Named(NamedKey::Enter), false);
+    let sent = app.code_fake_sent("acme.a");
+    assert!(
+        sent.iter()
+            .any(|m| m.contains("winc/submit") && m.contains("revision") && m.contains("modified")),
+        "{sent:?}"
+    );
+    // 结束编辑后草稿框回来并接过焦点；再点一次编辑图标，焦点又交给编辑框。
+    app.page_interaction(Some(doc));
+    update_node(&mut app, "composer", back);
+    paint(&mut app);
+    assert_eq!(page_field_text(&app, doc, "revision"), None);
+    assert_eq!(typing(&mut app).as_deref(), Some("prompt"));
+    app.page_interaction(Some(doc));
+    update_node(&mut app, "composer", editing);
+    paint(&mut app);
+    assert_eq!(typing(&mut app).as_deref(), Some("revision"));
+    // 草稿框已经在页面上时，之后的绘制不再动焦点。
+    app.leave_page_field(doc);
+    app.page_interaction(Some(doc));
+    update_node(&mut app, "composer", idle);
+    paint(&mut app);
+    assert_eq!(page_field_text(&app, doc, "prompt").as_deref(), Some(""));
+    assert_eq!(typing(&mut app), None);
+    delete_for_test(&root).unwrap();
+}
+
+/// 键盘焦点在一个按钮上时，带 `focus` 的输入框沿用它的标识顶替它。焦点请求要等下一帧排出
+/// 位置才能交过去，中间界面照例核对焦点的那一拍不能报告“焦点离开”，否则插件会以为用户已经
+/// 离开了刚出现的输入框。
+#[test]
+fn arriving_focus_holds_a_replaced_control_until_the_next_frame() {
+    let (mut app, dir) = page_app("plugin-focus-handover");
+    let doc = app.editor.active().unwrap().id;
+    let focused = |app: &mut App| app.focused_page_field().map(|field| field.id.clone());
+    let notices = |app: &mut App| -> Vec<String> {
+        app.code_fake_sent("acme.a")
+            .into_iter()
+            .filter(|m| m.contains("winc/focused"))
+            .collect()
+    };
+    render_nodes(
+        &mut app,
+        vec![node(
+            "button",
+            &[("id", text("title")), ("text", text("hello"))],
+        )],
+    );
+    paint(&mut app);
+    // 点一下名称：点击发给插件，按钮成为焦点所在的控件。
+    app.page_interaction(Some(doc));
+    app.click_page_button(0);
+    app.report_page_focus();
+    assert_eq!(notices(&mut app).len(), 1, "按钮成为焦点所在的控件");
+    assert!(app.code_fake_sent("acme.a").is_empty());
+    // 插件把按钮换成输入框。重绘之前界面照例再核对一次焦点：不能报成离开。
+    update_node(
+        &mut app,
+        "title",
+        node(
+            "input",
+            &[
+                ("id", text("title")),
+                ("value", text("hello")),
+                ("focus", Json::Bool(true)),
+            ],
+        ),
+    );
+    app.report_page_focus();
+    assert!(notices(&mut app).is_empty(), "输入框正要接过焦点，不算离开");
+    paint(&mut app);
+    assert_eq!(focused(&mut app).as_deref(), Some("title"));
+    app.report_page_focus();
+    assert!(notices(&mut app).is_empty(), "焦点还是同一个控件");
+    // 焦点真的离开时照常报告。
+    app.leave_page_field(doc);
+    app.report_page_focus();
+    assert_eq!(notices(&mut app).len(), 1);
+    delete_for_test(&dir).unwrap();
+}
+
+/// 按钮换了图标时旧图标留在页面里，等新图标的位图画好再从它过渡到新图标，过渡结束后清除；
+/// 图标没换、按钮是新出现的、按钮已经不在或者关掉了动画时不留。
+#[test]
+fn icon_changes_swap_from_the_previous_glyph() {
+    let (mut app, dir) = page_app("plugin-icon-swap");
+    let doc = app.editor.active().unwrap().id;
+    let button = |icon: &str, tone: Option<&str>| {
+        let mut fields = vec![
+            ("id", text("copy")),
+            ("text", text("复制")),
+            ("icon", text(icon)),
+            ("compact", Json::Bool(true)),
+            ("subtle", Json::Bool(true)),
+        ];
+        if let Some(tone) = tone {
+            fields.push(("tone", text(tone)));
+        }
+        node("button", &fields)
+    };
+    let swap = |app: &App| {
+        app.plugin_page(doc)
+            .unwrap()
+            .view
+            .swaps
+            .get("copy")
+            .cloned()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let settle = |app: &mut App, done: &dyn Fn(&App) -> bool, what: &str| {
+        while !done(app) {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            paint(app);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    render_nodes(&mut app, vec![button("winc:copy", None)]);
+    assert!(swap(&app).is_none(), "按钮头一次出现，没有旧图标");
+    update_node(&mut app, "copy", button("winc:copy", None));
+    assert!(swap(&app).is_none(), "图标没换");
+    update_node(&mut app, "copy", button("winc:check", Some("success")));
+    let waiting = swap(&app).expect("换成对勾时旧图标留在页面里");
+    assert!(waiting.clock.is_none(), "新图标的位图画好之前不开始过渡");
+    assert!(waiting.tone.is_none());
+    settle(&mut app, &|app| swap(app).is_none(), "过渡结束后清除记录");
+    // 关掉了动画：直接换成新图标。
+    app.config.ui_animations = Some(false);
+    update_node(&mut app, "copy", button("winc:copy", None));
+    assert!(swap(&app).is_none(), "不播放动画时没有过渡");
+    // 按钮已经不在：记录随之清除。
+    app.config.ui_animations = None;
+    update_node(&mut app, "copy", button("winc:check", Some("success")));
+    assert!(swap(&app).is_some());
+    update_node(&mut app, "copy", node("text", &[("text", text("gone"))]));
+    assert!(swap(&app).is_none());
+    delete_for_test(&dir).unwrap();
+}
+
+/// 插件收到的第 `needle` 条消息的序号。
+fn sent_at(sent: &[String], needle: &str) -> usize {
+    sent.iter()
+        .position(|m| m.contains(needle))
+        .unwrap_or_else(|| panic!("{needle}: {sent:?}"))
+}
+
+/// 只显示图标的轻量按钮，`id` 是点击时发回的标识。
+fn icon_button(id: &str) -> Json {
+    node(
+        "button",
+        &[
+            ("id", text(id)),
+            ("text", text("x")),
+            ("icon", text("winc:copy")),
+            ("subtle", Json::Bool(true)),
+            ("compact", Json::Bool(true)),
+        ],
+    )
+}
+
+/// 横排的工具栏容器，子节点之间相距 4 像素。
+fn toolbar_row(children: Vec<Json>) -> Vec<Json> {
+    vec![node(
+        "box",
+        &[
+            ("direction", text("row")),
+            ("style", text("toolbar")),
+            ("gap", Json::Number(4.)),
+            ("children", Json::Array(children)),
+        ],
+    )]
+}
+
+/// 横排放不下时，声明了 `shrink` 的按钮缩短自己，文字以省略号结束，同排的图标留在这一排；
+/// 没有声明的按钮保持自然宽度，后面的图标被挤到下一排。缩到 64 像素后不再让。
+#[test]
+fn shrinking_button_keeps_its_row_on_one_line() {
+    let (mut app, dir) = page_app("plugin-shrink-button");
+    // 页面宽 310：名称的自然宽度加上两个图标放不下。
+    app.frame.renderer = Some(offscreen(&app, (620., 600.), 1.));
+    let title = |shrink: bool| {
+        let mut fields = vec![
+            ("id", text("title")),
+            (
+                "text",
+                text("一个很长很长的名称，一行根本放不下，要缩短才留得下"),
+            ),
+            ("subtle", Json::Bool(true)),
+        ];
+        if shrink {
+            fields.push(("shrink", Json::Bool(true)));
+        }
+        node("button", &fields)
+    };
+    let page = |shrink: bool, icons: usize| {
+        let mut children = vec![
+            node("text", &[("text", text("Claude Code   ·"))]),
+            title(shrink),
+        ];
+        children.extend((0..icons).map(|i| icon_button(&format!("icon-{i}"))));
+        toolbar_row(children)
+    };
+    let centre = |app: &App, id: &str| {
+        let rect = agent_hit(app, id).unwrap();
+        rect.y + rect.h / 2.
+    };
+    // 不声明的按钮保持自然宽度：占满一排，智能体名和两个图标各自被挤到别的排。
+    render_nodes(&mut app, page(false, 2));
+    paint(&mut app);
+    let (plain, first) = (
+        agent_hit(&app, "title").unwrap(),
+        agent_hit(&app, "icon-0").unwrap(),
+    );
+    assert!(plain.w >= 280.0, "{}", plain.w);
+    assert!(first.y >= plain.bottom(), "图标在名称的下面");
+    let full = plain.w;
+    // 声明了 `shrink`：名称缩短，四个节点都在同一排。
+    render_nodes(&mut app, page(true, 2));
+    paint(&mut app);
+    let [title, first, last] = ["title", "icon-0", "icon-1"].map(|id| centre(&app, id));
+    assert!(
+        title == first && first == last,
+        "名称让出宽度，图标留在这一排"
+    );
+    let (short, first, last) = (
+        agent_hit(&app, "title").unwrap(),
+        agent_hit(&app, "icon-0").unwrap(),
+        agent_hit(&app, "icon-1").unwrap(),
+    );
+    assert!(short.w < full - 100., "名称缩短了：{}", short.w);
+    assert_eq!((first.x, last.x), (short.right() + 4., first.right() + 4.));
+    // 图标自己就放不下时名称让到 64 像素为止，多出的图标照常换行。
+    render_nodes(&mut app, page(true, 10));
+    paint(&mut app);
+    let short = agent_hit(&app, "title").unwrap();
+    assert_eq!(short.w, 64.0);
+    assert!(agent_hit(&app, "icon-9").unwrap().y >= short.bottom());
+    delete_for_test(&dir).unwrap();
+}
+
+/// 宽度随文字的输入框的预期宽度：文字、两侧留白 20 和余量 24，至少 120。
+fn field_fit(app: &App, value: &str) -> f32 {
+    let font = cpui_render::Font::ui(app.fonts.ui);
+    (app.fonts().measure(font, value) + 44.0).max(120.0).ceil()
+}
+
+/// 带 `autoWidth` 的输入框宽度随节点给出的文字，横排和纵排里都一样，最窄 120 像素；横排放不下
+/// 时让出宽度，同排的图标不换行；输入时不随文字变宽变窄。没有声明时横排里是 200 像素，纵排里
+/// 占满一列。
+#[test]
+fn auto_width_input_follows_its_text_and_yields() {
+    use winit::keyboard::{Key, NamedKey};
+    let (mut app, dir) = page_app("plugin-auto-width");
+    let doc = app.editor.active().unwrap().id;
+    let field = |id: &str, auto: bool, value: &str| {
+        let mut fields = vec![("id", text(id)), ("value", text(value))];
+        if auto {
+            fields.push(("autoWidth", Json::Bool(true)));
+        }
+        node("input", &fields)
+    };
+    let long = "修复登录后偶尔回到登录页的问题，并补上回归测试";
+    // 宽裕的横排：宽度是文字需要的。
+    app.frame.renderer = Some(offscreen(&app, (900. + 310., 600.), 1.));
+    for (id, auto, value, expected) in [
+        ("a", true, "hello", field_fit(&app, "hello")),
+        ("b", true, "", 120.0),
+        ("c", false, "hello", 200.0),
+    ] {
+        render_nodes(
+            &mut app,
+            toolbar_row(vec![
+                node("text", &[("text", text("Name"))]),
+                field(id, auto, value),
+                icon_button("after"),
+            ]),
+        );
+        paint(&mut app);
+        assert_eq!(agent_hit(&app, id).unwrap().w, expected, "{id}");
+    }
+    // 输入时宽度不变。
+    render_nodes(
+        &mut app,
+        toolbar_row(vec![field("d", true, "hello"), icon_button("after")]),
+    );
+    paint(&mut app);
+    let before = agent_hit(&app, "d").unwrap().w;
+    app.focus_page_field(doc, "d".into());
+    for text in [String::new(), long.to_owned()] {
+        app.focused_page_field().unwrap().field.set_text(&text);
+        app.page_field_edited();
+        paint(&mut app);
+        assert_eq!(agent_hit(&app, "d").unwrap().w, before);
+    }
+    app.leave_page_field(doc);
+    // 纵排里也只占文字需要的宽度，没有声明时占满一列。
+    let (auto, plain) = (field("e", true, "hello"), field("e", false, "hello"));
+    render_nodes(&mut app, vec![auto]);
+    paint(&mut app);
+    assert_eq!(agent_hit(&app, "e").unwrap().w, field_fit(&app, "hello"));
+    render_nodes(&mut app, vec![plain]);
+    paint(&mut app);
+    assert!(agent_hit(&app, "e").unwrap().w > 300.0);
+    // 页面宽 310 的横排：长文字的输入框让出宽度，图标留在这一排。
+    app.frame.renderer = Some(offscreen(&app, (310. + 310., 600.), 1.));
+    render_nodes(
+        &mut app,
+        toolbar_row(vec![
+            node("text", &[("text", text("Claude Code   ·"))]),
+            field("f", true, long),
+            icon_button("after"),
+        ]),
+    );
+    paint(&mut app);
+    let (field, after) = (
+        agent_hit(&app, "f").unwrap(),
+        agent_hit(&app, "after").unwrap(),
+    );
+    assert_eq!(after.x, field.right() + 4.);
+    assert_eq!(after.y + after.h / 2., field.y + field.h / 2.);
+    assert!(
+        field.w < field_fit(&app, long) && field.w >= 64.0,
+        "{}",
+        field.w
+    );
+    assert!(agent_hit(&app, "after").unwrap().right() <= app.page_area(doc).right());
+    // 回车提交的是自己的标识和文字。
+    app.focus_page_field(doc, "f".into());
+    app.focused_page_field().unwrap().field.set_text("改名");
+    app.code_fake_sent("acme.a");
+    app.page_field_key(&Key::Named(NamedKey::Enter), false);
+    let sent = app.code_fake_sent("acme.a");
+    assert!(
+        sent.iter()
+            .any(|m| m.contains("winc/submit") && m.contains("\"f\"") && m.contains("改名")),
+        "{sent:?}"
+    );
+    delete_for_test(&dir).unwrap();
+}
+
+/// 可选的跨进程页面验收：标题在名称后面带归档和删除图标，点名称改名。数据来自 `winc-agent`
+/// 的 `title_states_for_wide_and_narrow_windows`。
+#[test]
+#[ignore = "requires WINC_AGENT_FIXTURES from winc-agent"]
+fn agent_title_fixtures() {
+    use winit::keyboard::{Key, NamedKey};
+    let dir = std::path::PathBuf::from(std::env::var_os("WINC_AGENT_FIXTURES").unwrap());
+    let (mut app, root) = page_app("agent-title");
+    let load = |name: &str| {
+        Json::parse(&std::fs::read_to_string(dir.join(format!("{name}.json"))).unwrap()).unwrap()
+    };
+    let part = |page: &Json, id: &str| {
+        page.as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n.get("id").and_then(Json::as_str) == Some(id))
+            .cloned()
+            .unwrap_or_else(|| panic!("缺少 {id}"))
+    };
+    let title = "修复登录后偶尔回到登录页的问题，并补上回归测试";
+    let typing = |app: &mut App| app.focused_page_field().map(|field| field.id.clone());
+    let hit = |app: &App, id: &str| agent_hit(app, id).unwrap_or_else(|| panic!("{id}"));
+    // 鼠标点击：按下松开之后界面照例核对一次焦点所在的控件。
+    let click = |app: &mut App, id: &str| {
+        app.click_page_button(
+            app.hits
+                .plugin_page
+                .iter()
+                .position(|(_, hit)| hit.id.as_ref() == id)
+                .unwrap_or_else(|| panic!("没有可点的 {id}")),
+        );
+        app.report_page_focus();
+    };
+    // 名称、归档和删除图标在四档宽度下都在同一行，名称再长也只缩短自己。
+    for width in [310, 390, 480, 940] {
+        let name = format!("title-{width}");
+        agent_fixture(&mut app, &dir, &name, width, "archive");
+        let (name_field, archive, delete) = (
+            hit(&app, "rename"),
+            hit(&app, "archive"),
+            hit(&app, "delete"),
+        );
+        assert_eq!(
+            (archive.w, archive.h, delete.w, delete.h),
+            (28.0, 28.0, 28.0, 28.0),
+            "{name}: 图标按钮只画图标"
+        );
+        assert_eq!(
+            (archive.y + archive.h / 2., delete.y + delete.h / 2.),
+            (
+                name_field.y + name_field.h / 2.,
+                name_field.y + name_field.h / 2.
+            ),
+            "{name}: 同一行"
+        );
+        assert_eq!(
+            (archive.x, delete.x),
+            (name_field.right() + 4., archive.right() + 4.),
+            "{name}: 图标紧跟名称"
+        );
+        let doc = app.editor.active().unwrap().id;
+        assert!(delete.right() <= app.page_area(doc).right(), "{name}");
+    }
+    // 悬停提示：名称是“重命名”，图标各自说明作用；归档后同一个图标是“恢复任务”。
+    let tip = |app: &mut App, id: &str| {
+        let rect = hit(app, id);
+        app.on_mouse_move(rect.x + rect.w / 2., rect.y + rect.h / 2.);
+        paint(app);
+        app.page_tip().map(|(_, tip)| tip.to_string())
+    };
+    agent_fixture(&mut app, &dir, "title-940", 940, "archive");
+    assert_eq!(tip(&mut app, "rename").as_deref(), Some("重命名"));
+    assert_eq!(tip(&mut app, "archive").as_deref(), Some("归档"));
+    assert_eq!(tip(&mut app, "delete").as_deref(), Some("删除"));
+    agent_fixture(&mut app, &dir, "archived-940", 940, "archive");
+    assert_eq!(tip(&mut app, "archive").as_deref(), Some("恢复任务"));
+    // 改名：输入框的宽度跟着名称走，图标留在右边。
+    for width in [310, 940] {
+        let name = format!("rename-{width}");
+        agent_fixture(&mut app, &dir, &name, width, "archive");
+        let (field, archive, delete) = (
+            hit(&app, "rename"),
+            hit(&app, "archive"),
+            hit(&app, "delete"),
+        );
+        assert!(field.h >= 28.0, "{name}: 输入框不比图标矮");
+        assert_eq!(archive.x, field.right() + 4., "{name}");
+        assert_eq!(delete.x, archive.right() + 4., "{name}");
+        assert_eq!(
+            archive.y + archive.h / 2.,
+            field.y + field.h / 2.,
+            "{name}: 同一行"
+        );
+        let doc = app.editor.active().unwrap().id;
+        assert!(delete.right() <= app.page_area(doc).right(), "{name}");
+        assert_eq!(
+            page_field_text(&app, doc, "rename").as_deref(),
+            Some(title),
+            "{name}: 输入框里是当前名称"
+        );
+        if width == 940 {
+            assert_eq!(field.w, field_fit(&app, title), "{name}: 宽度随名称");
+        } else {
+            assert!(field.w < field_fit(&app, title), "{name}: 放不下时让出宽度");
+        }
+    }
+    // 确认删除：标题那一行不变，下面是一条上下各留 4 像素的细提示条（窄窗口里说明折行，条
+    // 跟着变高），删除图标画在条里说明的开头，「取消」「删除」靠右，离条的右沿留 10 像素。
+    for width in [310, 940] {
+        let name = format!("delete-{width}");
+        agent_fixture(&mut app, &dir, &name, width, "delete-confirm");
+        let (row, cancel, confirm) = (
+            hit(&app, "rename"),
+            hit(&app, "delete-cancel"),
+            hit(&app, "delete-confirm"),
+        );
+        assert!(cancel.y >= row.bottom(), "{name}: 确认条在标题下面");
+        assert_eq!(
+            cancel.y + cancel.h / 2.,
+            confirm.y + confirm.h / 2.,
+            "{name}"
+        );
+        assert!(confirm.x >= cancel.right(), "{name}: 删除在取消右边");
+        let StripInk {
+            height,
+            ink,
+            edges: (left, right),
+        } = strip_ink(&mut app, cancel, confirm);
+        if width == 940 {
+            assert_eq!(height, 36, "{name}: 确认条上下各留 4 像素");
+        } else {
+            assert!(height > 36, "{name}: 说明折成两行，条跟着变高");
+        }
+        let (icon, _) = ink.unwrap_or_else(|| panic!("{name}: 说明左边没有画出删除图标"));
+        // 说明在条里缩进 10 像素，图标画在说明的开头；量的是墨迹，有 1 到 2 像素的出入。
+        assert!(
+            (icon - left - 12.5).abs() <= 2.5,
+            "{name}: 删除图标画在确认条里说明的开头，实为 {}",
+            icon - left
+        );
+        assert_eq!(
+            confirm.right() + 10.,
+            right,
+            "{name}: 删除按钮贴着确认条右缘"
+        );
+    }
+    // 新任务的名称那一行在输入区下面，右边是名称和两个图标；确认条和输入区一样宽。
+    agent_fixture(&mut app, &dir, "welcome-940", 940, "archive");
+    let (send, place, name, archive, delete) = (
+        hit(&app, "send"),
+        hit(&app, "place"),
+        hit(&app, "rename"),
+        hit(&app, "archive"),
+        hit(&app, "delete"),
+    );
+    assert!(send.bottom() <= place.y, "输入区下面才是名称那一行");
+    // 左边是工作目录和分支，右边是名称和两个图标。
+    assert!(place.right() < name.x, "{} {}", place.right(), name.x);
+    assert_eq!(name.y + name.h / 2., archive.y + archive.h / 2.);
+    assert_eq!(delete.x, archive.right() + 4.);
+    assert!((place.y + place.h / 2. - name.y - name.h / 2.).abs() <= 1.5);
+    agent_fixture(&mut app, &dir, "welcome-delete-940", 940, "delete-confirm");
+    let (send, draft, cancel, confirm) = (
+        hit(&app, "send"),
+        hit(&app, "prompt"),
+        hit(&app, "delete-cancel"),
+        hit(&app, "delete-confirm"),
+    );
+    assert!(cancel.y >= send.bottom(), "确认条在输入区下面");
+    let StripInk {
+        edges: (left, right),
+        ..
+    } = strip_ink(&mut app, cancel, confirm);
+    // 输入区的文字和最右边的按钮离输入区边缘各 10 像素，确认条里的按钮也是。
+    assert_eq!((left, confirm.right()), (draft.x - 10., send.right()));
+    assert_eq!(
+        right - left,
+        send.right() + 10. - left,
+        "确认条和输入区一样宽"
+    );
+    // 用辅助程序画出的标题走一遍改名。点名称、回车、Esc 和点到别处都是页面上的一次操作。
+    // 插件发来新的标题时，界面先装上新内容并照例核对一次焦点，到重绘时才把焦点交给新来的
+    // 输入框，和真实窗口里每一帧的次序一样。
+    let arrive = |app: &mut App, header: &Json| {
+        update_node(app, "header", header.clone());
+        app.report_page_focus();
+        paint(app);
+    };
+    let notices = |app: &mut App| -> Vec<String> {
+        app.code_fake_sent("acme.a")
+            .into_iter()
+            .filter(|m| m.contains("winc/focused"))
+            .collect()
+    };
+    let (idle, editing) = (
+        part(&load("title-940"), "header"),
+        part(&load("rename-940"), "header"),
+    );
+    agent_fixture(&mut app, &dir, "title-940", 940, "delete");
+    let doc = app.editor.active().unwrap().id;
+    app.on_mouse_move(0.0, 0.0);
+    app.page_interaction(Some(doc));
+    click(&mut app, "rename");
+    let sent = app.code_fake_sent("acme.a");
+    assert!(
+        sent.iter()
+            .any(|m| m.contains("winc/click") && m.contains("rename")),
+        "{sent:?}"
+    );
+    // 名称换成输入框：接管键盘焦点，光标在末尾。换的过程中不报焦点离开，否则插件会以为
+    // 用户已经离开了输入框。
+    arrive(&mut app, &editing);
+    assert!(notices(&mut app).is_empty(), "焦点交接期间不报离开");
+    assert_eq!(page_field_text(&app, doc, "rename").as_deref(), Some(title));
+    {
+        let input = app.focused_page_field().expect("名称输入框取得焦点");
+        assert_eq!(input.id, "rename");
+        assert_eq!(input.field.caret(), title.len());
+    }
+    shoot_if_asked(&mut app, "title-focused-940");
+    // 回车提交自己的标识和文字。
+    app.focused_page_field().unwrap().field.set_text("新的名称");
+    app.code_fake_sent("acme.a");
+    app.page_field_key(&Key::Named(NamedKey::Enter), false);
+    let sent = app.code_fake_sent("acme.a");
+    assert!(
+        sent.iter()
+            .any(|m| m.contains("winc/submit") && m.contains("rename") && m.contains("新的名称")),
+        "{sent:?}"
+    );
+    app.page_interaction(Some(doc));
+    arrive(&mut app, &idle);
+    assert_eq!(page_field_text(&app, doc, "rename"), None);
+    // Esc 交给插件，焦点还在输入框里。
+    app.page_interaction(Some(doc));
+    arrive(&mut app, &editing);
+    app.code_fake_sent("acme.a");
+    app.page_field_key(&Key::Named(NamedKey::Escape), false);
+    let sent = app.code_fake_sent("acme.a");
+    assert!(
+        sent.iter()
+            .any(|m| m.contains("winc/key") && m.contains("escape")),
+        "{sent:?}"
+    );
+    assert_eq!(typing(&mut app).as_deref(), Some("rename"));
+    // 插件放弃改名，输入框离开，焦点随之离开页面。
+    app.page_interaction(Some(doc));
+    arrive(&mut app, &idle);
+    assert_eq!(typing(&mut app), None);
+    // 再点名称进入改名。点到输入框以外的按钮：先送出输入框里的文字，然后是点击和焦点通知。
+    app.page_interaction(Some(doc));
+    arrive(&mut app, &editing);
+    assert_eq!(typing(&mut app).as_deref(), Some("rename"));
+    app.focused_page_field()
+        .unwrap()
+        .field
+        .set_text("改名到一半");
+    app.page_field_edited();
+    app.code_fake_sent("acme.a");
+    click(&mut app, "archive");
+    let sent = app.code_fake_sent("acme.a");
+    let at = |needle: &str| sent_at(&sent, needle);
+    assert!(at("winc/input") < at("winc/click") && at("winc/click") < at("winc/focused"));
+    assert!(sent[at("winc/input")].contains("改名到一半"));
+    assert!(sent[at("winc/focused")].contains("archive"));
+    // 键盘离开了输入框（例如点了页面上的空白处）：同样先送出文字，再报焦点离开。
+    app.page_interaction(Some(doc));
+    arrive(&mut app, &idle);
+    app.page_interaction(Some(doc));
+    arrive(&mut app, &editing);
+    assert_eq!(typing(&mut app).as_deref(), Some("rename"));
+    app.focused_page_field().unwrap().field.set_text("切走之前");
+    app.page_field_edited();
+    app.code_fake_sent("acme.a");
+    app.set_focus(Focus::Editor);
+    app.report_page_focus();
+    let sent = app.code_fake_sent("acme.a");
+    let at = |needle: &str| sent_at(&sent, needle);
+    assert!(at("winc/input") < at("winc/focused"), "{sent:?}");
+    assert!(sent[at("winc/input")].contains("切走之前"));
+    assert!(sent[at("winc/focused")].contains("null"));
+    // 再换成空闲的标题：输入框离开后不再有焦点。
+    app.page_interaction(Some(doc));
+    arrive(&mut app, &idle);
+    assert_eq!(page_field_text(&app, doc, "rename"), None);
+    // 深色配色下同样的几个状态：位置关系不变，图标照样画出来。
+    app.apply_theme(winc_config::ThemeChoice::Dark);
+    for (name, width, action) in [
+        ("title-940", 940, "archive"),
+        ("title-310", 310, "archive"),
+        ("rename-940", 940, "archive"),
+        ("archived-940", 940, "archive"),
+        ("delete-940", 940, "delete-confirm"),
+        ("delete-310", 310, "delete-confirm"),
+        ("welcome-940", 940, "archive"),
+        ("welcome-delete-940", 940, "delete-confirm"),
+    ] {
+        agent_page(&mut app, &dir, name, width, action, &format!("{name}-dark"));
+        let (title, archive, delete) = (
+            hit(&app, "rename"),
+            hit(&app, "archive"),
+            hit(&app, "delete"),
+        );
+        assert_eq!(archive.x, title.right() + 4., "{name}-dark");
+        assert_eq!(delete.x, archive.right() + 4., "{name}-dark");
+        assert_eq!(
+            archive.y + archive.h / 2.,
+            title.y + title.h / 2.,
+            "{name}-dark"
+        );
+    }
+    delete_for_test(&root).unwrap();
 }

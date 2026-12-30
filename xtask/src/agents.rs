@@ -24,9 +24,16 @@ pub(super) fn build() -> Result<bool, String> {
         return Ok(false);
     }
     let name = format!("winc-agent{}", env::consts::EXE_SUFFIX);
-    fs::create_dir_all(&output)
-        .and_then(|()| fs::copy(target.join("debug").join(&name), output.join(&name)))
-        .map_err(|err| err.to_string())?;
+    // 避免原地改写正在使用的可执行文件。macOS 可能沿用旧文件的签名缓存并终止新进程。
+    fs::create_dir_all(&output).map_err(|err| err.to_string())?;
+    let staged = output.join(format!(".{name}.{}.tmp", std::process::id()));
+    let destination = output.join(&name);
+    fs::copy(target.join("debug").join(&name), &staged)
+        .and_then(|_| fs::rename(&staged, &destination))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&staged);
+        })
+        .map_err(|err| format!("{}: {err}", destination.display()))?;
     println!("从文件夹安装插件 → {}", plugin.display());
     Ok(true)
 }

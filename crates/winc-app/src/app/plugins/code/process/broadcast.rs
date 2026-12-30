@@ -531,10 +531,13 @@ impl App {
             }
             broadcast.range = at + 1..=broadcast.end;
         }
+        let animate = self.animations_on();
         let Some(plugins) = &mut self.plugins else {
             return;
         };
         let pages = &mut plugins.pages;
+        // 装到页面上的输入框里要求取得焦点的，等本轮发布结束再交焦点。
+        let mut focus = Vec::new();
         'publish: while broadcast.checked && work.delivered < BATCH {
             if !pages.advance_assets(plugin, &mut work.nodes) {
                 break;
@@ -649,6 +652,10 @@ impl App {
                     }
                     _ => None,
                 };
+                // 装新树之前记下它带来的焦点要求：此前的树里有没有这个输入框。
+                let arriving = open.arriving_focus(tree).map(|id| (doc, id));
+                // 以及哪些按钮换了图标，绘制时从旧图标过渡过去。
+                open.swapping_icons(tree, animate);
                 if let Some(process) = plugins.code.running.get_mut(plugin) {
                     process
                         .files
@@ -661,6 +668,7 @@ impl App {
                 let Some(open) = pages.install(doc, PageState::Ready(tree.clone()), change) else {
                     continue;
                 };
+                focus.extend(arriving);
                 if let Some(views) = &mut plugins.code.views {
                     views.reconcile(open)
                 }
@@ -700,6 +708,13 @@ impl App {
                     page = broadcast.page.as_str()
                 ),
             );
+        }
+        // 页面正接收键盘时才把焦点交给新来的输入框，并让它滚到可见、光标落到末尾；后台标签里的
+        // 更新不碰焦点。窗口被遮挡或用户已经转去别的页面时，定位请求自行作废。
+        for (doc, id) in focus {
+            if self.keyboard_page() == Some(doc) {
+                self.request_page_field_focus(doc, id, Some(true));
+            }
         }
         if overflow {
             self.code_log(plugin, t!("plugin-log-code-composition-full"));

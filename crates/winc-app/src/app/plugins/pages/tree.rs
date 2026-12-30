@@ -190,10 +190,10 @@ pub(crate) enum NodeKind {
     Canvas(CanvasSpec),
     /// 标题。
     Heading(String),
-    /// 按宽度换行的段落。
-    Text(String),
-    /// 用次要颜色绘制的段落。
-    Muted(String),
+    /// 按宽度换行的段落，可以带一个画在第一行文字前的图标。
+    Text(String, Option<super::ButtonImage>),
+    /// 用次要颜色绘制的段落，可以带一个画在第一行文字前的图标。
+    Muted(String, Option<super::ButtonImage>),
     /// 带样式、等宽或色调的段落。
     Rich(RichText),
     /// 等宽的代码块。
@@ -246,12 +246,18 @@ pub(crate) enum NodeKind {
         subtle: bool,
         /// 是否用紧凑药丸标签样式绘制（自动换行、高度 24px）。
         chip: bool,
+        /// 小标签左侧的进度环，千分比。
+        ring: Option<u16>,
         /// 药丸标签右侧是否绘制内联关闭「×」记号。
         dismiss: bool,
         /// 是否不可点击。
         disabled: bool,
         /// 悬停时的提示。
         tooltip: Option<String>,
+        /// 横排放不下时缩短这个按钮（文字以省略号结束），同排的其余节点不换行。
+        shrink: bool,
+        /// 图标和文字的色调，没有时用文字色。
+        tone: Option<Tone>,
     },
     /// 带说明的交互控件。
     Control(Caption, Widget),
@@ -277,6 +283,10 @@ pub(crate) enum NodeKind {
         keys: InputKeys,
         /// 是否接收粘贴的图片和放下的文件。
         images: bool,
+        /// 头一次出现在页面上时取得键盘焦点，页面当时正接收键盘才会发生。
+        focus: bool,
+        /// 横排中宽度随节点给出的初始文字，不占固定的 200 像素；放不下时让出宽度。
+        auto_width: bool,
     },
     /// 分隔线。
     Separator {
@@ -303,6 +313,8 @@ pub(crate) enum NodeKind {
         row: bool,
         /// 子节点之间的间距（逻辑像素），没有时按节点种类而定。
         gap: Option<u16>,
+        /// 内容上下的留白（逻辑像素），没有时按容器样式而定。
+        pad: Option<u8>,
         /// 卡片的选中状态，普通容器没有此值。
         card: Option<bool>,
         /// 是否用无边框轻底色表面绘制。
@@ -313,6 +325,8 @@ pub(crate) enum NodeKind {
         flush: bool,
         /// 是否作为悬浮弹层绘制在锚点上方，不占据文档流高度。
         float_above: bool,
+        /// 悬浮弹层使用的页面控件标识，设置后以该控件的上沿为锚点。
+        float_anchor: Option<Arc<str>>,
         /// 是否展开（为假时收起为零高度，配合标识平滑过渡）。
         open: bool,
         /// 容器的高度上限，单位为逻辑像素。
@@ -331,6 +345,10 @@ pub(crate) enum NodeKind {
         toolbar: bool,
         /// 仅在指针悬停或内部控件聚焦时绘制内容，其余时候保留占位但不显示。
         hover_reveal: bool,
+        /// 悬停范围是否还包括上一个兄弟行（配合 `reveal` 使用）。
+        reveal_previous: bool,
+        /// 是否记录指针悬停范围，本身不响应点击。
+        hover: bool,
         /// 绘制在子节点之后、固定在容器可见区域正中的背景图，不参与交互和选择。
         backdrop: Option<Media>,
         /// 子节点。
@@ -350,6 +368,8 @@ pub(crate) enum NodeKind {
         closable: bool,
         /// 各子节点的标题。
         titles: Arc<Vec<String>>,
+        /// 各子节点标题前的图标，与 `titles` 一一对应。
+        icons: Arc<Vec<Option<super::ButtonImage>>>,
         /// 插件给出的打开的子节点，折叠面板可以都不打开。
         selected: Option<u16>,
         /// 子节点。
@@ -545,7 +565,9 @@ impl NodeKind {
     pub(crate) fn text_len(&self) -> usize {
         let count = |text: &String| text.chars().count();
         match self {
-            NodeKind::Heading(text) | NodeKind::Text(text) | NodeKind::Muted(text) => count(text),
+            NodeKind::Heading(text) | NodeKind::Text(text, ..) | NodeKind::Muted(text, ..) => {
+                count(text)
+            }
             NodeKind::Rich(rich) => count(&rich.text),
             NodeKind::Code { text, .. }
             | NodeKind::Link { text, .. }
@@ -617,7 +639,9 @@ impl NodeKind {
                 }
                 Self::Button {
                     icon: Some(icon), ..
-                } => icon.bytes(),
+                }
+                | Self::Text(_, Some(icon))
+                | Self::Muted(_, Some(icon)) => icon.bytes(),
                 Self::Link { url: Some(url), .. } => url.capacity(),
                 Self::Media(m) => media(m),
                 Self::Box {
@@ -762,7 +786,7 @@ impl PageNode {
     /// 选区两端的字节偏移所依据的文字。
     pub(crate) fn selectable(&self) -> Option<&str> {
         match &self.kind {
-            NodeKind::Text(text) | NodeKind::Muted(text) | NodeKind::Code { text, .. } => {
+            NodeKind::Text(text, ..) | NodeKind::Muted(text, ..) | NodeKind::Code { text, .. } => {
                 Some(text)
             }
             NodeKind::Rich(rich) => Some(&rich.text),
@@ -785,6 +809,8 @@ pub(crate) struct PageTree {
     pub animated: bool,
     /// 全部播放控件的标识，含未显示的子节点。
     pub players: Vec<Arc<str>>,
+    /// 全部带图标的按钮的标识，含未显示的子节点：内容更新时只有它们需要核对图标是否更换。
+    pub icon_buttons: Vec<Arc<str>>,
     /// 各标识所在的位置：从顶层起每一层的序号。
     ids: Index,
     totals: Totals,
@@ -800,6 +826,7 @@ impl PageTree {
             revision: 0,
             animated: false,
             players: Vec::new(),
+            icon_buttons: Vec::new(),
             inputs: Vec::new(),
             ids: Index::default(),
             totals: Totals::default(),
@@ -814,6 +841,7 @@ impl PageTree {
                 &mut tree.ids,
                 &mut tree.players,
                 &mut tree.inputs,
+                &mut tree.icon_buttons,
             );
             path.pop();
         }
@@ -1161,6 +1189,7 @@ impl PageTree {
             self.players.retain(|id| self.ids.contains_key(id));
             self.inputs.retain(|id| self.ids.contains_key(id));
         }
+        self.icon_buttons.retain(|id| self.ids.contains_key(id));
         if removing {
             let level = path.len() - 1;
             let siblings =
@@ -1169,15 +1198,24 @@ impl PageTree {
                 shift(sibling, level, &mut self.ids);
             }
         } else if let Some(new) = node_at(&self.roots, &path) {
-            let counts = (self.players.len(), self.inputs.len());
+            let counts = (
+                self.players.len(),
+                self.inputs.len(),
+                self.icon_buttons.len(),
+            );
             index(
                 new,
                 &mut path,
                 &mut self.ids,
                 &mut self.players,
                 &mut self.inputs,
+                &mut self.icon_buttons,
             );
-            for (list, before) in [(&mut self.players, counts.0), (&mut self.inputs, counts.1)] {
+            for (list, before) in [
+                (&mut self.players, counts.0),
+                (&mut self.inputs, counts.1),
+                (&mut self.icon_buttons, counts.2),
+            ] {
                 if list.len() != before {
                     list.sort_unstable_by(|a, b| self.ids.get(a).cmp(&self.ids.get(b)));
                 }
@@ -1194,18 +1232,21 @@ fn index(
     ids: &mut Index,
     players: &mut Vec<Arc<str>>,
     inputs: &mut Vec<Arc<str>>,
+    icon_buttons: &mut Vec<Arc<str>>,
 ) {
     if let Some(id) = &node.id {
         if matches!(node.kind, NodeKind::Control(_, Widget::Play { .. })) {
             players.push(id.clone());
         } else if matches!(node.kind, NodeKind::Input { .. }) {
             inputs.push(id.clone());
+        } else if matches!(&node.kind, NodeKind::Button { icon: Some(_), .. }) {
+            icon_buttons.push(id.clone());
         }
         ids.insert(id.clone(), path.as_slice().into());
     }
     for (at, child) in node.children().iter().enumerate() {
         path.push(at as u16);
-        index(child, path, ids, players, inputs);
+        index(child, path, ids, players, inputs, icon_buttons);
         path.pop();
     }
 }
@@ -1280,6 +1321,7 @@ fn replace_at(
             && old.is_some()
             && let NodeKind::Tabs {
                 titles,
+                icons,
                 selected,
                 children,
                 accordion,
@@ -1289,6 +1331,9 @@ fn replace_at(
             let at = usize::from(rest[0]);
             if at < titles.len() {
                 Arc::make_mut(titles).remove(at);
+            }
+            if at < icons.len() {
+                Arc::make_mut(icons).remove(at);
             }
             *selected = after_removal(*selected, at, children.len(), *accordion);
         }

@@ -26,7 +26,7 @@ mod typeset;
 
 pub(crate) use code::{CodeLines, code_line, code_size};
 pub(crate) use controls::{COMPACT_CHEVRON, COMPACT_GAP, COMPACT_ICON, COMPACT_PAD};
-pub(crate) use flow::TAB_PAD;
+pub(crate) use flow::{TAB_PAD, TEXT_ICON};
 pub(crate) use item_tree::TreeRows;
 pub(crate) use rich::{RichLines, TONE_PAD, rich_font, rich_line};
 pub(crate) use selection::PagePoint;
@@ -153,10 +153,10 @@ pub(crate) enum RowKind {
     Activation(Arc<str>),
     /// 标题，值为折行后的各行文字。
     Heading(Lines),
-    /// 段落，值为折行后的各行文字。
-    Text(Lines),
-    /// 次要颜色的段落，值为折行后的各行文字。
-    Muted(Lines),
+    /// 段落，值为折行后的各行文字和文字前的图标。
+    Text(Lines, Option<crate::app::plugins::pages::ButtonImage>),
+    /// 次要颜色的段落，值为折行后的各行文字和文字前的图标。
+    Muted(Lines, Option<crate::app::plugins::pages::ButtonImage>),
     /// 带样式的段落。
     Rich(RichLines),
     /// 代码块，值为各行（每行是按位置排列的着色段）及可选的右侧行内动作按钮。
@@ -204,6 +204,10 @@ pub(crate) enum RowKind {
         selected: bool,
         /// 仅在指针悬停或内部控件聚焦时绘制内容。
         hover_reveal: bool,
+        /// 悬停范围是否还包括上一个兄弟行。
+        reveal_previous: bool,
+        /// 是否记录指针悬停范围，本身不响应点击。
+        hover: bool,
         /// 接收放下的文件时发回插件的标识。
         drop: Option<Arc<str>>,
         /// 卡片的选中状态。
@@ -243,12 +247,16 @@ pub(crate) enum RowKind {
         subtle: bool,
         /// 是否用紧凑药丸标签样式绘制。
         chip: bool,
+        /// 小标签左侧的进度环，千分比。
+        ring: Option<u16>,
         /// 药丸标签右侧是否绘制内联关闭「×」记号。
         dismiss: bool,
         /// 是否不可点击。
         disabled: bool,
         /// 悬停时的提示。
         tip: Option<Arc<str>>,
+        /// 图标和文字的色调。
+        tone: Option<Tone>,
     },
     /// 输入框。
     Input {
@@ -312,6 +320,8 @@ pub(crate) enum RowKind {
         subtle: bool,
         /// 标题文字。
         title: String,
+        /// 标题前可选的图标。
+        icon: Option<crate::app::plugins::pages::ButtonImage>,
         /// 标题的标识，见 [`crate::app::plugins::pages::title_mark`]。
         mark: u64,
         /// 这个子节点是否打开。
@@ -435,6 +445,8 @@ pub(crate) enum Gap {
 struct Position {
     id: Arc<str>,
     row: u16,
+    x: f32,
+    w: f32,
     y: f32,
     h: f32,
     route: [u16; MAX_DEPTH],

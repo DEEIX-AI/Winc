@@ -83,6 +83,34 @@ impl Store {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "会话文件缺字段"))
     }
 
+    // 草稿单独写入，不为一次输入重写整段对话。任务目录按项目隔离。
+    pub(crate) fn read_draft(&self, id: &str) -> Option<Json> {
+        let data = fs::read_to_string(self.file(id).with_extension("draft")).ok()?;
+        Json::parse(&data)
+    }
+
+    pub(crate) fn write_draft(&self, id: &str, value: Option<&Json>) -> io::Result<()> {
+        let path = self.file(id).with_extension("draft");
+        let Some(value) = value else {
+            return match fs::remove_file(path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                result => result,
+            };
+        };
+        let temp = self.dir.join(format!(".{}.tmp", fresh_id()));
+        let mut stream = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        let result = stream.write_all(value.compact().as_bytes());
+        drop(stream);
+        result
+            .and_then(|()| fs::rename(&temp, path))
+            .inspect_err(|_| {
+                let _ = fs::remove_file(temp);
+            })
+    }
+
     /// 写入新任务；文件已经存在时不覆盖。
     ///
     /// # Errors

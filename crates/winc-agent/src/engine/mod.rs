@@ -4,6 +4,8 @@
 //! 消息到达时，它通过唤醒回调（[`Wake`]）通知宿主。协议本身的处理在 `drive`。
 
 mod drive;
+mod library;
+pub(crate) use library::Change;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +23,7 @@ use super::locate;
 use super::rpc::{Link, PeerLink};
 use super::store::{Claim, Store, fresh_id};
 use super::task::{Fail, State, Task};
+use super::timeline::Entry;
 
 /// 唤醒宿主的回调，从后台线程调用。
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -97,6 +100,8 @@ impl Launcher for Process {
 pub enum Signal {
     /// 任务的内容或状态变了。
     Task(String),
+    /// 只有一条既有回复追加了文字。
+    Reply(String, usize),
     /// 任务列表变了。
     List,
     /// 需要用户留意：任务号与事情的种类。
@@ -127,8 +132,25 @@ pub enum Refusal {
     Empty,
 }
 
-/// 一条连接上等待应答的请求。
+/// 分叉任务失败的原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForkError {
+    /// 没有这个任务，或所指的位置不是一轮结束。
+    Unknown,
+    /// 任务正被别的窗口使用、归档或未占用。
+    Elsewhere,
+    /// 任务还在启动、工作或取消，现在不能分叉。
+    Busy,
+    /// agent 没有报告支持分叉，或这个会话不能分叉。
+    Unsupported,
+    /// 只能从最新的一轮结束处开始分叉。
+    Stale,
+    /// 会话文件或占用写不下去。
+    Storage,
+}
+
+/// 一条连接上等待应答的请求。
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Waiting {
     /// `initialize`。
     Initialize,
@@ -136,6 +158,8 @@ enum Waiting {
     Session,
     /// `session/load`。
     Resume,
+    /// `session/fork`，分叉完成后新任务可以继续发消息。
+    Fork,
     /// `session/prompt`，应答时一轮结束。
     Prompt,
     /// 设置配置选项，结果不用处理。
@@ -151,12 +175,16 @@ struct Live {
     asks: Vec<(String, Json)>,
     /// agent 在初始化时报告的名称与版本，建立会话时记到任务里。
     about: Option<String>,
+    /// 部分客户端会回显带上历史的完整提示词，避免重复写入记录。
+    replay_prompt: Option<String>,
     /// 启动的时刻。
     launched: Instant,
     /// 发出取消的时刻。
     cancel_at: Option<Instant>,
     /// 只回收可恢复的会话。
     resumable: bool,
+    /// agent 是否支持分叉会话。
+    fork_session: bool,
     /// 空闲开始的时刻；一轮进行中为 `None`。
     idle_since: Option<Instant>,
     /// 最早的未保存改动；没有时为 `None`。
@@ -170,9 +198,11 @@ impl Live {
             waiting: Vec::new(),
             asks: Vec::new(),
             about: None,
+            replay_prompt: None,
             launched: Instant::now(),
             cancel_at: None,
             resumable: false,
+            fork_session: false,
             idle_since: None,
             unsaved: None,
         }
@@ -193,10 +223,13 @@ pub struct Runner {
     /// 这个窗口里开着标签的任务。
     opened: BTreeSet<String>,
     dirty: BTreeSet<String>,
+    replies: BTreeMap<String, usize>,
     list_dirty: bool,
     signals: VecDeque<Signal>,
     /// 进行中的改动统计。
     stats: Vec<(String, Receiver<Option<Changes>>)>,
+    /// 等待从源会话分叉的新任务：新任务号到源会话编号。
+    pending_forks: BTreeMap<String, String>,
     tokens: u64,
     images: BTreeMap<String, Vec<Json>>,
 }
@@ -221,9 +254,11 @@ impl Runner {
             claims: BTreeMap::new(),
             opened: BTreeSet::new(),
             dirty: BTreeSet::new(),
+            replies: BTreeMap::new(),
             list_dirty: false,
             signals: VecDeque::new(),
             stats: Vec::new(),
+            pending_forks: BTreeMap::new(),
             tokens: 0,
             images: BTreeMap::new(),
         }
@@ -316,6 +351,62 @@ impl Runner {
         Some(task)
     }
 
+    /// 从任务 `id` 的某一轮结束处分叉出一个新任务。新任务的对话记录只到这一轮为止，
+    /// agent 一侧经 `session/fork` 复制到同一位置的上下文。新任务在后台启动 agent 分叉，
+    /// 返回时状态为启动中，分叉完成后变为空闲。
+    ///
+    /// # Errors
+    ///
+    /// 源任务不存在、正忙、不支持分叉或位置不对时返回原因。
+    pub fn fork(&mut self, id: &str, end: usize) -> Result<Task, ForkError> {
+        let Some(source) = self.tasks.get(id) else {
+            return Err(ForkError::Unknown);
+        };
+        if source.elsewhere || source.archived || !self.claims.contains_key(id) {
+            return Err(ForkError::Elsewhere);
+        }
+        if source.turn.is_some() || !matches!(source.state, State::Ready | State::Failed { .. }) {
+            return Err(ForkError::Busy);
+        }
+        let session = source.session.as_ref().ok_or(ForkError::Unsupported)?;
+        if !session.fork {
+            return Err(ForkError::Unsupported);
+        }
+        let entries = source.timeline.entries();
+        if !matches!(entries.get(end), Some(Entry::End(_))) {
+            return Err(ForkError::Unknown);
+        }
+        if entries[end + 1..]
+            .iter()
+            .any(|entry| matches!(entry, Entry::End(_)))
+        {
+            return Err(ForkError::Stale);
+        }
+        let now = now_ms();
+        let new_id = fresh_id();
+        let mut task = Task::new(new_id.clone(), &source.agent, &source.cwd, now);
+        task.title = source.title.clone();
+        task.timeline = source.timeline.prefix(end + 1);
+        task.state = State::Starting;
+        let source_session = session.id.clone();
+        self.store.create(&task).map_err(|_| ForkError::Storage)?;
+        let claim = match Claim::acquire(&self.store.file(&new_id)) {
+            Ok(Some(claim)) => claim,
+            _ => {
+                let _ = std::fs::remove_file(self.store.file(&new_id));
+                return Err(ForkError::Storage);
+            }
+        };
+        self.claims.insert(new_id.clone(), claim);
+        self.opened.insert(new_id.clone());
+        self.tasks.insert(new_id.clone(), task.clone());
+        self.pending_forks.insert(new_id.clone(), source_session);
+        self.dirty.insert(new_id.clone());
+        self.list_dirty = true;
+        self.launch(&new_id);
+        Ok(task)
+    }
+
     /// 一条消息都还没发时，换一个 agent 或换一个工作目录。
     pub fn prepare(&mut self, id: &str, agent: &str, cwd: &Path) -> bool {
         if !self.starts.contains_key(agent) {
@@ -331,6 +422,42 @@ impl Runner {
         task.cwd = cwd.to_path_buf();
         self.touch(id);
         self.save(id);
+        true
+    }
+
+    /// 截断对话前先落盘。保留本地文件和审查状态，下一次发送必须另起 ACP 会话。
+    pub(crate) fn rewind(&mut self, id: &str, index: usize, resend: bool) -> bool {
+        let Some(task) = self.tasks.get(id) else {
+            return false;
+        };
+        if !self.claims.contains_key(id)
+            || task.archived
+            || task.elsewhere
+            || task.turn.is_some()
+            || !matches!(task.state, State::Ready | State::Failed { .. })
+            || !matches!(task.timeline.entries().get(index), Some(Entry::User { text, .. }) if !text.trim().is_empty())
+        {
+            return false;
+        }
+        let keep = index + usize::from(!resend);
+        let mut next = task.clone();
+        next.timeline = task.timeline.prefix(keep);
+        next.restart_at = Some(keep);
+        next.state = State::Ready;
+        next.updated = now_ms();
+        next.usage = None;
+        if let Some(session) = &mut next.session {
+            session.fork = false;
+        }
+        if self.store.save(&next).is_err() {
+            return false;
+        }
+        self.drop_link(id);
+        self.images.remove(id);
+        self.replies.remove(id);
+        self.tasks.insert(id.to_owned(), next);
+        self.touch(id);
+        self.list_dirty = true;
         true
     }
 
@@ -350,7 +477,7 @@ impl Runner {
         let Some(task) = self.tasks.get_mut(id) else {
             return Err(Refusal::Unknown);
         };
-        if task.elsewhere || !self.claims.contains_key(id) {
+        if task.archived || task.elsewhere || !self.claims.contains_key(id) {
             return Err(Refusal::Elsewhere);
         }
         if !matches!(task.state, State::Ready | State::Failed { .. }) {
@@ -358,57 +485,6 @@ impl Runner {
         }
         self.begin(id, text);
         Ok(())
-    }
-
-    /// 保留指定的用户消息及之前的记录。
-    pub fn rollback(&mut self, id: &str, entry: usize) -> bool {
-        self.trim_to(id, entry.saturating_add(1))
-    }
-
-    /// 删除指定的用户消息及之后的记录，并返回原消息供编辑器填入。
-    pub fn edit(&mut self, id: &str, entry: usize) -> Option<String> {
-        let text = self
-            .task(id)
-            .and_then(|task| match task.timeline.entries().get(entry) {
-                Some(crate::timeline::Entry::User { text, .. }) => Some(text.clone()),
-                _ => None,
-            })?;
-        self.trim_to(id, entry).then_some(text)
-    }
-
-    /// 从指定的用户消息重新开始一轮。
-    pub fn rerun(&mut self, id: &str, entry: usize) -> bool {
-        let text = self
-            .task(id)
-            .and_then(|task| match task.timeline.entries().get(entry) {
-                Some(crate::timeline::Entry::User { text, .. }) => Some(text.clone()),
-                _ => None,
-            });
-        let Some(text) = text else { return false };
-        if !self.trim_to(id, entry) {
-            return false;
-        }
-        self.begin(id, &text);
-        true
-    }
-
-    fn trim_to(&mut self, id: &str, len: usize) -> bool {
-        let Some(task) = self.tasks.get_mut(id) else {
-            return false;
-        };
-        if task.elsewhere || !matches!(task.state, State::Ready | State::Failed { .. }) {
-            return false;
-        }
-        if len > task.timeline.entries().len() {
-            return false;
-        }
-        task.timeline.truncate(len);
-        task.state = State::Ready;
-        task.turn = None;
-        task.updated = now_ms();
-        self.touch(id);
-        self.save(id);
-        true
     }
 
     /// 用户要求停止：取消当前的一轮，或者中止还在进行的启动。
@@ -424,6 +500,16 @@ impl Runner {
         self.list_dirty = true;
         self.touch(id);
         self.save(id);
+    }
+
+    /// 测试里把进行中的一轮开始时间提前，观察工作状态行随时间更新。
+    #[cfg(test)]
+    pub(crate) fn rewind_turn(&mut self, id: &str, millis: u64) {
+        if let Some(task) = self.tasks.get_mut(id)
+            && let Some(turn) = task.turn.as_mut()
+        {
+            turn.started = turn.started.saturating_sub(millis);
+        }
     }
 
     /// 处理已到达的消息与到期的定时，返回这段时间里的变化。
@@ -446,6 +532,11 @@ impl Runner {
             signals.push(Signal::List);
         }
         signals.extend(self.dirty.iter().cloned().map(Signal::Task));
+        for (id, index) in std::mem::take(&mut self.replies) {
+            if !self.dirty.contains(&id) {
+                signals.push(Signal::Reply(id, index));
+            }
+        }
         self.dirty.clear();
         signals
     }

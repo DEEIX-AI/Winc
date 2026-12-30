@@ -27,12 +27,13 @@ use winc_typeset::{LaidBlock, Memo};
 
 use super::*;
 use crate::app::Focus;
+use crate::app::animation::icon_swap;
 use crate::app::plugins::page_input::{HitKind, PageDrop, PageHit};
 use crate::app::plugins::pages::{IconPixels, LinkTarget, PageField, PageState, Reveal, Tone};
 use crate::plugin_page::{
     BUTTON_H, CODE_PAD_X, CODE_PAD_Y, CodeLines, LIST_GAP, LIST_MARKER_GAP, Labels, LayoutKey,
-    ListItem, PROGRESS_H, PageBars, PageLayout, PageMeasure, PageRow, RowKind, TypesetJob,
-    code_line, code_size, heading_line, heading_size, page_column, page_pad, text_line,
+    ListItem, PROGRESS_H, PageBars, PageLayout, PageMeasure, PageRow, RowKind, TEXT_ICON,
+    TypesetJob, code_line, code_size, heading_line, heading_size, page_column, page_pad, text_line,
 };
 
 /// 多行输入框显示的最少和最多行数，文字折行后的行数在这个范围内时框随之长高。
@@ -411,8 +412,6 @@ struct RowPaint {
     /// 绘制到焦点所在的输入框前，其他行不能使用这部分空间。
     editing_room: usize,
     background: bool,
-    /// 最近的容器范围，供容器内的悬停显示操作使用。
-    hover_parent: Option<Rect>,
     /// 页面的底色。
     base: Color,
     /// 当前是否正绘制在卡片容器内：其中的多行输入框直接融入卡片，不再重复画内层边框。
@@ -431,6 +430,8 @@ struct RowPaint {
     floats: Vec<(PageRow, f32, HashMap<ImageId, MediaSource>)>,
     /// 当前是否正在绘制悬浮弹层内容。
     drawing_float: bool,
+    /// 容器的上一个兄弟行的范围，供悬停显现与上一行配合的容器使用。
+    previous_row: Option<Rect>,
 }
 
 /// 同一布局的字号固定，截短后保留结果，避免滚动时重复分割字素。
@@ -834,12 +835,12 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         background: background.is_some(),
         base,
         in_card: false,
-        hover_parent: None,
         docked,
         hscroll,
         shown: std::mem::take(&mut layout.shown),
         floats: Vec::new(),
         drawing_float: false,
+        previous_row: None,
     };
     if layout.too_large {
         ui_text(
@@ -859,8 +860,14 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         if y >= area.bottom() {
             break;
         }
+        let mut previous: Option<Rect> = None;
         block.laid.visible(area.y - y, area.bottom() - y, |row| {
-            draw_row(app, frame, &mut paint, row, y + row.y, &block.laid.images);
+            let row_y = y + row.y;
+            let rect = Rect::new(paint.left + row.x, row_y, row.w, row.h);
+            let saved = std::mem::replace(&mut paint.previous_row, previous);
+            draw_row(app, frame, &mut paint, row, row_y, &block.laid.images, true);
+            paint.previous_row = saved;
+            previous = Some(rect);
         });
     }
     if let Some((thumb, look)) = thumb {
@@ -890,7 +897,15 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
             paint.base = app.palette.popup_bg;
             paint.area = area;
             paint.ring = area;
-            draw_row(app, frame, &mut paint, &float_row, pop_y, &float_images);
+            draw_row(
+                app,
+                frame,
+                &mut paint,
+                &float_row,
+                pop_y,
+                &float_images,
+                false,
+            );
             paint.base = saved_base;
             paint.area = saved_area;
             paint.ring = saved_ring;
@@ -922,6 +937,26 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     app.preview.pages.put(layout);
 }
 
+/// 按钮里图标的逻辑边长。
+const BUTTON_ICON: f32 = 16.0;
+
+/// 插件图标按 `size` 逻辑像素绘制时位图的边长（设备像素）。
+fn icon_edge(frame: &Frame<'_>, size: f32) -> u32 {
+    (size * frame.scale()).round().max(1.0) as u32
+}
+
+/// 在 `at` 处居中绘制已经着色的图标位图 `pixels`：位图按 [`BUTTON_ICON`] 逻辑像素取出，绘制时
+/// 缩放到 `zoom` 倍，过渡途中不必为每个尺寸重新栅格化。位图还没绘好时什么都不画。
+fn icon_zoomed(frame: &mut Frame<'_>, pixels: &IconPixels, at: (f32, f32), zoom: f32, clip: Rect) {
+    let IconPixels::Ready(pixels) = pixels else {
+        return;
+    };
+    let scale = BUTTON_ICON * zoom / pixels.width.max(pixels.height).max(1) as f32;
+    let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
+    let dest = Rect::new(at.0 - w / 2.0, at.1 - h / 2.0, w, h);
+    frame.pixels_scaled(dest, pixels.width, pixels.height, &pixels.rgba, clip);
+}
+
 /// 在 `place` 返回的中心坐标处按 16×16 逻辑像素居中绘制着色后的插件图标。图标正在后台绘制时只调用
 /// `place`，图标的位置留空。无法绘制时不调用 `place` 并返回 `false`。
 pub(super) fn draw_coloured_icon(
@@ -932,7 +967,20 @@ pub(super) fn draw_coloured_icon(
     clip: Rect,
     place: impl FnOnce(&mut Frame<'_>) -> (f32, f32),
 ) -> bool {
-    let edge = (16.0 * frame.scale()).round().max(1.0) as u32;
+    draw_coloured_icon_sized(app, frame, icon, ink, clip, 16.0, place)
+}
+
+/// 与 [`draw_coloured_icon`] 相同，但图标的逻辑边长为 `size`（用于比按钮图标更醒目的折叠标题）。
+pub(super) fn draw_coloured_icon_sized(
+    app: &App,
+    frame: &mut Frame<'_>,
+    icon: &crate::app::plugins::pages::ButtonImage,
+    ink: Color,
+    clip: Rect,
+    size: f32,
+    place: impl FnOnce(&mut Frame<'_>) -> (f32, f32),
+) -> bool {
+    let edge = icon_edge(frame, size);
     let pixels = icon.coloured(app, edge, ink);
     if matches!(pixels, IconPixels::Failed) {
         return false;
@@ -941,11 +989,30 @@ pub(super) fn draw_coloured_icon(
     let IconPixels::Ready(pixels) = pixels else {
         return true;
     };
-    let scale = 16.0 / pixels.width.max(pixels.height).max(1) as f32;
+    let scale = size / pixels.width.max(pixels.height).max(1) as f32;
     let (w, h) = (pixels.width as f32 * scale, pixels.height as f32 * scale);
     let dest = Rect::new(cx - w / 2.0, cy - h / 2.0, w, h);
     frame.pixels_scaled(dest, pixels.width, pixels.height, &pixels.rgba, clip);
     true
+}
+
+/// 段落前的图标画在第一行文字的左侧，与段落同色。返回文字的左沿和裁剪范围，没有图标时原样返回。
+fn label_icon(
+    app: &App,
+    frame: &mut Frame<'_>,
+    icon: Option<&crate::app::plugins::pages::ButtonImage>,
+    ink: Color,
+    (x, y, line): (f32, f32, f32),
+    clip: Rect,
+) -> (f32, Rect) {
+    let Some(icon) = icon else {
+        return (x, clip);
+    };
+    draw_coloured_icon(app, frame, icon, ink, clip, |_| (x + 8.0, y + line / 2.0));
+    (
+        x + TEXT_ICON,
+        Rect::new(clip.x + TEXT_ICON, clip.y, clip.w - TEXT_ICON, clip.h),
+    )
 }
 
 /// 绘制上沿在 `y` 处的一行 `row`。
@@ -956,6 +1023,7 @@ fn draw_row(
     row: &PageRow,
     y: f32,
     images: &HashMap<ImageId, MediaSource>,
+    top_level: bool,
 ) {
     let (size, area, doc) = (app.fonts.ui, paint.area, paint.doc);
     let (x, color) = (paint.left + row.x, app.palette.text);
@@ -982,6 +1050,7 @@ fn draw_row(
         }
         RowKind::Container {
             end,
+            grow,
             card,
             surface,
             rail,
@@ -995,6 +1064,8 @@ fn draw_row(
             drop,
             selected,
             hover_reveal,
+            reveal_previous,
+            hover,
             full,
             ..
         } => {
@@ -1003,10 +1074,12 @@ fn draw_row(
                 return;
             }
             if *hover_reveal {
+                let previous = *reveal_previous
+                    && paint
+                        .previous_row
+                        .is_some_and(|previous| region_hovered(app, previous.intersect(area)));
                 let shown = region_hovered(app, rect.intersect(area))
-                    || paint
-                        .hover_parent
-                        .is_some_and(|parent| region_hovered(app, parent.intersect(area)))
+                    || previous
                     || paint
                         .ring_key()
                         .is_some_and(|key| container_has_focus(&content.rows, key));
@@ -1085,11 +1158,14 @@ fn draw_row(
                 );
             }
             let mut track = rect.inset(0.0, *pad);
-            // 树形列表铺到页面两侧，所在容器的裁剪范围和滚动条随之放宽。
-            if *full && paint.docked {
+            // 顶层对话的滚动条和滚轮热区延伸到页面边缘，正文仍按原列宽排版。
+            // 内嵌输出和卡片的滚动条留在各自的框内。
+            let conversation = top_level && *grow && *end && card.is_none() && !*surface && !*rail;
+            if conversation || (*full && paint.docked) {
                 (track.x, track.w) = (area.x, area.w);
             }
             let max = (content.h - track.h).max(0.0);
+            let dragging = *end && app.dragging_page_bar(doc);
             let offset = key
                 .as_ref()
                 .and_then(|key| {
@@ -1097,7 +1173,7 @@ fn draw_row(
                     let saved = offsets.get_mut(key)?;
                     let offset = saved.clamp(0.0, max);
                     if paint.save_offsets {
-                        if *end && offset == max {
+                        if *end && offset == max && !dragging {
                             offsets.remove(key);
                         } else {
                             *saved = offset;
@@ -1126,12 +1202,15 @@ fn draw_row(
             let outer = std::mem::replace(&mut paint.ring, ring);
             paint.area = clip;
             let draw_children = |app: &mut App, frame: &mut Frame<'_>, paint: &mut RowPaint| {
-                let parent = paint.hover_parent;
-                paint.hover_parent = Some(rect);
+                let mut previous: Option<Rect> = None;
                 content.visible(clip.y - top, clip.bottom() - top, |child| {
-                    draw_row(app, frame, paint, child, top + child.y, images);
+                    let child_y = top + child.y;
+                    let child_rect = Rect::new(paint.left + child.x, child_y, child.w, child.h);
+                    let saved = std::mem::replace(&mut paint.previous_row, previous);
+                    draw_row(app, frame, paint, child, child_y, images, false);
+                    paint.previous_row = saved;
+                    previous = Some(child_rect);
                 });
-                paint.hover_parent = parent;
                 if let Some(key) = key
                     && let Some((thumb, look)) =
                         paint
@@ -1155,7 +1234,7 @@ fn draw_row(
             paint.in_card = outer_card;
             if let Some(id) = click {
                 push_hit(app, (rect, area), doc, Arc::clone(id), HitKind::Region);
-            } else if *hover_reveal {
+            } else if *hover_reveal || *hover {
                 push_hit(app, (rect, area), doc, empty_id(), HitKind::Inert);
             }
             if let Some(id) = drop {
@@ -1172,13 +1251,14 @@ fn draw_row(
                 clip,
             );
         }
-        RowKind::Text(lines) | RowKind::Muted(lines) => {
+        RowKind::Text(lines, icon) | RowKind::Muted(lines, icon) => {
             let (font, line) = (Font::ui(size), text_line(size));
-            let ink = if matches!(row.kind, RowKind::Muted(_)) {
+            let ink = if matches!(row.kind, RowKind::Muted(..)) {
                 app.palette.text_muted
             } else {
                 color
             };
+            let (x, clip) = label_icon(app, frame, icon.as_ref(), ink, (x, y, line), clip);
             let first = ((clip.y - y) / line).floor().max(0.0) as usize;
             for (i, (start, text)) in lines.iter().enumerate().skip(first) {
                 let band = Rect::new(x, y + i as f32 * line, clip.w, line);
@@ -1294,11 +1374,13 @@ fn draw_row(
             primary,
             subtle,
             chip,
+            ring,
             dismiss,
             disabled,
             tip,
             icon,
             compact,
+            tone,
         } => {
             let rect = Rect::new(x, y, row.w, row.h);
             let at = app.hits.plugin_page.len();
@@ -1321,6 +1403,8 @@ fn draw_row(
                 );
                 let ink = if *disabled {
                     p.text_dim
+                } else if let Some(tone) = *tone {
+                    tone_color(app, tone)
                 } else if hovered {
                     p.text
                 } else {
@@ -1328,6 +1412,17 @@ fn draw_row(
                 };
                 let small = (size - 1.0).max(10.0);
                 let mut text_x = rect.x + 8.0;
+                if let Some(value) = ring {
+                    icons::progress_ring(
+                        frame,
+                        (rect.x + 13.0, rect.y + rect.h / 2.0),
+                        f32::from(*value) / 1000.,
+                        if *disabled { ink } else { p.accent },
+                        p.text.alpha(0.18),
+                        button_clip,
+                    );
+                    text_x = rect.x + 24.;
+                }
                 if let Some(icon) = icon
                     && draw_coloured_icon(app, frame, icon, ink, button_clip, |_| {
                         (rect.x + 13.0, rect.y + rect.h / 2.0)
@@ -1361,21 +1456,39 @@ fn draw_row(
                     false => ButtonRole::Normal,
                 };
                 let ghost = *subtle && !primary;
-                let (fill, ink) = if ghost {
-                    if *disabled {
-                        (None, app.palette.text_dim)
-                    } else if hovered {
-                        (Some(app.palette.hover), app.palette.text)
-                    } else {
-                        (None, app.palette.text_muted)
-                    }
+                let (p, role) = (&app.palette, role);
+                let fill = if ghost {
+                    (!*disabled && hovered).then_some(p.hover)
                 } else {
-                    let (fill, ink) = action_colours(&app.palette, role, !disabled, hovered);
-                    (Some(fill), ink)
+                    Some(action_colours(p, role, !disabled, hovered).0)
                 };
+                // 图标和文字的颜色：带色调时用色调（例如复制成功的对勾），其余沿用各种样式
+                // 按悬停状态取的颜色。图标更换前后的颜色分别按更换前后的色调取。
+                let ink_of = |hovered: bool, tone: Option<Tone>| {
+                    if let Some(tone) = tone.filter(|_| !*disabled) {
+                        tone_color(app, tone)
+                    } else if ghost {
+                        if *disabled {
+                            p.text_dim
+                        } else if hovered {
+                            p.text
+                        } else {
+                            p.text_muted
+                        }
+                    } else {
+                        action_colours(p, role, !disabled, hovered).1
+                    }
+                };
+                let ink = ink_of(hovered, *tone);
                 let pad = if ghost { 8.0 } else { DIALOG_BUTTON_PAD };
-                let drawn = icon.as_ref().is_some_and(|icon| {
-                    draw_coloured_icon(app, frame, icon, ink, button_clip, |frame| {
+                // 图标更换的过渡（见 `PageView::swaps`）：按钮里原本画着的图标和它的色调。
+                let swap = app
+                    .plugin_page(doc)
+                    .and_then(|page| page.view.swaps.get(id).cloned());
+                let mut drawn = false;
+                if let Some(icon) = icon {
+                    let current = icon.coloured(app, icon_edge(frame, BUTTON_ICON), ink);
+                    if !matches!(current, IconPixels::Failed) {
                         if let Some(fill) = fill {
                             frame.rect_clipped(rect, RADIUS_ROW, fill, area);
                         }
@@ -1388,9 +1501,45 @@ fn draw_row(
                                 (cx - (frame.measure(Font::ui(size), label) + 22.0) / 2.0).round();
                             ui_text(frame, app, left + 22.0, rect, label, ink, button_clip);
                         }
-                        (left + 8.0, cy)
-                    })
-                });
+                        let at = (left + 8.0, cy);
+                        let (edge, was_ink) = (
+                            icon_edge(frame, BUTTON_ICON),
+                            swap.as_ref().map(|swap| ink_of(hovered, swap.tone)),
+                        );
+                        // 新图标的位图绘好的那一帧才开始过渡，之前按钮里照旧画着旧图标。
+                        let clock = match &current {
+                            IconPixels::Ready(_) => {
+                                swap.as_ref().and_then(|_| app.icon_swap_clock(doc, id))
+                            }
+                            _ => None,
+                        };
+                        // 旧图标只在等位图（照旧画着）和过渡途中出现；过渡无从进行时直接画新图标。
+                        let leaving = swap
+                            .filter(|_| clock.is_some() || matches!(current, IconPixels::Pending))
+                            .zip(was_ink)
+                            .map(|(swap, ink)| swap.icon.coloured(app, edge, ink));
+                        let [(was, was_zoom), (now, now_zoom)] = match clock {
+                            Some(clock) => icon_swap(clock.linear()),
+                            None => [(1.0, 1.0), (1.0, 1.0)],
+                        };
+                        if let Some(leaving) = &leaving {
+                            frame.with_opacity(was, |frame| {
+                                icon_zoomed(frame, leaving, at, was_zoom, button_clip)
+                            });
+                        }
+                        if leaving.is_none() || clock.is_some() {
+                            frame.with_opacity(now, |frame| {
+                                icon_zoomed(frame, &current, at, now_zoom, button_clip)
+                            });
+                        }
+                        match clock {
+                            Some(clock) if clock.done() => app.end_icon_swap(doc, id),
+                            Some(_) => app.request_redraw(),
+                            None => {}
+                        }
+                        drawn = true;
+                    }
+                }
                 if !drawn {
                     let room = (rect.w - 2.0 * pad).max(0.0);
                     let label = clipped(&mut paint.labels, frame, text, size, room);
@@ -1542,6 +1691,7 @@ fn draw_row(
             index,
             subtle,
             title,
+            icon,
             mark,
             open,
             cursor,
@@ -1550,6 +1700,7 @@ fn draw_row(
             frame,
             paint,
             (key, (*index, *mark), title, *open, *cursor, *subtle),
+            icon.as_ref(),
             rect,
         ),
     }

@@ -1,14 +1,17 @@
 //! 智能体插件的事件循环。输入线程只拆帧，全部任务和标签状态由主循环维护。
+mod clock;
+mod compose;
 mod context;
 mod events;
 mod pages;
 mod review;
+mod search;
 #[cfg(test)]
 mod tests;
 mod wire;
 use crate::{
     catalog,
-    engine::{Attention, Process, Runner, Signal, Timing},
+    engine::{Attention, Change, ForkError, Process, Runner, Signal, Timing},
     git,
     json::{count, list, string as s, text, words},
     paths,
@@ -42,12 +45,36 @@ struct Tab {
     task: String,
     width: u64,
     options_open: bool,
+    usage_open: bool,
     draft: String,
+    submitted: Option<String>,
     mentions: Vec<String>,
+    lookup: search::Search,
+    paths: Vec<String>,
+    queue: std::collections::VecDeque<(String, String)>,
+    paused: bool,
+    edit: Option<(usize, String)>,
+    /// 编辑结束后让回到页面的草稿输入框取得焦点，画过一次就作废。
+    refocus: bool,
+    /// 正在改名时输入框里的文字。
+    rename: Option<String>,
+    /// 删除图标点过一次，等用户确认。
+    confirm_delete: bool,
+    /// 等待确认的消息位置及是否重发。
+    history: Option<(usize, bool)>,
+    /// 刚复制过的消息按钮，正显示着对勾。
+    copied: Option<Copied>,
+    save_at: Option<std::time::Instant>,
     images: Vec<Json>,
     auto: bool,
     previous: Vec<Json>,
     title: String,
+}
+/// 刚复制过的按钮：标识、原来的悬停提示和换回原图标的时刻。
+struct Copied {
+    id: String,
+    tip: String,
+    until: std::time::Instant,
 }
 #[derive(Default)]
 struct Host {
@@ -65,7 +92,6 @@ struct Host {
     next: u64,
     editor_request: Option<(u64, Option<String>)>,
     reviews: BTreeMap<String, review::Review>,
-    drafts: BTreeMap<String, String>,
     out: Vec<Json>,
 }
 impl Host {
@@ -109,12 +135,12 @@ impl Host {
         }
     }
     fn workspace(&mut self, p: &Json) {
+        self.flush_drafts(true);
         if let Some(mut r) = self.runner.take() {
             r.shutdown();
         }
         self.tabs.clear();
         self.editor_request = None;
-        self.drafts.clear();
         self.reviews.clear();
         self.active = None;
         self.places.clear();
@@ -147,68 +173,93 @@ impl Host {
         self.runner = Some(r);
     }
     fn refresh(&mut self) {
+        self.restore_copies();
+        self.flush_drafts(false);
+        self.search_results();
         let Some(r) = &mut self.runner else {
             return;
         };
         let changes = r.poll();
-        if changes.is_empty() {
-            return;
-        }
-        let mut redraw = false;
-        for change in changes {
-            match change {
-                Signal::List => redraw = true,
-                Signal::Task(id) => {
-                    if let Some(review) = self.reviews.get_mut(&id)
-                        && let Some(task) = self.runner.as_ref().and_then(|r| r.task(&id))
-                    {
-                        review.finish(task);
+        if !changes.is_empty() {
+            let mut redraw = false;
+            for change in changes {
+                match change {
+                    Signal::List => redraw = true,
+                    Signal::Reply(id, at) => {
+                        if let Some((&tab, _)) = self.tabs.iter().find(|(_, t)| t.task == id)
+                            && !self.stream_reply(tab, at)
+                        {
+                            self.render(tab);
+                        }
                     }
-                    let tabs: Vec<_> = self
-                        .tabs
-                        .iter()
-                        .filter(|(_, t)| t.task == id)
-                        .map(|(k, _)| *k)
-                        .collect();
-                    for tab in tabs {
-                        self.render(tab);
+                    Signal::Task(id) => {
+                        if let Some(review) = self.reviews.get_mut(&id)
+                            && let Some(task) = self.runner.as_ref().and_then(|r| r.task(&id))
+                        {
+                            review.finish(task);
+                        }
+                        let tabs: Vec<_> = self
+                            .tabs
+                            .iter()
+                            .filter(|(_, t)| t.task == id)
+                            .map(|(k, _)| *k)
+                            .collect();
+                        for tab in tabs {
+                            self.advance(tab, false);
+                            self.render(tab);
+                        }
                     }
-                }
-                Signal::Attention(id, why) => {
-                    redraw = true;
-                    if why == Attention::Permission
-                        && self.tabs.values().any(|t| t.task == id && t.auto)
-                        && self.allow_once(&id)
-                    {
-                        continue;
+                    Signal::Attention(id, why) => {
+                        redraw = true;
+                        if why == Attention::Permission
+                            && self.tabs.values().any(|t| t.task == id && t.auto)
+                            && self.allow_once(&id)
+                        {
+                            continue;
+                        }
+                        if why == Attention::Finished
+                            && self
+                                .tabs
+                                .values()
+                                .any(|t| t.task == id && !t.paused && !t.queue.is_empty())
+                        {
+                            continue;
+                        }
+                        // 任务页正开着时，等待确认、失败和完成都显示在页面里，不再另外提醒。
+                        if self
+                            .active
+                            .and_then(|tab| self.tabs.get(&tab))
+                            .is_some_and(|t| t.task == id)
+                        {
+                            continue;
+                        }
+                        let label = match why {
+                            Attention::Permission => self.tr("等待确认", "Needs approval"),
+                            Attention::Failed => self.tr("任务失败", "Task failed"),
+                            Attention::Finished => self.tr("任务完成", "Task finished"),
+                        };
+                        let name = self
+                            .runner
+                            .as_ref()
+                            .and_then(|r| r.task(&id))
+                            .and_then(Task::title)
+                            .unwrap_or("");
+                        self.notify(&format!("{label} · {name}"));
                     }
-                    // 任务页正开着时，等待确认、失败和完成都显示在页面里，不再另外提醒。
-                    if self
-                        .active
-                        .and_then(|tab| self.tabs.get(&tab))
-                        .is_some_and(|t| t.task == id)
-                    {
-                        continue;
-                    }
-                    let label = match why {
-                        Attention::Permission => self.tr("等待确认", "Needs approval"),
-                        Attention::Failed => self.tr("任务失败", "Task failed"),
-                        Attention::Finished => self.tr("任务完成", "Task finished"),
-                    };
-                    let name = self
-                        .runner
-                        .as_ref()
-                        .and_then(|r| r.task(&id))
-                        .and_then(Task::title)
-                        .unwrap_or("");
-                    self.notify(&format!("{label} · {name}"));
                 }
             }
+            if redraw {
+                self.panel();
+            }
         }
-        if redraw {
-            self.panel();
-        }
+        self.tick();
     }
+}
+/// 当前时间（Unix 毫秒）。
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
 }
 /// 任务可以选的工作目录：Winc 打开的那一个排第一，带上它的分支；其余是同一仓库里还在磁盘上的
 /// 别的工作树。
@@ -279,6 +330,7 @@ pub fn run() -> io::Result<()> {
             }
         }
     };
+    host.flush_drafts(true);
     if let Some(r) = &mut host.runner {
         r.shutdown();
     }

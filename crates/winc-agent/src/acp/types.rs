@@ -194,6 +194,8 @@ pub struct Tool {
     pub content: Vec<Content>,
     /// 涉及的文件。
     pub locations: Vec<Location>,
+    /// 是否为 MCP 工具调用。
+    pub mcp: bool,
 }
 
 impl Tool {
@@ -205,6 +207,7 @@ impl Tool {
             status: update.status.unwrap_or(Status::Pending),
             content: update.content.clone().unwrap_or_default(),
             locations: update.locations.clone().unwrap_or_default(),
+            mcp: update.mcp.unwrap_or(false),
         }
     }
 
@@ -224,6 +227,9 @@ impl Tool {
         }
         if let Some(locations) = update.locations {
             self.locations = locations;
+        }
+        if let Some(mcp) = update.mcp {
+            self.mcp = mcp;
         }
     }
 }
@@ -245,6 +251,8 @@ pub struct ToolUpdate {
     pub locations: Option<Vec<Location>>,
     /// 调用的原始输入，写成一行 JSON，在权限请求里原样显示。
     pub input: Option<String>,
+    /// 报告是否标明这是 MCP 工具调用；更新未提及时为 `None`。
+    pub mcp: Option<bool>,
 }
 
 /// 权限选项的种类。
@@ -335,6 +343,8 @@ pub struct ConfigOption {
 pub struct Negotiated {
     /// agent 能否恢复保存的会话。
     pub load_session: bool,
+    /// agent 能否分叉会话（实验性的 `session/fork`）。
+    pub fork_session: bool,
     /// agent 报告的登录方式的名称。
     pub logins: Vec<String>,
     /// agent 报告的名称与版本。

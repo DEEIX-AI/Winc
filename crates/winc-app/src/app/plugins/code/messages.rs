@@ -46,7 +46,12 @@ const MAX_OTHER: usize = 1 << 20;
 /// 请求字符串标识的字节上限。
 const MAX_REQUEST_ID: usize = 1024;
 /// 正文可以超过 [`MAX_OTHER`] 的方法。
-const LARGE_METHODS: &[&str] = &["winc/render", "winc/update", "winc/putImage"];
+const LARGE_METHODS: &[&str] = &[
+    "winc/render",
+    "winc/update",
+    "winc/putImage",
+    "winc/setClipboard",
+];
 /// 标题、按钮文字和列表项最多保留的字符数。
 pub(super) const MAX_TEXT: usize = 2000;
 /// 通知文字最多保留的字符数。
@@ -345,11 +350,6 @@ pub(super) enum Inbound {
         /// 是否为错误。
         error: bool,
     },
-    /// 把文字放入系统剪贴板。
-    SetClipboard {
-        /// 要复制的文字。
-        text: String,
-    },
     /// 页面 `page` 的标签标题，空串表示恢复清单中的标题。
     SetTitle {
         /// 插件内的页面标识。
@@ -363,6 +363,11 @@ pub(super) enum Inbound {
     OpenUrl {
         /// 地址。
         url: String,
+    },
+    /// 把文字写入系统剪贴板。
+    SetClipboard {
+        /// 要复制的文字。
+        text: String,
     },
     /// 在编辑器中打开的文件。
     OpenFile {
@@ -761,21 +766,6 @@ fn notify(params: &Json) -> Result<Inbound, Reason> {
     Ok(Inbound::Notify { message, error })
 }
 
-/// 读取 `winc/setClipboard` 的参数。
-fn set_clipboard(params: &Json) -> Result<Inbound, Reason> {
-    let text = params
-        .get("text")
-        .and_then(Json::as_str)
-        .filter(|text| text.len() <= MAX_BODY)
-        .ok_or(Reason::BadParams {
-            method: "winc/setClipboard",
-            field: "text",
-        })?;
-    Ok(Inbound::SetClipboard {
-        text: text.to_owned(),
-    })
-}
-
 /// 读取 `winc/setTitle` 的参数。
 fn set_title(params: &Json) -> Result<Inbound, Reason> {
     let bad = |field| Reason::BadParams {
@@ -904,6 +894,17 @@ fn set_colors(params: &Json) -> Result<Inbound, Reason> {
         lines,
         tokens: super::colors::Chunks::read(&tokens),
         dropped,
+    })
+}
+
+/// 读取 `winc/setClipboard` 的参数。
+fn set_clipboard(params: &Json) -> Result<Inbound, Reason> {
+    let text = (params.get("text").and_then(Json::as_str)).ok_or(Reason::BadParams {
+        method: "winc/setClipboard",
+        field: "text",
+    })?;
+    Ok(Inbound::SetClipboard {
+        text: text.to_owned(),
     })
 }
 

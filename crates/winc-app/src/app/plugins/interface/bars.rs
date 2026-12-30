@@ -8,7 +8,7 @@ use super::overflow::{MORE_BUTTON, place_toolbar};
 use super::selection::SelectionKey;
 use super::*;
 use crate::app::bar_buttons::PLACED;
-use winc_theme::{BUTTON, BUTTON_SMALL, TAB_GAP, TAB_HEIGHT};
+use winc_theme::{BUTTON, BUTTON_SMALL, TAB_GAP, TAB_HEIGHT, TOP_BAR};
 
 type ButtonId = (ButtonLocation, usize);
 
@@ -55,6 +55,7 @@ pub(in crate::app) struct WindowInterface {
     context: Option<ButtonContext>,
     buttons: [Vec<VisibleButton>; ButtonLocation::COUNT],
     tab_rects: Vec<(Rect, usize)>,
+    right_rects: Vec<(Rect, usize)>,
     toolbar_rects: Vec<(Rect, usize)>,
     /// 收进工具栏「更多」菜单的按钮。
     pub(super) toolbar_folded: Vec<usize>,
@@ -98,6 +99,7 @@ impl App {
             ui.icon_request = None;
             ui.buttons.iter_mut().for_each(Vec::clear);
             ui.tab_rects.clear();
+            ui.right_rects.clear();
             ui.toolbar_rects.clear();
             ui.toolbar_folded.clear();
             ui.masks.iter_mut().for_each(Vec::clear);
@@ -189,34 +191,36 @@ impl App {
                 renaming: self.lsp_renaming(),
             };
             // 按插件 id 和清单中的顺序取前几个条件成立的按钮，取够后不再判断其余按钮的条件。
-            // 工具栏取全部条件成立的按钮，放不下的收进「更多」菜单。
-            let make = |bar: usize| {
-                let limit = match bar == ButtonLocation::Toolbar as usize {
-                    true => usize::MAX,
-                    false => super::BAR_BUTTONS,
+            // 两个工具栏按可用空间排布。横向工具栏放不下的收进「更多」菜单。
+            let make = |location: ButtonLocation| {
+                let bar = location as usize;
+                let limit = match location {
+                    ButtonLocation::Toolbar | ButtonLocation::RightBar => usize::MAX,
+                    _ => super::BAR_BUTTONS,
                 };
                 all.buttons[bar]
                     .iter()
                     .enumerate()
                     .filter_map(|(index, button)| {
                         let entry = &button.entry;
-                        // 侧栏的按钮在没有打开文档时也显示。
-                        let sidebar = bar == ButtonLocation::Sidebar as usize;
-                        if context.doc.is_none() && !sidebar
+                        if context.doc.is_none() && location.requires_document()
                             || self.plugin_entry_hidden(entry, &input, at).is_some()
                         {
                             return None;
                         }
                         let title = entry.title.clone()?;
                         let svg = button.svg.is_some();
-                        let width = if svg || entry.builtin.is_some() {
-                            if bar == ButtonLocation::Toolbar as usize {
+                        let width = if svg
+                            || entry.builtin.is_some()
+                            || location == ButtonLocation::RightBar
+                        {
+                            if location == ButtonLocation::Toolbar {
                                 BUTTON_SMALL
                             } else {
                                 BUTTON
                             }
                         } else {
-                            let size = if bar == ButtonLocation::TabBar as usize {
+                            let size = if location == ButtonLocation::TabBar {
                                 self.fonts.ui
                             } else {
                                 self.fonts.ui_small
@@ -240,7 +244,7 @@ impl App {
                     .take(limit)
                     .collect()
             };
-            let buttons = std::array::from_fn(make);
+            let buttons = ButtonLocation::ALL.map(make);
             if let Some(plugins) = &mut self.plugins {
                 let ui = &mut plugins.interface;
                 ui.context = Some(context);
@@ -288,7 +292,7 @@ impl App {
         };
         if let Some(proxy) = self.link.proxy.clone() {
             winc_editor::background::spawn_blocking(move || {
-                let _ = proxy.send_event(UserEvent::PluginIcons(render()));
+                let _ = proxy.send_event(UserEvent::PluginIcons(Box::new(render())));
             });
         } else {
             self.receive_plugin_icons(render());
@@ -323,6 +327,10 @@ impl App {
             ButtonLocation::StatusBar => &self.hits.plugin_status,
             ButtonLocation::Sidebar if self.file_tree_shown() => &self.hits.plugin_sidebar,
             ButtonLocation::Sidebar => &[],
+            ButtonLocation::RightBar => self
+                .plugins
+                .as_ref()
+                .map_or(&[], |plugins| plugins.interface.right_rects.as_slice()),
             _ if self.showing_background_pane() => &[],
             ButtonLocation::TabBar => self
                 .plugins
@@ -332,6 +340,32 @@ impl App {
                 .plugins
                 .as_ref()
                 .map_or(&[], |plugins| plugins.interface.toolbar_rects.as_slice()),
+        }
+    }
+
+    /// 窗口级工具自上而下排列。右上角有窗口控件时从下一行开始。
+    pub(in crate::app) fn place_right_bar(&mut self) {
+        let Some(plugins) = &mut self.plugins else {
+            return;
+        };
+        let ui = &mut plugins.interface;
+        ui.right_rects.clear();
+        let area = self.layout.right_bar;
+        if area.w <= 0.0 {
+            return;
+        }
+        let x = area.x + (area.w - BUTTON) / 2.0;
+        let mut y = self.layout.top_bar.y + (TOP_BAR - BUTTON) / 2.0;
+        if self.layout.controls.w > 0.0 {
+            y += TOP_BAR;
+        }
+        for button in &ui.buttons[ButtonLocation::RightBar as usize] {
+            if y + BUTTON > area.bottom() {
+                break;
+            }
+            ui.right_rects
+                .push((Rect::new(x, y, BUTTON, BUTTON), button.index));
+            y += BUTTON + TAB_GAP * 2.0;
         }
     }
 
@@ -437,7 +471,8 @@ impl App {
     pub(in crate::app) fn plugin_button_at(&self, x: f32, y: f32) -> Option<ButtonId> {
         let hit =
             |bar| winc_layout::hit(self.plugin_button_rects(bar), x, y).map(|index| (bar, index));
-        hit(ButtonLocation::TabBar)
+        hit(ButtonLocation::RightBar)
+            .or_else(|| hit(ButtonLocation::TabBar))
             .or_else(|| hit(ButtonLocation::Toolbar))
             .or_else(|| hit(ButtonLocation::Sidebar))
             .or_else(|| {
@@ -471,16 +506,21 @@ impl App {
         (self.plugin_button_command(bar, index)).is_some_and(|id| self.button_command_running(id))
     }
 
+    /// 按钮指向的面板页面是否已展开。
+    pub(crate) fn plugin_button_selected(&self, bar: ButtonLocation, index: usize) -> bool {
+        let Some(all) = self.contributions() else {
+            return false;
+        };
+        let Some(button) = all.interface.buttons[bar as usize].get(index) else {
+            return false;
+        };
+        matches!(&button.entry.target, Target::Code(code::CodeTarget::Page { plugin, page })
+            if self.layout.plugin_panel.w > 0.0 && self.panel_page_selected(plugin, page))
+    }
+
     /// 是否有显示着的插件按钮显示为可停止，需要逐帧转动按钮上的圆弧。
     pub(crate) fn plugin_buttons_spinning(&self) -> bool {
-        [
-            ButtonLocation::TabBar,
-            ButtonLocation::Toolbar,
-            ButtonLocation::StatusBar,
-            ButtonLocation::Sidebar,
-        ]
-        .into_iter()
-        .any(|bar| {
+        ButtonLocation::ALL.into_iter().any(|bar| {
             (self.plugin_button_rects(bar).iter())
                 .any(|&(_, index)| index != MORE_BUTTON && self.plugin_button_running(bar, index))
         })

@@ -938,7 +938,7 @@ impl App {
             UserEvent::PluginLargeSelection(selection) => {
                 self.receive_large_plugin_selection(selection)
             }
-            UserEvent::PluginIcons(icons) => self.receive_plugin_icons(icons),
+            UserEvent::PluginIcons(icons) => self.receive_plugin_icons(*icons),
             UserEvent::PluginCommandFinished(done) => self.finish_background_plugin_command(*done),
             UserEvent::PluginCommandOutput => self.drain_plugin_output(),
             UserEvent::CodePlugin(plugin) => self.code_wake(&plugin),

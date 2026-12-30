@@ -13,7 +13,8 @@ pub use decode::{Meaning, auth_required, meaning, negotiated, session, sign_in_w
 pub use types::*;
 
 pub(crate) use encode::{
-    cancel, config, initialize, load_session, mode, model, new_session, permission, prompt,
+    cancel, config, fork_session, initialize, load_session, mode, model, new_session, permission,
+    prompt,
 };
 
 /// `initialize` 请求。
@@ -22,6 +23,8 @@ pub const INITIALIZE: &str = "initialize";
 pub const NEW_SESSION: &str = "session/new";
 /// `session/load` 请求。
 pub const LOAD_SESSION: &str = "session/load";
+/// `session/fork` 请求（实验性）。
+pub const FORK_SESSION: &str = "session/fork";
 /// `session/prompt` 请求。
 pub const PROMPT: &str = "session/prompt";
 /// `session/cancel` 通知。
@@ -69,6 +72,9 @@ mod tests {
             Some("ses_1")
         );
         assert_eq!(new_session("C:/work").get("sessionId"), None);
+        let fork = fork_session("C:/work", "ses_1");
+        assert_eq!(fork.get("cwd").and_then(Json::as_str), Some("C:/work"));
+        assert_eq!(fork.get("sessionId").and_then(Json::as_str), Some("ses_1"));
 
         assert_eq!(
             permission(Some("allow")),
@@ -99,6 +105,7 @@ mod tests {
                 path: "/w/a.rs".to_owned(),
                 line: Some(3),
             }],
+            mcp: true,
         };
         assert_eq!(Tool::load(&tool.save()), Some(tool));
 

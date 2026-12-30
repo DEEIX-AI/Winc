@@ -135,6 +135,10 @@ pub fn negotiated(result: &Json) -> Option<Negotiated> {
     });
     Some(Negotiated {
         load_session: capabilities.get("loadSession").and_then(Json::as_bool) == Some(true),
+        fork_session: capabilities
+            .get("sessionCapabilities")
+            .and_then(|caps| caps.get("fork"))
+            .is_some_and(|fork| matches!(fork, Json::Object(_)) || fork.as_bool() == Some(true)),
         logins: list(result, "authMethods")
             .iter()
             .filter_map(|method| text(method, "name").map(str::to_owned))
@@ -289,9 +293,11 @@ pub fn tool(value: &Json) -> Option<ToolUpdate> {
         None | Some(Json::Null) => None,
         Some(input) => Some(input.compact()),
     };
+    let title = text(value, "title").map(clip_title);
     Some(ToolUpdate {
         id: text(value, "toolCallId")?.to_owned(),
-        title: text(value, "title").map(clip_title),
+        mcp: mcp_tool(value, title.as_deref()),
+        title,
         kind: text(value, "kind").map(|kind| ToolKind::parse(Some(kind))),
         status: Status::parse(text(value, "status")),
         content: value
@@ -314,6 +320,32 @@ pub fn tool(value: &Json) -> Option<ToolUpdate> {
             }),
         input,
     })
+}
+
+/// 工具调用是否来自 MCP：适配器在 `_meta` 或名称里标出，或者标题以 `MCP ` 开头。
+fn mcp_tool(value: &Json, title: Option<&str>) -> Option<bool> {
+    let meta = value.get("_meta");
+    let flagged = meta.is_some_and(|meta| {
+        meta.get("is_mcp_tool_call").and_then(Json::as_bool) == Some(true)
+            || meta
+                .get("jetbrains")
+                .and_then(|jetbrains| jetbrains.get("air"))
+                .is_some_and(|air| {
+                    air.get("is_mcp_tool_call").and_then(Json::as_bool) == Some(true)
+                        || air.get("mcp").is_some()
+                })
+            || meta
+                .get("claudeCode")
+                .and_then(|code| code.get("toolName"))
+                .and_then(Json::as_str)
+                .is_some_and(|name| name.starts_with("mcp__"))
+    });
+    let named = value
+        .get("name")
+        .and_then(Json::as_str)
+        .is_some_and(|name| name.starts_with("mcp__"));
+    let titled = title.is_some_and(|title| title.starts_with("MCP "));
+    (flagged || named || titled).then_some(true)
 }
 
 /// 读取工具调用的一段内容。
@@ -493,8 +525,17 @@ mod tests {
         .unwrap())
         .unwrap();
         assert!(negotiated.load_session);
+        assert!(!negotiated.fork_session);
         assert_eq!(negotiated.logins, ["Login"]);
         assert_eq!(negotiated.about.as_deref(), Some("Agent 1.0"));
+        let forked = self::negotiated(
+            &Json::parse(
+                r#"{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"fork":{}}}}"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(forked.fork_session);
         assert!(
             self::negotiated(&Json::parse(r#"{"protocolVersion":2,"info":{}}"#).unwrap()).is_none()
         );
@@ -512,5 +553,31 @@ mod tests {
             "Error: please run `claude auth login` before using ACP mode"
         ));
         assert!(!sign_in_words("command not found: claude"));
+    }
+
+    /// MCP 工具调用从适配器标记、工具名称或标题认出。
+    #[test]
+    fn mcp_tool_calls_are_recognized() {
+        let read = |json: &str| tool(&Json::parse(json).unwrap()).unwrap();
+        assert_eq!(
+            read(r#"{"toolCallId":"c","title":"Magpie: Find tools","_meta":{"is_mcp_tool_call":true}}"#).mcp,
+            Some(true)
+        );
+        assert_eq!(
+            read(r#"{"toolCallId":"c","title":"Find tools","_meta":{"claudeCode":{"toolName":"mcp__magpie__find"}}}"#).mcp,
+            Some(true)
+        );
+        assert_eq!(
+            read(r#"{"toolCallId":"c","name":"mcp__magpie__find","title":"Find tools"}"#).mcp,
+            Some(true)
+        );
+        assert_eq!(
+            read(r#"{"toolCallId":"c","title":"MCP Magpie Find tools"}"#).mcp,
+            Some(true)
+        );
+        assert_eq!(
+            read(r#"{"toolCallId":"c","title":"Run tests","kind":"execute"}"#).mcp,
+            None
+        );
     }
 }

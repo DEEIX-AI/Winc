@@ -2,6 +2,26 @@
 use super::*;
 use crate::acp::{Content, PermissionKind};
 impl Host {
+    fn toggle_archive_from_panel(&mut self, key: &str) {
+        let blocked = self
+            .tabs
+            .values()
+            .find(|tab| tab.task == key)
+            .is_some_and(|tab| !tab.queue.is_empty());
+        let Some(r) = &mut self.runner else {
+            return;
+        };
+        let Some(task) = r.task(key) else {
+            return;
+        };
+        if blocked || task.elsewhere || task.turn.is_some() {
+            return;
+        }
+        if r.manage(key, Change::Archive(!task.archived)).is_ok() {
+            self.panel();
+        }
+    }
+
     fn open_file(&mut self, path: PathBuf) {
         self.send("winc/openFile", obj([("path", s(path.to_string_lossy()))]));
     }
@@ -13,13 +33,94 @@ impl Host {
         let agent = catalog::find(&self.preferred).map_or("claude", |a| a.id);
         if let Some(task) = r.create(agent, &self.root) {
             let file = r.file(&task.id);
-            if !draft.is_empty() {
-                self.drafts.insert(task.id, draft);
+            if !draft.is_empty() && !r.persist_draft(&task.id, Some(&obj([("text", s(draft))]))) {
+                self.notify(self.tr("无法保存选区草稿", "Could not save the selection draft"));
             }
             self.open_file(file);
         } else {
             self.notify(self.tr("无法创建会话文件", "Could not create session file"));
         }
+    }
+    /// 复制消息 `id` 指向的文字（自己的消息或一轮结束时的助手回复）到系统剪贴板。
+    fn copy(&mut self, tab: u64, id: &str) {
+        let text = (|| {
+            let task = self.runner.as_ref()?.task(&self.tabs.get(&tab)?.task)?;
+            let entries = task.timeline.entries();
+            if let Some(i) = number(id, "copy-user-") {
+                return match entries.get(i) {
+                    Some(Entry::User { text, .. }) => Some(text.clone()),
+                    _ => None,
+                };
+            }
+            let i = number(id, "copy-reply-")?;
+            matches!(entries.get(i), Some(Entry::End(_)))
+                .then(|| pages::reply_copy_text(entries, i))
+                .flatten()
+        })();
+        if let Some(text) = text {
+            self.send("winc/setClipboard", obj([("text", s(&text))]));
+            self.copied(tab, id);
+        }
+    }
+    /// 复制之后按钮换成对勾，提示改为「已复制」，过 [`pages::COPIED`] 再换回来。同一时间只标出
+    /// 最后复制的那一个；对勾还显示着时再点一次只延长停留的时间。
+    fn copied(&mut self, tab: u64, id: &str) {
+        let Some(t) = self.tabs.get_mut(&tab) else {
+            return;
+        };
+        let (tip, shown) = match &t.copied {
+            Some(shown) if shown.id == id => (shown.tip.clone(), true),
+            _ => {
+                let Some(node) = t.previous.iter().find_map(|node| pages::find(node, id)) else {
+                    return;
+                };
+                (text(node, "text").unwrap_or_default().to_owned(), false)
+            }
+        };
+        let previous = t.copied.take().filter(|shown| shown.id != id);
+        t.copied = Some(Copied {
+            id: id.to_owned(),
+            tip: tip.clone(),
+            until: std::time::Instant::now() + pages::COPIED,
+        });
+        if let Some(shown) = previous {
+            let node = self.copy_button(&shown.id, &shown.tip, false);
+            self.replace(tab, &shown.id, node);
+        }
+        if !shown {
+            let node = self.copy_button(id, &tip, true);
+            self.replace(tab, id, node);
+        }
+    }
+    /// 对勾显示够了时间，换回复制图标。
+    pub(super) fn restore_copies(&mut self) {
+        let now = std::time::Instant::now();
+        let due: Vec<(u64, String, String)> = self
+            .tabs
+            .iter_mut()
+            .filter_map(|(tab, t)| {
+                if !t.copied.as_ref().is_some_and(|shown| now >= shown.until) {
+                    return None;
+                }
+                t.copied.take().map(|shown| (*tab, shown.id, shown.tip))
+            })
+            .collect();
+        for (tab, id, tip) in due {
+            let node = self.copy_button(&id, &tip, false);
+            self.replace(tab, &id, node);
+        }
+    }
+    /// 只换掉页面上的一个节点，同步本地渲染快照，使下一次完整刷新仍可比较。
+    fn replace(&mut self, tab: u64, id: &str, node: Json) {
+        let Some(slot) = self
+            .tabs
+            .get_mut(&tab)
+            .and_then(|t| t.previous.iter_mut().find_map(|n| pages::find_mut(n, id)))
+        else {
+            return;
+        };
+        *slot = node.clone();
+        self.update(tab, "task", id, node);
     }
     pub(super) fn allow_once(&mut self, id: &str) -> bool {
         let Some(r) = &mut self.runner else {
@@ -66,6 +167,15 @@ impl Host {
             self.read_selection(p);
             return;
         }
+        if method == "winc/activeEditorChanged" {
+            let next = (page == "task" && text(p, "plugin") == Some(PLUGIN)).then_some(tab);
+            if self.active != next {
+                // 离开任务时立即写入，不能依赖下一次定时保存。
+                self.flush_drafts(true);
+                self.active = next;
+            }
+            return;
+        }
         if page == "agents" {
             match (method, id) {
                 ("winc/pageOpened", _) => {
@@ -80,6 +190,9 @@ impl Host {
                     self.search = value.into();
                     self.panel();
                 }
+                ("winc/click", id) if id.starts_with("archive:") => {
+                    self.toggle_archive_from_panel(&id["archive:".len()..]);
+                }
                 ("winc/click", "tasks") => {
                     if let Some(r) = &self.runner
                         && let Some(key) = text(p, "item")
@@ -92,13 +205,12 @@ impl Host {
             }
             return;
         }
-        if method == "winc/activeEditorChanged" {
-            // 记下当前标签是不是本插件的任务页：是的话，需要留意的事用户正看着，不再另行提醒。
-            // 标签号照记，`winc/pageOpened` 可能还在路上。
-            self.active = (page == "task" && text(p, "plugin") == Some(PLUGIN)).then_some(tab);
+        if page != "task" {
             return;
         }
-        if page != "task" {
+        if method == "winc/click" && (id.starts_with("copy-user-") || id.starts_with("copy-reply-"))
+        {
+            self.copy(tab, id);
             return;
         }
         if method == "winc/pageOpened" {
@@ -108,15 +220,26 @@ impl Host {
                 && paths::same(&path, &r.file(key))
                 && r.open(key)
             {
-                self.tabs.insert(
-                    tab,
-                    Tab {
-                        task: key.into(),
-                        draft: self.drafts.remove(key).unwrap_or_default(),
-                        width: count(p, "width").unwrap_or(520),
-                        ..Tab::default()
-                    },
+                if self.tabs.values().any(|t| t.task == key) {
+                    if self.tabs.get(&tab).is_some_and(|t| t.task == key) {
+                        return;
+                    }
+                    self.draw(
+                        tab,
+                        "task",
+                        vec![pages::label(self.tr(
+                            "任务已在其他标签打开。",
+                            "Task already open in another tab.",
+                        ))],
+                    );
+                    return;
+                }
+                let t = Tab::load(
+                    r.task(key).unwrap(),
+                    r.draft(key),
+                    count(p, "width").unwrap_or(520),
                 );
+                self.tabs.insert(tab, t);
                 self.render(tab);
             } else {
                 let msg = self.tr(
@@ -127,19 +250,10 @@ impl Host {
             }
             return;
         }
-        if method == "winc/click"
-            && let Some(i) = number(id, "user-copy-")
-            && let Some(text) = self
-                .runner
-                .as_ref()
-                .and_then(|runner| runner.task(&self.tabs.get(&tab)?.task))
-                .and_then(|task| task.timeline.entries().get(i))
-                .and_then(|entry| match entry {
-                    Entry::User { text, .. } => Some(text.as_str()),
-                    _ => None,
-                })
-        {
-            self.send("winc/setClipboard", obj([("text", s(text))]));
+        if method == "winc/pageClosed" {
+            self.flush_drafts(true);
+        }
+        if self.renaming(tab, method, id, p) {
             return;
         }
         let (Some(t), Some(r)) = (self.tabs.get_mut(&tab), &mut self.runner) else {
@@ -151,6 +265,9 @@ impl Host {
                 && t.width != width
             {
                 t.width = width;
+                if width < 380 {
+                    t.usage_open = false;
+                }
                 self.render(tab);
             }
             return;
@@ -168,14 +285,33 @@ impl Host {
         let Some(task) = r.task(&key).filter(|t| !t.elsewhere) else {
             return;
         };
+        if matches!(method, "winc/click" | "winc/submit") && id != "history-confirm" {
+            t.history = None;
+        }
+        // 名称、归档和删除的图标在标题旁；已归档的任务也能改名或恢复。
+        if method == "winc/click"
+            && matches!(
+                id,
+                "rename" | "archive" | "delete" | "delete-cancel" | "delete-confirm"
+            )
+        {
+            self.manage_task(tab, id);
+            return;
+        }
+        if task.archived
+            && !id.starts_with("diff-")
+            && !id.starts_with("review-")
+            && !id.starts_with("file-")
+        {
+            return;
+        }
         let index = count(p, "value").map(|n| n as usize);
         match (method, id) {
             ("winc/input", "prompt") => {
+                t.submitted = None;
                 t.draft = value.into();
-                let hits = context::candidates(&task.cwd, value);
-                if hits != t.mentions {
-                    t.mentions = hits;
-                    self.render(tab);
+                if t.search(&task.cwd) {
+                    self.render_composer(tab);
                 }
                 return;
             }
@@ -183,30 +319,173 @@ impl Host {
                 let browse = id.starts_with("browse-");
                 let Some(path) = number(id, if browse { "browse-" } else { "mention-" })
                     .and_then(|i| t.mentions.get(i))
+                    .cloned()
                 else {
                     return;
                 };
-                let Some(new) = context::insert(&t.draft, path, browse) else {
+                let Some((at, _)) = context::query(&t.draft) else {
                     return;
                 };
+                let mut new = t.draft[..at].to_owned();
+                if browse {
+                    let reference = context::reference(&path);
+                    new.push_str(reference.trim_end_matches('"'));
+                    if new.chars().count() > 10_000 {
+                        return;
+                    }
+                } else if !t.paths.contains(&path) {
+                    if t.paths.len() >= 32 {
+                        self.notify(self.tr("最多引用 32 个路径", "Up to 32 references"));
+                        return;
+                    }
+                    t.paths.push(path);
+                }
                 let old = std::mem::replace(&mut t.draft, new.clone());
-                t.mentions = context::candidates(&task.cwd, &new);
+                t.search(&task.cwd);
                 self.replace_prompt(tab, old, new);
                 self.render(tab);
                 return;
             }
-            ("winc/drop", "composer") => {
-                t.mentions.clear();
-                let old = t.draft.clone();
-                for path in list(p, "paths").iter().filter_map(Json::as_str) {
-                    if !t.draft.is_empty() {
-                        t.draft.push(' ');
-                    }
-                    t.draft.push_str(path);
+            ("winc/click", _) if id.starts_with("detach-") => {
+                if let Some(i) = number(id, "detach-").filter(|&i| i < t.paths.len()) {
+                    t.paths.remove(i);
+                    t.changed();
                 }
-                let new = t.draft.clone();
-                self.replace_prompt(tab, old, new);
+            }
+            ("winc/drop", "composer") => {
+                for path in list(p, "paths").iter().filter_map(Json::as_str) {
+                    let path = paths::relative(path, &task.cwd);
+                    if t.paths.len() < 32
+                        && !t.paths.contains(&path)
+                        && !path.contains(char::is_control)
+                    {
+                        t.paths.push(path);
+                        t.changed();
+                    }
+                }
+            }
+            ("winc/click", "history-cancel") => {}
+            ("winc/click", "history-confirm") => {
+                let Some((i, resend)) = t.history.take() else {
+                    return;
+                };
+                if !t.can_rewind(task)
+                    || self.reviews.get(&key).is_some_and(review::Review::pending)
+                {
+                    self.render(tab);
+                    return;
+                }
+                let Some(Entry::User { text, .. }) = task.timeline.entries().get(i) else {
+                    return;
+                };
+                let body = text.clone();
+                if !r.rewind(&key, i, resend) {
+                    self.notify(self.tr(
+                        "无法保存，已保留原对话",
+                        "Could not save. Conversation unchanged.",
+                    ));
+                } else {
+                    t.copied = None;
+                    t.submitted = None;
+                    if resend && !self.deliver(tab, &body, false) {
+                        self.notify(self.tr(
+                            "重发失败，请检查智能体状态",
+                            "Could not resend. Check the agent status.",
+                        ));
+                    }
+                }
+            }
+            ("winc/click", _)
+                if id.starts_with("user-rollback-")
+                    || id.starts_with("user-rerun-")
+                    || id.starts_with("regenerate-") =>
+            {
+                let Some(i) = number(id, "user-rollback-")
+                    .or_else(|| number(id, "user-rerun-"))
+                    .or_else(|| number(id, "regenerate-"))
+                else {
+                    return;
+                };
+                if t.can_rewind(task)
+                    && t.previous
+                        .iter()
+                        .any(|node| pages::find(node, id).is_some())
+                {
+                    t.confirm_delete = false;
+                    t.history = Some((i, !id.starts_with("user-rollback-")));
+                }
+            }
+            ("winc/click", _) if id.starts_with("edit-user-") => {
+                if let Some(i) = number(id, "edit-user-")
+                    && let Some(Entry::User { text, .. }) = task.timeline.entries().get(i)
+                {
+                    if text.chars().count() > 10_000 {
+                        self.notify(self.tr("消息过长，无法编辑", "Message too long to edit"));
+                        return;
+                    }
+                    // 已有编辑中的消息时不动它：焦点还停在编辑图标上时按回车会再次点到这里。
+                    if t.edit.is_none() {
+                        t.edit = Some((i, text.clone()));
+                    }
+                }
+            }
+            ("winc/click", _) if id.starts_with("fork-reply-") => {
+                let Some(i) = number(id, "fork-reply-") else {
+                    return;
+                };
+                match r.fork(&key, i) {
+                    Ok(task) => {
+                        let file = r.file(&task.id);
+                        self.open_file(file);
+                    }
+                    Err(error) => {
+                        let message =
+                            match error {
+                                ForkError::Unsupported => self.tr(
+                                    "该智能体不支持分叉会话",
+                                    "This agent does not support forking",
+                                ),
+                                ForkError::Busy => self
+                                    .tr("任务正忙，暂时不能分叉", "Task is busy; cannot fork now"),
+                                ForkError::Stale => self
+                                    .tr("只能从最新一轮分叉", "Only the latest turn can be forked"),
+                                _ => self.tr("无法分叉任务", "Could not fork task"),
+                            };
+                        self.notify(message);
+                    }
+                }
                 return;
+            }
+            ("winc/input", "revision") => {
+                if let Some((_, v)) = &mut t.edit {
+                    *v = value.into();
+                }
+                return;
+            }
+            ("winc/click", "discard-edit") => {
+                t.edit = None;
+                t.refocus = true;
+            }
+            ("winc/submit", "revision") => {
+                if let Some((_, v)) = &mut t.edit {
+                    *v = value.into();
+                }
+                self.submit(tab, true);
+                return;
+            }
+            ("winc/click", "resume-queue") => {
+                self.advance(tab, true);
+                self.render(tab);
+                return;
+            }
+            ("winc/click", _) if id.starts_with("dequeue-") => {
+                t.queue
+                    .retain(|(token, _)| token != &id["dequeue-".len()..]);
+                if t.queue.is_empty() {
+                    t.paused = false;
+                }
+                t.changed();
+                self.flush_drafts(true);
             }
             ("winc/click", "options") => t.options_open = !t.options_open,
             ("winc/paste", "prompt") => {
@@ -221,47 +500,41 @@ impl Host {
                 }
             }
             ("winc/click", "clear") => t.images.clear(),
-            ("winc/submit", "prompt") | ("winc/click", "send") => {
-                if method == "winc/submit" {
-                    t.draft = value.into();
-                }
-                if !matches!(task.state, State::Ready | State::Failed { .. }) {
+            ("winc/click", "send" | "enqueue") => {
+                // 编辑消息时，发送按钮发出的是修改后的那条消息。
+                let edit = t.edit.is_some();
+                self.submit(tab, edit);
+                return;
+            }
+            ("winc/submit", "prompt") => {
+                // 输入框收到 setInput 前连续按回车，只有第一次提交生效。
+                if t.submitted.as_deref() == Some(value)
+                    && t.paths.is_empty()
+                    && t.images.is_empty()
+                {
                     return;
                 }
-                if self.reviews.get(&key).is_some_and(review::Review::pending) {
-                    self.notify(self.tr("请等待撤销完成", "Wait for the undo to finish"));
-                    return;
-                }
-                let mut prompt = t.draft.clone();
-                if !t.images.is_empty() {
-                    prompt.push_str(&format!(" [📎 × {}]", t.images.len()));
-                }
-                if prompt.trim().is_empty() {
-                    return;
-                }
-                let baseline = review::Baseline::capture(task);
-                if !t.images.is_empty() {
-                    r.attach(&key, std::mem::take(&mut t.images));
-                }
-                if r.prompt(&key, &prompt).is_ok() {
-                    self.reviews.entry(key.clone()).or_default().begin(baseline);
-                    t.mentions.clear();
-                    t.options_open = false;
-                    let old = std::mem::take(&mut t.draft);
-                    self.replace_prompt(tab, old, String::new());
-                }
+                t.draft = value.into();
+                t.changed();
+                self.submit(tab, false);
                 return;
             }
             ("winc/click", "usage") => {
-                if let Some((used, size)) = task.usage
-                    && size > 0
-                {
-                    let message = self.usage_tip(used, size);
-                    self.notify(&message);
+                if task.usage.is_some_and(|(_, size)| size > 0) && t.width >= 380 {
+                    t.usage_open = !t.usage_open;
+                    self.render_composer(tab);
                 }
                 return;
             }
-            ("winc/click", "stop") => r.cancel(&key),
+            ("winc/click", "usage-close") => {
+                t.usage_open = false;
+                self.render_composer(tab);
+                return;
+            }
+            ("winc/click", "stop") => {
+                t.paused = !t.queue.is_empty();
+                r.cancel(&key);
+            }
             ("winc/change", "approval") => {
                 t.auto = index == Some(1);
             }
@@ -275,7 +548,9 @@ impl Host {
                 if let Some(place) = index.and_then(|i| self.places.get(i)) {
                     let agent = task.agent.clone();
                     if r.prepare(&key, &agent, &place.path) {
-                        t.mentions = context::candidates(&place.path, &t.draft);
+                        t.paths.clear();
+                        t.lookup = Default::default();
+                        t.search(&place.path);
                     }
                 }
             }
@@ -312,24 +587,7 @@ impl Host {
                 return;
             }
             ("winc/click", _) => {
-                if let Some(i) = number(id, "user-edit-") {
-                    if let Some(text) = r.edit(&key, i) {
-                        let old = t.draft.clone();
-                        t.draft = text.clone();
-                        self.replace_prompt(tab, old, text);
-                    }
-                    return;
-                } else if let Some(i) = number(id, "user-rollback-") {
-                    r.rollback(&key, i);
-                    return;
-                } else if number(id, "user-rerun-").is_some() || number(id, "regenerate-").is_some()
-                {
-                    let i = number(id, "user-rerun-").or_else(|| number(id, "regenerate-"));
-                    if let Some(i) = i {
-                        r.rerun(&key, i);
-                    }
-                    return;
-                } else if let Some((token, choice)) =
+                if let Some((token, choice)) =
                     id.strip_prefix("answer-").and_then(|a| a.rsplit_once('-'))
                 {
                     r.answer(&key, token, choice.parse().ok());
@@ -376,7 +634,53 @@ impl Host {
         }
         self.render(tab);
     }
-    fn replace_prompt(&mut self, tab: u64, old: String, new: String) {
+
+    /// 改名中的输入框收到的事件：回车保存，`Esc` 放弃；输入框失去焦点时也保存，即焦点通知里
+    /// 换成了别的控件、标签关了，或别的节点收到了点击、提交、按键和改动。返回真表示事件已处理
+    /// 完；返回假表示名称已保存，事件留给调用方照常处理。只改文字、粘贴、拖放和页面自身的移动
+    /// 缩放不动焦点。
+    fn renaming(&mut self, tab: u64, method: &str, id: &str, p: &Json) -> bool {
+        if !self.tabs.get(&tab).is_some_and(|t| t.rename.is_some()) {
+            return false;
+        }
+        if id == "rename" {
+            // 回车带着输入框里的文字。
+            if let Some(value) = text(p, "value")
+                && let Some(t) = self.tabs.get_mut(&tab)
+            {
+                t.rename = Some(value.to_owned());
+            }
+            match method {
+                "winc/input" => return true,
+                "winc/submit" => {
+                    self.finish_rename(tab, true, false);
+                    return true;
+                }
+                "winc/key" => {
+                    self.finish_rename(tab, text(p, "key") != Some("escape"), true);
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        match method {
+            "winc/input" | "winc/paste" | "winc/drop" | "winc/pageResized" | "winc/pageMoved" => {
+                false
+            }
+            "winc/focused" => {
+                if id != "rename" {
+                    self.finish_rename(tab, true, true);
+                }
+                true
+            }
+            _ => {
+                self.finish_rename(tab, true, true);
+                false
+            }
+        }
+    }
+
+    pub(super) fn replace_prompt(&mut self, tab: u64, old: String, new: String) {
         self.send(
             "winc/setInput",
             obj([

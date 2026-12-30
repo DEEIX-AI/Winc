@@ -8,7 +8,9 @@ use winc_config::Json;
 use super::super::marks::file_kind;
 use super::super::messages::{MAX_INTEGER, integer, plain};
 use super::{MAX_TOOLTIP, Reader, flag};
-use crate::app::plugins::pages::{ButtonImage, ItemIcon, ItemTree, MAX_TREE_DEPTH, TreeItem};
+use crate::app::plugins::pages::{
+    ButtonImage, CodeAction, ItemIcon, ItemTree, MAX_TREE_DEPTH, TreeItem,
+};
 
 /// 项的标识最多的字符数。文件路径可以直接用作标识，因此比节点的标识长。
 pub(in crate::app::plugins::code) const MAX_ITEM_ID: usize = 1024;
@@ -79,6 +81,33 @@ impl<'j> Items<'_, '_, 'j> {
         let detail = self.text(item, "detail", MAX_ITEM_TEXT);
         let tip = self.text(item, "tooltip", MAX_TOOLTIP);
         let icon = self.icon(item);
+        let actions =
+            item.get("actions")
+                .and_then(Json::as_array)
+                .map(|actions| {
+                    actions
+                        .iter()
+                        .filter_map(|action| {
+                            let id = action.get("id").and_then(Json::as_str).filter(|id| {
+                                !id.is_empty() && id.chars().nth(MAX_ITEM_ID).is_none()
+                            })?;
+                            let icon = action
+                                .get("icon")
+                                .and_then(|icon| self.reader.icons.get(icon))?;
+                            let tooltip = action
+                                .get("tooltip")
+                                .and_then(Json::as_str)
+                                .filter(|tip| !tip.trim().is_empty())
+                                .map(Arc::from);
+                            Some(CodeAction {
+                                id: Arc::from(id),
+                                icon,
+                                tooltip,
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
         let id: Arc<str> = Arc::from(id);
         if !self.ids.insert(Arc::clone(&id)) {
             return None;
@@ -93,6 +122,7 @@ impl<'j> Items<'_, '_, 'j> {
             icon,
             mark: item.get("mark").and_then(Json::as_str).and_then(file_kind),
             count: integer(item.get("count"), 0.0, MAX_INTEGER),
+            actions: actions.into(),
             tip: (tip.filter(|tip| !tip.trim().is_empty())).map(Arc::from),
             depth,
             parent,

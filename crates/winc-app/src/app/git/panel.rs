@@ -598,8 +598,8 @@ impl App {
         if !shown {
             return;
         }
-        // 左右与侧栏、编辑区的卡片对齐：窗口两侧各留 `ISLAND_MARGIN`。
-        let (left, right) = (ISLAND_MARGIN, l.window.right() - ISLAND_MARGIN);
+        // 左右与侧栏、编辑区的卡片对齐，给右侧工具栏留出位置。
+        let (left, right) = (ISLAND_MARGIN, l.editor.right());
         let bottom = l.editor.bottom();
         if full {
             let top = l.top_bar.bottom();

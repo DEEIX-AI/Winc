@@ -97,6 +97,8 @@ pub struct Session {
     pub about: Option<String>,
     /// 配置选项：模型、推理档位、权限模式等。
     pub options: Vec<ConfigOption>,
+    /// agent 是否支持分叉会话。
+    pub fork: bool,
 }
 
 /// 一轮的进展。
@@ -156,6 +158,8 @@ pub struct Task {
     pub cwd: PathBuf,
     /// 标题；没有消息时为 `None`。
     pub title: Option<String>,
+    /// 已归档的任务可查看，恢复后才能继续发消息。
+    pub archived: bool,
     /// 创建的时间（Unix 毫秒）。
     pub created: u64,
     /// 最近一次变化的时间（Unix 毫秒）。
@@ -164,6 +168,8 @@ pub struct Task {
     pub state: State,
     /// agent 一侧的会话；还没有建立时为 `None`。
     pub session: Option<Session>,
+    /// 回滚后要带入新会话的历史前缀长度。旧会话仅保留配置，不能恢复。
+    pub(crate) restart_at: Option<usize>,
     /// 会话记录。
     pub timeline: Timeline,
     /// 上下文的占用：已用与总量；agent 没有报告时为 `None`。
@@ -186,10 +192,12 @@ impl Task {
             agent: agent.to_owned(),
             cwd: cwd.to_path_buf(),
             title: None,
+            archived: false,
             created: now,
             updated: now,
             state: State::Ready,
             session: None,
+            restart_at: None,
             timeline: Timeline::default(),
             usage: None,
             changes: None,
@@ -239,6 +247,11 @@ impl Task {
             ("created", Json::Number(self.created as f64)),
             ("updated", Json::Number(self.updated as f64)),
             (
+                "restartAt",
+                self.restart_at
+                    .map_or(Json::Null, |at| Json::Number(at as f64)),
+            ),
+            (
                 "session",
                 self.session
                     .as_ref()
@@ -261,6 +274,7 @@ impl Task {
                     .unwrap_or(Json::Null),
             ),
             ("reviewed", Json::Bool(self.reviewed)),
+            ("archived", Json::Bool(self.archived)),
             ("entries", self.timeline.save()),
         ];
         if let State::Failed { fail, detail } = &self.state {
@@ -280,7 +294,9 @@ impl Task {
                 .map(|n| n as u64)
         };
         let mut timeline = Timeline::load(value);
-        let interrupted = timeline.settle();
+        let restart_at = number("restartAt").map(|n| n as usize);
+        // 回滚停在用户消息上，尚未发出下一轮。
+        let interrupted = timeline.settle() && restart_at != Some(timeline.entries().len());
         let mut task = Self {
             id: text(value, "id")?.to_owned(),
             agent: text(value, "agent")?.to_owned(),
@@ -296,6 +312,7 @@ impl Task {
                 None => State::Ready,
             },
             session: value.get("session").and_then(Session::load),
+            restart_at,
             usage: value
                 .get("usage")
                 .and_then(Json::as_array)
@@ -307,6 +324,10 @@ impl Task {
                     }
                 }),
             changes: value.get("changes").and_then(Changes::load),
+            archived: value
+                .get("archived")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
             reviewed: value.get("reviewed").and_then(Json::as_bool) == Some(true),
             elsewhere: false,
             turn: None,
@@ -346,6 +367,7 @@ impl Session {
                 "options",
                 Json::Array(self.options.iter().map(ConfigOption::save).collect()),
             ),
+            ("fork", Json::Bool(self.fork)),
         ])
     }
 
@@ -358,6 +380,7 @@ impl Session {
                 .iter()
                 .map(ConfigOption::load)
                 .collect(),
+            fork: value.get("fork").and_then(Json::as_bool) == Some(true),
         })
     }
 }

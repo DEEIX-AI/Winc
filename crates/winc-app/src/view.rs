@@ -298,8 +298,22 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
     if !partial || frame.damaged(layout.git_panel) {
         git::panel::draw_git_panel(app, frame);
     }
+    if layout.right_bar.w > 0.0 && (!partial || frame.damaged(layout.right_bar)) {
+        // 面板滑入、滑出时会越过卡片右边缘，工具栏始终在它上方。
+        frame.rect(layout.right_bar, app.palette.frame_bg);
+        bar_buttons::draw_placed_buttons(
+            app,
+            frame,
+            winc_config::plugin::ButtonLocation::RightBar,
+            layout.right_bar,
+        );
+    }
     // 侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
-    if !partial || frame.damaged(layout.top_bar) || frame.damaged(layout.sidebar) {
+    if !partial
+        || frame.damaged(layout.top_bar)
+        || frame.damaged(layout.sidebar)
+        || frame.damaged(layout.controls)
+    {
         draw_sidebar_button(app, frame);
         draw_window_controls(app, frame);
     }

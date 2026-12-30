@@ -317,8 +317,14 @@ impl App {
         let node = tree
             .visible(key, &page.view)
             .or_else(|| tree.visible(key.strip_suffix(HIGH)?, &page.view))?;
+        // 焦点请求还在等下一帧排版时，输入框可能沿用了此前那个控件的标识（点名称后名称换成
+        // 输入框）。键盘此刻尚未交给它，这一拍仍按它握着焦点算：先报离开、下一帧再报进入，
+        // 插件会当成用户已经离开了刚出现的输入框。
+        let arriving =
+            matches!(&page.view.reveal, Some(Reveal::Field(pending, _)) if pending == key);
         if !node.kind.is_control()
-            || (matches!(node.kind, NodeKind::Input { .. }) != (self.focus == Focus::PageField))
+            || (!arriving
+                && matches!(node.kind, NodeKind::Input { .. }) != (self.focus == Focus::PageField))
         {
             return None;
         }

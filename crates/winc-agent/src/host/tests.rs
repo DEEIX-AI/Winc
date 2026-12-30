@@ -10,12 +10,14 @@ fn plugin_manifest() {
     assert!(p.problems.is_empty(), "{:?}", p.problems);
     assert!(p.main.is_some());
     assert_eq!(p.pages.len(), 2);
-    assert_eq!(p.buttons.len(), 1);
+    assert_eq!(p.buttons.len(), 2);
     assert_eq!(
         p.buttons[0].location,
-        winc_config::plugin::ButtonLocation::TabBar
+        winc_config::plugin::ButtonLocation::RightBar
     );
     assert_eq!(p.buttons[0].target.id(), "page:winc.agents.agents");
+    assert_eq!(p.buttons[1].location, p.buttons[0].location);
+    assert_eq!(p.buttons[1].target.id(), "main:winc.agents.new");
     assert!(
         p.keybindings
             .iter()
@@ -168,6 +170,11 @@ fn conversation_layout() {
             .any(|n| text(n, "id") == Some(id) || contains(list(n, "children"), id))
     }
     let has = |host: &Host, id: &str| contains(&host.tabs[&1].previous, id);
+    let log = &host.tabs[&1].previous[1];
+    assert_eq!(text(log, "id"), Some("log"));
+    assert_eq!(log.get("maxWidth"), Some(&num(900.)));
+    assert_eq!(log.get("grow"), Some(&Json::Bool(true)));
+    assert_eq!(text(log, "anchor"), Some("end"));
     assert!(has(&host, "log") && has(&host, "config-0") && !has(&host, "config-1"));
     host.handle("winc/click", &params("options", ""));
     assert!(has(&host, "config-1"));
@@ -423,39 +430,59 @@ fn a_stopped_turn_is_not_announced() {
     finish(host, &root);
 }
 
-/// 对话消息带有元数据、悬停操作和回复结束信息。
+/// 一轮进行中显示转圈和已经过的秒数，每秒只替换状态行；结束后改成已工作的秒数。
 #[test]
-fn conversation_messages_have_metadata_and_actions() {
+fn working_status_counts_seconds_without_redrawing_the_log() {
     let (mut host, fake, root) = conversing(true, |_| {});
-    fake.send(
-        r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"好的"}}}}"#,
-    );
-    fake.ok("session/prompt", r#"{"stopReason":"end_turn"}"#);
+    let label = |host: &Host| {
+        shown(host)
+            .into_iter()
+            .find(|n| text(n, "id") == Some("working"))
+            .and_then(|node| {
+                list(node, "children")
+                    .iter()
+                    .find_map(|child| text(child, "text"))
+                    .map(str::to_owned)
+            })
+    };
+    assert_eq!(label(&host).as_deref(), Some("工作中 0 秒"));
+    let key = host.tabs[&1].task.clone();
+    host.runner.as_mut().unwrap().rewind_turn(&key, 10_000);
+    host.out.clear();
     host.refresh();
+    let sent = std::mem::take(&mut host.out);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(text(&sent[0], "method"), Some("winc/update"));
+    let params = sent[0].get("params").unwrap();
+    assert_eq!(text(params, "id"), Some("working"));
+    let node = params.get("node").unwrap();
+    assert_eq!(
+        list(node, "children")
+            .iter()
+            .find_map(|child| text(child, "text")),
+        Some("工作中 10 秒")
+    );
+    assert_eq!(label(&host).as_deref(), Some("工作中 10 秒"));
+    host.refresh();
+    assert!(host.out.is_empty(), "{:?}", host.out);
+    fake.send(r#"{"method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"完成"}}}}"#);
+    end_turn(&mut host, &fake);
+    assert_eq!(label(&host), None);
     let nodes = shown(&host);
-    assert!(nodes.iter().any(|node| {
-        text(node, "type") == Some("text") && text(node, "text").is_some_and(|t| t.contains("你"))
-    }));
     assert!(
-        nodes
+        !nodes
             .iter()
-            .any(|node| text(node, "id") == Some("agent-meta-1"))
+            .any(|n| text(n, "text") == Some("已工作 10 秒"))
     );
     assert!(
         nodes
             .iter()
-            .any(|node| text(node, "id") == Some("user-copy-0"))
+            .any(|n| n.get("muted") == Some(&Json::Bool(true))
+                && text(n, "text").is_some_and(|t| {
+                    t.len() == 11 && t.as_bytes()[2] == b'/' && t.as_bytes()[8] == b':'
+                })),
+        "一轮结束后应当显示本地时间"
     );
-    assert!(
-        nodes
-            .iter()
-            .any(|node| text(node, "id") == Some("regenerate-0"))
-    );
-    host.handle("winc/click", &click("user-copy-0"));
-    assert!(host.out.iter().any(|message| {
-        text(message, "method") == Some("winc/setClipboard")
-            && text(message.get("params").unwrap(), "text") == Some("hello")
-    }));
     finish(host, &root);
 }
 
@@ -540,7 +567,7 @@ fn a_permission_card_stands_in_for_its_tool_row() {
         assert!(!nodes.iter().any(|n| text(n, "text") == Some(notice)));
         nodes
             .iter()
-            .find(|n| text(n, "style") == Some("chip"))
+            .find(|n| text(n, "style") == Some("chip") && text(n, "text") == Some("src/main.rs"))
             .and_then(|n| text(n, "id"))
             .unwrap_or_else(|| panic!("并进工具行的请求里没有文件"))
             .to_owned()
@@ -677,32 +704,32 @@ fn mentions_complete_paths_including_spaces_and_ignore_escapes() {
     let (mut h, _, root) = conversing(true, |_| {});
     std::fs::create_dir(root.join("my src")).unwrap();
     std::fs::write(root.join("my src/例.rs"), "private contents").unwrap();
-    for query in ["test@my", "@../", "@/", "@.git/", "@C:/"] {
-        assert!(context::candidates(&root, query).is_empty());
-    }
+    std::fs::write(root.join(".gitignore"), "ignored/\n").unwrap();
+    std::fs::create_dir(root.join("ignored")).unwrap();
+    std::fs::write(root.join("ignored/例.rs"), "skip").unwrap();
     #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(root.join("my src"), root.join("alias")).unwrap();
-        assert!(context::candidates(&root, "@alias/").is_empty());
+    std::os::unix::fs::symlink(root.join("my src"), root.join("alias")).unwrap();
+    for query in ["test@my", "@../", "@/", "@.git/", "@C:/", "@alias/"] {
+        input(&mut h, "prompt", query);
+        wait_search(&mut h);
+        assert!(h.tabs[&1].mentions.is_empty(), "{query}");
     }
-    h.handle(
-        "winc/input",
-        &obj([
-            ("tab", num(1.)),
-            ("page", s("task")),
-            ("id", s("prompt")),
-            ("value", s("看 @my")),
-        ]),
-    );
-    assert_eq!(h.tabs[&1].mentions, ["my src/"]);
+    input(&mut h, "prompt", "看 @my");
+    wait_search(&mut h);
+    assert_eq!(h.tabs[&1].mentions[0], "my src/");
     h.handle("winc/click", &click("browse-0"));
+    wait_search(&mut h);
     assert_eq!(h.tabs[&1].mentions, ["my src/例.rs"]);
     h.handle("winc/click", &click("mention-0"));
-    assert_eq!(h.tabs[&1].draft, "看 @\"my src/例.rs\" ");
-    assert_eq!(
-        context::insert("看 @my", "my src/", false).unwrap(),
-        "看 @\"my src/\" "
-    );
+    assert_eq!(h.tabs[&1].draft, "看 ");
+    assert_eq!(h.tabs[&1].paths, ["my src/例.rs"]);
+    assert_eq!(context::reference("my src/"), "@\"my src/\"");
+    h.handle("winc/click", &click("detach-0"));
+    assert!(h.tabs[&1].paths.is_empty());
+    input(&mut h, "prompt", "@my");
+    input(&mut h, "prompt", "@例r");
+    wait_search(&mut h);
+    assert_eq!(h.tabs[&1].mentions, ["my src/例.rs"]);
     finish(h, &root);
 }
 
@@ -828,16 +855,57 @@ fn usage_chip_precedes_the_active_composer_action() {
     fake.ok("session/prompt", r#"{"stopReason":"end_turn"}"#);
     host.refresh();
     check(&host, "send");
+    let notifications = toasts(&host).len();
     host.handle("winc/click", &click("usage"));
-    assert_eq!(
-        toasts(&host).last().unwrap(),
-        "上下文用量 · 3000 / 100000 tokens"
+    let nodes = shown(&host);
+    let popup = nodes
+        .iter()
+        .find(|n| text(n, "id") == Some("usage-popup"))
+        .unwrap();
+    assert_eq!(text(popup, "float"), Some("above"));
+    assert!(
+        nodes
+            .iter()
+            .any(|n| text(n, "text") == Some("3000 / 100000 tokens"))
+    );
+    assert!(
+        nodes
+            .iter()
+            .any(|n| text(n, "text") == Some("97000 tokens"))
+    );
+    assert!(nodes.iter().any(|n| text(n, "type") == Some("progress")
+        && n.get("value").and_then(Json::as_number) == Some(0.03)));
+    assert_eq!(toasts(&host).len(), notifications);
+    host.handle("winc/click", &click("usage-close"));
+    assert!(
+        !shown(&host)
+            .iter()
+            .any(|n| text(n, "id") == Some("usage-popup"))
+    );
+    host.handle("winc/click", &click("usage"));
+    assert!(
+        shown(&host)
+            .iter()
+            .any(|n| text(n, "id") == Some("usage-popup"))
     );
     host.handle(
         "winc/pageResized",
         &obj([("tab", num(1.)), ("page", s("task")), ("width", num(320.))]),
     );
-    assert!(!shown(&host).iter().any(|n| text(n, "id") == Some("usage")));
+    assert!(
+        !shown(&host)
+            .iter()
+            .any(|n| matches!(text(n, "id"), Some("usage" | "usage-popup")))
+    );
+    host.handle(
+        "winc/pageResized",
+        &obj([("tab", num(1.)), ("page", s("task")), ("width", num(420.))]),
+    );
+    assert!(
+        !shown(&host)
+            .iter()
+            .any(|n| text(n, "id") == Some("usage-popup"))
+    );
     finish(host, &root);
 }
 
@@ -866,4 +934,1476 @@ fn tool_output_scroll_ids_survive_streaming_updates() {
     host.refresh();
     assert_eq!(ids(&host), before);
     finish(host, &root);
+}
+
+/// 固定 4,000 条历史和 30 次流式刷新，用相同负载比较渲染耗时及传输量。
+#[test]
+fn long_conversation_stream_updates() {
+    let (mut host, fake, root) = conversing(true, |_| {});
+    for i in 0..4000 {
+        fake.send(&format!(r#"{{"method":"session/update","params":{{"sessionId":"S","update":{{"sessionUpdate":"tool_call","toolCallId":"t{i}","title":"step {i}","kind":"other","status":"completed"}}}}}}"#));
+    }
+    host.refresh();
+    host.out.clear();
+    let start = std::time::Instant::now();
+    let mut bytes = 0;
+    for _ in 0..30 {
+        fake.send(r#"{"method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"streaming"}}}}"#);
+        host.refresh();
+        bytes += host.out.drain(..).map(|m| m.compact().len()).sum::<usize>();
+    }
+    eprintln!(
+        "4000 entries / 30 updates: {:?}, {bytes} bytes",
+        start.elapsed()
+    );
+    assert!(
+        bytes < 60_000,
+        "unexpected full history redraws: {bytes} bytes"
+    );
+    let nodes = shown(&host);
+    assert!(
+        nodes
+            .iter()
+            .any(|n| text(n, "source") == Some("streaming".repeat(30).as_str()))
+    );
+    finish(host, &root);
+}
+
+fn input(h: &mut Host, id: &str, v: &str) {
+    h.handle(
+        "winc/input",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("id", s(id)),
+            ("value", s(v)),
+        ]),
+    );
+}
+fn wait_search(h: &mut Host) {
+    for _ in 0..500 {
+        h.refresh();
+        if !h.tabs[&1].lookup.busy {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("path search timed out");
+}
+
+fn send_text(host: &mut Host, body: &str) {
+    input(host, "prompt", body);
+    host.handle("winc/click", &click("send"));
+}
+
+fn prompts(fake: &crate::fake::Fake) -> Vec<String> {
+    fake.requests("session/prompt")
+        .iter()
+        .map(|(_, params)| text(&list(params, "prompt")[0], "text").unwrap().to_owned())
+        .collect()
+}
+
+fn end_turn(host: &mut Host, fake: &crate::fake::Fake) {
+    fake.ok("session/prompt", r#"{"stopReason":"end_turn"}"#);
+    host.refresh();
+}
+
+#[test]
+fn queue_orders_and_cancels_once_per_turn() {
+    let (mut h, fake, root) = conversing(true, |_| {});
+    send_text(&mut h, "one");
+    send_text(&mut h, "two");
+    send_text(&mut h, "three");
+    let id = format!("dequeue-{}", h.tabs[&1].queue[1].0);
+    h.handle("winc/click", &click(&id));
+    h.handle("winc/click", &click(&id));
+    assert_eq!(prompts(&fake), ["hello"]);
+    end_turn(&mut h, &fake);
+    h.refresh();
+    assert_eq!(prompts(&fake), ["hello", "one"]);
+    end_turn(&mut h, &fake);
+    h.refresh();
+    assert_eq!(prompts(&fake), ["hello", "one", "three"]);
+    assert!(h.tabs[&1].queue.is_empty());
+    finish(h, &root);
+}
+
+#[test]
+fn queue_pauses_on_stop_even_if_agent_reports_success_or_failure() {
+    for failure in [false, true] {
+        let (mut h, fake, root) = conversing(true, |_| {});
+        send_text(&mut h, "queued");
+        if failure {
+            fake.err("session/prompt", -32000, "failed");
+            h.refresh();
+        } else {
+            h.handle("winc/click", &click("stop"));
+            end_turn(&mut h, &fake);
+        }
+        h.refresh();
+        assert!(h.tabs[&1].paused);
+        assert_eq!(prompts(&fake), ["hello"]);
+        assert_eq!(h.tabs[&1].queue.len(), 1);
+        if !failure {
+            h.handle("winc/click", &click("resume-queue"));
+            h.handle("winc/click", &click("resume-queue"));
+            assert_eq!(prompts(&fake), ["hello", "queued"]);
+        }
+        finish(h, &root);
+    }
+}
+
+/// 点击消息下的编辑图标后，输入区上方出现提示条，主输入区换成这条消息；草稿连同引用留在
+/// 状态里，发送或取消后原样回来。编辑时回车和发送按钮发出的都是修改后的消息。
+#[test]
+fn edit_resends_a_copy_and_keeps_current_draft_and_paths() {
+    let (mut h, fake, root) = conversing(true, |_| {});
+    end_turn(&mut h, &fake);
+    input(&mut h, "prompt", "unsent draft");
+    h.handle(
+        "winc/drop",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("id", s("composer")),
+            (
+                "paths",
+                arr(vec![s(root.join("local file").to_string_lossy())]),
+            ),
+        ]),
+    );
+    fn node<'a>(h: &'a Host, id: &str) -> &'a Json {
+        shown(h)
+            .into_iter()
+            .find(|n| text(n, "id") == Some(id))
+            .unwrap_or_else(|| panic!("缺少节点 {id}"))
+    }
+    let has = |h: &Host, id: &str| shown(h).iter().any(|n| text(n, "id") == Some(id));
+    assert_eq!(node(&h, "prompt").get("focus"), Some(&Json::Bool(false)));
+    h.handle("winc/click", &click("edit-user-0"));
+    assert_eq!(h.tabs[&1].edit.as_ref().unwrap().1, "hello");
+    {
+        let nodes = shown(&h);
+        let banner = nodes
+            .iter()
+            .find(|n| text(n, "id") == Some("editing"))
+            .expect("输入区上方有编辑提示条");
+        assert_eq!(text(banner, "style"), Some("surface"));
+        let note = node(&h, "edit-note");
+        assert_eq!(text(note, "type"), Some("text"));
+        assert_eq!(text(note, "text"), Some("正在编辑上一条消息"));
+        assert_eq!(text(note, "icon"), Some("winc:edit"));
+        assert_eq!(note.get("muted"), Some(&Json::Bool(true)));
+        assert_eq!(banner.get("pad"), Some(&Json::Number(4.)));
+        let cancel = node(&h, "discard-edit");
+        assert_eq!(text(cancel, "text"), Some("取消"));
+        assert_eq!(cancel.get("subtle"), Some(&Json::Bool(true)));
+        assert_eq!(cancel.get("icon"), None, "取消是文字操作，不带图标");
+        let revision = node(&h, "revision");
+        assert_eq!(text(revision, "value"), Some("hello"));
+        assert_eq!(revision.get("multiline"), Some(&Json::Bool(true)));
+        assert_eq!(revision.get("submit"), Some(&Json::String("enter".into())));
+        assert_eq!(revision.get("focus"), Some(&Json::Bool(true)));
+        assert_eq!(revision.get("images"), None, "编辑消息时不接收图片");
+        assert!(has(&h, "send") && has(&h, "approval"));
+        assert!(!has(&h, "prompt") && !has(&h, "detach-0") && !has(&h, "resend"));
+        let composer = nodes
+            .iter()
+            .find(|n| text(n, "id") == Some("composer"))
+            .unwrap();
+        assert_eq!(composer.get("drop"), Some(&Json::Bool(false)));
+        let order: Vec<_> = list(composer, "children")
+            .iter()
+            .filter_map(|n| text(n, "id"))
+            .collect();
+        assert_eq!(order, ["editing", "revision"]);
+    }
+
+    // 取消后草稿和引用原样回来，回到页面的草稿输入框要求一次焦点；再画一次就不要求了。
+    h.handle("winc/click", &click("discard-edit"));
+    assert!(h.tabs[&1].edit.is_none());
+    assert_eq!(text(node(&h, "prompt"), "value"), Some("unsent draft"));
+    assert_eq!(node(&h, "prompt").get("focus"), Some(&Json::Bool(true)));
+    h.handle("winc/click", &click("options"));
+    assert_eq!(node(&h, "prompt").get("focus"), Some(&Json::Bool(false)));
+    h.handle("winc/click", &click("options"));
+    assert!(has(&h, "detach-0") && !has(&h, "revision"));
+    assert_eq!(
+        shown(&h)
+            .iter()
+            .find(|n| text(n, "id") == Some("composer"))
+            .unwrap()
+            .get("drop"),
+        Some(&Json::Bool(true))
+    );
+
+    // 编辑期间再点编辑图标：正在编辑的消息不变，也不发提示。
+    h.handle("winc/click", &click("edit-user-0"));
+    input(&mut h, "revision", "modified");
+    h.out.clear();
+    h.handle("winc/click", &click("edit-user-0"));
+    assert_eq!(h.tabs[&1].edit.as_ref().unwrap().1, "modified");
+    assert!(toasts(&h).is_empty());
+    h.handle("winc/click", &click("send"));
+    assert_eq!(prompts(&fake), ["hello", "modified"]);
+    assert!(h.tabs[&1].edit.is_none());
+    assert_eq!(h.tabs[&1].draft, "unsent draft");
+    assert_eq!(h.tabs[&1].paths, ["local file"]);
+    assert_eq!(text(node(&h, "prompt"), "value"), Some("unsent draft"));
+    assert_eq!(node(&h, "prompt").get("focus"), Some(&Json::Bool(true)));
+    end_turn(&mut h, &fake);
+
+    // 回车提交的也是修改后的消息。
+    h.handle("winc/click", &click("edit-user-0"));
+    h.handle(
+        "winc/submit",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("id", s("revision")),
+            ("value", s("by enter")),
+        ]),
+    );
+    assert_eq!(prompts(&fake), ["hello", "modified", "by enter"]);
+    end_turn(&mut h, &fake);
+    h.handle("winc/click", &click("send"));
+    assert_eq!(
+        prompts(&fake).last().unwrap(),
+        "unsent draft @\"local file\""
+    );
+    assert!(h.runner.as_ref().unwrap().draft(&h.tabs[&1].task).is_none());
+    finish(h, &root);
+}
+
+/// 英文界面下提示条用英文；编辑的不是最后一条消息时，说明随之变化。
+#[test]
+fn edit_banner_names_the_message_being_edited() {
+    let (mut h, fake, root) = conversing(false, |_| {});
+    end_turn(&mut h, &fake);
+    send_text(&mut h, "second");
+    end_turn(&mut h, &fake);
+    let note = |h: &Host| {
+        shown(h)
+            .into_iter()
+            .find(|n| text(n, "id") == Some("edit-note"))
+            .and_then(|n| text(n, "text").map(str::to_owned))
+    };
+    h.handle("winc/click", &click("edit-user-0"));
+    assert_eq!(note(&h).as_deref(), Some("Editing an earlier message"));
+    h.handle("winc/click", &click("discard-edit"));
+    h.handle("winc/click", &click("edit-user-2"));
+    assert_eq!(h.tabs[&1].edit.as_ref().unwrap().1, "second");
+    assert_eq!(note(&h).as_deref(), Some("Editing your last message"));
+    let cancel = shown(&h)
+        .into_iter()
+        .find(|n| text(n, "id") == Some("discard-edit"))
+        .unwrap();
+    assert_eq!(text(cancel, "text"), Some("Cancel"));
+    finish(h, &root);
+}
+
+#[test]
+fn drafts_reopen_by_project_and_task_without_auto_sending() {
+    let (mut h, _, root) = conversing(true, |_| {});
+    let id = h.tabs[&1].task.clone();
+    send_text(&mut h, "manual resume");
+    input(&mut h, "prompt", "草稿");
+    h.handle(
+        "winc/drop",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("id", s("composer")),
+            ("paths", arr(vec![s(root.join("src").to_string_lossy())])),
+        ]),
+    );
+    h.handle("winc/pageClosed", &click(""));
+    h.runner.as_mut().unwrap().shutdown();
+    drop(h);
+    let other = Store::open(Some(root.clone()), &root.join("other")).unwrap();
+    assert!(other.read_draft(&id).is_none());
+    let store = Store::open(Some(root.clone()), &root).unwrap();
+    let path = store.file(&id);
+    let fake = crate::fake::Fake::default();
+    let mut r = Runner::new(
+        store,
+        Box::new(fake.launcher()),
+        Timing::default(),
+        ("winc", "0"),
+    );
+    r.set_starts(catalog::starts(&BTreeMap::new()));
+    let second = r.create("claude", &root).unwrap();
+    assert!(r.draft(&second.id).is_none());
+    let mut h = Host {
+        runner: Some(r),
+        root: root.clone(),
+        ..Default::default()
+    };
+    h.handle(
+        "winc/pageOpened",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("path", s(path.to_string_lossy())),
+        ]),
+    );
+    h.refresh();
+    let tab = &h.tabs[&1];
+    assert_eq!(tab.draft, "草稿");
+    assert_eq!(tab.paths, ["src"]);
+    assert!(tab.paused);
+    assert_eq!(tab.queue[0].1, "manual resume");
+    assert!(fake.launches().is_empty());
+    finish(h, &root);
+}
+
+/// 顶部一行里各个节点的标识；没有标识的文字记为空串。
+fn header(h: &Host) -> Vec<String> {
+    header_of(h, 1)
+}
+fn header_of(h: &Host, tab: u64) -> Vec<String> {
+    let nodes = flat(&h.tabs[&tab].previous);
+    let top = nodes
+        .iter()
+        .find(|n| text(n, "id") == Some("header"))
+        .expect("顶部一行");
+    let row = &list(top, "children")[0];
+    list(row, "children")
+        .iter()
+        .map(|n| text(n, "id").unwrap_or_default().to_owned())
+        .collect()
+}
+/// 还没有消息的任务页里，输入区下面那一行的节点标识。
+fn footer_of(h: &Host, tab: u64) -> Vec<String> {
+    let nodes = flat(&h.tabs[&tab].previous);
+    let welcome = nodes
+        .iter()
+        .find(|n| text(n, "id") == Some("welcome"))
+        .expect("新任务的页面");
+    let footer = &list(welcome, "children")[2];
+    let row = &list(footer, "children")[0];
+    list(row, "children")
+        .iter()
+        .map(|n| text(n, "id").unwrap_or_default().to_owned())
+        .collect()
+}
+/// 标题下面那条删除确认里的节点标识，没有确认条时为空。
+fn strip(h: &Host) -> Vec<String> {
+    strip_of(h, 1)
+}
+fn strip_of(h: &Host, tab: u64) -> Vec<String> {
+    let nodes = flat(&h.tabs[&tab].previous);
+    let Some(banner) = nodes.iter().find(|n| text(n, "id") == Some("deleting")) else {
+        return Vec::new();
+    };
+    let row = &list(banner, "children")[0];
+    list(row, "children")
+        .iter()
+        .map(|n| text(n, "id").unwrap_or_default().to_owned())
+        .collect()
+}
+/// Winc 报来任务页上焦点离开了名称输入框。
+fn blurred() -> Json {
+    obj([("tab", num(1.)), ("page", s("task")), ("id", Json::Null)])
+}
+/// 名称输入框提交的文字。
+fn renamed(value: &str) -> Json {
+    obj([
+        ("tab", num(1.)),
+        ("page", s("task")),
+        ("id", s("rename")),
+        ("value", s(value)),
+    ])
+}
+
+/// 标题旁的名称和两个图标：点名称进入改名，回车或失焦保存，Esc 放弃，名称无效时不保存。
+/// 归档和删除是名称后面的图标，删除要点两次，只移除会话文件和草稿。运行中或被另一窗口占用时
+/// 名称只读，不显示图标。
+#[test]
+fn title_actions_rename_archive_and_confirm_delete_only_with_ownership() {
+    let (mut h, fake, root) = conversing(true, |_| {});
+    let key = h.tabs[&1].task.clone();
+    let file = h.runner.as_ref().unwrap().file(&key);
+    let source = root.join("keep.txt");
+    std::fs::write(&source, "original").unwrap();
+    // 还在等应答：只有智能体名和只读的名称，没有图标。
+    h.handle("winc/click", &click("rename"));
+    assert!(h.tabs[&1].rename.is_none());
+    assert_eq!(header(&h), ["", ""]);
+    // 另一窗口占着这个任务：那里也是只读，删不掉。
+    let store = Store::open(Some(root.clone()), &root).unwrap();
+    let mut other = Runner::new(
+        store.clone(),
+        Box::new(fake.launcher()),
+        Timing::default(),
+        ("winc", "0"),
+    );
+    assert!(other.open(&key));
+    assert!(other.manage(&key, crate::engine::Change::Delete).is_err());
+    let mut viewer = Host {
+        runner: Some(other),
+        root: root.clone(),
+        ..Host::default()
+    };
+    viewer.handle(
+        "winc/pageOpened",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("path", s(file.to_string_lossy())),
+        ]),
+    );
+    assert_eq!(header(&viewer), ["", ""]);
+    viewer.handle("winc/click", &click("rename"));
+    viewer.handle("winc/click", &click("delete-confirm"));
+    assert!(viewer.tabs[&1].rename.is_none() && file.exists());
+    viewer.runner.as_mut().unwrap().shutdown();
+    drop(viewer);
+
+    // 一轮结束时的“任务完成”提示与这里无关。
+    end_turn(&mut h, &fake);
+    h.out.clear();
+    assert_eq!(header(&h), ["", "rename", "archive", "delete"]);
+    let nodes = shown(&h);
+    let node = |id: &str| {
+        nodes
+            .iter()
+            .find(|n| text(n, "id") == Some(id))
+            .unwrap_or_else(|| panic!("缺少 {id}"))
+    };
+    // 名称是文字样的按钮，悬停提示“重命名”；后面是带提示的归档和删除图标。
+    let title = node("rename");
+    assert_eq!(text(title, "type"), Some("button"));
+    assert_eq!(text(title, "text"), Some("hello"));
+    assert_eq!(text(title, "tooltip"), Some("重命名"));
+    assert_eq!(title.get("subtle"), Some(&Json::Bool(true)));
+    assert_eq!(title.get("shrink"), Some(&Json::Bool(true)));
+    assert_eq!(text(title, "icon"), None);
+    for (id, icon, tip) in [
+        ("archive", "winc:archive", "归档"),
+        ("delete", "winc:delete", "删除"),
+    ] {
+        let button = node(id);
+        assert_eq!(text(button, "icon"), Some(icon));
+        assert_eq!(text(button, "text"), Some(tip));
+        assert_eq!(button.get("compact"), Some(&Json::Bool(true)));
+        assert_eq!(button.get("subtle"), Some(&Json::Bool(true)));
+    }
+    assert!(
+        nodes
+            .iter()
+            .all(|n| text(n, "id") != Some("manage") && text(n, "id") != Some("rename-save")),
+        "不再有“管理”菜单"
+    );
+
+    // 点名称：换成带着当前名称的输入框，一出现就有焦点，Esc 交给插件；图标还在。
+    h.handle("winc/click", &click("rename"));
+    assert_eq!(h.tabs[&1].rename.as_deref(), Some("hello"));
+    assert_eq!(header(&h), ["", "rename", "archive", "delete"]);
+    let nodes = shown(&h);
+    let field = nodes
+        .iter()
+        .find(|n| text(n, "id") == Some("rename"))
+        .unwrap();
+    assert_eq!(text(field, "type"), Some("input"));
+    assert_eq!(text(field, "value"), Some("hello"));
+    assert_eq!(field.get("focus"), Some(&Json::Bool(true)));
+    assert_eq!(list(field, "keys"), [s("escape")]);
+    // 失焦保存：前后空白去掉。
+    input(&mut h, "rename", "  本地任务  ");
+    h.handle("winc/focused", &blurred());
+    assert!(h.tabs[&1].rename.is_none());
+    assert_eq!(store.load(&key).unwrap().title(), Some("本地任务"));
+    assert_eq!(header(&h), ["", "rename", "archive", "delete"]);
+    // 回车保存。
+    h.handle("winc/click", &click("rename"));
+    h.handle("winc/submit", &renamed("回车命名"));
+    assert!(h.tabs[&1].rename.is_none());
+    assert_eq!(store.load(&key).unwrap().title(), Some("回车命名"));
+    // Esc 放弃修改。
+    h.handle("winc/click", &click("rename"));
+    input(&mut h, "rename", "不保存");
+    h.handle(
+        "winc/key",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("id", s("rename")),
+            ("key", s("escape")),
+        ]),
+    );
+    assert!(h.tabs[&1].rename.is_none());
+    assert_eq!(store.load(&key).unwrap().title(), Some("回车命名"));
+    assert!(toasts(&h).is_empty(), "{:?}", toasts(&h));
+    // 改名到一半关掉标签：名称照样存下来。
+    h.handle("winc/click", &click("rename"));
+    input(&mut h, "rename", "关标签前");
+    h.handle("winc/pageClosed", &click(""));
+    assert!(h.tabs.is_empty());
+    assert_eq!(store.load(&key).unwrap().title(), Some("关标签前"));
+    h.handle(
+        "winc/pageOpened",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("path", s(file.to_string_lossy())),
+        ]),
+    );
+    assert_eq!(header(&h), ["", "rename", "archive", "delete"]);
+    // 名称无效：回车后留在改名状态接着改，失焦时保留原来的名称。
+    h.handle("winc/click", &click("rename"));
+    h.handle("winc/submit", &renamed("   "));
+    assert_eq!(h.tabs[&1].rename.as_deref(), Some("   "));
+    assert_eq!(toasts(&h), ["名称不能为空，没有保存"]);
+    h.out.clear();
+    h.handle("winc/focused", &blurred());
+    assert!(h.tabs[&1].rename.is_none());
+    assert_eq!(toasts(&h), ["名称不能为空，没有保存"]);
+    h.out.clear();
+    assert_eq!(store.load(&key).unwrap().title(), Some("关标签前"));
+    h.handle("winc/click", &click("rename"));
+    h.handle("winc/submit", &renamed(&"长".repeat(121)));
+    assert_eq!(toasts(&h), ["名称最多 120 个字符，没有保存"]);
+    h.out.clear();
+    assert!(h.tabs[&1].rename.is_some());
+    // 点输入框以外的按钮也先保存：归档图标。
+    input(&mut h, "rename", "点别处保存");
+    h.handle("winc/click", &click("archive"));
+    assert!(h.tabs[&1].rename.is_none());
+    assert_eq!(store.load(&key).unwrap().title(), Some("点别处保存"));
+    assert!(store.load(&key).unwrap().archived);
+    for archived in [false, true] {
+        h.handle("winc/click", &click("archive"));
+        assert_eq!(store.load(&key).unwrap().archived, archived);
+        // 侧栏按新名称搜得到任务，归档任务和活动任务同时显示。
+        h.panel = Some(2);
+        h.search = "点别处保存".into();
+        h.panel();
+        let listed = h.out.last().unwrap().compact().contains(&key);
+        assert!(listed);
+        if archived {
+            // 归档后图标变成恢复，名称照样能改。
+            h.handle("winc/click", &click("send"));
+            assert_eq!(prompts(&fake), ["hello"]);
+            let nodes = shown(&h);
+            let restore = nodes
+                .iter()
+                .find(|n| text(n, "id") == Some("archive"))
+                .unwrap();
+            assert_eq!(text(restore, "icon"), Some("winc:unarchive"));
+            assert_eq!(text(restore, "text"), Some("恢复任务"));
+            h.handle("winc/click", &click("rename"));
+            h.handle("winc/submit", &renamed("归档里改名"));
+            assert_eq!(store.load(&key).unwrap().title(), Some("归档里改名"));
+        }
+    }
+    // 删除要点两次；没点过删除时“确认”不生效。
+    assert!(strip(&h).is_empty());
+    h.handle("winc/click", &click("delete-confirm"));
+    assert!(file.exists());
+    h.handle("winc/click", &click("delete"));
+    // 标题那一行不变，下面多一条确认。
+    assert_eq!(header(&h), ["", "rename", "archive", "delete"]);
+    assert_eq!(
+        strip(&h),
+        ["delete-note", "", "delete-cancel", "delete-confirm"]
+    );
+    let nodes = shown(&h);
+    let banner = nodes
+        .iter()
+        .find(|n| text(n, "id") == Some("deleting"))
+        .unwrap();
+    assert_eq!(text(banner, "style"), Some("surface"));
+    assert_eq!(banner.get("pad"), Some(&num(4.)));
+    let note = nodes
+        .iter()
+        .find(|n| text(n, "id") == Some("delete-note"))
+        .unwrap();
+    assert_eq!(text(note, "icon"), Some("winc:delete"));
+    assert_eq!(note.get("muted"), Some(&Json::Bool(true)));
+    h.handle("winc/click", &click("delete-cancel"));
+    assert!(file.exists());
+    assert!(strip(&h).is_empty());
+    assert_eq!(header(&h), ["", "rename", "archive", "delete"]);
+    h.handle("winc/click", &click("delete"));
+    h.handle("winc/click", &click("delete-confirm"));
+    assert!(!file.exists() && store.read_draft(&key).is_none());
+    assert_eq!(std::fs::read_to_string(source).unwrap(), "original");
+    assert!(h.runner.as_ref().unwrap().task(&key).is_none());
+    finish(h, &root);
+}
+
+/// 还有待发消息时名称可以改，归档和删除的图标不显示；队列清空后回来。
+#[test]
+fn queued_messages_hide_archive_and_delete_until_the_queue_is_empty() {
+    let (mut h, fake, root) = conversing(true, |_| {});
+    send_text(&mut h, "queued");
+    // 停止后队列暂停：任务空闲，但还有一条没发。
+    h.handle("winc/click", &click("stop"));
+    end_turn(&mut h, &fake);
+    let key = h.tabs[&1].task.clone();
+    assert!(h.tabs[&1].paused && h.tabs[&1].queue.len() == 1);
+    assert!(
+        h.runner
+            .as_ref()
+            .unwrap()
+            .task(&key)
+            .is_some_and(|task| task.turn.is_none())
+    );
+    assert_eq!(header(&h), ["", "rename"]);
+    h.handle("winc/click", &click("archive"));
+    h.handle("winc/click", &click("delete"));
+    assert!(
+        h.runner
+            .as_ref()
+            .unwrap()
+            .task(&key)
+            .is_some_and(|task| !task.archived)
+    );
+    assert!(h.tabs[&1].rename.is_none() && !h.tabs[&1].confirm_delete);
+    h.handle("winc/click", &click("rename"));
+    h.handle("winc/submit", &renamed("排队中改名"));
+    assert_eq!(header(&h), ["", "rename"]);
+    assert!(
+        h.runner
+            .as_ref()
+            .unwrap()
+            .task(&key)
+            .unwrap()
+            .title()
+            .is_some_and(|title| title == "排队中改名")
+    );
+    let queued = format!("dequeue-{}", h.tabs[&1].queue[0].0);
+    h.handle("winc/click", &click(&queued));
+    assert_eq!(header(&h), ["", "rename", "archive", "delete"]);
+    finish(h, &root);
+}
+
+/// 还没有消息的新任务：名称和两个图标在输入区下面那一行的右边，左边是工作目录和分支。
+/// 空名称进入改名时输入框是空的，起名后标签标题跟着变。
+#[test]
+fn a_new_task_can_be_named_before_its_first_message() {
+    let root = std::env::temp_dir().join(crate::store::fresh_id());
+    let store = Store::open(Some(root.clone()), &root).unwrap();
+    let fake = crate::fake::Fake::default();
+    let mut runner = Runner::new(
+        store,
+        Box::new(fake.launcher()),
+        Timing::default(),
+        ("winc", "0"),
+    );
+    runner.set_starts(catalog::starts(&BTreeMap::new()));
+    let task = runner.create("claude", &root).unwrap();
+    let path = runner.file(&task.id);
+    let mut host = Host {
+        runner: Some(runner),
+        root: root.clone(),
+        available: catalog::builtin().iter().collect(),
+        zh: true,
+        ..Host::default()
+    };
+    // 打开的工作目录在 dev 分支上：输入区下面能选分支。
+    host.places = places(&root, std::iter::empty());
+    host.places[0].branch = Some("dev".into());
+    host.handle(
+        "winc/pageOpened",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("path", s(path.to_string_lossy())),
+        ]),
+    );
+    let footer = |host: &Host| -> Vec<Json> {
+        let welcome = &host.tabs[&1].previous[0];
+        assert_eq!(text(welcome, "id"), Some("welcome"));
+        let footer = &list(welcome, "children")[2];
+        list(&list(footer, "children")[0], "children").to_vec()
+    };
+    let ids = |host: &Host| {
+        footer(host)
+            .iter()
+            .map(|n| text(n, "id").unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&host), ["", "place", "", "rename", "archive", "delete"]);
+    assert_eq!(text(&footer(&host)[3], "text"), Some("新任务"));
+    host.out.clear();
+    host.handle("winc/click", &click("rename"));
+    let field = footer(&host)[3].clone();
+    assert_eq!(text(&field, "type"), Some("input"));
+    assert_eq!(text(&field, "value"), Some(""));
+    assert_eq!(text(&field, "placeholder"), Some("任务名称"));
+    // 没有改名就离开：不保存，也不提示。
+    host.handle("winc/focused", &blurred());
+    assert!(host.tabs[&1].rename.is_none() && toasts(&host).is_empty());
+    host.handle("winc/click", &click("rename"));
+    host.handle("winc/submit", &renamed("先起名"));
+    assert!(
+        host.out
+            .iter()
+            .any(|m| text(m, "method") == Some("winc/setTitle")
+                && text(m.get("params").unwrap(), "title") == Some("先起名"))
+    );
+    host.handle("winc/click", &click("delete"));
+    // 名称那一行不变，输入区下面多一条确认。
+    assert_eq!(ids(&host), ["", "place", "", "rename", "archive", "delete"]);
+    assert_eq!(
+        strip(&host),
+        ["delete-note", "", "delete-cancel", "delete-confirm"]
+    );
+    assert!(
+        footer(&host)
+            .iter()
+            .any(|n| text(n, "text") == Some("先起名"))
+    );
+    if let Some(r) = host.runner.as_mut() {
+        r.shutdown();
+    }
+    drop(host);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// 标题在各档宽度下都是一行：智能体名、名称和两个图标。设置 `WINC_AGENT_FIXTURES` 时导出页面，
+/// 供编辑器的离屏布局测试使用。
+#[test]
+fn title_states_for_wide_and_narrow_windows() {
+    let (mut h, fake, root) = conversing(true, |_| {});
+    end_turn(&mut h, &fake);
+    h.out.clear();
+    // 打开的工作目录在 dev 分支上。
+    h.places = places(&root, std::iter::empty());
+    h.places[0].branch = Some("dev".into());
+    h.handle("winc/click", &click("rename"));
+    h.handle(
+        "winc/submit",
+        &renamed("修复登录后偶尔回到登录页的问题，并补上回归测试"),
+    );
+    let export = |h: &Host, name: &str, width: u64| {
+        if let Some(dir) = std::env::var_os("WINC_AGENT_FIXTURES") {
+            std::fs::write(
+                PathBuf::from(dir).join(format!("{name}-{width}.json")),
+                arr(h.tabs[&1].previous.clone()).compact(),
+            )
+            .unwrap();
+        }
+    };
+    let widths = [310, 390, 480, 940];
+    for width in widths {
+        h.handle(
+            "winc/pageResized",
+            &obj([
+                ("tab", num(1.)),
+                ("page", s("task")),
+                ("width", num(width as f64)),
+            ]),
+        );
+        // 名称再长也和两个图标在同一行里。
+        assert_eq!(header(&h), ["", "rename", "archive", "delete"]);
+        export(&h, "title", width);
+        h.handle("winc/click", &click("regenerate-0"));
+        export(&h, "history", width);
+        h.handle("winc/click", &click("history-cancel"));
+    }
+    // 复制之后：复制按钮换成绿色对勾。
+    h.handle("winc/click", &click("copy-user-0"));
+    for width in [widths[0], widths[3]] {
+        h.handle(
+            "winc/pageResized",
+            &obj([
+                ("tab", num(1.)),
+                ("page", s("task")),
+                ("width", num(width as f64)),
+            ]),
+        );
+        export(&h, "copied", width);
+    }
+    h.tabs.get_mut(&1).unwrap().copied.as_mut().unwrap().until = std::time::Instant::now();
+    h.refresh();
+    h.out.clear();
+    // 改名：名称换成输入框。
+    h.handle("winc/click", &click("rename"));
+    for width in [widths[0], widths[3]] {
+        h.handle(
+            "winc/pageResized",
+            &obj([
+                ("tab", num(1.)),
+                ("page", s("task")),
+                ("width", num(width as f64)),
+            ]),
+        );
+        assert_eq!(header(&h), ["", "rename", "archive", "delete"]);
+        export(&h, "rename", width);
+    }
+    h.handle(
+        "winc/key",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("id", s("rename")),
+            ("key", s("escape")),
+        ]),
+    );
+    assert!(h.tabs[&1].rename.is_none());
+    // 确认删除：名称那一行不变，下面多一条确认。
+    h.handle("winc/click", &click("delete"));
+    for width in [widths[0], widths[3]] {
+        h.handle(
+            "winc/pageResized",
+            &obj([
+                ("tab", num(1.)),
+                ("page", s("task")),
+                ("width", num(width as f64)),
+            ]),
+        );
+        assert_eq!(header(&h), ["", "rename", "archive", "delete"]);
+        assert_eq!(
+            strip(&h),
+            ["delete-note", "", "delete-cancel", "delete-confirm"]
+        );
+        export(&h, "delete", width);
+    }
+    h.handle("winc/click", &click("delete-cancel"));
+    // 归档后同一个位置是恢复图标。
+    h.handle("winc/click", &click("archive"));
+    assert_eq!(
+        shown(&h)
+            .iter()
+            .find(|n| text(n, "id") == Some("archive"))
+            .and_then(|n| text(n, "icon")),
+        Some("winc:unarchive")
+    );
+    export(&h, "archived", widths[3]);
+    h.handle("winc/click", &click("archive"));
+    // 还没有消息的新任务：名称那一行在输入区下面，左边是工作目录和分支。
+    let second = h.runner.as_mut().unwrap().create("claude", &root).unwrap();
+    let path = h.runner.as_ref().unwrap().file(&second.id);
+    h.handle(
+        "winc/pageOpened",
+        &obj([
+            ("tab", num(2.)),
+            ("page", s("task")),
+            ("path", s(path.to_string_lossy())),
+        ]),
+    );
+    let export_welcome = |h: &Host, name: &str, width: u64| {
+        if let Some(dir) = std::env::var_os("WINC_AGENT_FIXTURES") {
+            std::fs::write(
+                PathBuf::from(dir).join(format!("{name}-{width}.json")),
+                arr(h.tabs[&2].previous.clone()).compact(),
+            )
+            .unwrap();
+        }
+    };
+    for width in [widths[0], widths[3]] {
+        h.handle(
+            "winc/pageResized",
+            &obj([
+                ("tab", num(2.)),
+                ("page", s("task")),
+                ("width", num(width as f64)),
+            ]),
+        );
+        assert_eq!(
+            footer_of(&h, 2),
+            ["", "place", "", "rename", "archive", "delete"]
+        );
+        export_welcome(&h, "welcome", width);
+    }
+    h.handle(
+        "winc/click",
+        &obj([("tab", num(2.)), ("page", s("task")), ("id", s("delete"))]),
+    );
+    assert_eq!(
+        strip_of(&h, 2),
+        ["delete-note", "", "delete-cancel", "delete-confirm"]
+    );
+    export_welcome(&h, "welcome-delete", widths[3]);
+    finish(h, &root);
+}
+
+#[test]
+fn composer_states_for_wide_and_narrow_windows() {
+    let (mut h, fake, root) = begun(true, |_| {});
+    fake.ok(
+        "initialize",
+        r#"{"protocolVersion":1,"agentCapabilities":{}}"#,
+    );
+    h.refresh();
+    fake.ok("session/new",r#"{"sessionId":"S","configOptions":[
+        {"id":"model","category":"model","currentValue":"a","options":[{"value":"a","name":"glm-5.4[1m] (opus)"}]},
+        {"id":"effort","category":"thought_level","currentValue":"a","options":[{"value":"a","name":"Default"}]},
+        {"id":"mode","name":"Mode","currentValue":"a","options":[{"value":"a","name":"Agent"}]}
+    ]}"#);
+    h.refresh();
+    assert!(!shown(&h).iter().any(|n| text(n, "id") == Some("usage")));
+    fake.send(r#"{"method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"usage_update","used":38400,"size":100000}}}"#);
+    fake.send(r#"{"method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"已整理相关文件，接下来可以检查测试结果。"}}}}"#);
+    h.refresh();
+    h.handle(
+        "winc/drop",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("id", s("composer")),
+            ("paths", arr(vec![s("src/host/pages.rs"), s("tests/")])),
+        ]),
+    );
+    for action in ["stop", "send"] {
+        for width in [310, 390, 480, 940] {
+            h.handle(
+                "winc/pageResized",
+                &obj([
+                    ("tab", num(1.)),
+                    ("page", s("task")),
+                    ("width", num(width as f64)),
+                ]),
+            );
+            let nodes = shown(&h);
+            let has = |id| nodes.iter().any(|n| text(n, "id") == Some(id));
+            assert!(has(action) && has("detach-0") && has("detach-1"));
+            assert_eq!(has("usage"), width >= 380);
+            assert_eq!(has("enqueue"), action == "stop" && width >= 420);
+            if let Some(usage) = nodes.iter().find(|n| text(n, "id") == Some("usage")) {
+                assert_eq!(usage.get("ring").and_then(Json::as_number), Some(0.384));
+            }
+            if let Some(dir) = std::env::var_os("WINC_AGENT_FIXTURES") {
+                std::fs::write(
+                    PathBuf::from(&dir).join(format!("{action}-{width}.json")),
+                    arr(h.tabs[&1].previous.clone()).compact(),
+                )
+                .unwrap();
+                if action == "send" && width >= 380 {
+                    h.handle("winc/click", &click("usage"));
+                    std::fs::write(
+                        PathBuf::from(dir).join(format!("usage-{width}.json")),
+                        arr(h.tabs[&1].previous.clone()).compact(),
+                    )
+                    .unwrap();
+                    h.handle("winc/click", &click("usage"));
+                }
+            }
+        }
+        if action == "stop" {
+            end_turn(&mut h, &fake);
+        }
+    }
+    // 编辑消息时的输入区：各宽度下都是提示条加这条消息，草稿的引用收起。
+    h.handle("winc/click", &click("edit-user-0"));
+    for width in [310, 390, 480, 940] {
+        h.handle(
+            "winc/pageResized",
+            &obj([
+                ("tab", num(1.)),
+                ("page", s("task")),
+                ("width", num(width as f64)),
+            ]),
+        );
+        let nodes = shown(&h);
+        let has = |id| nodes.iter().any(|n| text(n, "id") == Some(id));
+        assert!(has("editing") && has("revision") && has("send"));
+        assert!(!has("prompt") && !has("detach-0") && !has("attached"));
+        if let Some(dir) = std::env::var_os("WINC_AGENT_FIXTURES") {
+            std::fs::write(
+                PathBuf::from(dir).join(format!("edit-{width}.json")),
+                arr(h.tabs[&1].previous.clone()).compact(),
+            )
+            .unwrap();
+        }
+    }
+    // 取消编辑后回到页面的是要求一次焦点的草稿输入框。
+    h.handle("winc/click", &click("discard-edit"));
+    assert_eq!(
+        shown(&h)
+            .iter()
+            .find(|n| text(n, "id") == Some("prompt"))
+            .and_then(|n| n.get("focus")),
+        Some(&Json::Bool(true))
+    );
+    if let Some(dir) = std::env::var_os("WINC_AGENT_FIXTURES") {
+        std::fs::write(
+            PathBuf::from(dir).join("back-940.json"),
+            arr(h.tabs[&1].previous.clone()).compact(),
+        )
+        .unwrap();
+    }
+    finish(h, &root);
+}
+
+#[test]
+fn repeated_enter_and_late_completion_do_not_duplicate_messages() {
+    let (mut h, fake, root) = conversing(true, |_| {});
+    let submit = obj([
+        ("tab", num(1.)),
+        ("page", s("task")),
+        ("id", s("prompt")),
+        ("value", s("queued")),
+    ]);
+    input(&mut h, "prompt", "queued");
+    h.handle("winc/submit", &submit);
+    h.handle("winc/submit", &submit);
+    assert_eq!(h.tabs[&1].queue.len(), 1);
+    let first = fake.requests("session/prompt")[0].0;
+    end_turn(&mut h, &fake);
+    input(&mut h, "prompt", "queued");
+    h.handle("winc/submit", &submit);
+    fake.send(&format!(
+        r#"{{"id":{first},"result":{{"stopReason":"end_turn"}}}}"#
+    ));
+    h.refresh();
+    assert_eq!(prompts(&fake), ["hello", "queued"]);
+    assert_eq!(h.tabs[&1].queue.len(), 1);
+    end_turn(&mut h, &fake);
+    assert_eq!(prompts(&fake), ["hello", "queued", "queued"]);
+    finish(h, &root);
+}
+
+#[test]
+fn switching_tasks_flushes_latest_text_and_keeps_references_and_queue_separate() {
+    let (mut h, fake, root) = conversing(true, |_| {});
+    let first = h.tabs[&1].task.clone();
+    let runner = h.runner.as_mut().unwrap();
+    let second = runner.create("claude", &root).unwrap();
+    let path = runner.file(&second.id);
+    h.handle(
+        "winc/pageOpened",
+        &obj([
+            ("page", s("task")),
+            ("tab", num(2.)),
+            ("path", s(path.to_string_lossy())),
+        ]),
+    );
+    h.handle("winc/activeEditorChanged", &active(Some(1)));
+    send_text(&mut h, "排队内容");
+    for body in ["新", "新草", "新草稿"] {
+        input(&mut h, "prompt", body);
+    }
+    h.handle(
+        "winc/drop",
+        &obj([
+            ("page", s("task")),
+            ("tab", num(1.)),
+            ("id", s("composer")),
+            ("paths", arr(vec![s("src/first.rs")])),
+        ]),
+    );
+    h.handle("winc/activeEditorChanged", &active(Some(2)));
+    h.handle(
+        "winc/input",
+        &obj([
+            ("page", s("task")),
+            ("tab", num(2.)),
+            ("id", s("prompt")),
+            ("value", s("第二个任务")),
+        ]),
+    );
+    h.handle("winc/activeEditorChanged", &active(Some(1)));
+    let r = h.runner.as_ref().unwrap();
+    let a = r.draft(&first).expect("flush first draft on tab change");
+    let b = r
+        .draft(&second.id)
+        .expect("flush second draft on tab change");
+    assert_eq!(text(&a, "text"), Some("新草稿"));
+    assert_eq!(list(&a, "paths"), &[s("src/first.rs")]);
+    assert_eq!(list(&a, "queue"), &[s("排队内容")]);
+    assert_eq!(text(&b, "text"), Some("第二个任务"));
+    assert!(list(&b, "paths").is_empty() && list(&b, "queue").is_empty());
+    assert_eq!(prompts(&fake), ["hello"]);
+    finish(h, &root);
+}
+
+#[test]
+fn search_switches_worktrees_and_sends_only_selected_paths() {
+    let (mut host, fake, root) = conversing(true, |_| {});
+    end_turn(&mut host, &fake);
+    let other = root.join(".other-tree");
+    let nested = root.join("modules/ui/src");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("WindowPanel.rs"), "old tree").unwrap();
+    std::fs::write(nested.join("WindowPanel.rs"), "private contents").unwrap();
+    std::fs::write(nested.join("WindowPreview.rs"), "ignored").unwrap();
+    std::fs::write(nested.join(".ignore"), "WindowPreview.rs\n").unwrap();
+    let t = host.tabs.get_mut(&1).unwrap();
+    t.lookup.update(&other, "@wdwp");
+    input(&mut host, "prompt", "检查 @wdwp");
+    wait_search(&mut host);
+    assert_eq!(host.tabs[&1].mentions, ["modules/ui/src/WindowPanel.rs"]);
+    host.handle("winc/click", &click("mention-0"));
+    input(&mut host, "prompt", "检查 @modules/ui/src");
+    wait_search(&mut host);
+    assert_eq!(host.tabs[&1].mentions[0], "modules/ui/src/");
+    host.handle("winc/click", &click("mention-0"));
+    host.handle("winc/click", &click("send"));
+    assert_eq!(
+        prompts(&fake),
+        [
+            "hello",
+            "检查 @modules/ui/src/WindowPanel.rs @modules/ui/src/"
+        ]
+    );
+    finish(host, &root);
+}
+
+#[test]
+fn paused_queue_cancellation_survives_reload_and_draft_timer_fires() {
+    let (mut h, fake, root) = conversing(true, |_| {});
+    let id = h.tabs[&1].task.clone();
+    send_text(&mut h, "cancelled item");
+    send_text(&mut h, "keep item");
+    fake.err("session/prompt", -32000, "failed");
+    h.refresh();
+    let cancel = format!("dequeue-{}", h.tabs[&1].queue[0].0);
+    h.handle("winc/click", &click(&cancel));
+    input(&mut h, "prompt", "typing");
+    h.tabs.get_mut(&1).unwrap().save_at = Some(std::time::Instant::now() - Duration::from_secs(1));
+    h.refresh();
+    let runner = h.runner.as_ref().unwrap();
+    let restored = Tab::load(runner.task(&id).unwrap(), runner.draft(&id), 520);
+    assert_eq!(restored.draft, "typing");
+    assert_eq!(restored.queue.len(), 1);
+    assert_eq!(restored.queue[0].1, "keep item");
+    assert!(restored.paused);
+    assert_eq!(prompts(&fake), ["hello"]);
+    finish(h, &root);
+}
+
+/// 自己的消息用悬浮显现的复制和编辑图标；思考、工具调用和 MCP 调用带各自的图标；
+/// 一轮结束后有复制、分叉图标和结果时间。点击复制把对应文字发给剪贴板。
+#[test]
+fn conversation_actions_use_icons_and_copy_reply_and_message() {
+    let (mut host, fake, root) = begun(true, |_| {});
+    fake.ok(
+        "initialize",
+        r#"{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"fork":{}}}}"#,
+    );
+    host.refresh();
+    fake.ok("session/new", r#"{"sessionId":"S"}"#);
+    host.refresh();
+    host.out.clear();
+    fake.send(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"先看看文件"}}}}"#);
+    fake.send(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Run tests","kind":"execute","status":"completed"}}}"#);
+    fake.send(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"tool_call","toolCallId":"m1","title":"Magpie: Find tools","kind":"other","status":"completed","_meta":{"is_mcp_tool_call":true}}}}"#);
+    fake.send(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"最终答案"}}}}"#);
+    host.refresh();
+    let nodes = shown(&host);
+    let by_id = |id: &str| {
+        nodes
+            .iter()
+            .find(|n| text(n, "id") == Some(id))
+            .unwrap_or_else(|| panic!("缺少节点 {id}"))
+    };
+    let icon_button = |id: &str, icon: &str, label: &str| {
+        let node = by_id(id);
+        assert_eq!(text(node, "icon"), Some(icon), "{id}");
+        assert_eq!(text(node, "text"), Some(label), "{id}");
+        assert_eq!(text(node, "style"), None, "{id} 不再是文字标签");
+        assert_eq!(node.get("compact"), Some(&Json::Bool(true)), "{id}");
+        assert_eq!(node.get("subtle"), Some(&Json::Bool(true)), "{id}");
+    };
+    icon_button("copy-user-0", "winc:copy", "复制");
+    icon_button("edit-user-0", "winc:edit", "编辑重发");
+    let actions = nodes
+        .iter()
+        .find(|n| text(n, "reveal") == Some("previous"))
+        .expect("自己的消息下方有悬停显现的操作行");
+    let action_ids: Vec<_> = flat(list(actions, "children"))
+        .iter()
+        .filter_map(|n| text(n, "id"))
+        .collect();
+    assert!(action_ids.contains(&"copy-user-0"), "{action_ids:?}");
+    assert!(action_ids.contains(&"edit-user-0"), "{action_ids:?}");
+    let bubble = nodes
+        .iter()
+        .find(|n| text(n, "style") == Some("surface") && text(n, "align") == Some("end"))
+        .expect("用户气泡");
+    assert_eq!(bubble.get("hover"), Some(&Json::Bool(true)));
+
+    let icons = |prefix: &str| {
+        nodes
+            .iter()
+            .find(|n| text(n, "id").is_some_and(|id| id.starts_with(prefix)))
+            .and_then(|n| list(n, "icons").first())
+            .and_then(Json::as_str)
+            .map(str::to_owned)
+    };
+    assert_eq!(icons("thought-").as_deref(), Some("winc:think"));
+    assert_eq!(icons("tool-2").as_deref(), Some("winc:terminal"));
+    assert_eq!(icons("tool-3").as_deref(), Some("winc:mcp"));
+
+    end_turn(&mut host, &fake);
+    host.refresh();
+    let nodes = shown(&host);
+    let end = nodes
+        .iter()
+        .find(|n| text(n, "id") == Some("copy-reply-5"))
+        .expect("一轮结束后有复制回复");
+    assert_eq!(text(end, "icon"), Some("winc:copy"));
+    assert_eq!(text(end, "text"), Some("复制回复"));
+    let fork = nodes
+        .iter()
+        .find(|n| text(n, "id") == Some("fork-reply-5"))
+        .expect("最新一轮结束后有分叉");
+    assert_eq!(text(fork, "icon"), Some("winc:fork"));
+    assert_eq!(text(fork, "text"), Some("分叉对话"));
+    assert!(
+        nodes
+            .iter()
+            .any(|n| n.get("muted") == Some(&Json::Bool(true))
+                && text(n, "text").is_some_and(|t| {
+                    t.len() == 11 && t.as_bytes()[2] == b'/' && t.as_bytes()[8] == b':'
+                }))
+    );
+
+    // 点复制：文字发给剪贴板，按钮换成绿色对勾、提示改为「已复制」，只替换这一个节点。
+    let swapped = |host: &Host, id: &str| -> Option<Json> {
+        host.out
+            .iter()
+            .filter(|m| text(m, "method") == Some("winc/update"))
+            .map(|m| m.get("params").unwrap())
+            .find(|p| text(p, "id") == Some(id))
+            .map(|p| p.get("node").unwrap().clone())
+    };
+    let check = |node: &Json| {
+        assert_eq!(text(node, "icon"), Some("winc:check"));
+        assert_eq!(text(node, "tone"), Some("success"));
+        assert_eq!(text(node, "text"), Some("已复制"));
+        assert_eq!(node.get("compact"), Some(&Json::Bool(true)));
+    };
+    let copy = |node: &Json, label: &str| {
+        assert_eq!(text(node, "icon"), Some("winc:copy"));
+        assert_eq!(text(node, "text"), Some(label));
+        assert!(node.get("tone").is_none());
+    };
+    host.out.clear();
+    host.handle("winc/click", &click("copy-reply-5"));
+    let copied = host
+        .out
+        .iter()
+        .find(|m| text(m, "method") == Some("winc/setClipboard"))
+        .unwrap();
+    assert_eq!(
+        text(copied.get("params").unwrap(), "text"),
+        Some("最终答案")
+    );
+    check(&swapped(&host, "copy-reply-5").expect("换成对勾"));
+    // 对勾还显示着时完整重绘不再重发对话，再点一次只写剪贴板、延长停留的时间。
+    host.out.clear();
+    host.render(1);
+    assert!(host.out.is_empty(), "快照与页面一致：{:?}", host.out);
+    assert_eq!(
+        shown(&host)
+            .iter()
+            .find(|n| text(n, "id") == Some("copy-reply-5"))
+            .and_then(|n| text(n, "icon")),
+        Some("winc:check")
+    );
+    host.handle("winc/click", &click("copy-reply-5"));
+    assert!(
+        host.out
+            .iter()
+            .any(|m| text(m, "method") == Some("winc/setClipboard"))
+    );
+    assert!(swapped(&host, "copy-reply-5").is_none(), "对勾没有变");
+
+    // 复制另一条消息：前一个按钮换回复制图标，后一个换成对勾。
+    host.out.clear();
+    host.handle("winc/click", &click("copy-user-0"));
+    let copied = host
+        .out
+        .iter()
+        .find(|m| text(m, "method") == Some("winc/setClipboard"))
+        .unwrap();
+    assert_eq!(text(copied.get("params").unwrap(), "text"), Some("hello"));
+    copy(
+        &swapped(&host, "copy-reply-5").expect("上一个按钮换回复制图标"),
+        "复制回复",
+    );
+    check(&swapped(&host, "copy-user-0").expect("换成对勾"));
+
+    // 停留够了时间就换回来，之后不再改动。
+    host.tabs
+        .get_mut(&1)
+        .unwrap()
+        .copied
+        .as_mut()
+        .unwrap()
+        .until = std::time::Instant::now();
+    host.out.clear();
+    host.refresh();
+    copy(
+        &swapped(&host, "copy-user-0").expect("停留之后换回复制图标"),
+        "复制",
+    );
+    assert!(swapped(&host, "copy-reply-5").is_none());
+    assert!(host.tabs[&1].copied.is_none());
+    host.out.clear();
+    host.refresh();
+    assert!(host.out.is_empty(), "{:?}", host.out);
+    finish(host, &root);
+}
+
+/// 从最新一轮结束处分叉：新任务复制对话记录，经 `session/fork` 继承会话且不会重发上一条消息。
+#[test]
+fn fork_copies_the_conversation_and_continues_the_forked_session() {
+    let (mut host, fake, root) = begun(true, |_| {});
+    let hello = r#"{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"fork":{}}}}"#;
+    fake.ok("initialize", hello);
+    host.refresh();
+    fake.ok("session/new", r#"{"sessionId":"S"}"#);
+    host.refresh();
+    fake.send(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"答案"}}}}"#);
+    host.refresh();
+    end_turn(&mut host, &fake);
+    host.out.clear();
+    host.handle("winc/click", &click("fork-reply-2"));
+    let path = host
+        .out
+        .iter()
+        .find(|m| text(m, "method") == Some("winc/openFile"))
+        .and_then(|m| text(m.get("params").unwrap(), "path"))
+        .expect("分叉后打开新任务文件")
+        .to_owned();
+    let new_id = Path::new(&path)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap()
+        .to_owned();
+    let source = host.tabs[&1].task.clone();
+    host.handle(
+        "winc/pageOpened",
+        &obj([("tab", num(2.)), ("page", s("task")), ("path", s(&path))]),
+    );
+    assert_eq!(fake.requests("initialize").len(), 2);
+    fake.ok("initialize", hello);
+    host.refresh();
+    let requests = fake.requests("session/fork");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(text(&requests[0].1, "sessionId"), Some("S"), "从源会话分叉");
+    assert_eq!(
+        text(&requests[0].1, "cwd"),
+        Some(root.to_string_lossy().as_ref())
+    );
+    let runner = host.runner.as_ref().unwrap();
+    assert_eq!(runner.task(&new_id).unwrap().state, State::Starting);
+    fake.ok("session/fork", r#"{"sessionId":"S2"}"#);
+    host.refresh();
+    let runner = host.runner.as_ref().unwrap();
+    let forked = runner.task(&new_id).unwrap();
+    assert_eq!(forked.state, State::Ready);
+    assert_eq!(forked.session.as_ref().unwrap().id, "S2");
+    assert!(forked.session.as_ref().unwrap().fork);
+    assert_eq!(forked.timeline.entries().len(), 3);
+    assert!(matches!(
+        forked.timeline.entries().last(),
+        Some(Entry::End(_))
+    ));
+    assert_eq!(
+        runner.task(&source).unwrap().session.as_ref().unwrap().id,
+        "S"
+    );
+    assert_eq!(prompts(&fake), ["hello"], "分叉不会重发上一条消息");
+    assert_eq!(host.tabs.len(), 2);
+    assert!(
+        flat(&host.tabs[&2].previous)
+            .iter()
+            .any(|n| text(n, "id") == Some("copy-reply-2"))
+    );
+
+    host.handle(
+        "winc/input",
+        &obj([
+            ("tab", num(2.)),
+            ("page", s("task")),
+            ("id", s("prompt")),
+            ("value", s("继续")),
+        ]),
+    );
+    host.handle(
+        "winc/click",
+        &obj([("tab", num(2.)), ("page", s("task")), ("id", s("send"))]),
+    );
+    let prompts = fake.requests("session/prompt");
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(text(&prompts[1].1, "sessionId"), Some("S2"));
+    end_turn(&mut host, &fake);
+    finish(host, &root);
+}
+
+#[test]
+fn history_actions_restore_metadata_and_restart_without_discarded_turns() {
+    for action in ["user-rerun-0", "regenerate-0", "user-rollback-0"] {
+        let (mut h, fake, root) = conversing(true, |_| {});
+        let key = h.tabs[&1].task.clone();
+        h.handle("winc/click", &click(action));
+        assert_eq!(fake.launches().len(), 1);
+        fake.send(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"old answer"}}}}"#);
+        end_turn(&mut h, &fake);
+        let nodes = shown(&h);
+        for id in [
+            "user-rerun-0",
+            "regenerate-0",
+            "user-rollback-0",
+            "agent-meta-1",
+            "edit-user-0",
+            "copy-reply-2",
+        ] {
+            assert!(nodes.iter().any(|n| text(n, "id") == Some(id)), "{id}");
+        }
+        assert!(
+            nodes
+                .iter()
+                .any(|n| text(n, "text").is_some_and(|v| v.contains(" · 你")))
+        );
+        assert!(
+            nodes
+                .iter()
+                .any(|n| text(n, "text").is_some_and(|v| v.starts_with("完成 · ")))
+        );
+        send_text(&mut h, "later question");
+        end_turn(&mut h, &fake);
+        input(&mut h, "prompt", "draft");
+        h.handle("winc/click", &click(action));
+        h.handle("winc/click", &click("history-cancel"));
+        assert_eq!(
+            h.runner
+                .as_ref()
+                .unwrap()
+                .task(&key)
+                .unwrap()
+                .timeline
+                .entries()
+                .len(),
+            5
+        );
+        h.handle("winc/click", &click(action));
+        h.handle("winc/click", &click("history-confirm"));
+        assert_eq!(h.tabs[&1].draft, "draft");
+        let task = h.runner.as_ref().unwrap().task(&key).unwrap();
+        assert!(matches!(task.timeline.entries(), [Entry::User{text,..}] if text=="hello"));
+        if action == "user-rollback-0" {
+            assert!(task.turn.is_none());
+            let restored = Task::load(&task.save()).unwrap();
+            assert_eq!(restored.timeline.entries(), task.timeline.entries());
+            assert_eq!(restored.restart_at, Some(1));
+            assert_eq!(prompts(&fake), ["hello", "later question"]);
+            send_text(&mut h, "new question");
+        }
+        fake.ok(
+            "initialize",
+            r#"{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}"#,
+        );
+        h.refresh();
+        assert!(fake.requests("session/load").is_empty());
+        fake.ok("session/new", r#"{"sessionId":"new"}"#);
+        h.refresh();
+        let sent = prompts(&fake);
+        assert_eq!(sent.len(), 3);
+        assert!(sent[2].contains("hello"));
+        assert!(!sent[2].contains("old answer") && !sent[2].contains("later question"));
+        assert_eq!(
+            sent[2].contains("new question"),
+            action == "user-rollback-0"
+        );
+        finish(h, &root);
+    }
 }

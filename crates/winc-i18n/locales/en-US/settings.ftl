@@ -1231,6 +1231,7 @@ settings-plugin-shown-toolbar = Toolbar Button
 settings-plugin-shown-tab-bar = Tab Bar Button
 settings-plugin-shown-status-bar = Status Bar Button
 settings-plugin-shown-sidebar = Sidebar Button
+settings-plugin-shown-right-bar = Right Toolbar Button
 settings-plugin-shown-command = Command
 settings-plugin-shown-systems = { $kind } for { $platforms }
 settings-plugin-shown-more = In the More menu
