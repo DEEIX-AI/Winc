@@ -169,6 +169,13 @@ fn conversation_layout() {
             .iter()
             .any(|n| text(n, "id") == Some(id) || contains(list(n, "children"), id))
     }
+    fn find<'a>(nodes: &'a [Json], id: &str) -> Option<&'a Json> {
+        nodes.iter().find_map(|n| {
+            (text(n, "id") == Some(id))
+                .then_some(n)
+                .or_else(|| find(list(n, "children"), id))
+        })
+    }
     let has = |host: &Host, id: &str| contains(&host.tabs[&1].previous, id);
     let log = &host.tabs[&1].previous[1];
     assert_eq!(text(log, "id"), Some("log"));
@@ -178,6 +185,11 @@ fn conversation_layout() {
     assert!(has(&host, "log") && has(&host, "config-0") && !has(&host, "config-1"));
     host.handle("winc/click", &params("options", ""));
     assert!(has(&host, "config-1"));
+    let popup = find(&host.tabs[&1].previous, "options-popup").expect("设置弹窗");
+    assert_eq!(text(popup, "float"), Some("auto"));
+    assert_eq!(text(popup, "floatAnchor"), Some("options"));
+    host.handle("winc/click", &params("options-close", ""));
+    assert!(!has(&host, "options-popup"));
     host.handle("winc/click", &params("options", ""));
     host.handle(
         "winc/pageResized",
@@ -1633,10 +1645,9 @@ fn queued_messages_hide_archive_and_delete_until_the_queue_is_empty() {
     finish(h, &root);
 }
 
-/// 还没有消息的新任务：名称和两个图标在输入区下面那一行的右边，左边是工作目录和分支。
-/// 空名称进入改名时输入框是空的，起名后标签标题跟着变。
+/// 还没有消息的新任务：输入区下面只显示工作目录和分支，不显示任务名称、归档或删除操作。
 #[test]
-fn a_new_task_can_be_named_before_its_first_message() {
+fn a_new_task_hides_title_actions_before_its_first_message() {
     let root = std::env::temp_dir().join(crate::store::fresh_id());
     let store = Store::open(Some(root.clone()), &root).unwrap();
     let fake = crate::fake::Fake::default();
@@ -1679,37 +1690,14 @@ fn a_new_task_can_be_named_before_its_first_message() {
             .map(|n| text(n, "id").unwrap_or_default().to_owned())
             .collect::<Vec<_>>()
     };
-    assert_eq!(ids(&host), ["", "place", "", "rename", "archive", "delete"]);
-    assert_eq!(text(&footer(&host)[3], "text"), Some("新任务"));
-    host.out.clear();
-    host.handle("winc/click", &click("rename"));
-    let field = footer(&host)[3].clone();
-    assert_eq!(text(&field, "type"), Some("input"));
-    assert_eq!(text(&field, "value"), Some(""));
-    assert_eq!(text(&field, "placeholder"), Some("任务名称"));
-    // 没有改名就离开：不保存，也不提示。
-    host.handle("winc/focused", &blurred());
-    assert!(host.tabs[&1].rename.is_none() && toasts(&host).is_empty());
-    host.handle("winc/click", &click("rename"));
-    host.handle("winc/submit", &renamed("先起名"));
-    assert!(
-        host.out
-            .iter()
-            .any(|m| text(m, "method") == Some("winc/setTitle")
-                && text(m.get("params").unwrap(), "title") == Some("先起名"))
-    );
-    host.handle("winc/click", &click("delete"));
-    // 名称那一行不变，输入区下面多一条确认。
-    assert_eq!(ids(&host), ["", "place", "", "rename", "archive", "delete"]);
-    assert_eq!(
-        strip(&host),
-        ["delete-note", "", "delete-cancel", "delete-confirm"]
-    );
+    assert_eq!(ids(&host), ["", "place", ""]);
     assert!(
         footer(&host)
             .iter()
-            .any(|n| text(n, "text") == Some("先起名"))
+            .all(|node| { !matches!(text(node, "id"), Some("rename" | "archive" | "delete")) })
     );
+    host.handle("winc/click", &click("delete"));
+    assert!(strip(&host).is_empty());
     if let Some(r) = host.runner.as_mut() {
         r.shutdown();
     }
@@ -1833,7 +1821,7 @@ fn title_states_for_wide_and_narrow_windows() {
     );
     export(&h, "archived", widths[3]);
     h.handle("winc/click", &click("archive"));
-    // 还没有消息的新任务：名称那一行在输入区下面，左边是工作目录和分支。
+    // 还没有消息的新任务：输入区下面只显示工作目录和分支。
     let second = h.runner.as_mut().unwrap().create("claude", &root).unwrap();
     let path = h.runner.as_ref().unwrap().file(&second.id);
     h.handle(
@@ -1862,21 +1850,9 @@ fn title_states_for_wide_and_narrow_windows() {
                 ("width", num(width as f64)),
             ]),
         );
-        assert_eq!(
-            footer_of(&h, 2),
-            ["", "place", "", "rename", "archive", "delete"]
-        );
+        assert_eq!(footer_of(&h, 2), ["", "place", ""]);
         export_welcome(&h, "welcome", width);
     }
-    h.handle(
-        "winc/click",
-        &obj([("tab", num(2.)), ("page", s("task")), ("id", s("delete"))]),
-    );
-    assert_eq!(
-        strip_of(&h, 2),
-        ["delete-note", "", "delete-cancel", "delete-confirm"]
-    );
-    export_welcome(&h, "welcome-delete", widths[3]);
     finish(h, &root);
 }
 

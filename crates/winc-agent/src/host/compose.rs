@@ -380,6 +380,13 @@ impl Host {
         let Some(task) = r.task(&key) else {
             return;
         };
+        // 尚未发送第一条消息的任务还没有初始化会话，不提供标题、归档或删除操作。
+        if !task.archived
+            && task.timeline.entries().is_empty()
+            && matches!(task.state, State::Ready)
+        {
+            return;
+        }
         if task.elsewhere
             || task.turn.is_some()
             || self.reviews.get(&key).is_some_and(review::Review::pending)

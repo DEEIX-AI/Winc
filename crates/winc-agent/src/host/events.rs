@@ -526,6 +526,7 @@ impl Host {
                 self.flush_drafts(true);
             }
             ("winc/click", "options") => t.options_open = !t.options_open,
+            ("winc/click", "options-close") => t.options_open = false,
             ("winc/paste", "prompt") => {
                 if let (Some(mime), Some(data)) = (text(p, "mime"), text(p, "data"))
                     && mime.starts_with("image/")

@@ -655,8 +655,6 @@ impl Host {
                 ));
             }
             context.push(spacer());
-            // 新任务归本窗口使用，也没有在运行：名称和两个图标都可以操作。
-            context.extend(self.title_controls(task, t, true));
             let footer = obj([
                 ("type", s("box")),
                 ("maxWidth", num(680.)),
@@ -1267,7 +1265,8 @@ impl Host {
                 };
                 bar.push(icon("options", tip, "winc:settings", false));
                 if t.options_open {
-                    controls.extend(extra);
+                    // 设置浮层锚在工具栏里的设置按钮上，避免把输入框继续向下撑开。
+                    controls.push(self.options_popup(extra));
                 }
             }
             bar.push(spacer());
@@ -1324,6 +1323,28 @@ impl Host {
             ("maxWidth", num(if fresh { 680. } else { 900. })),
             ("gap", num(4.)),
             ("children", arr(controls)),
+        ])
+    }
+    /// 输入区的附加设置浮层。设置项数量会随智能体能力变化，放进浮层后输入区高度保持稳定。
+    fn options_popup(&self, extra: Vec<Json>) -> Json {
+        let mut children = vec![toolbar(vec![
+            label(self.tr("输入设置", "Composer settings")),
+            spacer(),
+            plain_button("options-close", "×"),
+        ])];
+        children.push(obj([("type", s("separator"))]));
+        children.extend(extra);
+        obj([
+            ("type", s("box")),
+            ("id", s("options-popup")),
+            ("style", s("card")),
+            ("float", s("auto")),
+            ("floatAnchor", s("options")),
+            ("floatAlign", s("end")),
+            ("maxWidth", num(360.)),
+            ("pad", num(12.)),
+            ("gap", num(8.)),
+            ("children", arr(children)),
         ])
     }
     fn command_popup(

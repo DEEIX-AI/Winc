@@ -2377,6 +2377,31 @@ fn auto_width_input_follows_its_text_and_yields() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 新任务只在输入区下方显示工作目录和分支。数据来自 `title_states_for_wide_and_narrow_windows`。
+#[test]
+#[ignore = "requires WINC_AGENT_FIXTURES from winc-agent"]
+fn agent_welcome_fixtures() {
+    let dir = std::path::PathBuf::from(std::env::var_os("WINC_AGENT_FIXTURES").unwrap());
+    let (mut app, root) = page_app("agent-welcome");
+    for suffix in ["", "-dark"] {
+        if suffix == "-dark" {
+            app.apply_theme(winc_config::ThemeChoice::Dark);
+        }
+        for width in [310, 940] {
+            let name = format!("welcome-{width}");
+            let shot = format!("{name}{suffix}");
+            agent_page(&mut app, &dir, &name, width, "send", &shot);
+            let send = agent_hit(&app, "send").unwrap();
+            let place = agent_hit(&app, "place").unwrap();
+            assert!(send.bottom() <= place.y, "{shot}: 工作区应在输入区下方");
+            for id in ["rename", "archive", "delete", "delete-confirm"] {
+                assert!(agent_hit(&app, id).is_none(), "{shot}: {id}");
+            }
+        }
+    }
+    delete_for_test(&root).unwrap();
+}
+
 /// 可选的跨进程页面验收：标题在名称后面带归档和删除图标，点名称改名。数据来自 `winc-agent`
 /// 的 `title_states_for_wide_and_narrow_windows`。
 #[test]
@@ -2523,40 +2548,6 @@ fn agent_title_fixtures() {
             "{name}: 删除按钮贴着确认条右缘"
         );
     }
-    // 新任务的名称那一行在输入区下面，右边是名称和两个图标；确认条和输入区一样宽。
-    agent_fixture(&mut app, &dir, "welcome-940", 940, "archive");
-    let (send, place, name, archive, delete) = (
-        hit(&app, "send"),
-        hit(&app, "place"),
-        hit(&app, "rename"),
-        hit(&app, "archive"),
-        hit(&app, "delete"),
-    );
-    assert!(send.bottom() <= place.y, "输入区下面才是名称那一行");
-    // 左边是工作目录和分支，右边是名称和两个图标。
-    assert!(place.right() < name.x, "{} {}", place.right(), name.x);
-    assert_eq!(name.y + name.h / 2., archive.y + archive.h / 2.);
-    assert_eq!(delete.x, archive.right() + 4.);
-    assert!((place.y + place.h / 2. - name.y - name.h / 2.).abs() <= 1.5);
-    agent_fixture(&mut app, &dir, "welcome-delete-940", 940, "delete-confirm");
-    let (send, draft, cancel, confirm) = (
-        hit(&app, "send"),
-        hit(&app, "prompt"),
-        hit(&app, "delete-cancel"),
-        hit(&app, "delete-confirm"),
-    );
-    assert!(cancel.y >= send.bottom(), "确认条在输入区下面");
-    let StripInk {
-        edges: (left, right),
-        ..
-    } = strip_ink(&mut app, cancel, confirm);
-    // 输入区的文字和最右边的按钮离输入区边缘各 10 像素，确认条里的按钮也是。
-    assert_eq!((left, confirm.right()), (draft.x - 10., send.right()));
-    assert_eq!(
-        right - left,
-        send.right() + 10. - left,
-        "确认条和输入区一样宽"
-    );
     // 用辅助程序画出的标题走一遍改名。点名称、回车、Esc 和点到别处都是页面上的一次操作。
     // 插件发来新的标题时，界面先装上新内容并照例核对一次焦点，到重绘时才把焦点交给新来的
     // 输入框，和真实窗口里每一帧的次序一样。
@@ -2671,8 +2662,6 @@ fn agent_title_fixtures() {
         ("archived-940", 940, "archive"),
         ("delete-940", 940, "delete-confirm"),
         ("delete-310", 310, "delete-confirm"),
-        ("welcome-940", 940, "archive"),
-        ("welcome-delete-940", 940, "delete-confirm"),
     ] {
         agent_page(&mut app, &dir, name, width, action, &format!("{name}-dark"));
         let (title, archive, delete) = (
