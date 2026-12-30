@@ -211,6 +211,8 @@ pub(crate) struct FormDialog {
     pub track: bool,
     /// 鼠标悬停的部件。
     pub hover: Option<DialogPart>,
+    /// 左键按在主按钮上，等待在同一对话框的主按钮上松开。
+    pub(in crate::app) confirm_pressed: bool,
     /// 键盘焦点所在的部件。
     ///
     /// `Tab` 在名称、基于、选择目录、各个选项和两个按钮之间循环，空格、回车激活该部件；
@@ -478,6 +480,7 @@ impl App {
             checkout: true,
             track: true,
             hover: None,
+            confirm_pressed: false,
             focus,
             keyboard: false,
             running: None,
@@ -1287,10 +1290,12 @@ impl App {
             }
             return;
         }
+        let part = self.dialog_part_at(x, y);
         if let Some(dialog) = &mut self.overlays.form_dialog {
             dialog.keyboard = false;
+            dialog.confirm_pressed = part == Some(DialogPart::Confirm);
         }
-        match self.dialog_part_at(x, y) {
+        match part {
             Some(part @ (DialogPart::Branch | DialogPart::Second | DialogPart::Third)) => {
                 if let Some(dialog) = &mut self.overlays.form_dialog {
                     dialog.focus = part;
@@ -1298,8 +1303,8 @@ impl App {
                 self.set_focus(Focus::Dialog);
                 self.click_field(x, y);
             }
+            Some(DialogPart::Confirm) | None => {}
             Some(part) => self.press_form_part(part),
-            None => {}
         }
         self.request_redraw();
     }

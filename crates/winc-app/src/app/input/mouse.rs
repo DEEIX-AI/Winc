@@ -51,6 +51,14 @@ pub(in crate::app) const ZOOM_WHEEL_PIXELS: f32 = 48.0;
 const FONT_PINCH_STEP: f32 = 0.1;
 
 impl App {
+    /// 取出并清除当前对话框的主按钮按下状态。关闭或替换对话框也会丢弃这次按下。
+    pub(in crate::app) fn take_form_confirm_press(&mut self) -> bool {
+        self.overlays
+            .form_dialog
+            .as_mut()
+            .is_some_and(|dialog| std::mem::take(&mut dialog.confirm_pressed))
+    }
+
     /// 处理鼠标按键 `button` 松开：结束拖动，并在需要时关闭标签或执行窗口按钮。
     ///
     /// 左键按在关闭按钮上、或中键按在标签上之后，松开时鼠标仍在同一个标签上才关闭该标签；
@@ -59,10 +67,22 @@ impl App {
         if self.pointer.drag == Drag::PageCanvas {
             return self.release_canvas(button);
         }
+        let confirm = button == MouseButton::Left && self.take_form_confirm_press();
         if button == MouseButton::Left && self.alert_mouse_up() {
             return;
         }
         if self.popup_mouse_up(button) {
+            return;
+        }
+        if confirm {
+            // 松开时重新检查主按钮的位置和可用状态，移出按钮则放弃提交。
+            let (x, y) = self.pointer.mouse;
+            if self.overlays.alert.is_none()
+                && self.popup().is_none()
+                && self.dialog_part_at(x, y) == Some(winc_layout::DialogPart::Confirm)
+            {
+                self.submit_form_dialog();
+            }
             return;
         }
         if button == MouseButton::Left {

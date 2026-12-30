@@ -733,6 +733,7 @@ impl App {
         // 离开窗口时停止录制按键，菜单项的快捷键随之恢复，不影响别的窗口和应用。
         if !focused {
             self.clear_tab_number_hints();
+            self.take_form_confirm_press();
             self.cancel_touch();
             self.set_recording(false);
             self.frame.after_paint = None;

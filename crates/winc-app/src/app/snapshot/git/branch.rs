@@ -165,6 +165,17 @@ fn push_uses_the_confirmed_source_and_target() {
             .iter()
             .any(|(part, _)| *part == DialogPart::NewWindow)
     );
+    // 按下后移到取消按钮上松开，既不推送也不关闭对话框。
+    let before = rev(&remote, "refs/heads/feature");
+    let layout = app.dialog_layout();
+    app.on_mouse_move(layout.confirm.x + 4.0, layout.confirm.y + 4.0);
+    app.on_mouse_down(MouseButton::Left);
+    assert_eq!(rev(&remote, "refs/heads/feature"), before);
+    app.on_mouse_move(layout.cancel.x + 4.0, layout.cancel.y + 4.0);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.overlays.form_dialog.is_some());
+    assert_eq!(rev(&remote, "refs/heads/feature"), before);
+
     press_alert(&mut app, 0);
     assert_eq!(rev(&remote, "refs/heads/feature"), rev(&root, "feature"));
 

@@ -45,6 +45,7 @@ impl App {
     pub(crate) fn cursor_left(&mut self) {
         self.leave_commit_drag();
         self.pointer.cursor_inside = false;
+        self.take_form_confirm_press();
         if self.settings.hover.take().is_some() {
             self.request_redraw();
         }

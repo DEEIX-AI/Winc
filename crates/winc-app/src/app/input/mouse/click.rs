@@ -19,6 +19,7 @@ impl App {
         }
         // 上一次按下没有收到松开：不再等它。
         self.pointer.deferred_press = None;
+        self.take_form_confirm_press();
         if self.plugins.is_some() {
             self.page_interaction(None);
             self.set_page_keyboard(false);
