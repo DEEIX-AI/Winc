@@ -677,11 +677,7 @@ fn draw_shaped(
     color: Color,
     clip: Rect,
 ) -> Option<usize> {
-    let run = SHAPED_RUN.min(chars.len());
-    let len = 1 + chars[1..run]
-        .iter()
-        .take_while(|&&c| shaped::joins(c))
-        .count();
+    let len = shaped::run_len(chars);
     if len == 1 && !text::shaping::needs_shaping(chars[0]) {
         return None;
     }

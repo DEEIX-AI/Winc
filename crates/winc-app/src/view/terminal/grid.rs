@@ -405,19 +405,24 @@ pub(super) fn draw_shaped(
     color: Color,
     clip: Rect,
 ) -> Option<usize> {
-    let mut chars = text.char_indices();
-    let (_, first) = chars.next()?;
-    let (mut end, mut count, mut more) = (first.len_utf8(), 1, false);
-    for (at, c) in chars.take_while(|&(_, c)| shaped::joins(c)) {
-        if count == SHAPED_RUN {
-            more = true;
-            break;
-        }
-        (end, count) = (at + c.len_utf8(), count + 1);
-    }
-    if count == 1 && !winc_core::text::shaping::needs_shaping(first) {
+    let mut chars = text.chars();
+    let first = chars.next()?;
+    if first == ' ' {
         return None;
     }
+    let mut buf = ['\0'; SHAPED_RUN];
+    buf[0] = first;
+    let mut count = 1;
+    for c in chars.take(SHAPED_RUN - 1) {
+        buf[count] = c;
+        count += 1;
+    }
+    let len = shaped::run_len(&buf[..count]);
+    if len == 1 && !winc_core::text::shaping::needs_shaping(first) {
+        return None;
+    }
+    let end: usize = buf[..len].iter().map(|c| c.len_utf8()).sum();
+    let more = text[end..].chars().next().is_some_and(shaped::joins);
     let run = &text[..end];
     let drawn =
         shaped::draw_shaped_run(frame, font, at, run, char_width, (whole, more), color, clip);
