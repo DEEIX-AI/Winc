@@ -295,6 +295,8 @@ pub(crate) struct PageField {
     pub id: String,
     /// 输入框的文字、光标和撤销记录。
     pub field: TextField,
+    /// 插件指定的行首指令，绘制前还需核对本地输入。
+    pub command_chip: Option<Arc<str>>,
     /// 已计入窗口用量的字符数。
     pub(crate) chars: usize,
     /// 文字在上次发出 `winc/input` 之后是否被用户改过。
@@ -352,6 +354,7 @@ impl PageField {
             chars,
             field,
             language: language.cloned(),
+            command_chip: None,
             instance,
             revision: instance,
             kind,

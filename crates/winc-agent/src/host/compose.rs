@@ -72,6 +72,20 @@ impl Tab {
         was || self.lookup.busy || self.command_cursor.is_some()
     }
 
+    /// 只取草稿开头的指令，参数和正文里的斜杠仍是普通文字。
+    pub(super) fn command_token(draft: &str) -> Option<&str> {
+        draft.strip_prefix('/')?;
+        draft.split(char::is_whitespace).next()
+    }
+
+    pub(super) fn command_chip(&self, task: &Task) -> Option<&str> {
+        let token = Self::command_token(&self.draft)?;
+        task.commands
+            .iter()
+            .any(|cmd| cmd.name == token[1..])
+            .then_some(token)
+    }
+
     pub(super) fn commands<'a>(&self, task: &'a Task) -> Vec<&'a crate::acp::SlashCommand> {
         let Some(query) = self
             .draft

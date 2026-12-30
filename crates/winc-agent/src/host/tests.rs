@@ -2663,9 +2663,31 @@ fn slash_commands_follow_the_session_and_complete_before_submission() {
     assert_eq!(h.tabs[&1].draft, "/review ");
     assert!(!has(&h, "command-popup"));
     assert_eq!(prompts(&fake), ["hello"]);
+    let chip = |h: &Host| {
+        shown(h)
+            .into_iter()
+            .find(|node| text(node, "id") == Some("prompt"))
+            .and_then(|node| text(node, "commandChip"))
+            .map(str::to_owned)
+    };
+    assert_eq!(chip(&h).as_deref(), Some("/review"));
     input(&mut h, "prompt", "a /review");
     assert!(!has(&h, "command-popup"));
+    assert_eq!(chip(&h), None);
+    input(&mut h, "prompt", r#"/review @"crates/" 继续"#);
+    assert_eq!(chip(&h).as_deref(), Some("/review"));
+    if let Some(dir) = std::env::var_os("WINC_AGENT_FIXTURES") {
+        std::fs::write(
+            PathBuf::from(dir).join("command-inline.json"),
+            arr(h.tabs[&1].previous.clone()).compact(),
+        )
+        .unwrap();
+    }
+    input(&mut h, "prompt", "/review/path 参数");
+    assert_eq!(chip(&h), None);
+    assert!(!has(&h, "command-popup"));
     input(&mut h, "prompt", "/co");
+    assert_eq!(chip(&h), None);
     assert!(has(&h, "command-0") && !has(&h, "command-1"));
     prompt_key(&mut h, "escape");
     assert_eq!(h.tabs[&1].draft, "/co");

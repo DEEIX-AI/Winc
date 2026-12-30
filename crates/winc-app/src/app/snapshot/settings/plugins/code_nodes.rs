@@ -2800,6 +2800,88 @@ fn agent_inline_paths() {
     }
 }
 
+/// 指令高亮随会话更新，留白计入光标位置，后面的路径仍保留自己的删除按钮。
+#[test]
+fn command_chip_keeps_text_editable_and_path_separate() {
+    let (mut app, dir) = page_app("plugin-command-chip");
+    let doc = app.editor.active().unwrap().id;
+    let draft = r#"/plan @"crates/" 继续"#;
+    let prompt = |command: &str| {
+        node(
+            "input",
+            &[
+                ("id", text("prompt")),
+                ("multiline", Json::Bool(true)),
+                ("pathChips", Json::Bool(true)),
+                ("commandChip", text(command)),
+                ("value", text(draft)),
+            ],
+        )
+    };
+    render_nodes(&mut app, vec![prompt("")]);
+    app.focus_page_field(doc, "prompt".into());
+    paint(&mut app);
+    let geometry = |app: &mut App| {
+        app.focused_page_field()
+            .unwrap()
+            .field
+            .view
+            .cached
+            .upgrade()
+            .unwrap()
+    };
+    let plain = geometry(&mut app);
+    update_node(&mut app, "prompt", prompt("/plan"));
+    shoot_if_asked(&mut app, "command-chip");
+    let styled = geometry(&mut app);
+    let end = "/plan".len();
+    assert!(styled.x_of(end) > plain.x_of(end));
+    assert_eq!(styled.chip_buttons.len(), 1);
+    assert_eq!(&draft[styled.chip_buttons[0].1.clone()], r#"@"crates/""#);
+    let field = &mut app.focused_page_field().unwrap().field;
+    field.set_caret(end, false);
+    field.move_caret(crate::field::Unit::Char, false, false);
+    assert_eq!(field.caret(), end - 1);
+    assert_eq!(field.text(), draft);
+    update_node(&mut app, "prompt", prompt("/pla"));
+    paint(&mut app);
+    assert_eq!(geometry(&mut app).x_of(end), plain.x_of(end));
+    delete_for_test(&dir).unwrap();
+}
+
+#[test]
+#[ignore = "requires WINC_AGENT_FIXTURES from winc-agent"]
+fn agent_inline_command() {
+    let dir = std::path::PathBuf::from(std::env::var_os("WINC_AGENT_FIXTURES").unwrap());
+    for width in [940, 310] {
+        let (mut app, root) = page_app("agent-inline-command");
+        agent_scaled(
+            &mut app,
+            &dir,
+            "command-inline",
+            width,
+            "send",
+            &format!("command-inline-{width}"),
+            2.,
+        );
+        let doc = app.editor.active().unwrap().id;
+        app.focus_page_field(doc, "prompt".into());
+        paint(&mut app);
+        let field = &app.focused_page_field().unwrap().field;
+        let geometry = field.view.cached.upgrade().unwrap();
+        let (close, span) = geometry.chip_buttons[0].clone();
+        assert_eq!(&field.text()[span], r#"@"crates/""#);
+        app.on_mouse_move(close.x + close.w / 2., close.y + close.h / 2.);
+        app.on_mouse_down(MouseButton::Left);
+        app.on_mouse_up(MouseButton::Left);
+        assert_eq!(
+            page_field_text(&app, doc, "prompt").as_deref(),
+            Some("/review  继续")
+        );
+        delete_for_test(&root).unwrap();
+    }
+}
+
 /// 由 `slash_commands` 导出的 ACP 指令在弹窗中选择，回车只触发补全。
 #[test]
 #[ignore = "requires WINC_AGENT_FIXTURES from winc-agent"]

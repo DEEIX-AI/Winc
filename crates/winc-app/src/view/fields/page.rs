@@ -18,6 +18,7 @@ impl FieldLines {
             tail: None,
             wrap: AreaWrap {
                 display: String::new(),
+                command_end: 0,
                 end: 0,
                 row_starts: Default::default(),
                 preedit: 0,
@@ -33,11 +34,15 @@ impl FieldLines {
         field: &mut TextField,
         preedit: Option<(usize, Option<usize>, &str)>,
         unchanged: bool,
+        command_end: usize,
     ) {
         let caret = field.caret();
         let composing = preedit.map_or("", |(_, _, text)| text);
-        // 引号的增删会改变整段引用的宽度和编辑边界，不能复用片段内部的旧折行。
-        if self.path_chips || (field.path_chips && field.text().contains("@\"")) {
+        // 标签变化会改变宽度或编辑边界，不能复用片段内部的旧折行。
+        if self.path_chips
+            || (field.path_chips && field.text().contains("@\""))
+            || self.wrap.command_end != command_end
+        {
             *self = Self::empty(self.font);
             self.path_chips = field.path_chips && field.text().contains("@\"");
         }
@@ -113,6 +118,7 @@ impl FieldLines {
             self.widths.truncate(start);
         }
         old.display = display;
+        old.command_end = command_end;
         old.end = start;
         old.preedit = composing.len();
         old.caret = None;
@@ -158,7 +164,10 @@ impl FieldLines {
                         chip_width(frame, self.font, &shown[span.clone()], width);
                 }
             }
-            let widths = units(shown, self.path_chips).map(|(at, _)| self.widths[start + at]);
+            let widths = units(shown, self.path_chips).map(|(at, unit)| {
+                let (left, right) = command_padding(start + at, unit, wrap.command_end);
+                left + self.widths[start + at] + right
+            });
             let starts = self.tail.as_ref().map(|t| &t.starts);
             let mut at = starts.map_or(0, |s| s.partition_point(|p| p <= start));
             let mut remaining = self.needed.saturating_sub(wrap.lines());
@@ -276,12 +285,13 @@ impl FieldLines {
                 let end = wrap.row_starts.get(row + 1).unwrap_or(wrap.end);
                 let text = &wrap.display[start..end];
                 let mut x = 0.0;
-                for (at, _) in units(text, self.path_chips) {
+                for (at, unit) in units(text, self.path_chips) {
                     if let Some(p) = pos(start + at) {
                         view.stops.push((p, x));
                         view.rows.push(row as u32);
                     }
-                    x += self.widths[start + at];
+                    let (left, right) = command_padding(start + at, unit, wrap.command_end);
+                    x += left + self.widths[start + at] + right;
                 }
                 if let Some(p) = pos(end) {
                     if row + 1 == count && end == wrap.display.len() {

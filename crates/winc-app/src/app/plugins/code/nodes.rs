@@ -498,6 +498,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 keys: InputKeys::default(),
                 images: false,
                 path_chips: false,
+                command_chip: None,
                 focus: false,
                 auto_width: false,
             })
@@ -596,6 +597,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 .filter(|n| n.is_finite() && *n >= 1.0)
                 .map_or(4u8, |n| n.round().clamp(1.0, 12.0) as u8);
             let field = |key| item.get(key).and_then(Json::as_str).unwrap_or_default();
+            let command = field("commandChip");
             Some(NodeKind::Input {
                 kind,
                 language: None,
@@ -608,6 +610,17 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 keys: controls::input_keys(item)?,
                 images: flag(item, "images"),
                 path_chips: multiline && flag(item, "pathChips"),
+                command_chip: command
+                    .strip_prefix('/')
+                    .filter(|name| {
+                        multiline
+                            && !name.is_empty()
+                            && name.len() <= 128
+                            && !name.contains(['/', '@'])
+                            && !name.contains(char::is_whitespace)
+                            && !name.contains(char::is_control)
+                    })
+                    .map(|_| Arc::from(command)),
                 focus: flag(item, "focus"),
                 auto_width: flag(item, "autoWidth"),
             })

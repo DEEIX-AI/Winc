@@ -104,6 +104,7 @@ impl NodeKind {
                 caption: c,
                 value,
                 placeholder,
+                command_chip,
                 language,
                 ..
             } => {
@@ -111,6 +112,7 @@ impl NodeKind {
                     + 64
                     + value.capacity()
                     + placeholder.capacity()
+                    + command_chip.as_ref().map_or(0, |s| 16 + s.len())
                     + language.as_ref().map_or(0, |s| 16 + s.len())
             }
             Self::Control(c, widget) => {

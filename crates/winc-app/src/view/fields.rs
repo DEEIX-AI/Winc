@@ -4,6 +4,17 @@ use super::*;
 
 mod page;
 
+/// 只在完整指令两端留白。折行和光标定位按字素调用，绘制时按显示行调用。
+fn command_padding(at: usize, part: &str, end: usize) -> (f32, f32) {
+    const PAD: f32 = 4.;
+    if at >= end {
+        return (0., 0.);
+    }
+    let left = if at == 0 { PAD } else { 0. };
+    let right = if at + part.len() == end { PAD } else { 0. };
+    (left, right)
+}
+
 /// 多行输入框的行高（逻辑像素）。
 pub(super) const AREA_LINE: f32 = 20.0;
 
@@ -170,6 +181,7 @@ fn wrap_display(
     }
     AreaWrap {
         end: display.len(),
+        command_end: 0,
         display,
         preedit: pl,
         row_starts,
@@ -368,10 +380,21 @@ pub(super) fn draw_area_field(
         let line = band(r as u32);
         if !segment.is_empty() && line.bottom() > area.y && line.y < area.bottom() {
             let baseline = ui_baseline(app, line, font.size);
-            if field.path_chips && segment.contains("@\"") {
+            let command_len = wrap.command_end.saturating_sub(start).min(segment.len());
+            let paths = field.path_chips && segment.contains("@\"");
+            if command_len > 0 || paths {
                 let mut x = area.x;
-                let mut begin = 0;
-                for span in winc_config::plugin::path_chips(segment) {
+                let mut begin = command_len;
+                if command_len > 0 {
+                    let command = &segment[..command_len];
+                    let (left, right) = command_padding(start, command, wrap.command_end);
+                    let w = left + frame.measure(font, command) + right;
+                    let band = Rect::new(x, line.y + 1., w, line.h - 2.);
+                    frame.rect_clipped(band, 4., p.accent.alpha(0.15), area);
+                    frame.text(font, (x + left, baseline), command, p.accent, area);
+                    x += w;
+                }
+                for span in winc_config::plugin::path_chips(segment).filter(|_| paths) {
                     x = frame.text(
                         font,
                         (x, baseline),

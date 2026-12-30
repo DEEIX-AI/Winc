@@ -123,9 +123,22 @@ impl FieldPaint {
             .measured
             .is_some_and(|(_, w, f, s, c, _)| (w, f, s, c) == (width, font, scale, cell));
         let stable = compatible && self.measured.is_some_and(|(rev, ..)| rev == input.revision);
-        // 引用标签作为整体折行，估算原始路径的行数会少算或多算一行。
-        let detail =
-            detail.or_else(|| (field.path_chips && field.text().contains("@\"")).then_some(true));
+        // 异步更新可能晚于本地修改。只高亮仍然完整匹配的行首指令，组字时不遮挡输入。
+        let command_end = input
+            .command_chip
+            .as_deref()
+            .filter(|cmd| preedit.is_none() || field.caret() > cmd.len())
+            .filter(|cmd| {
+                field
+                    .text()
+                    .strip_prefix(*cmd)
+                    .is_some_and(|tail| tail.is_empty() || tail.starts_with(char::is_whitespace))
+            })
+            .map_or(0, str::len);
+        // 标签改变了显示宽度，不能用原始文字估算行数。
+        let detail = detail.or_else(|| {
+            (command_end > 0 || field.path_chips && field.text().contains("@\"")).then_some(true)
+        });
         let h = if let Some(complete) = detail {
             if !compatible {
                 self.lines = None;
@@ -139,7 +152,12 @@ impl FieldPaint {
                 .map(|(at, cursor, s)| (*at, *cursor, s.as_str()));
             let changed = !stable || previous != preedit || lines.wrap.lines() == 0;
             if changed {
-                lines.change(field, preedit, stable && lines.wrap.lines() != 0);
+                lines.change(
+                    field,
+                    preedit,
+                    stable && lines.wrap.lines() != 0,
+                    command_end,
+                );
                 self.follow = None;
             }
             let limit = if code { MAX_LINES } else { FIELD_LINES.1 };

@@ -311,6 +311,8 @@ impl Snapshot {
 pub(crate) struct AreaWrap<R = Vec<usize>> {
     /// 排版用的文字：输入法组字中的文字插在光标处。
     pub(crate) display: String,
+    /// 行首指令在排版文字里的结束位置，0 表示没有指令。
+    pub(crate) command_end: usize,
     /// 已经排好并可绘制的文字范围终点。
     pub(crate) end: usize,
     /// 组字中的文字的字节数。

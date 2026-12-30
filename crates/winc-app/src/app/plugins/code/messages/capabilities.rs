@@ -345,7 +345,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("progress", "id kind value text tone bleed"),
                 (
                     "input",
-                    "id label tooltip disabled kind multiline minLines submit placeholder value keys images pathChips focus autoWidth",
+                    "id label tooltip disabled kind multiline minLines submit placeholder value keys images pathChips commandChip focus autoWidth",
                 ),
                 ("checkbox", "id label tooltip disabled value toggle"),
                 (
