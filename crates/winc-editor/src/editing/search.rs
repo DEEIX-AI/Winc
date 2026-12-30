@@ -898,7 +898,7 @@ impl Search {
         let mut edits = Vec::new();
 
         // 待替换范围和实际匹配都按位置排列，核对完最后一个范围后即可停止查找。
-        let mut record = |content: &str, wanted: &mut &[(usize, usize)], range, bytes| {
+        let mut record = |content: &str, wanted: &mut &[(usize, usize)], range, bytes, before| {
             while let Some((&target, next)) = wanted.split_first() {
                 if target > range {
                     return ControlFlow::Continue(());
@@ -909,7 +909,9 @@ impl Search {
                 }
                 let inserted = match (regex, &template) {
                     (Some(regex), Some(template)) => {
-                        let Some(replaced) = regex.expand_at(content, bytes, template) else {
+                        let Some(replaced) =
+                            regex.expand_at(content, bytes, template, Some(before))
+                        else {
                             continue;
                         };
                         // 连接文本中的换行都是 `\n`，分组引用的跨行文字同样换成文档的换行符。
@@ -926,9 +928,12 @@ impl Search {
         if matcher.is_multiline() {
             if text.rope().is_some() && !rest.is_empty() {
                 let (joined, starts) = joined(text);
-                matcher.scan_joined(&joined, &starts, |m| {
-                    record(&joined, &mut rest, m.range, m.bytes)
-                });
+                let mut cursor = JoinedCursor::default();
+                let _ =
+                    matcher.find_all_from(&joined, &mut MatchCursor::default(), |s, e, before| {
+                        let m = cursor.match_at(&joined, &starts, s, e);
+                        record(&joined, &mut rest, m.range, m.bytes, before)
+                    });
             }
             return edits;
         }
@@ -948,10 +953,10 @@ impl Search {
             let content = std::borrow::Cow::<str>::from(content.slice());
             let bytes = content.as_bytes();
             let (mut byte, mut pos) = (0, line_start);
-            let _ = matcher.find_all(&content, |s, e| {
+            let _ = matcher.find_all_from(&content, &mut MatchCursor::default(), |s, e, before| {
                 let start = pos + count_chars(&bytes[byte..s]);
                 (byte, pos) = (e, start + count_chars(&bytes[s..e]));
-                record(&content, &mut here, (start, pos), (s, e))
+                record(&content, &mut here, (start, pos), (s, e), before)
             });
         }
 

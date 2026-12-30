@@ -257,7 +257,7 @@ impl ReplacePreview {
         match &self.template {
             PreviewTemplate::Literal(text) => text.clone(),
             PreviewTemplate::Regex(regex, template) => regex
-                .expand_at(line, (range.start, range.end), template)
+                .expand_at(line, (range.start, range.end), template, None)
                 .or_else(|| regex.expand_first(line.get(range)?, template))
                 .unwrap_or_else(|| template.as_str().to_owned()),
         }

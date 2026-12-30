@@ -256,12 +256,14 @@ impl Pattern {
 
     /// 返回恰好位于 `range`（字节范围）的匹配按 `template` 展开分组引用后的文字。
     ///
-    /// 该位置已不是匹配时返回 `None`。
+    /// `before` 是找到该匹配前的断点。正则中的 `\K` 可以把匹配起点移到已经读过的前缀之后，
+    /// 取分组时须从原断点重新匹配。只有预览片段时没有断点，在片段内查找。范围不符时返回 `None`。
     pub fn expand_at(
         &self,
         text: &str,
         range: (usize, usize),
         template: &Replacement,
+        before: Option<MatchCursor>,
     ) -> Option<String> {
         match self {
             Pattern::Plain(regex) => {
@@ -276,7 +278,14 @@ impl Pattern {
                 })
             }
             Pattern::Fancy(regex) => {
-                let captures = regex.captures_from_pos(text, range.0).ok()??;
+                let captures = match before {
+                    Some(cursor) => regex.captures_from_pos(text, cursor.from).ok()??,
+                    None if regex.as_str().contains(r"\K") => regex
+                        .captures_iter(text)
+                        .map_while(Result::ok)
+                        .find(|c| c.get(0).is_some_and(|m| m.start() == range.0))?,
+                    None => regex.captures_from_pos(text, range.0).ok()??,
+                };
                 let whole = captures.get(0)?;
                 ((whole.start(), whole.end()) == range).then(|| {
                     template.expand(
@@ -293,7 +302,7 @@ impl Pattern {
     /// 没有匹配时返回 `None`。
     pub fn expand_first(&self, text: &str, template: &Replacement) -> Option<String> {
         let range = self.find_at(text, 0).ok()??;
-        self.expand_at(text, range, template)
+        self.expand_at(text, range, template, Some(MatchCursor::default()))
     }
 }
 

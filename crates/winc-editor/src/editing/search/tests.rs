@@ -171,3 +171,13 @@ fn replace_all_respects_dotall_in_a_lookahead() {
     assert_eq!(search.replace_all(&mut doc), Ok(1));
     assert_eq!(doc.text().substring(0, 100), "BEGIN\r\nEND\r\nmissing");
 }
+
+#[test]
+fn replace_all_keeps_captures_before_the_reported_start() {
+    let mut doc = Document::from_text(DocumentId(1), "名=12 名=34");
+    let mut search = query(r"名=\K(\d+)|(\d+)");
+    search.regex = true;
+    search.replacement = "[$1]".into();
+    assert_eq!(search.replace_all(&mut doc), Ok(2));
+    assert_eq!(doc.text().substring(0, 100), "名=[12] 名=[34]");
+}
