@@ -407,9 +407,9 @@ fn resolve_conflicts_handles_content_and_modify_delete_sides() {
     let _ = remove_repo(&dir);
 }
 
-/// `git restore` 为恢复目录中的文件，会直接删除占用目录位置的文件，包括被忽略的文件。
+/// `git restore` 会删除占用目录位置的文件或占用文件位置的目录，包括被忽略的内容。
 #[test]
-fn rollback_spares_a_file_where_a_folder_belongs() {
+fn rollback_spares_files_and_folders_in_the_way() {
     let Some(git) = real_git() else {
         return;
     };
@@ -442,6 +442,20 @@ fn rollback_spares_a_file_where_a_folder_belongs() {
     run(&["add", "-f", "foo"]);
     git.rollback(&root, &[folder.clone(), file.clone()], &[])
         .unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "tracked\n");
+
+    // 被忽略的目录占用了已删除文件的位置，git status 可能只列出文件的删除。
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let notes = file.join("notes");
+    std::fs::write(&notes, "local only\n").unwrap();
+    assert!(git.discard_unstaged(&root, restored).is_err());
+    // 暂存删除后，回滚仍须按 HEAD 中的文件判断。
+    run(&["rm", "--cached", "foo/bar"]);
+    assert!(git.rollback(&root, restored, &[]).is_err());
+    assert_eq!(std::fs::read_to_string(notes).unwrap(), "local only\n");
+    std::fs::rename(&file, root.join("moved")).unwrap();
+    git.rollback(&root, restored, &[]).unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "tracked\n");
 
     let _ = remove_repo(&root);

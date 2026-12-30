@@ -15,8 +15,7 @@ impl Git {
     ///
     /// # Errors
     ///
-    /// 某个文件占用了 `paths` 中路径的上级目录位置、且自身不在 `paths` 中时，以及 `git` 报错时返回
-    /// 原因。
+    /// 恢复会用文件覆盖目录或删除未选中的上级文件、无法确认路径状态或 `git` 报错时返回原因。
     pub fn discard_unstaged(&self, root: &Path, paths: &[PathBuf]) -> Result<(), String> {
         self.restore_worktree(root, None, paths)
     }
@@ -42,7 +41,12 @@ impl Git {
         if paths.is_empty() {
             return Ok(());
         }
-        check_restore_paths(root, paths, source.is_some())?;
+        let from = if source.is_some() {
+            RestoreSource::Log
+        } else {
+            RestoreSource::Index
+        };
+        check_restore_paths(self, root, paths, from)?;
         let source = source.map(|rev| format!("--source={rev}"));
         for batch in path_batches(root, paths) {
             let mut command = self.command(root);
@@ -62,8 +66,8 @@ impl Git {
     ///
     /// # Errors
     ///
-    /// 某个文件占用了 `paths` 中路径的上级目录位置、且自身不在 `paths` 中时返回原因，此时不做任何
-    /// 更改；`git` 报错时返回它的说明。
+    /// 恢复会用文件覆盖目录或删除未选中的上级文件、无法确认路径状态时，在修改暂存区前返回原因。
+    /// `git` 报错时返回它的说明。
     pub fn rollback(
         &self,
         root: &Path,
@@ -71,7 +75,7 @@ impl Git {
         added: &[PathBuf],
     ) -> Result<(), String> {
         self.require_trust(root)?;
-        check_restore_paths(root, paths, false)?;
+        check_restore_paths(self, root, paths, RestoreSource::Head)?;
         let cancel = Cancel::default();
         if !added.is_empty() {
             let sparse = self.sparse(root).then_some("--sparse");
@@ -836,12 +840,20 @@ impl Git {
     }
 }
 
-/// 确认仓库 `root` 中恢复 `paths` 不会删除清单以外的文件：某个上级目录位置上是文件或符号链接时，
-/// `git restore` 直接删除它，包括被忽略的文件。按磁盘内容判断，不依赖 `git status` 的列表。
-///
-/// 从日志恢复的是指定版本的文件（`files_only`），不能用它覆盖工作区中的目录及其内容。回滚则
-/// 可能包含子模块或整个目录的改动。合并查询路径和上级目录，远端按批查询。在后台线程调用。
-fn check_restore_paths(root: &Path, paths: &[PathBuf], files_only: bool) -> Result<(), String> {
+enum RestoreSource {
+    Log,
+    Head,
+    Index,
+}
+
+/// `git restore` 会直接删除占用上级目录位置的文件和占用文件位置的目录，包括被忽略的内容。
+/// 在后台线程合并查询目标和上级目录，不依赖 `git status` 是否列出了它们。
+fn check_restore_paths(
+    git: &Git,
+    root: &Path,
+    paths: &[PathBuf],
+    source: RestoreSource,
+) -> Result<(), String> {
     let restored: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
     let parents: HashSet<&Path> = (paths.iter())
         .flat_map(|path| path.ancestors().skip(1))
@@ -849,9 +861,7 @@ fn check_restore_paths(root: &Path, paths: &[PathBuf], files_only: bool) -> Resu
         .collect();
     let mut check: Vec<&Path> = parents.into_iter().collect();
     let parent_count = check.len();
-    if files_only {
-        check.extend(paths.iter().map(PathBuf::as_path));
-    }
+    check.extend(paths.iter().map(PathBuf::as_path));
     let found = winc_backend::fs::symlink_metadata_many(&check);
     let blocking = check
         .iter()
@@ -866,23 +876,57 @@ fn check_restore_paths(root: &Path, paths: &[PathBuf], files_only: bool) -> Resu
             name = crate::display_name(at)
         ));
     }
-    if files_only {
-        for (at, info) in check.into_iter().zip(found) {
-            match info {
-                Ok(info) if info.is_dir() && restored.contains(at) => {
-                    return Err(winc_i18n::t!(
-                        "git-restore-directory",
-                        name = crate::display_name(at)
-                    ));
-                }
-                Err(e) if !winc_backend::fs::is_absent(&e) => {
-                    return Err(winc_i18n::t!(
-                        "git-read-file-failed",
-                        name = crate::display_name(at),
-                        error = e.to_string()
-                    ));
-                }
-                _ => {}
+    let mut dirs = Vec::new();
+    for (at, info) in check.into_iter().zip(found) {
+        match info {
+            Ok(info) if info.is_dir() && restored.contains(at) => dirs.push(at.to_path_buf()),
+            Err(e) if !winc_backend::fs::is_absent(&e) => {
+                return Err(winc_i18n::t!(
+                    "git-read-file-failed",
+                    name = crate::display_name(at),
+                    error = e.to_string()
+                ));
+            }
+            _ => {}
+        }
+    }
+    check_restore_dirs(git, root, &dirs, source)
+}
+
+/// 日志中只恢复文件。回滚还可以恢复子模块或整个目录，只有同名的普通文件或符号链接会覆盖目录。
+fn check_restore_dirs(
+    git: &Git,
+    root: &Path,
+    dirs: &[PathBuf],
+    source: RestoreSource,
+) -> Result<(), String> {
+    let Some(first) = dirs.first() else {
+        return Ok(());
+    };
+    let occupied =
+        |path: &Path| winc_i18n::t!("git-restore-directory", name = crate::display_name(path));
+    let args = match source {
+        RestoreSource::Log => return Err(occupied(first)),
+        RestoreSource::Head => ["ls-tree", "-z", "HEAD", "--"],
+        RestoreSource::Index => ["ls-files", "--stage", "-z", "--"],
+    };
+    let to_path = parse::path_in(root);
+    let targets: HashSet<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+    for batch in path_batches(root, dirs) {
+        let mut command = git.command(root);
+        command.args(args).args(batch);
+        let out = git.run(&mut command, STATUS_TIMEOUT, &Cancel::default())?;
+        for record in out.split(|&b| b == 0) {
+            let Some(tab) = record.iter().position(|&b| b == b'\t') else {
+                continue;
+            };
+            if record.starts_with(b"040000 ") || record.starts_with(b"160000 ") {
+                continue;
+            }
+            // ls-files 还列出目录下的文件，只比较完整路径。
+            let path = to_path(&record[tab + 1..]);
+            if targets.contains(path.as_path()) {
+                return Err(occupied(&path));
             }
         }
     }
