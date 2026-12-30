@@ -538,8 +538,9 @@ impl App {
     /// 一帧绘制完成后，如果仍有动画在进行，则安排下一帧。只有加载图标在转动时按计时器每隔
     /// [`SPIN_INTERVAL`] 绘制一帧。
     ///
-    /// 存在显示链接时，由显示链接在下一次屏幕刷新时唤醒界面；否则按计时器，
-    /// 在本帧开始时刻 `started` 之后经过一个 `frame_interval` 唤醒。
+    /// 存在显示链接时，由显示链接在下一次屏幕刷新时唤醒界面。Wayland 上立即请求重绘：winit 把
+    /// 重绘推迟到合成器的帧回调，帧因此跟随屏幕刷新，再用计时器等待会错过刷新。其他情况按
+    /// 计时器，在本帧开始时刻 `started` 之后经过一个 `frame_interval` 唤醒。
     pub(super) fn schedule_frame(&mut self, started: Instant) {
         let animating = self.animating();
         let interval = self.frame.frame_interval;
@@ -551,7 +552,12 @@ impl App {
             return;
         }
         if animating {
-            self.frame.next_frame = Some(started + interval);
+            let at_callback = self.waits_for_callback();
+            self.frame.next_frame = Some(if at_callback {
+                started
+            } else {
+                started + interval
+            });
         }
     }
 
