@@ -411,6 +411,8 @@ struct RowPaint {
     /// 绘制到焦点所在的输入框前，其他行不能使用这部分空间。
     editing_room: usize,
     background: bool,
+    /// 最近的容器范围，供容器内的悬停显示操作使用。
+    hover_parent: Option<Rect>,
     /// 页面的底色。
     base: Color,
     /// 当前是否正绘制在卡片容器内：其中的多行输入框直接融入卡片，不再重复画内层边框。
@@ -832,6 +834,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         background: background.is_some(),
         base,
         in_card: false,
+        hover_parent: None,
         docked,
         hscroll,
         shown: std::mem::take(&mut layout.shown),
@@ -1002,6 +1005,9 @@ fn draw_row(
             if *hover_reveal {
                 let shown = region_hovered(app, rect.intersect(area))
                     || paint
+                        .hover_parent
+                        .is_some_and(|parent| region_hovered(app, parent.intersect(area)))
+                    || paint
                         .ring_key()
                         .is_some_and(|key| container_has_focus(&content.rows, key));
                 if !shown {
@@ -1120,9 +1126,12 @@ fn draw_row(
             let outer = std::mem::replace(&mut paint.ring, ring);
             paint.area = clip;
             let draw_children = |app: &mut App, frame: &mut Frame<'_>, paint: &mut RowPaint| {
+                let parent = paint.hover_parent;
+                paint.hover_parent = Some(rect);
                 content.visible(clip.y - top, clip.bottom() - top, |child| {
                     draw_row(app, frame, paint, child, top + child.y, images);
                 });
+                paint.hover_parent = parent;
                 if let Some(key) = key
                     && let Some((thumb, look)) =
                         paint
