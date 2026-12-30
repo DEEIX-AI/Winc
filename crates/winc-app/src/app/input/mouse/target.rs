@@ -403,6 +403,7 @@ impl App {
             Target::Breakpoint(line) => Hover::Breakpoint(line),
             Target::TerminalDivider(dock) => Hover::TerminalDivider(dock),
             Target::PluginPanelDivider => Hover::PluginPanelDivider,
+            Target::PluginPanel(action) => Hover::PluginPanel(action),
             Target::GitPanel(hit) => Hover::GitPanel(hit),
             Target::OutlineDivider => Hover::OutlineDivider,
             Target::SectionDivider(index) => Hover::SectionDivider(index),
@@ -830,6 +831,9 @@ impl App {
                 return Target::Blocked;
             }
             return Target::TitleBar;
+        }
+        if let Some(action) = self.plugin_panel_action_at(x, y) {
+            return Target::PluginPanel(action);
         }
         if let Some(part) = self.docked_part_at(x, y) {
             return self
@@ -1512,6 +1516,8 @@ pub(super) enum Target {
     TerminalDivider(crate::app::terminal::Dock),
     /// 编辑区与插件面板之间的间距。
     PluginPanelDivider,
+    /// 智能体面板标题栏上的操作按钮。
+    PluginPanel(crate::app::plugins::PluginPanelAction),
     /// Git 面板中可点击的位置。
     GitPanel(crate::app::git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿。

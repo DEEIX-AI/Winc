@@ -882,3 +882,101 @@ fn apply_edit_normalizes_crlf_and_interaction_errors_use_32004() {
     assert_eq!(whole_text(&app), "one\r\nmid\r\ntwo\r\n");
     delete_for_test(&dir).unwrap();
 }
+
+/// 用真实鼠标路径检查面板标题栏，插件主进程只记录收到的协议消息。
+#[test]
+fn agents_panel_header_clicks_and_restores_the_same_page() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+    use crate::app::plugins::PluginPanelAction;
+    const ID: &str = "winc.agents";
+    let dir = sample_folder("agents-panel-header");
+    let root = dir.join("plugins");
+    manifest(
+        &root,
+        ID,
+        r#"{"id":"winc.agents","name":"智能体","version":"0.1.0","winc":">=0.4.0",
+        "contributes":{"settings":[{"key":"defaultAgent","title":"默认智能体 ID","type":"string","default":"claude"}]}}"#,
+    );
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.config.plugins_active.insert(ID.into(), true);
+    reload_plugins(&mut app, &root);
+    assert_eq!(app.plugin_name_ref(ID), "智能体");
+    app.code_fake_panel_page(ID, "agents");
+    app.code_fake_start(ID, "winc-agent");
+    app.toggle_plugin_panel_page(ID, "agents");
+    let doc = app.shown_panel_page().unwrap();
+    let search = node(
+        "input",
+        &[("id", text("search")), ("placeholder", text("搜索任务"))],
+    );
+    let tasks = Json::parse(
+        r#"{"type":"tree","id":"tasks","items":[{"id":"review","text":"待查看","expanded":true,
+        "items":[{"id":"task","text":"你好","detail":"刚刚"}]}]}"#,
+    )
+    .unwrap();
+    app.code_message(ID, &render("agents", vec![search, tasks]));
+    app.drag_plugin_panel(300.0);
+    shoot_if_asked(&mut app, "agents-panel");
+    let center = |r: Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let press = |app: &mut App, action| {
+        let at = center(app.plugin_panel_action_rect(action).unwrap());
+        click(app, at);
+    };
+    app.code_fake_sent(ID);
+    press(&mut app, PluginPanelAction::New);
+    let sent = app.code_fake_sent(ID);
+    let actions: Vec<_> = sent
+        .iter()
+        .filter_map(|s| Json::parse(s))
+        .filter(|msg| msg.get("method") == Some(&text("winc/action")))
+        .collect();
+    assert_eq!(actions.len(), 1, "{sent:?}");
+    let params = actions[0].get("params").unwrap();
+    assert_eq!(params.get("action"), Some(&text("new")));
+    assert_eq!(
+        params.get("context").unwrap().get("source"),
+        Some(&text("button"))
+    );
+
+    press(&mut app, PluginPanelAction::More);
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    assert!(matches!(&menu.target, MenuTarget::Plugin(path) if path == &root.join(ID)));
+    let log = menu
+        .entries
+        .iter()
+        .position(|item| *item == MenuEntry::Item(MenuCommand::ShowPluginProcessLog, true))
+        .unwrap();
+    shoot_if_asked(&mut app, "agents-panel-more");
+    let row = app.popup().unwrap().levels[0].row_rects[log];
+    click(&mut app, center(row));
+    assert!(app.popup().is_none());
+    assert!(whole_text(&app).contains("winc-agent"));
+    paint(&mut app);
+
+    press(&mut app, PluginPanelAction::Minimize);
+    assert!(app.shown_panel_page().is_none());
+    assert_eq!(app.focus, Focus::Editor);
+    paint(&mut app);
+    let &(button, _) = app
+        .hits
+        .status
+        .iter()
+        .find(|(_, item)| *item == StatusItem::PluginPanel(0))
+        .unwrap();
+    click(&mut app, center(button));
+    assert_eq!(app.shown_panel_page(), Some(doc));
+    assert_eq!(app.focus, Focus::PanelPage);
+    assert!(matches!(
+        app.plugin_page(doc).unwrap().state,
+        PageState::Ready(_)
+    ));
+    paint(&mut app);
+
+    press(&mut app, PluginPanelAction::Settings);
+    assert!(app.settings.open);
+    assert_eq!(app.settings.plugin_page, Some(root.join(ID)));
+    assert_eq!(app.settings.selected, Setting::PluginHeader(0));
+    shoot_if_asked(&mut app, "agents-panel-settings");
+    delete_for_test(&dir).unwrap();
+}

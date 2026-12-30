@@ -45,6 +45,7 @@ pub(crate) mod page_images;
 pub(crate) mod page_input;
 pub(crate) mod pages;
 mod panel;
+pub(crate) use panel::PluginPanelAction;
 pub(crate) mod pickers;
 mod platforms;
 mod preview_pages;
@@ -1420,10 +1421,6 @@ impl App {
     }
 
     pub(super) fn open_plugin_menu(&mut self, index: usize) {
-        let Some(plugin) = self.plugin_at(index) else {
-            return;
-        };
-        let target = MenuTarget::Plugin(plugin.folder.clone());
         let layout = self.settings_layout();
         let anchor = if let Some(row) = layout.row(Setting::PluginHeader(index)) {
             winc_layout::plugin_header_menu_rect(row)
@@ -1438,7 +1435,18 @@ impl App {
         } else {
             return;
         };
-        self.open_button_menu(MenuButton::PluginMenu(index), target, menu_below(anchor));
+        self.open_plugin_menu_at(index, anchor);
+    }
+
+    fn open_plugin_menu_at(&mut self, index: usize, anchor: Rect) {
+        let Some(plugin) = self.plugin_at(index) else {
+            return;
+        };
+        self.open_button_menu(
+            MenuButton::PluginMenu(index),
+            MenuTarget::Plugin(plugin.folder.clone()),
+            menu_below(anchor),
+        );
     }
 }
 

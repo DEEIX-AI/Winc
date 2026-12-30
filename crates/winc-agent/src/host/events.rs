@@ -80,11 +80,6 @@ impl Host {
                     self.search = value.into();
                     self.panel();
                 }
-                ("winc/click", "new") => self.create(String::new()),
-                ("winc/click", "settings") => self.notify(self.tr(
-                    "在设置 → 插件 → 智能体中修改默认智能体和 ACP 命令。",
-                    "Edit the default agent and ACP commands under Settings → Plugins → Agents.",
-                )),
                 ("winc/click", "tasks") => {
                     if let Some(r) = &self.runner
                         && let Some(key) = text(p, "item")

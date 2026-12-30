@@ -299,10 +299,6 @@ impl Host {
             ]));
         }
         let nodes = vec![
-            row(vec![
-                btn("new", self.tr("＋ 新建任务", "＋ New task"), true),
-                btn("settings", self.tr("设置", "Settings"), false),
-            ]),
             obj([
                 ("type", s("input")),
                 ("id", s("search")),

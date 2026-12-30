@@ -14,6 +14,19 @@ use winc_theme::{ISLAND_GAP, TOP_BAR};
 const DEFAULT_WIDTH: f32 = 420.0;
 /// 面板的最小宽度（逻辑像素）。
 const MIN_WIDTH: f32 = 280.0;
+const PLUGIN_PANEL_HEADER_H: f32 = 40.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PluginPanelAction {
+    New,
+    Settings,
+    More,
+    Minimize,
+}
+
+impl PluginPanelAction {
+    pub(crate) const ALL: [Self; 4] = [Self::New, Self::Settings, Self::More, Self::Minimize];
+}
 
 /// 面板的展开状态、宽度和显示的页面。
 #[derive(Debug, Default)]
@@ -33,6 +46,84 @@ pub(crate) struct PanelState {
 impl App {
     fn plugin_panel(&self) -> Option<&PanelState> {
         Some(&self.plugins.as_ref()?.pages.panel)
+    }
+
+    /// 面板内容可用的区域，避开右侧窗口按钮。
+    fn plugin_panel_body(&self) -> Rect {
+        let card = self.layout.plugin_panel;
+        let top = if self.layout.controls.w > 0.0 {
+            TOP_BAR
+        } else {
+            0.0
+        };
+        Rect::new(card.x, card.y + top, card.w, (card.h - top).max(0.0))
+    }
+
+    pub(crate) fn plugin_panel_header_area(&self) -> Option<Rect> {
+        let body = self.plugin_panel_body();
+        if body.w <= 0.0 || body.h < PLUGIN_PANEL_HEADER_H {
+            return None;
+        }
+        let (plugin, page) = self.plugin_panel()?.page.as_ref()?;
+        (plugin == "winc.agents" && page == "agents").then_some(Rect {
+            h: PLUGIN_PANEL_HEADER_H,
+            ..body
+        })
+    }
+
+    pub(crate) fn plugin_panel_action_at(&self, x: f32, y: f32) -> Option<PluginPanelAction> {
+        if !self.plugin_panel_header_area()?.contains(x, y) {
+            return None;
+        }
+        PluginPanelAction::ALL.into_iter().find(|&action| {
+            self.plugin_panel_action_rect(action)
+                .is_some_and(|rect| rect.contains(x, y))
+        })
+    }
+
+    pub(crate) fn plugin_panel_action_rect(&self, action: PluginPanelAction) -> Option<Rect> {
+        let header = self.plugin_panel_header_area()?;
+        let offset = PluginPanelAction::ALL
+            .iter()
+            .rev()
+            .position(|&a| a == action)?;
+        let size = 24.0;
+        Some(Rect::new(
+            header.right() - 6.0 - size * (offset + 1) as f32,
+            header.y + (header.h - size) / 2.0,
+            size,
+            size,
+        ))
+    }
+
+    pub(crate) fn click_plugin_panel_action(&mut self, action: PluginPanelAction) {
+        match action {
+            PluginPanelAction::New => {
+                let target = code::CodeTarget::Main {
+                    plugin: "winc.agents".to_owned(),
+                    action: "new".to_owned(),
+                };
+                self.run_code_target(&target, code::CodeSource::Button, PluginTarget::Active);
+            }
+            PluginPanelAction::Settings => {
+                if let Some(index) = self.plugin_index_for_id("winc.agents") {
+                    self.open_plugin_settings(index);
+                }
+            }
+            PluginPanelAction::More => {
+                if let Some(rect) = self.plugin_panel_action_rect(action)
+                    && let Some(index) = self.plugin_index_for_id("winc.agents")
+                {
+                    self.open_plugin_menu_at(index, rect);
+                }
+            }
+            PluginPanelAction::Minimize => self.set_plugin_panel_open(false),
+        }
+    }
+
+    fn plugin_index_for_id(&self, id: &str) -> Option<usize> {
+        let count = self.plugins.as_ref()?.catalog.as_ref()?.plugins.len();
+        (0..count).find(|&index| self.own_plugin_id(index) == Some(id))
     }
 
     /// 面板是否展开（动画的目标状态）。
@@ -154,15 +245,11 @@ impl App {
         l.plugin_panel_divider = Rect::new(l.editor.right(), top, gap, h);
     }
 
-    /// 面板里页面占据的区域：整张面板卡片，顶栏右端有窗口按钮时去掉按钮所在的一行。
+    /// 页面从面板标题栏下方开始，其他插件仍使用完整内容区域。
     pub(crate) fn panel_page_area(&self) -> Rect {
-        let card = self.layout.plugin_panel;
-        let top = if self.layout.controls.w > 0.0 {
-            TOP_BAR
-        } else {
-            0.0
-        };
-        Rect::new(card.x, card.y + top, card.w, (card.h - top).max(0.0))
+        let body = self.plugin_panel_body();
+        let header = self.plugin_panel_header_area().map_or(0.0, |r| r.h);
+        Rect::new(body.x, body.y + header, body.w, body.h - header)
     }
 
     /// 面板正在显示的页面的标识，面板收起或没有页面时为 `None`。
@@ -344,6 +431,15 @@ impl App {
 }
 
 #[cfg(test)]
+impl App {
+    pub(in crate::app) fn code_fake_panel_page(&mut self, plugin: &str, page: &str) {
+        self.code_fake_file_page(plugin, page, &[]);
+        let code = self.code_fake_plugin(plugin).unwrap();
+        code.pages.last_mut().unwrap().panel = true;
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use winc_layout::Layout;
@@ -354,18 +450,8 @@ mod tests {
     fn app_with_panel_page() -> App {
         let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
         app.plugins = Some(Box::default());
-        app.code_fake_file_page(ID, "chat", &[]);
-        let code = app
-            .plugins
-            .as_mut()
-            .unwrap()
-            .active
-            .code
-            .get_mut(ID)
-            .unwrap();
-        code.pages.push(code.pages[0].clone());
-        code.pages[1].id = "log".to_owned();
-        code.pages.iter_mut().for_each(|page| page.panel = true);
+        app.code_fake_panel_page(ID, "chat");
+        app.code_fake_panel_page(ID, "log");
         app
     }
 
@@ -386,5 +472,54 @@ mod tests {
         app.show_plugin_panel_page(ID, "chat");
         assert_eq!(app.layout.plugin_panel, Rect::default());
         assert_eq!(app.focus, Focus::Editor);
+    }
+
+    #[test]
+    fn agents_panel_header_exposes_compact_actions() {
+        let mut app = app_with_panel_page();
+        app.layout = Layout::compute(
+            1200.0,
+            800.0,
+            0.0,
+            1.0,
+            (0.0, 0.0),
+            40.0,
+            STATUS_HEIGHT,
+            (0.0, 3),
+        );
+        app.show_plugin_panel_page(ID, "chat");
+        app.place_plugin_panel();
+        let card = app.layout.plugin_panel;
+        assert!(card.w > 0.0);
+        assert_eq!(app.panel_page_area(), card);
+        app.layout.controls = Rect::new(card.right() - 100.0, card.y, 100.0, TOP_BAR);
+        assert_eq!(app.panel_page_area().y, card.y + TOP_BAR);
+        assert!(app.plugin_panel_header_area().is_none());
+        assert!(
+            app.plugin_panel_action_at(card.right() - 18.0, card.y + TOP_BAR + 20.0)
+                .is_none()
+        );
+
+        app.code_fake_panel_page("winc.agents", "agents");
+        app.show_plugin_panel_page("winc.agents", "agents");
+        let header = app.plugin_panel_header_area().unwrap();
+        assert_eq!(header.h, PLUGIN_PANEL_HEADER_H);
+        assert_eq!(header.y, card.y + TOP_BAR);
+        assert_eq!(app.panel_page_area().y, header.bottom());
+        let mut left = header.x;
+        for action in [
+            PluginPanelAction::New,
+            PluginPanelAction::Settings,
+            PluginPanelAction::More,
+            PluginPanelAction::Minimize,
+        ] {
+            let rect = app.plugin_panel_action_rect(action).unwrap();
+            assert!(rect.x >= left && rect.right() <= header.right());
+            left = rect.right();
+            assert_eq!(
+                app.plugin_panel_action_at(rect.x + 1.0, rect.y + 1.0),
+                Some(action)
+            );
+        }
     }
 }

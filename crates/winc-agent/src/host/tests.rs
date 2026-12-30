@@ -10,6 +10,17 @@ fn plugin_manifest() {
     assert!(p.problems.is_empty(), "{:?}", p.problems);
     assert!(p.main.is_some());
     assert_eq!(p.pages.len(), 2);
+    assert_eq!(p.buttons.len(), 1);
+    assert_eq!(
+        p.buttons[0].location,
+        winc_config::plugin::ButtonLocation::TabBar
+    );
+    assert_eq!(p.buttons[0].target.id(), "page:winc.agents.agents");
+    assert!(
+        p.keybindings
+            .iter()
+            .any(|key| key.key == "ctrl+alt+a" && key.target.id() == "main:winc.agents.new")
+    );
 }
 
 #[test]
