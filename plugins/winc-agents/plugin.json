@@ -55,12 +55,6 @@
     ],
     "buttons": [
       {
-        "command": "main:winc.agents.new",
-        "where": "tabBar",
-        "title": "%task%",
-        "icon": "winc:generate"
-      },
-      {
         "command": "page:winc.agents.agents",
         "where": "tabBar",
         "title": "%name%",

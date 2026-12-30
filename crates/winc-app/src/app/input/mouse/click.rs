@@ -1136,6 +1136,7 @@ impl App {
                 let size = self.layout.plugin_panel.w;
                 self.pointer.drag = Drag::PluginPanelDivider { start: x, size };
             }
+            Target::PluginPanel(action) => self.click_plugin_panel_action(action),
             Target::TerminalDivider(dock) => {
                 // 最大化、还原途中按下时停在终点，从当前大小开始拖。
                 self.terminal.dock_mut(dock).grow = None;

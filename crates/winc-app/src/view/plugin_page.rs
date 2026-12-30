@@ -15,6 +15,7 @@ mod typeset;
 
 use crate::plugin_page::FieldPaint;
 
+use crate::app::plugins::PluginPanelAction;
 use crate::app::plugins::page_images::ImageId;
 use crate::app::plugins::pages::MediaSource;
 use std::collections::HashMap;
@@ -75,9 +76,61 @@ pub(in crate::view) fn draw_plugin_panel(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     frame.surface(card, app.palette.editor_bg);
+    draw_plugin_panel_header(app, frame);
     let area = app.panel_page_area();
     if let Some(doc) = app.shown_panel_page() {
         draw_panel(app, frame, doc, area);
+    }
+}
+
+fn draw_plugin_panel_header(app: &mut App, frame: &mut Frame<'_>) {
+    let Some(header) = app.plugin_panel_header_area() else {
+        return;
+    };
+    let title = app.plugin_name_ref("winc.agents");
+    let title_row = Rect::new(header.x + 12.0, header.y + 8.0, header.w - 24.0, 24.0);
+    ui_text(
+        frame,
+        app,
+        title_row.x,
+        title_row,
+        title,
+        app.palette.text,
+        header,
+    );
+    let hovered = app.pointer.hover;
+    for action in PluginPanelAction::ALL {
+        let Some(rect) = app.plugin_panel_action_rect(action) else {
+            continue;
+        };
+        let is_hovered = matches!(
+            hovered,
+            Hover::PluginPanel(current) if current == action
+        );
+        if is_hovered {
+            frame.rect_clipped(rect, 4.0, app.palette.hover, header);
+        }
+        let color = if is_hovered {
+            app.palette.text
+        } else {
+            app.palette.text_muted
+        };
+        let center = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        match action {
+            PluginPanelAction::New => icons::plus(frame, center, 12.0, color, header),
+            PluginPanelAction::Settings => icons::gear(frame, center, color, header),
+            PluginPanelAction::More => {
+                for dy in [-5.0, 0.0, 5.0] {
+                    frame.rect_clipped(
+                        Rect::new(center.0 - 1.0, center.1 + dy - 1.0, 2.0, 2.0),
+                        1.0,
+                        color,
+                        header,
+                    );
+                }
+            }
+            PluginPanelAction::Minimize => icons::minus(frame, center, 12.0, color, header),
+        }
     }
 }
 

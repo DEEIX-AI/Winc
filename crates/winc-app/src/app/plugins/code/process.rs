@@ -187,7 +187,6 @@ impl App {
             .and_then(|all| all.code.get(plugin))
             .map(|code| code.launch.clone())
             .ok_or_else(unavailable)?;
-        let proxy = self.link.proxy.clone().ok_or_else(unavailable)?;
         let shell = self.format.formatter.shell().clone();
         let now = Instant::now();
         let plugins = self.plugins.as_mut().ok_or_else(unavailable)?;
@@ -203,6 +202,8 @@ impl App {
             self.code_log(plugin, &stamped(t!("plugin-log-stopped")));
             self.code_remove(plugin, false);
         }
+        // 只有启动新进程才需要窗口事件代理，已有进程可直接复用。
+        let proxy = self.link.proxy.clone().ok_or_else(unavailable)?;
         let plugins = self.plugins.as_mut().ok_or_else(unavailable)?;
         let crashes = &mut plugins.code.crashes;
         if force {
