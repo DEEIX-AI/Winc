@@ -345,7 +345,7 @@ impl App {
                     let _ = state.send_event(UserEvent::UpdateState(update));
                 },
                 move || {
-                    let _ = tick.send_event(UserEvent::UpdateTick);
+                    let _ = tick.send_event(UserEvent::UpdateTick(false));
                 },
             );
         }
@@ -413,8 +413,8 @@ impl App {
                 move |update| {
                     let _ = state.send_event(UserEvent::UpdateState(update));
                 },
-                move || {
-                    let _ = tick.send_event(UserEvent::UpdateTick);
+                move |manual| {
+                    let _ = tick.send_event(UserEvent::UpdateTick(manual));
                 },
             );
 

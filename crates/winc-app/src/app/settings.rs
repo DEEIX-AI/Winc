@@ -707,7 +707,7 @@ impl App {
             })
         };
         Some(if setting == Setting::Version {
-            let text_w = measure(&winc_layout::version_line());
+            let text_w = measure(&self.about_version());
             winc_layout::ProductParts::new(row.row).version_area(text_w)
         } else {
             let text = winc_layout::about_value(setting).unwrap_or_default();

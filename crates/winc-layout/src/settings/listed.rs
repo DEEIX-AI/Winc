@@ -7,6 +7,8 @@ use super::*;
 pub struct Listed {
     /// 窗口可由合成器的帧回调驱动平滑滚动。
     pub frame_callback: bool,
+    /// 安装包是否支持在 Stable 和 Nightly 之间切换。
+    pub update_channels: bool,
     /// 决定各组是否展开的设置值，搜索时也列出收起的子项。
     pub details: SettingDetails,
     /// 「格式化工具」一组列出的语言 id。

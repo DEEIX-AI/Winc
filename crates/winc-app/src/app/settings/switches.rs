@@ -100,6 +100,7 @@ impl App {
             Setting::MarkdownSelectionToolbar => {
                 self.config.markdown_selection_toolbar != Some(false)
             }
+            Setting::NightlyUpdates => self.nightly_updates(),
             Setting::CheckUpdates => self.config.update_auto_check != Some(false),
             Setting::AiVerifyCertificate => self.config.ai_verify_certificate != Some(false),
             Setting::SystemTitleBar => self.config.ui_native_title_bar == Some(true),
@@ -176,6 +177,22 @@ impl App {
     }
 
     pub(in crate::app) fn settings_set_switch(&mut self, setting: Setting, on: bool) {
+        if setting == Setting::NightlyUpdates {
+            if self.nightly_updates() == on {
+                return;
+            }
+            if on {
+                self.show_question(
+                    t!("settings-nightly-confirm"),
+                    t!("settings-nightly-risk"),
+                    t!("settings-nightly-switch"),
+                    |ok| ok.then_some(UserEvent::EnableNightly),
+                );
+            } else {
+                self.switch_update_channel(false);
+            }
+            return;
+        }
         if !on && matches!(setting, Setting::PluginsModule) {
             self.after_page_messages(None, None, |app| {
                 app.apply_switch(Setting::PluginsModule, false)

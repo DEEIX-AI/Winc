@@ -100,8 +100,8 @@ struct Hooks {
     found: Box<dyn Fn(Option<String>)>,
     /// 更新的状态变了（开始检查、检查的结果）。
     state: Box<dyn Fn(UpdateState)>,
-    /// 到了定时检查的时候：由应用按设置决定要不要调用 [`check`]。
-    tick: Box<dyn Fn()>,
+    /// 定时检查和菜单请求都由应用按当前通道分发。手动检查时参数为真，见 [`check`]。
+    tick: Box<dyn Fn(bool)>,
 }
 
 thread_local! {
@@ -115,7 +115,7 @@ thread_local! {
 pub fn start(
     found: impl Fn(Option<String>) + 'static,
     state: impl Fn(UpdateState) + 'static,
-    tick: impl Fn() + 'static,
+    tick: impl Fn(bool) + 'static,
 ) -> bool {
     if available() {
         return true;
@@ -564,7 +564,11 @@ extern "C-unwind" fn aborted(
 
 /// 菜单项「检查更新」：用户要求的检查。
 extern "C-unwind" fn check_from_menu(_this: *mut AnyObject, _cmd: Sel, _sender: *mut AnyObject) {
-    check(true);
+    HOOKS.with_borrow(|hooks| {
+        if let Some(hooks) = hooks {
+            (hooks.tick)(true);
+        }
+    });
 }
 
 /// 在应用菜单「关于」下面加「检查更新」，动作交给委托（`wincCheck:`）。
@@ -616,7 +620,7 @@ fn add_menu_item(delegate: &AnyObject) {
 extern "C-unwind" fn tick(_this: *mut AnyObject, _cmd: Sel, _timer: *mut AnyObject) {
     HOOKS.with_borrow(|hooks| {
         if let Some(hooks) = hooks {
-            (hooks.tick)();
+            (hooks.tick)(false);
         }
     });
 }

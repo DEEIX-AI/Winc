@@ -9,6 +9,8 @@ pub(crate) enum UpdateAction {
     None,
     /// 检查更新。
     Check,
+    /// 通过官方发布页取得另一通道的安装包。
+    Download,
     /// 正在检查：按钮变淡。
     Busy,
     /// 下载并安装找到的新版本。
@@ -50,6 +52,7 @@ impl UpdateAction {
             }
             UpdateAction::Install | UpdateAction::Downloading => t!("workspace-status-update"),
             UpdateAction::Restart => t!("workspace-status-update-restart"),
+            UpdateAction::Download => t!("settings-channel-download"),
             UpdateAction::Retry => t!("workspace-status-update-retry"),
         }
     }
@@ -126,14 +129,76 @@ impl App {
     /// 「关于」页「软件更新」一行的按钮现在做什么，见 [`UpdateAction`]。
     ///
     /// 找到新版本以后，应用能自己更新时（AppImage、Windows 的安装包）按钮接着下载安装、重新
-    /// 启动，与状态栏上的更新按钮相同；由别处更新的安装（下载页、pacman、Scoop）仍是「检查
-    /// 更新」，说明行写明从哪里更新。macOS 上更新在 Sparkle 的窗口里进行，按钮一直是检查更新。
+    /// 启动，与状态栏上的更新按钮相同；不能自动安装其他通道的版本时提供下载入口。
     pub(crate) fn update_action(&self) -> UpdateAction {
         #[cfg(not(target_os = "macos"))]
         let installs = crate::updates::delivery() == Some(crate::updates::Delivery::Install);
         #[cfg(target_os = "macos")]
         let installs = false;
-        UpdateAction::of(&self.link.shared.update_state.borrow(), installs)
+        let state = self.link.shared.update_state.borrow();
+        if !installs
+            && matches!(*state, crate::winc::UpdateState::Found(_))
+            && crate::update_channel::alternate(self.nightly_updates()).is_some()
+        {
+            return UpdateAction::Download;
+        }
+        UpdateAction::of(&state, installs)
+    }
+
+    /// 绘制版本号和计算点击区域共用同一行文字。
+    pub(crate) fn about_version(&self) -> String {
+        let version = winc_layout::version_line();
+        if !self.settings.listed.update_channels {
+            return version;
+        }
+        let channel = if self.nightly_updates() {
+            "Nightly"
+        } else {
+            "Stable"
+        };
+        t!(
+            "settings-version-channel",
+            version = version.as_str(),
+            channel = channel
+        )
+    }
+
+    pub(crate) fn nightly_updates(&self) -> bool {
+        self.config
+            .update_nightly
+            .unwrap_or_else(|| crate::update_channel::installed() == Some(true))
+    }
+
+    pub(in crate::app) fn switch_update_channel(&mut self, nightly: bool) {
+        let Some(default) = crate::update_channel::installed() else {
+            return;
+        };
+        if !self.updates_supported() || self.nightly_updates() == nightly {
+            return;
+        }
+        if matches!(
+            self.update_action(),
+            UpdateAction::Busy | UpdateAction::Restart | UpdateAction::Downloading
+        ) {
+            self.flash(t!("settings-channel-busy"));
+            return;
+        }
+        self.config.update_nightly = (nightly != default).then_some(nightly);
+        self.save_config();
+        *self.link.shared.update.borrow_mut() = None;
+        *self.link.shared.update_state.borrow_mut() = crate::winc::UpdateState::Idle;
+        self.check_channel(true);
+        self.request_redraw();
+    }
+
+    pub(crate) fn check_channel(&self, manual: bool) {
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = manual;
+            crate::updates::check(self.nightly_updates());
+        }
+        #[cfg(target_os = "macos")]
+        self.check_mac_channel(manual);
     }
 
     /// 点击「关于」页「软件更新」一行的按钮，见 [`Self::update_action`]。
@@ -142,21 +207,76 @@ impl App {
         match self.update_action() {
             UpdateAction::None | UpdateAction::Busy | UpdateAction::Downloading => {}
             #[cfg(target_os = "macos")]
-            _ => crate::macos::check_for_updates(true),
+            _ => self.update_now(),
             #[cfg(not(target_os = "macos"))]
-            UpdateAction::Check => crate::updates::check(),
+            UpdateAction::Check => self.check_channel(true),
             #[cfg(not(target_os = "macos"))]
-            UpdateAction::Install | UpdateAction::Retry | UpdateAction::Restart => {
-                self.update_now()
+            UpdateAction::Install
+            | UpdateAction::Retry
+            | UpdateAction::Restart
+            | UpdateAction::Download => self.update_now(),
+        }
+    }
+
+    /// Sparkle 只信任当前应用包的公钥。跨通道时单独核对目标通道的签名，只提示下载。
+    #[cfg(target_os = "macos")]
+    fn check_mac_channel(&self, manual: bool) {
+        use crate::winc::UpdateState;
+        let Some(channel) = crate::update_channel::alternate(self.nightly_updates()) else {
+            return crate::macos::check_for_updates(manual);
+        };
+        if matches!(
+            *self.link.shared.update_state.borrow(),
+            UpdateState::Checking
+        ) {
+            return;
+        }
+        let Some(proxy) = self
+            .link
+            .proxy
+            .as_ref()
+            .map(crate::winc::WindowProxy::active)
+        else {
+            return;
+        };
+        *self.link.shared.update_state.borrow_mut() = UpdateState::Checking;
+        std::thread::spawn(move || {
+            let (version, state) = match channel.mac_release() {
+                Ok(Some(version)) => (Some(version.clone()), UpdateState::Found(version)),
+                Ok(None) => (None, UpdateState::Latest),
+                Err(error) => (None, UpdateState::Failed(Some(error))),
+            };
+            let _ = proxy.send_event(UserEvent::UpdateFound(version));
+            let _ = proxy.send_event(UserEvent::UpdateState(state));
+        });
+    }
+
+    /// 非应用内安装的跨通道更新使用对应版本的发布页，避免将用户带到其他通道。
+    pub(in crate::app) fn update_now(&mut self) {
+        if self.update_action() == UpdateAction::Download {
+            let version = self.link.shared.update.borrow().clone();
+            if let Some(version) = version {
+                let url = format!("https://github.com/DEEIX-AI/Winc/releases/tag/v{version}");
+                if let Err(error) = crate::system::open_url(&url) {
+                    self.notify(
+                        NoticeKind::Error,
+                        t!("settings-link-open-failed", error = error.to_string()),
+                    );
+                }
+                return;
             }
         }
+        #[cfg(target_os = "macos")]
+        self.check_channel(true);
+        #[cfg(not(target_os = "macos"))]
+        self.install_update();
     }
 
     /// 取得找到的新版本（macOS 以外的平台；状态栏的更新按钮和「关于」页共用）：已经准备好时
     /// 重新启动，正在下载时不处理，否则开始下载安装。不由应用自己更新的安装改为打开下载页，
     /// Arch 包和 Scoop 装的提示用各自的命令更新。
     #[cfg(not(target_os = "macos"))]
-    pub(in crate::app) fn update_now(&mut self) {
+    fn install_update(&mut self) {
         use crate::updates::Delivery;
         use crate::winc::UpdateState;
         let state = self.link.shared.update_state.borrow().clone();
@@ -178,7 +298,7 @@ impl App {
                 }
                 Some(Delivery::Pacman) => self.flash(t!("workspace-status-update-pacman")),
                 Some(Delivery::Scoop) => self.flash(t!("workspace-status-update-scoop")),
-                _ => crate::updates::install(),
+                _ => crate::updates::install(self.nightly_updates()),
             },
         }
     }

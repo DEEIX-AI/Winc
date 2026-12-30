@@ -348,7 +348,10 @@ const LATEX: &[Field] = &[
 ];
 
 /// `update` 一节。
-const UPDATE: &[Field] = &[bool_field!("autoCheck", update_auto_check)];
+const UPDATE: &[Field] = &[
+    bool_field!("autoCheck", update_auto_check),
+    bool_field!("nightly", update_nightly),
+];
 
 /// `telemetry` 一节。
 const TELEMETRY: &[Field] = &[bool_field!("enabled", telemetry_enabled)];

@@ -148,6 +148,7 @@ impl Setting {
             }
             Setting::MarkdownImageFolder => Some(t!("settings-markdown-image-folder-desc")),
             Setting::MarkdownImageName => Some(t!("settings-markdown-image-name-desc")),
+            Setting::NightlyUpdates => Some(t!("settings-nightly-desc")),
             Setting::CheckUpdates => Some(t!("settings-check-updates-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
             Setting::Updates => Some(t!("settings-updates-off")),

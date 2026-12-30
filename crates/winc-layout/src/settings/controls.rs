@@ -246,6 +246,7 @@ impl Setting {
             | Setting::LatexFocus
             | Setting::MarkdownTypewriter
             | Setting::MarkdownSelectionToolbar
+            | Setting::NightlyUpdates
             | Setting::CheckUpdates
             | Setting::AiVerifyCertificate
             | Setting::TrimTrailingWhitespace

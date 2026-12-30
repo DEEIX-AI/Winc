@@ -319,6 +319,8 @@ pub enum Setting {
     LatexFocus,
     /// 定时检查更新。
     CheckUpdates,
+    /// 使用 Nightly 通道，关闭时使用 Stable。
+    NightlyUpdates,
     /// 联网命令的代理方式和地址（`network.systemProxy`、`network.proxy`）。
     Proxy,
     /// 用户自己的 `git` 命令是否使用代理（`network.proxyGit`）。

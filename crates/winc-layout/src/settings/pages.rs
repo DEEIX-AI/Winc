@@ -227,7 +227,7 @@ impl Setting {
             | S::CloseWhenEmpty
             | S::QuitOnLastWindowClose => SettingsPage::General,
             S::Proxy | S::ProxyGit | S::ProxyAi => SettingsPage::General,
-            S::CheckUpdates | S::Telemetry => SettingsPage::About,
+            S::CheckUpdates | S::NightlyUpdates | S::Telemetry => SettingsPage::About,
             S::Theme | S::LightTheme | S::DarkTheme | S::UiFont | S::UiSize | S::FontWeight => {
                 SettingsPage::Appearance
             }

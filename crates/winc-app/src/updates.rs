@@ -16,6 +16,7 @@ use std::time::Duration;
 use ed25519_dalek::{Signature, VerifyingKey};
 use winc_i18n::t;
 
+use crate::update_channel::{alternate, decode_base64, public_key, signed_part};
 use crate::web::{Failure, curl, fetch, wget};
 use crate::winc::UpdateState;
 #[cfg(unix)]
@@ -109,7 +110,7 @@ struct Work {
     /// 是否有检查或下载正在进行；同一时间只进行一项任务。
     busy: bool,
     /// 上次检查找到的更新包。
-    item: Option<Item>,
+    item: Option<(bool, Item)>,
     /// 已核对签名、等待进程退出后运行的程序：替换完成的 AppImage 或下载完成的安装包。
     ready: Option<PathBuf>,
 }
@@ -219,7 +220,7 @@ pub(crate) fn from_scoop(exe: &Path) -> bool {
 }
 
 /// 在后台检查更新。
-pub fn check() {
+pub fn check(nightly: bool) {
     let Some(updater) = UPDATER.get() else {
         return;
     };
@@ -227,17 +228,29 @@ pub fn check() {
     if work(|w| w.ready.is_some()) || !begin() {
         return;
     }
+    if work(|w| {
+        w.item
+            .as_ref()
+            .is_some_and(|(previous, _)| *previous != nightly)
+    }) {
+        work(|w| w.item = None);
+        (updater.hooks.found)(None);
+    }
     report(UpdateState::Checking);
     std::thread::spawn(move || {
         // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有更新的版本。
-        let newer = race(&updater.feeds, &updater.key).map(|xml| {
+        let result = match alternate(nightly) {
+            Some(channel) => race(&[channel.feed(FEED_FILE)], &channel.verifying_key()),
+            None => race(&updater.feeds, &updater.key),
+        };
+        let newer = result.map(|xml| {
             newest(&xml, std::env::consts::ARCH)
                 .filter(|item| newer(&item.version, winc_version::VERSION))
         });
         work(|w| {
             w.busy = false;
             if let Ok(found) = &newer {
-                w.item.clone_from(found);
+                w.item = found.clone().map(|item| (nightly, item));
             }
         });
         match newer {
@@ -258,16 +271,16 @@ pub fn check() {
 ///
 /// 成功后状态为 [`UpdateState::Ready`]。没有找到过更新包、已有检查或下载在进行、当前安装不由
 /// 应用自己更新时不执行任何操作。
-pub fn install() {
+pub fn install(nightly: bool) {
     let Some(updater) = UPDATER.get() else {
         return;
     };
     let Some(target) = &updater.target else {
         return;
     };
-    let Some(item) = work(|w| w.item.clone()) else {
+    let Some((_, item)) = work(|w| w.item.clone()).filter(|(source, _)| *source == nightly) else {
         // 上次退出安装失败后刚重启时，当前进程尚未检查过 appcast；点「重试」时先重新检查。
-        check();
+        check(nightly);
         return;
     };
     // 已经准备好的更新不重新下载：退出时运行的是那份核对过的文件。
@@ -283,7 +296,8 @@ pub fn install() {
                 report(UpdateState::Downloading(item.version.clone(), percent));
             }
         };
-        let result = platform::prepare(&item, target, &updater.key, &progress);
+        let key = alternate(nightly).map_or(updater.key, |channel| channel.verifying_key());
+        let result = platform::prepare(&item, target, &key, &progress);
         work(|w| {
             w.busy = false;
             if let Ok(program) = &result {
@@ -347,39 +361,6 @@ fn feeds(channels: &str) -> Vec<String> {
         .collect()
 }
 
-/// 由 base64 编码的 32 字节公钥得出 [`VerifyingKey`]。
-fn public_key(base64: &str) -> Option<VerifyingKey> {
-    let bytes: [u8; 32] = decode_base64(base64)?.try_into().ok()?;
-    VerifyingKey::from_bytes(&bytes).ok()
-}
-
-/// 解码标准 base64，允许 `=` 补齐并忽略空白。
-///
-/// 出现其他字符时返回 `None`。
-fn decode_base64(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
-    let (mut acc, mut bits) = (0u32, 0u32);
-    for c in text.bytes().filter(|c| !c.is_ascii_whitespace()) {
-        let value = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' => break,
-            _ => return None,
-        };
-        acc = acc << 6 | u32::from(value);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
-}
-
 /// 并发请求各通道的 appcast，返回最先取到的、签名核对通过的内容中签名覆盖的部分。
 ///
 /// 内容须以 `<rss>` 为根元素；所有通道都失败时返回最先失败的原因。
@@ -408,30 +389,6 @@ fn race(feeds: &[String], key: &VerifyingKey) -> Result<String, Failure> {
         }
     }
     Err(first.unwrap_or(Failure::Invalid))
-}
-
-/// appcast 末尾 Sparkle 格式的签名注释所签的内容。
-///
-/// 注释以 `<!-- sparkle-signatures:` 开头，下一行起是 `edSignature: …`、`length: …`。签名用
-/// `key` 核对通过时返回开头的 `length` 个字节；没有签名或核对失败时返回 `None`。
-pub fn signed_part<'a>(feed: &'a [u8], key: &VerifyingKey) -> Option<&'a [u8]> {
-    const MARK: &[u8] = b"<!-- sparkle-signatures:";
-    let at = feed.windows(MARK.len()).rposition(|w| w == MARK)?;
-    let comment = std::str::from_utf8(&feed[at + MARK.len()..]).ok()?;
-    let comment = &comment[..comment.find("-->")?];
-    let field = |name: &str| {
-        comment
-            .lines()
-            .filter_map(|line| line.trim().split_once(':'))
-            .find(|(k, _)| k.trim() == name)
-            .map(|(_, v)| v.trim())
-    };
-    let signature: [u8; 64] = decode_base64(field("edSignature")?)?.try_into().ok()?;
-    let length: usize = field("length")?.parse().ok()?;
-    let signed = feed.get(..length).filter(|_| length <= at)?;
-    key.verify_strict(signed, &Signature::from_bytes(&signature))
-        .ok()
-        .map(|()| signed)
 }
 
 /// 把 `url` 下载到 `path`：优先使用 `curl`，未安装时使用 `wget`。

@@ -55,7 +55,11 @@ impl SettingsPage {
                 plain(vec![S::Version]),
                 group(
                     t!("settings-group-updates"),
-                    vec![S::CheckUpdates, S::Updates],
+                    if listed.update_channels {
+                        vec![S::NightlyUpdates, S::CheckUpdates, S::Updates]
+                    } else {
+                        vec![S::CheckUpdates, S::Updates]
+                    },
                 ),
                 group(t!("settings-group-privacy"), vec![S::Telemetry]),
                 group(

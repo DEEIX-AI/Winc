@@ -804,7 +804,7 @@ fn draw_product(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Re
     let x = (parts.name.x + (parts.name.w - w) / 2.0).round();
     label(frame, app, name_size, (x, parts.name), name, p.text, clip);
 
-    let text = winc_layout::version_line();
+    let text = app.about_version();
     let w = frame.measure(Font::ui(app.fonts.ui), &text);
     let area = parts.version_area(w);
     if app.settings.hover == Some(SettingsPart::Copy(row.setting)) {
@@ -844,7 +844,23 @@ pub(in crate::view) fn update_status(app: &App) -> (String, Color) {
         UpdateState::Off => (t!("settings-updates-off").to_owned(), p.text_muted),
         UpdateState::Idle => (t!("settings-updates-idle").to_owned(), p.text_muted),
         UpdateState::Checking => (t!("settings-updates-checking").to_owned(), p.text_muted),
+        UpdateState::Latest
+            if !app.nightly_updates() && crate::update_channel::installed() == Some(true) =>
+        {
+            (t!("settings-channel-wait").to_owned(), p.text_muted)
+        }
         UpdateState::Latest => (t!("settings-updates-latest").to_owned(), p.text_muted),
+        UpdateState::Found(version)
+            if app.update_action() == crate::app::UpdateAction::Download =>
+        {
+            (
+                t!(
+                    "settings-updates-found-download",
+                    version = version.as_str()
+                ),
+                p.accent,
+            )
+        }
         UpdateState::Found(version) => (found_text(version), p.accent),
         UpdateState::Failed(None) => (t!("settings-updates-failed").to_owned(), p.text_muted),
         UpdateState::Failed(Some(failure)) => (

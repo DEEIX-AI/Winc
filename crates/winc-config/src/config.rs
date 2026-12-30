@@ -341,6 +341,8 @@ pub struct Config {
     ///
     /// 关闭后仍可从菜单「检查更新…」手动检查。
     pub update_auto_check: Option<bool>,
+    /// 使用 Nightly（开启）或 Stable（关闭），未指定时沿用安装包的更新通道。
+    pub update_nightly: Option<bool>,
     /// 是否发送轻量匿名统计（每天最多一次，只含随机标识、版本、系统环境与启动耗时区间，不含个人
     /// 数据、路径或文档内容），默认为是。
     ///

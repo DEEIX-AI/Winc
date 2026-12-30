@@ -40,6 +40,7 @@ mod system;
 mod telemetry;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod trash;
+mod update_channel;
 #[cfg(not(target_os = "macos"))]
 mod updates;
 mod view;

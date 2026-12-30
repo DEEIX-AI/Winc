@@ -245,6 +245,8 @@ impl App {
 
     /// 打开设置或配置变化时同步子项。展开时尽量让新增的行可见，主项仍留在窗口内。
     fn refresh_setting_details(&mut self) {
+        self.settings.listed.update_channels =
+            self.updates_supported() && crate::update_channel::installed().is_some();
         let details = winc_layout::SettingDetails::read(|parent| match parent {
             Setting::BackgroundImage => self.config.ui_background_image.is_some(),
             _ => self.switch_on(parent),
@@ -370,6 +372,11 @@ impl App {
             self.settings_cancel_field();
         } else {
             self.settings_leave_field();
+        }
+        if setting == Setting::NightlyUpdates
+            && let Some(default) = crate::update_channel::installed()
+        {
+            return self.settings_set_switch(setting, default);
         }
         if let Setting::DebugLanguage(id) = setting {
             return self.settings_set_debugger(id, None);

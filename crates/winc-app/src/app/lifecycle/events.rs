@@ -1020,7 +1020,7 @@ impl App {
             UserEvent::Opened(_)
             | UserEvent::NewWindow
             | UserEvent::UpdateFound(_)
-            | UserEvent::UpdateTick
+            | UserEvent::UpdateTick(_)
             | UserEvent::UpdateState(_)
             | UserEvent::SystemThemeChanged(_)
             | UserEvent::WindowControlsChanged(_)
@@ -1160,6 +1160,7 @@ impl App {
                     self.delete_entries(paths, permanent);
                 }
             }
+            UserEvent::EnableNightly => self.switch_update_channel(true),
             UserEvent::DeleteTheme(path) => self.delete_theme(&path),
             UserEvent::Formatted => self.poll_formatting(),
             UserEvent::HttpDone => self.poll_http(),

@@ -104,23 +104,15 @@ impl ApplicationHandler<Envelope> for Winc {
                 }
             }
             // 设置是各窗口同步的，看哪个窗口都一样。
-            UserEvent::UpdateTick => {
-                let on = self
-                    .windows
-                    .first()
-                    .is_some_and(|slot| slot.app.config.update_auto_check != Some(false));
-                #[cfg(target_os = "macos")]
-                if on {
-                    crate::macos::check_for_updates(false);
-                }
-                #[cfg(not(target_os = "macos"))]
-                if on
+            UserEvent::UpdateTick(manual) => {
+                if let Some(slot) = self.windows.first()
+                    && (manual || slot.app.config.update_auto_check != Some(false))
                     && !matches!(
                         *self.shared.update_state.borrow(),
                         UpdateState::InstallFailed(_)
                     )
                 {
-                    crate::updates::check();
+                    slot.app.check_channel(manual);
                 }
             }
             UserEvent::PluginSecrets(done) => self.secrets_done(event_loop, envelope.to, done),

@@ -90,9 +90,6 @@ impl App {
             return;
         }
         if item == StatusItem::Update {
-            #[cfg(target_os = "macos")]
-            crate::macos::check_for_updates(true);
-            #[cfg(not(target_os = "macos"))]
             self.update_now();
             return;
         }
