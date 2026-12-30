@@ -76,6 +76,19 @@ pub(super) fn reply_copy_text(entries: &[Entry], end: usize) -> Option<String> {
         .collect();
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
+/// 等用户确认的回滚或重跑，以及要回到的那条消息。
+#[derive(Clone, Copy)]
+struct Confirm<'a> {
+    history: &'a History,
+    text: &'a str,
+}
+impl Confirm<'_> {
+    /// 等待确认的是不是点 `kind` 加 `i` 标识的按钮来的，即第 `i` 条消息下面（`user-` 开头）或
+    /// 第 `i` 行结束处（`regenerate-` 开头）的按钮。
+    fn clicked(&self, kind: &str, i: usize) -> bool {
+        self.history.button == format!("{kind}{i}")
+    }
+}
 /// 任务页里每条记录要用到的上下文。
 struct EntryView<'a> {
     entries: &'a [Entry],
@@ -86,6 +99,8 @@ struct EntryView<'a> {
     fork_at: Option<usize>,
     /// 刚复制过、正显示对勾的复制按钮。
     copied: Option<&'a str>,
+    /// 等用户确认的回滚或重跑。确认弹层贴着点过的那个按钮，画在按钮所在的记录旁边。
+    confirm: Option<Confirm<'a>>,
 }
 /// 复制之后按钮上的对勾停留的时间（取自调参）：够看清“已经复制”，又不会让人以为复制按钮
 /// 没了。
@@ -689,16 +704,28 @@ impl Host {
             && task.session.as_ref().is_some_and(|session| session.fork))
         .then_some(last_end)
         .flatten();
+        let can_rewind = t.can_rewind(task)
+            && !self
+                .reviews
+                .get(&t.task)
+                .is_some_and(review::Review::pending);
         let view = EntryView {
             entries,
             editable,
-            can_rewind: t.can_rewind(task)
-                && !self
-                    .reviews
-                    .get(&t.task)
-                    .is_some_and(review::Review::pending),
+            can_rewind,
             fork_at,
             copied: t.copied.as_ref().map(|shown| shown.id.as_str()),
+            // 确认弹层贴着点过的按钮，所以只在这个按钮还在页面上（还能回滚）时才画。
+            confirm: t
+                .history
+                .as_ref()
+                .filter(|_| can_rewind)
+                .and_then(|history| {
+                    let Entry::User { text, .. } = entries.get(history.at)? else {
+                        return None;
+                    };
+                    Some(Confirm { history, text })
+                }),
         };
         // 权限请求和触发它的工具调用算一件事：等批准时工具行由卡片代表；有了结果就并进工具行，
         // 选择写在标题后面，同一件事不占两行。
@@ -951,33 +978,8 @@ impl Host {
         let mut top = vec![muted(&format!("{agent}   ·"))];
         top.extend(self.title_controls(task, t, idle));
         // 点过删除图标时，这一行的下面多一条确认。
-        let confirm = t.confirm_delete.then(|| delete_banner(self.zh)).into_iter();
         let mut header_children = vec![toolbar(top)];
-        header_children.extend(confirm);
-        if view.can_rewind
-            && let Some((i, resend)) = t.history
-            && let Some(Entry::User { text, .. }) = entries.get(i)
-        {
-            let action = if resend {
-                self.tr("重新运行", "Run again")
-            } else {
-                self.tr("回滚", "Roll back")
-            };
-            header_children.push(card(
-                vec![
-                    label(&format!("{} · {}", action, preview(text, 30))),
-                    muted(self.tr(
-                        "将删除这条消息之后的对话。项目文件保留。",
-                        "Later messages will be removed. Project files are kept.",
-                    )),
-                    toolbar(vec![
-                        plain_button("history-cancel", self.tr("取消", "Cancel")),
-                        btn("history-confirm", action, false),
-                    ]),
-                ],
-                false,
-            ));
-        }
+        header_children.extend(t.confirm_delete.then(|| delete_banner(self.zh)));
         let header = obj([
             ("type", s("box")),
             ("id", s("header")),
@@ -1130,39 +1132,25 @@ impl Host {
             }
             // 编辑消息时只有它的文字在主输入区：草稿的引用、路径提示和图片先收起，结束编辑后回来。
             if t.edit.is_none() {
-                if !t.paths.is_empty() {
-                    let refs = t
-                        .paths
-                        .iter()
-                        .enumerate()
-                        .map(|(i, path)| {
-                            obj([
-                                ("type", s("button")),
-                                ("style", s("chip")),
-                                ("id", s(format!("detach-{i}"))),
-                                ("text", s(path)),
-                                ("dismiss", flag(true)),
-                                (
-                                    "tooltip",
-                                    s(format!(
-                                        "{} · {path}",
-                                        self.tr("移除引用", "Remove reference")
-                                    )),
-                                ),
-                            ])
-                        })
-                        .collect();
-                    controls.push(obj([
-                        ("type", s("box")),
-                        ("id", s("attached")),
-                        ("maxHeight", num(88.)),
-                        ("gap", num(4.)),
-                        ("children", arr(refs)),
-                    ]));
-                }
+                let commands = t.commands(task);
                 controls.push(obj([
                     ("type", s("input")),
                     ("id", s("prompt")),
+                    ("pathChips", flag(true)),
+                    (
+                        "keys",
+                        if t.lookup.cursor.is_some() {
+                            arr(["up", "down", "enter", "tab", "shift+tab", "escape"]
+                                .map(s)
+                                .into())
+                        } else if !commands.is_empty() {
+                            arr(["up", "down", "enter", "tab", "escape"].map(s).into())
+                        } else if t.command_cursor.is_some() && t.draft == "/" {
+                            arr(vec![s("enter"), s("escape")])
+                        } else {
+                            Json::Null
+                        },
+                    ),
                     ("value", s(&t.draft)),
                     ("multiline", flag(true)),
                     ("minLines", num(if fresh { 3. } else { 2. })),
@@ -1183,29 +1171,18 @@ impl Host {
                             )
                         } else {
                             self.tr(
-                                "回复智能体，输入 @ 引用路径…",
-                                "Reply or type @ to reference a path…",
+                                "回复智能体，输入 @ 引用路径，/ 选择指令…",
+                                "Reply, type @ for files or / for commands…",
                             )
                         }),
                     ),
                 ]));
-                if t.lookup.busy {
-                    controls.push(muted(self.tr("正在搜索路径…", "Finding paths…")));
-                }
-                for (i, path) in t.mentions.iter().enumerate() {
-                    let mut line = vec![chip(
-                        &format!("mention-{i}"),
-                        path,
-                        self.tr("引用路径", "Reference path"),
-                    )];
-                    if path.ends_with('/') {
-                        line.push(chip(
-                            &format!("browse-{i}"),
-                            self.tr("进入", "Browse"),
-                            path,
-                        ));
-                    }
-                    controls.push(row(line));
+                if let Some(cursor) = t.lookup.cursor {
+                    controls.push(self.path_popup(t, cursor, fresh));
+                } else if let Some(cursor) = t.command_cursor
+                    && (!commands.is_empty() || t.draft == "/")
+                {
+                    controls.push(self.command_popup(&commands, cursor, t, fresh));
                 }
                 if !t.images.is_empty() {
                     controls.push(btn(
@@ -1344,6 +1321,185 @@ impl Host {
             ("children", arr(controls)),
         ])
     }
+    fn command_popup(
+        &self,
+        commands: &[&crate::acp::SlashCommand],
+        cursor: usize,
+        t: &Tab,
+        fresh: bool,
+    ) -> Json {
+        let mut children = vec![toolbar(vec![
+            muted(self.tr("指令", "Commands")),
+            spacer(),
+            plain_button("command-close", "×"),
+        ])];
+        if commands.is_empty() {
+            children.push(muted(self.tr(
+                "当前智能体尚未提供指令",
+                "No commands provided by this agent yet",
+            )));
+        } else {
+            let rows = commands
+                .iter()
+                .enumerate()
+                .map(|(i, cmd)| {
+                    let mut line = vec![label(&format!("/{}", cmd.name))];
+                    if !cmd.description.is_empty() {
+                        line.push(muted(&cmd.description));
+                    }
+                    obj([
+                        ("type", s("box")),
+                        ("id", s(format!("command-{i}"))),
+                        ("click", flag(true)),
+                        ("selected", flag(i == cursor.min(commands.len() - 1))),
+                        ("gap", num(1.)),
+                        ("children", arr(line)),
+                    ])
+                })
+                .collect();
+            children.push(obj([
+                ("type", s("box")),
+                ("id", s("command-list")),
+                ("maxHeight", num(t.list_height(fresh))),
+                ("gap", num(0.)),
+                ("children", arr(rows)),
+            ]));
+            children.push(obj([("type", s("separator"))]));
+            let hint = &commands[cursor.min(commands.len() - 1)].hint;
+            children.push(muted(if hint.is_empty() {
+                self.tr(
+                    "↑↓ 选择    ↵ / Tab 补全    Esc 关闭",
+                    "↑↓ Select    ↵ / Tab Complete    Esc Close",
+                )
+            } else {
+                hint
+            }));
+        }
+        obj([
+            ("type", s("box")),
+            ("id", s("command-popup")),
+            ("float", s("above")),
+            ("floatAnchor", s("prompt")),
+            ("gap", num(4.)),
+            ("children", arr(children)),
+        ])
+    }
+
+    fn path_popup(&self, t: &Tab, cursor: usize, fresh: bool) -> Json {
+        let query = context::query(&t.draft[..t.draft.len() - t.suffix]).map_or("", |(_, q)| q);
+        let dir = query.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let start = cursor / search::PAGE * search::PAGE;
+        let mut head = if dir.is_empty() {
+            vec![muted(self.tr("文件", "Files"))]
+        } else {
+            vec![
+                plain_button("paths-parent", "↑ .."),
+                muted(&format!("{dir}/")),
+            ]
+        };
+        head.push(spacer());
+        if t.mentions.len() > search::PAGE {
+            head.push(plain_button("paths-prev", "‹"));
+            head.push(muted(&format!(
+                "{} / {}",
+                start / search::PAGE + 1,
+                t.mentions.len().div_ceil(search::PAGE)
+            )));
+            head.push(plain_button("paths-next", "›"));
+        }
+        head.push(plain_button("paths-close", "×"));
+        let mut children = vec![toolbar(head)];
+        if t.lookup.busy {
+            children.push(muted(self.tr("正在搜索路径…", "Finding paths…")));
+        } else if t.mentions.is_empty() {
+            children.push(muted(
+                self.tr("没有匹配的文件或文件夹", "No matching files or folders"),
+            ));
+        } else {
+            let rows = t
+                .mentions
+                .iter()
+                .enumerate()
+                .skip(start)
+                .take(search::PAGE)
+                .map(|(i, path)| {
+                    self.path_row(
+                        i,
+                        path.strip_prefix(query)
+                            .filter(|_| query.ends_with('/'))
+                            .unwrap_or(path),
+                        i == cursor,
+                    )
+                })
+                .collect();
+            children.push(obj([
+                ("type", s("box")),
+                ("id", s("paths-list")),
+                ("gap", num(0.)),
+                ("maxHeight", num(t.list_height(fresh))),
+                ("children", arr(rows)),
+            ]));
+        }
+        children.push(obj([("type", s("separator"))]));
+        let keys = if t.width < 420 {
+            self.tr(
+                "↑↓ 选择   ↵ 引用   Tab 进入   Esc 关闭",
+                "↑↓ Move  ↵ Add  Tab Open  Esc Close",
+            )
+        } else {
+            self.tr(
+                "↑ ↓  导航     ↵  引用     Tab  进入文件夹     Esc  关闭",
+                "↑ ↓  Navigate     ↵  Reference     Tab  Open folder     Esc  Close",
+            )
+        };
+        children.push(muted(keys));
+        obj([
+            ("type", s("box")),
+            ("id", s("paths-popup")),
+            ("float", s("above")),
+            ("floatAnchor", s("prompt")),
+            ("gap", num(4.)),
+            ("children", arr(children)),
+        ])
+    }
+
+    fn path_row(&self, i: usize, name: &str, selected: bool) -> Json {
+        let folder = name.ends_with('/');
+        let icon = if folder {
+            "winc:folder"
+        } else if name.ends_with(".md") {
+            "winc:markdown"
+        } else {
+            "winc:file"
+        };
+        let mut cells = vec![obj([
+            ("type", s("text")),
+            ("icon", s(icon)),
+            ("text", s(name)),
+        ])];
+        if folder {
+            cells.push(obj([
+                ("type", s("button")),
+                ("id", s(format!("browse-{i}"))),
+                ("text", s("›")),
+                (
+                    "tooltip",
+                    s(self.tr("进入文件夹 (Tab)", "Open folder (Tab)")),
+                ),
+                ("subtle", flag(true)),
+            ]));
+        }
+        obj([
+            ("type", s("box")),
+            ("id", s(format!("mention-{i}"))),
+            ("direction", s("row")),
+            ("click", flag(true)),
+            ("selected", flag(selected)),
+            ("pad", num(if folder { 0. } else { 3. })),
+            ("children", arr(cells)),
+        ])
+    }
+
     /// 输入区上方的悬浮用量详情。只使用 agent 实际报告的上下文用量。
     fn usage_popup(&self, used: u64, size: u64) -> Json {
         let ratio = used as f64 / size as f64;
@@ -1466,6 +1622,39 @@ impl Host {
             false => icon(id, tip, "winc:copy", false),
         }
     }
+    /// 回滚或重跑的确认：悬浮在点过的那个按钮上方，左沿与按钮对齐，跟着按钮在对话里的位置走；
+    /// 上方放不下时改到按钮下方。
+    fn confirm_popover(&self, confirm: &Confirm<'_>) -> Json {
+        let action = if confirm.history.resend {
+            self.tr("重新运行", "Run again")
+        } else {
+            self.tr("回滚", "Roll back")
+        };
+        obj([
+            ("type", s("box")),
+            ("id", s("history-popover")),
+            ("float", s("auto")),
+            ("floatAnchor", s(&confirm.history.button)),
+            ("floatAlign", s("start")),
+            ("maxWidth", num(300.)),
+            ("pad", num(14.)),
+            ("gap", num(10.)),
+            (
+                "children",
+                arr(vec![
+                    label(&format!("{} · {}", action, preview(confirm.text, 30))),
+                    muted(self.tr(
+                        "将删除这条消息之后的对话。项目文件保留。",
+                        "Later messages will be removed. Project files are kept.",
+                    )),
+                    toolbar(vec![
+                        plain_button("history-cancel", self.tr("取消", "Cancel")),
+                        btn("history-confirm", action, false),
+                    ]),
+                ]),
+            ),
+        ])
+    }
     /// 文件的按钮：显示相对工作目录的写法，前面可带「差异」这样的 `prefix`，悬停提示给出完整路径。
     fn file_button(&self, id: &str, prefix: &str, path: &str, cwd: &Path) -> Json {
         chip(id, &format!("{prefix}{}", paths::relative(path, cwd)), path)
@@ -1482,6 +1671,11 @@ impl Host {
     ) {
         match e {
             Entry::User { text, at } => {
+                // 确认弹层贴着这条消息下面的按钮。操作行平时只在悬停时显示，等确认期间一直
+                // 显示：指针移到弹层上之后它也不收起，弹层才有稳定的锚点。
+                let confirm = view
+                    .confirm
+                    .filter(|c| c.clicked("user-rerun-", i) || c.clicked("user-rollback-", i));
                 let meta = toolbar(vec![
                     spacer(),
                     muted(&format!("{} · {}", clock::stamp(*at), self.tr("你", "You"))),
@@ -1528,19 +1722,26 @@ impl Host {
                         false,
                     ));
                 }
-                let actions = obj([
+                let mut row = vec![
                     ("type", s("box")),
                     ("direction", s("row")),
                     ("style", s("toolbar")),
                     ("gap", num(4.)),
-                    ("reveal", s("previous")),
-                    ("children", arr(actions)),
-                ]);
+                ];
+                if confirm.is_none() {
+                    row.push(("reveal", s("previous")));
+                }
+                row.push(("children", arr(actions)));
+                let actions = Json::object(row);
                 log.push(obj([
                     ("type", s("box")),
                     ("gap", num(4.)),
                     ("children", arr(vec![meta, bubble, actions])),
                 ]));
+                // 弹层排在操作行之后：前端按顺序登记锚点，悬浮层要排在它锚定的控件后面才找得到。
+                if let Some(confirm) = confirm {
+                    log.push(self.confirm_popover(&confirm));
+                }
             }
             Entry::Agent { text } => log.push(reply(i, text)),
             // 思考是散文，按正文显示成次要颜色；标题带上第一句，不展开也能认出是哪一段。
@@ -1703,13 +1904,15 @@ impl Host {
                         false,
                     ));
                 }
+                // 按钮的标识跟着这一行的位置走：同一轮可能不止一行结束，各行的按钮要分得开，
+                // 确认弹层也才知道贴着哪一行。
                 if view.can_rewind
-                    && let Some(user) = view.entries[..i]
+                    && view.entries[..i]
                         .iter()
-                        .rposition(|entry| matches!(entry, Entry::User { .. }))
+                        .any(|entry| matches!(entry, Entry::User { .. }))
                 {
                     actions.push(icon(
-                        &format!("regenerate-{user}"),
+                        &format!("regenerate-{i}"),
                         self.tr("重新生成回复", "Regenerate reply"),
                         "winc:restart",
                         false,
@@ -1718,6 +1921,10 @@ impl Host {
                 actions.push(muted(&format!("{reason} · {duration}")));
                 actions.push(muted(&time));
                 log.push(toolbar(actions));
+                // 弹层排在它锚定的按钮之后：前端按顺序登记锚点，悬浮层要排在控件后面才找得到。
+                if let Some(confirm) = view.confirm.filter(|c| c.clicked("regenerate-", i)) {
+                    log.push(self.confirm_popover(&confirm));
+                }
             }
             Entry::Note { note, detail } => {
                 let name = match note {
@@ -1740,5 +1947,15 @@ pub(super) fn login_helps(fail: Fail, detail: &str) -> bool {
             crate::acp::sign_in_words(detail)
         }
         Fail::Missing | Fail::Program | Fail::Protocol => false,
+    }
+}
+
+impl Tab {
+    fn list_height(&self, fresh: bool) -> f64 {
+        // 新任务的输入区在页面正中，已有消息时在底部。
+        let height = self.height.unwrap_or(640);
+        let room = if fresh { height / 2 } else { height };
+        let reserve = if fresh { 160 } else { 220 };
+        room.saturating_sub(reserve).clamp(56, 280) as f64
     }
 }

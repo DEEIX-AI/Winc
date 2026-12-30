@@ -540,7 +540,14 @@ impl PluginPage {
         } else {
             single
         };
+        // 补全只替换光标前的查询，光标仍停在原后文之前。
+        let suffix = &input.field.text()[input.field.caret()..];
+        let caret =
+            (input.field.path_chips && text.ends_with(suffix)).then(|| text.len() - suffix.len());
         input.field.set_shared(text.clone());
+        if let Some(at) = caret {
+            input.field.set_caret(at, false);
+        }
         input.edited();
         input.changed = false;
         input.local = false;

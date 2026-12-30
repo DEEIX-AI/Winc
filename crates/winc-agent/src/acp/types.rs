@@ -390,7 +390,7 @@ pub enum Update {
     /// 可用设置。
     Config(Vec<ConfigOption>),
     /// 可用命令。
-    Commands(Vec<String>),
+    Commands(Vec<SlashCommand>),
     /// 上下文占用。
     Usage {
         /// 已用量。
@@ -398,4 +398,15 @@ pub enum Update {
         /// 容量。
         size: u64,
     },
+}
+
+/// 当前会话允许的斜杠命令。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlashCommand {
+    /// 不含起始斜杠的命令名。
+    pub name: String,
+    /// 由 agent 提供的简短说明。
+    pub description: String,
+    /// 输入参数提示。
+    pub hint: String,
 }

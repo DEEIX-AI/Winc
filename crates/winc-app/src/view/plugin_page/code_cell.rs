@@ -123,6 +123,9 @@ impl FieldPaint {
             .measured
             .is_some_and(|(_, w, f, s, c, _)| (w, f, s, c) == (width, font, scale, cell));
         let stable = compatible && self.measured.is_some_and(|(rev, ..)| rev == input.revision);
+        // 引用标签作为整体折行，估算原始路径的行数会少算或多算一行。
+        let detail =
+            detail.or_else(|| (field.path_chips && field.text().contains("@\"")).then_some(true));
         let h = if let Some(complete) = detail {
             if !compatible {
                 self.lines = None;

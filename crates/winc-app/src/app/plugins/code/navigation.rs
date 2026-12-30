@@ -111,7 +111,7 @@ impl App {
 
     /// 核对接收时刻、进程、标签和实际显示的子树，避免排队中的请求移动其他页面的光标。
     ///
-    /// 只滚动（`end` 为 `None`）正在显示的收缩栏页面时，不要求它是最近操作的页面，也不要求它
+    /// 只滚动（`focus` 为 `None`）正在显示的收缩栏页面时，不要求它是最近操作的页面，也不要求它
     /// 正在接收键盘输入。
     pub(super) fn navigate_page(
         &mut self,
@@ -119,10 +119,10 @@ impl App {
         name: &str,
         tab: Option<u64>,
         id: String,
-        end: Option<bool>,
+        focus: Option<messages::FocusAt>,
         received: Instant,
     ) -> Result<(), Failure> {
-        let section = (end.is_none())
+        let section = (focus.is_none())
             .then(|| self.shown_section_page(plugin, name, tab))
             .flatten();
         let (doc, pane, since) = section
@@ -144,7 +144,7 @@ impl App {
         };
         if !tree.contains(&id) {
             return Err(Failure::Params(messages::Reason::BadParams {
-                method: if end.is_some() {
+                method: if focus.is_some() {
                     "winc/focus"
                 } else {
                     "winc/reveal"
@@ -167,10 +167,15 @@ impl App {
         {
             return Err(Failure::PageDenied);
         }
-        if let Some(end) = end {
+        if let Some(focus) = focus {
             let action = page.action_of(&id).ok_or(Failure::PageDenied)?;
             if action == PageAction::Field {
-                self.request_page_field_focus(doc, id, Some(end));
+                let end = match focus {
+                    messages::FocusAt::Keep => None,
+                    messages::FocusAt::Start => Some(false),
+                    messages::FocusAt::End => Some(true),
+                };
+                self.request_page_field_focus(doc, id, end);
                 return Ok(());
             } else {
                 self.leave_page_field(doc);

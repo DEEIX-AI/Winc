@@ -92,6 +92,7 @@ struct Alternative {
 pub(crate) struct FieldValue {
     pub(crate) text: Arc<String>,
     pub(crate) deferred_only: bool,
+    pub(crate) caret_byte: Option<usize>,
     alternatives: Vec<(Arc<AtomicBool>, FieldValue)>,
 }
 
@@ -106,6 +107,7 @@ impl From<Arc<String>> for FieldValue {
         Self {
             text,
             deferred_only: false,
+            caret_byte: None,
             alternatives: Vec::new(),
         }
     }
@@ -169,6 +171,8 @@ pub struct TextField {
     tabs: bool,
     /// 是否遮盖文字：绘制为圆点，不允许复制和剪切。
     masked: bool,
+    /// 页面多行输入框可以把路径引用作为一个编辑单位。
+    pub(crate) path_chips: bool,
     /// 撤销栈，最近的一步在末尾。
     undo: Vec<Snapshot>,
     /// 重做栈，最近撤销的一步在末尾。
@@ -333,6 +337,8 @@ pub struct FieldView {
     pub(crate) cached: std::sync::Weak<FieldView>,
     /// 输入框的绘制区域。
     pub area: Rect,
+    /// 可见路径标签的移除按钮及其在正文中的字节范围。
+    pub(crate) chip_buttons: Vec<(Rect, std::ops::Range<usize>)>,
     /// 文字起点的 x 坐标（逻辑像素），已减去横向滚动量。
     pub origin: f32,
     /// 横向滚动量（逻辑像素）；文字比输入框宽时，滚动使光标始终可见。
@@ -536,6 +542,7 @@ impl TextField {
             multiline: false,
             tabs: false,
             masked: false,
+            path_chips: false,
         }
     }
 
@@ -713,6 +720,7 @@ impl TextField {
         FieldValue {
             text: self.snapshot(),
             deferred_only: false,
+            caret_byte: self.path_chips.then_some(self.caret),
             alternatives: self
                 .alternatives
                 .iter()
@@ -953,6 +961,16 @@ impl TextField {
         let mut pos = pos.min(self.text.len());
         while !self.text.is_char_boundary(pos) {
             pos -= 1;
+        }
+        if self.path_chips
+            && let Some(span) = winc_config::plugin::path_chips(&self.text)
+                .find(|span| span.start < pos && pos < span.end)
+        {
+            pos = if pos < self.caret {
+                span.start
+            } else {
+                span.end
+            };
         }
         self.caret = pos;
 
@@ -1205,6 +1223,17 @@ impl TextField {
     ///
     /// `pos` 总在字符边界上（由 [`Self::set_caret`] 保证），按字节切片不会 panic。
     fn boundary(&self, pos: usize, unit: Unit, forward: bool) -> usize {
+        let target = self.text_boundary(pos, unit, forward);
+        if self.path_chips
+            && let Some(span) = winc_config::plugin::path_chips(&self.text)
+                .find(|span| span.start < target && target < span.end)
+        {
+            return if forward { span.end } else { span.start };
+        }
+        target
+    }
+
+    fn text_boundary(&self, pos: usize, unit: Unit, forward: bool) -> usize {
         let mut cursor = unicode_segmentation::GraphemeCursor::new(pos, self.text.len(), true);
 
         match (unit, forward) {

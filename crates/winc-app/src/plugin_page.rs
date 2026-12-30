@@ -218,6 +218,9 @@ pub(crate) enum RowKind {
         rail: bool,
         /// 是否作为悬浮弹层绘制在锚点上方，不占据文档流高度。
         float_above: bool,
+        /// 悬浮弹层上方放不下、改画到锚点下方时的上沿，是从弹层行自己记下的锚点上沿量起的
+        /// 距离（锚点高度加 6 像素）。只能画在锚点上方时为 `None`。
+        float_under: Option<f32>,
         /// 展开收起过渡比例（1.0 为完全展开，< 1.0 时裁剪并淡入淡出）。
         reveal: f32,
         /// 上下内边距。
@@ -607,6 +610,8 @@ pub(crate) struct FieldSlot {
 /// 多行输入框的排版结果。
 #[derive(Debug)]
 pub(crate) struct FieldLines {
+    /// 当前输入框以行内标签显示路径。
+    pub path_chips: bool,
     /// 绘制字体。
     pub font: Font,
     /// 组字起点、光标位置和文字。

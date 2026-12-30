@@ -923,6 +923,8 @@ impl Flow<'_> {
                 rail,
                 flush,
                 float_above,
+                float_auto,
+                float_start,
                 float_anchor,
                 open,
                 max_height,
@@ -962,12 +964,18 @@ impl Flow<'_> {
                 if !fit_end {
                     x += ((available - width) / 2.0).floor();
                 }
-                if *float_above {
-                    if let Some(anchor) = float_anchor
-                        .as_ref()
-                        .and_then(|id| self.anchors.iter().rev().find(|anchor| &anchor.id == id))
-                    {
-                        x = anchor.x + anchor.w - width;
+                // 悬浮弹层锚定在排在它前面的节点里标识相同的那一个上（最后登记的）。只抄下用得到的
+                // 位置：接着排子节点时登记表还要被借用。
+                let float_anchor = float_anchor
+                    .as_ref()
+                    .and_then(|id| self.anchors.iter().rev().find(|anchor| &anchor.id == id))
+                    .map(|anchor| (anchor.x, anchor.w, anchor.y, anchor.h));
+                if *float_above && let Some((left, anchor_width, _, _)) = float_anchor {
+                    if *float_start {
+                        // 左沿对齐锚点。弹层不出正文列：贴着列右边的控件时整块左移。
+                        x = left.min((self.width - width).max(0.0));
+                    } else {
+                        x = left + anchor_width - width;
                     }
                 }
                 let grows = *grow && self.grows && !*row && !*float_above;
@@ -1108,6 +1116,10 @@ impl Flow<'_> {
                     surface: *surface,
                     rail: *rail,
                     float_above: *float_above,
+                    // 锚点下沿再留 6 像素，就是改画到锚点下方时的上沿。
+                    float_under: (*float_auto)
+                        .then(|| float_anchor.map(|(_, _, _, anchor_height)| anchor_height + 6.0))
+                        .flatten(),
                     reveal,
                     pad,
                     backdrop,
@@ -1115,16 +1127,7 @@ impl Flow<'_> {
                     content: Arc::new(content),
                 };
                 if *float_above {
-                    let y = float_anchor
-                        .as_ref()
-                        .and_then(|id| {
-                            self.anchors
-                                .iter()
-                                .rev()
-                                .find(|anchor| &anchor.id == id)
-                                .map(|anchor| anchor.y)
-                        })
-                        .unwrap_or(y);
+                    let y = float_anchor.map_or(y, |(_, _, top, _)| top);
                     rows.push(PageRow {
                         anchor: self.anchor,
                         x,
@@ -1282,6 +1285,7 @@ impl Flow<'_> {
                                     surface: false,
                                     rail: true,
                                     float_above: false,
+                                    float_under: None,
                                     reveal,
                                     pad,
                                     backdrop: None,

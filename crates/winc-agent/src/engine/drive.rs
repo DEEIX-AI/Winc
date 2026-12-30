@@ -359,11 +359,13 @@ impl Runner {
 
     /// 启动 agent 并发出 `initialize`。
     pub(super) fn launch(&mut self, id: &str) {
-        let Some(task) = self.tasks.get(id) else {
+        let Some(task) = self.tasks.get_mut(id) else {
             return;
         };
+        task.commands.clear();
         let Some(start) = self.starts.get(&task.agent) else {
-            return self.fail(id, Fail::Missing, task.agent.clone());
+            let agent = task.agent.clone();
+            return self.fail(id, Fail::Missing, agent);
         };
         let cwd = task.cwd.clone();
         let launched = self.launcher.launch(start, &cwd, self.wake.clone());
@@ -608,6 +610,12 @@ impl Runner {
                     .and_then(|task| task.session.as_mut())
                 {
                     session.options = options.clone();
+                }
+                false
+            }
+            Update::Commands(commands) => {
+                if let Some(task) = self.tasks.get_mut(id) {
+                    task.commands.clone_from(commands);
                 }
                 false
             }

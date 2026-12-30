@@ -1230,3 +1230,20 @@ const MAX_LOCAL_BINS: usize = 8;
 
 #[cfg(test)]
 mod tests;
+
+/// 多行输入框的行内路径引用。保留原始字节范围，复制、撤销和持久化都使用同一份文字。
+pub fn path_chips(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    let mut offset = 0;
+    std::iter::from_fn(move || {
+        loop {
+            let start = offset + text[offset..].find("@\"")?;
+            offset = start + 2;
+            let end = offset + text[offset..].find(['"', '\n', '\r'])?;
+            let valid = end > offset && text.as_bytes()[end] == b'"';
+            offset = end + 1;
+            if valid {
+                return Some(start..offset);
+            }
+        }
+    })
+}

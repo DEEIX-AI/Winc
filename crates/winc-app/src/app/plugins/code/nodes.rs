@@ -497,6 +497,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 enter_submits: false,
                 keys: InputKeys::default(),
                 images: false,
+                path_chips: false,
                 focus: false,
                 auto_width: false,
             })
@@ -606,6 +607,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 enter_submits: multiline && field("submit") == "enter",
                 keys: controls::input_keys(item)?,
                 images: flag(item, "images"),
+                path_chips: multiline && flag(item, "pathChips"),
                 focus: flag(item, "focus"),
                 auto_width: flag(item, "autoWidth"),
             })
@@ -627,7 +629,12 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
             let surface = style == Some("surface");
             let rail = style == Some("rail");
             let flush = style == Some("flush");
-            let float_above = item.get("float").and_then(Json::as_str) == Some("above");
+            // `float` 为 `above` 时悬浮在锚点上方，为 `auto` 时上方放不下就改到锚点下方。
+            let float = item.get("float").and_then(Json::as_str);
+            let float_above = matches!(float, Some("above" | "auto"));
+            let float_auto = float == Some("auto");
+            // `floatAlign` 为 `start` 时弹层左沿与锚点左沿对齐，其余（默认）两者右沿对齐。
+            let float_start = item.get("floatAlign").and_then(Json::as_str) == Some("start");
             let float_anchor = item
                 .get("floatAnchor")
                 .and_then(Json::as_str)
@@ -645,6 +652,8 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 rail,
                 flush,
                 float_above,
+                float_auto,
+                float_start,
                 float_anchor,
                 open,
                 anchor_end: item.get("anchor").and_then(Json::as_str) == Some("end"),

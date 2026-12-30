@@ -174,6 +174,8 @@ pub struct Task {
     pub timeline: Timeline,
     /// 上下文的占用：已用与总量；agent 没有报告时为 `None`。
     pub usage: Option<(u64, u64)>,
+    /// 当前连接报告的命令；不从历史会话恢复。
+    pub commands: Vec<crate::acp::SlashCommand>,
     /// 工作目录里相对任务开始时的改动；没有统计过时为 `None`。
     pub changes: Option<Changes>,
     /// 改动是否查看过。
@@ -199,6 +201,7 @@ impl Task {
             session: None,
             restart_at: None,
             timeline: Timeline::default(),
+            commands: Vec::new(),
             usage: None,
             changes: None,
             reviewed: false,
@@ -313,6 +316,7 @@ impl Task {
             },
             session: value.get("session").and_then(Session::load),
             restart_at,
+            commands: Vec::new(),
             usage: value
                 .get("usage")
                 .and_then(Json::as_array)

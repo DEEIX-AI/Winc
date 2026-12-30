@@ -830,6 +830,11 @@ impl App {
                     .as_mut()
                     .and_then(|p| p.code.running.get_mut(plugin))
                 {
+                    if let Some(at) = value.caret_byte
+                        && let Json::Object(fields) = &mut params
+                    {
+                        fields.insert("caretByte".into(), Json::Number(at as f64));
+                    }
                     let value = value.into_text();
                     let bytes = value.capacity() + page.len() + id.len() + 256;
                     process.notify_with(bytes, Instant::now(), move || {

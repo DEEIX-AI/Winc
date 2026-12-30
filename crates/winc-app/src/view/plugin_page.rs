@@ -384,6 +384,18 @@ impl PageMeasure for Measurer<'_, '_> {
     }
 }
 
+/// 本帧延迟到最顶层绘制的一层悬浮弹层。
+struct Float {
+    /// 弹层的容器行。
+    row: PageRow,
+    /// 锚点的上沿（窗口坐标）。
+    anchor_y: f32,
+    /// 上方放不下、改画到锚点下方时的上沿（窗口坐标）；只能画在锚点上方时为空。
+    under: Option<f32>,
+    /// 所属块的图片映射。
+    images: HashMap<ImageId, MediaSource>,
+}
+
 /// 绘制各行时共用的状态。
 struct RowPaint {
     doc: DocumentId,
@@ -426,8 +438,8 @@ struct RowPaint {
     hscroll: HashMap<(u64, u16), f32>,
     /// 排好的内容中看得见的项，每个排好的内容借用一次。
     shown: Vec<u32>,
-    /// 本帧延迟到最顶层绘制的悬浮弹层（容器行、锚点纵坐标、所属块的图片映射）。
-    floats: Vec<(PageRow, f32, HashMap<ImageId, MediaSource>)>,
+    /// 本帧延迟到最顶层绘制的悬浮弹层。
+    floats: Vec<Float>,
     /// 当前是否正在绘制悬浮弹层内容。
     drawing_float: bool,
     /// 容器的上一个兄弟行的范围，供悬停显现与上一行配合的容器使用。
@@ -876,11 +888,27 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     let floats = std::mem::take(&mut paint.floats);
     if !floats.is_empty() {
         paint.drawing_float = true;
-        for (mut float_row, anchor_y, float_images) in floats {
+        for Float {
+            row: mut float_row,
+            anchor_y,
+            under,
+            images: float_images,
+        } in floats
+        {
             let max_h = (area.h - 12.0).max(1.0);
-            let avail_h = (anchor_y - area.y - 12.0).clamp(1.0, max_h);
-            let pop_h = float_row.h.min(avail_h);
-            let pop_y = (anchor_y - pop_h - 6.0).max(area.y + 6.0);
+            let whole = float_row.h.min(max_h);
+            // 锚点上沿之上、下沿之下各有多少地方；页面的上下边各留 6 像素。下沿只在弹层可以画到
+            // 锚点下方时才有。
+            let above = anchor_y - area.y - 12.0;
+            let below = under.map_or(f32::NEG_INFINITY, |top| area.bottom() - 6.0 - top);
+            let (pop_y, pop_h) = match under {
+                // 上方放不下时改到锚点下方。两边都放不下时留在放得下更多的一边，余下的在弹层里滚动。
+                Some(top) if whole > above && below > above => (top, whole.min(below).max(1.0)),
+                _ => {
+                    let pop_h = whole.min(above.clamp(1.0, max_h));
+                    ((anchor_y - pop_h - 6.0).max(area.y + 6.0), pop_h)
+                }
+            };
             float_row.h = pop_h;
             let pop_rect = Rect::new(paint.left + float_row.x, pop_y, float_row.w, pop_h);
             let hit_start = app.hits.plugin_page.len();
@@ -1055,6 +1083,7 @@ fn draw_row(
             surface,
             rail,
             float_above,
+            float_under,
             reveal,
             key,
             pad,
@@ -1070,7 +1099,13 @@ fn draw_row(
             ..
         } => {
             if *float_above && !paint.drawing_float {
-                paint.floats.push((row.clone(), y, images.clone()));
+                paint.floats.push(Float {
+                    row: row.clone(),
+                    anchor_y: y,
+                    // 这一行的纵坐标就是锚点的上沿，下方的上沿从它量起。
+                    under: float_under.map(|below| y + below),
+                    images: images.clone(),
+                });
                 return;
             }
             if *hover_reveal {

@@ -721,11 +721,9 @@ fn mentions_complete_paths_including_spaces_and_ignore_escapes() {
     wait_search(&mut h);
     assert_eq!(h.tabs[&1].mentions, ["my src/例.rs"]);
     h.handle("winc/click", &click("mention-0"));
-    assert_eq!(h.tabs[&1].draft, "看 ");
-    assert_eq!(h.tabs[&1].paths, ["my src/例.rs"]);
+    assert_eq!(h.tabs[&1].draft, r#"看 @"my src/例.rs""#);
     assert_eq!(context::reference("my src/"), "@\"my src/\"");
-    h.handle("winc/click", &click("detach-0"));
-    assert!(h.tabs[&1].paths.is_empty());
+    assert!(!shown(&h).iter().any(|n| text(n, "id") == Some("attached")));
     input(&mut h, "prompt", "@my");
     input(&mut h, "prompt", "@例r");
     wait_search(&mut h);
@@ -1122,12 +1120,15 @@ fn edit_resends_a_copy_and_keeps_current_draft_and_paths() {
     // 取消后草稿和引用原样回来，回到页面的草稿输入框要求一次焦点；再画一次就不要求了。
     h.handle("winc/click", &click("discard-edit"));
     assert!(h.tabs[&1].edit.is_none());
-    assert_eq!(text(node(&h, "prompt"), "value"), Some("unsent draft"));
+    assert_eq!(
+        text(node(&h, "prompt"), "value"),
+        Some(h.tabs[&1].draft.as_str())
+    );
     assert_eq!(node(&h, "prompt").get("focus"), Some(&Json::Bool(true)));
     h.handle("winc/click", &click("options"));
     assert_eq!(node(&h, "prompt").get("focus"), Some(&Json::Bool(false)));
     h.handle("winc/click", &click("options"));
-    assert!(has(&h, "detach-0") && !has(&h, "revision"));
+    assert!(has(&h, "prompt") && !has(&h, "revision"));
     assert_eq!(
         shown(&h)
             .iter()
@@ -1147,9 +1148,11 @@ fn edit_resends_a_copy_and_keeps_current_draft_and_paths() {
     h.handle("winc/click", &click("send"));
     assert_eq!(prompts(&fake), ["hello", "modified"]);
     assert!(h.tabs[&1].edit.is_none());
-    assert_eq!(h.tabs[&1].draft, "unsent draft");
-    assert_eq!(h.tabs[&1].paths, ["local file"]);
-    assert_eq!(text(node(&h, "prompt"), "value"), Some("unsent draft"));
+    assert_eq!(h.tabs[&1].draft, r#"unsent draft @"local file""#);
+    assert_eq!(
+        text(node(&h, "prompt"), "value"),
+        Some(h.tabs[&1].draft.as_str())
+    );
     assert_eq!(node(&h, "prompt").get("focus"), Some(&Json::Bool(true)));
     end_turn(&mut h, &fake);
 
@@ -1249,8 +1252,7 @@ fn drafts_reopen_by_project_and_task_without_auto_sending() {
     );
     h.refresh();
     let tab = &h.tabs[&1];
-    assert_eq!(tab.draft, "草稿");
-    assert_eq!(tab.paths, ["src"]);
+    assert_eq!(tab.draft, r#"草稿 @"src""#);
     assert!(tab.paused);
     assert_eq!(tab.queue[0].1, "manual resume");
     assert!(fake.launches().is_empty());
@@ -1700,8 +1702,13 @@ fn title_states_for_wide_and_narrow_windows() {
         // 名称再长也和两个图标在同一行里。
         assert_eq!(header(&h), ["", "rename", "archive", "delete"]);
         export(&h, "title", width);
-        h.handle("winc/click", &click("regenerate-0"));
+        // 对话记录只有一条消息和它那一轮的结束（第 1 条）。
+        h.handle("winc/click", &click("regenerate-1"));
         export(&h, "history", width);
+        h.handle("winc/click", &click("history-cancel"));
+        // 从自己的消息下面重跑：弹层贴着那一行右侧的按钮。
+        h.handle("winc/click", &click("user-rerun-0"));
+        export(&h, "rerun", width);
         h.handle("winc/click", &click("history-cancel"));
     }
     // 复制之后：复制按钮换成绿色对勾。
@@ -1860,7 +1867,11 @@ fn composer_states_for_wide_and_narrow_windows() {
             );
             let nodes = shown(&h);
             let has = |id| nodes.iter().any(|n| text(n, "id") == Some(id));
-            assert!(has(action) && has("detach-0") && has("detach-1"));
+            assert!(has(action) && !has("attached"));
+            assert_eq!(
+                winc_config::plugin::path_chips(&h.tabs[&1].draft).count(),
+                2
+            );
             assert_eq!(has("usage"), width >= 380);
             assert_eq!(has("enqueue"), action == "stop" && width >= 420);
             if let Some(usage) = nodes.iter().find(|n| text(n, "id") == Some("usage")) {
@@ -2002,8 +2013,7 @@ fn switching_tasks_flushes_latest_text_and_keeps_references_and_queue_separate()
     let b = r
         .draft(&second.id)
         .expect("flush second draft on tab change");
-    assert_eq!(text(&a, "text"), Some("新草稿"));
-    assert_eq!(list(&a, "paths"), &[s("src/first.rs")]);
+    assert_eq!(text(&a, "text"), Some(r#"新草稿 @"src/first.rs""#));
     assert_eq!(list(&a, "queue"), &[s("排队内容")]);
     assert_eq!(text(&b, "text"), Some("第二个任务"));
     assert!(list(&b, "paths").is_empty() && list(&b, "queue").is_empty());
@@ -2029,7 +2039,8 @@ fn search_switches_worktrees_and_sends_only_selected_paths() {
     wait_search(&mut host);
     assert_eq!(host.tabs[&1].mentions, ["modules/ui/src/WindowPanel.rs"]);
     host.handle("winc/click", &click("mention-0"));
-    input(&mut host, "prompt", "检查 @modules/ui/src");
+    let next = format!("{} @modules/ui/src", host.tabs[&1].draft);
+    input(&mut host, "prompt", &next);
     wait_search(&mut host);
     assert_eq!(host.tabs[&1].mentions[0], "modules/ui/src/");
     host.handle("winc/click", &click("mention-0"));
@@ -2331,7 +2342,7 @@ fn fork_copies_the_conversation_and_continues_the_forked_session() {
 
 #[test]
 fn history_actions_restore_metadata_and_restart_without_discarded_turns() {
-    for action in ["user-rerun-0", "regenerate-0", "user-rollback-0"] {
+    for action in ["user-rerun-0", "regenerate-2", "user-rollback-0"] {
         let (mut h, fake, root) = conversing(true, |_| {});
         let key = h.tabs[&1].task.clone();
         h.handle("winc/click", &click(action));
@@ -2341,7 +2352,7 @@ fn history_actions_restore_metadata_and_restart_without_discarded_turns() {
         let nodes = shown(&h);
         for id in [
             "user-rerun-0",
-            "regenerate-0",
+            "regenerate-2",
             "user-rollback-0",
             "agent-meta-1",
             "edit-user-0",
@@ -2404,6 +2415,430 @@ fn history_actions_restore_metadata_and_restart_without_discarded_turns() {
             sent[2].contains("new question"),
             action == "user-rollback-0"
         );
+        finish(h, &root);
+    }
+}
+
+fn prompt_key(host: &mut Host, key: &str) {
+    host.handle(
+        "winc/key",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("id", s("prompt")),
+            ("key", s(key)),
+        ]),
+    );
+}
+
+#[test]
+fn path_popup_browses_one_level_and_keyboard_attaches_without_submitting() {
+    let (mut h, _, root) = conversing(true, |_| {});
+    std::fs::write(root.join(".ignore"), "agents/\n").unwrap();
+    for dir in [
+        "client", "docs", "icons", "my src", "platform", "scripts", "server", "web",
+    ] {
+        std::fs::create_dir(root.join(dir)).unwrap();
+    }
+    for file in [
+        "AGENTS.md",
+        "docker-compose.yml",
+        "README.md",
+        "my src/例.rs",
+        "web/main.js",
+    ] {
+        std::fs::write(root.join(file), "").unwrap();
+    }
+    input(&mut h, "prompt", "@");
+    wait_search(&mut h);
+    let paths = &h.tabs[&1].mentions;
+    assert_eq!(&paths[..4], ["client/", "docs/", "icons/", "my src/"]);
+    assert!(!paths.iter().any(|p| p.contains("例.rs")));
+    for _ in 0..3 {
+        prompt_key(&mut h, "down");
+    }
+    let nodes = shown(&h);
+    let node = |id: &str| *nodes.iter().find(|n| text(n, "id") == Some(id)).unwrap();
+    assert_eq!(text(node("paths-popup"), "floatAnchor"), Some("prompt"));
+    assert_eq!(text(node("paths-popup"), "float"), Some("above"));
+    assert_eq!(node("mention-3").get("selected"), Some(&flag(true)));
+    assert!(list(node("prompt"), "keys").contains(&s("enter")));
+    if let Some(dir) = std::env::var_os("WINC_AGENT_FIXTURES") {
+        let t = &h.tabs[&1];
+        std::fs::write(
+            PathBuf::from(&dir).join("paths.json"),
+            arr(t.previous.clone()).compact(),
+        )
+        .unwrap();
+        let task = h.runner.as_mut().unwrap().create("claude", &root).unwrap();
+        h.tabs.insert(
+            2,
+            Tab {
+                task: task.id,
+                draft: t.draft.clone(),
+                mentions: t.mentions.clone(),
+                ..Tab::default()
+            },
+        );
+        h.tabs.get_mut(&2).unwrap().lookup.cursor = Some(3);
+        h.render(2);
+        std::fs::write(
+            PathBuf::from(&dir).join("new-paths.json"),
+            arr(h.tabs[&2].previous.clone()).compact(),
+        )
+        .unwrap();
+    }
+    prompt_key(&mut h, "tab");
+    wait_search(&mut h);
+    assert_eq!(h.tabs[&1].draft, "@\"my src/");
+    assert_eq!(h.tabs[&1].mentions, ["my src/例.rs"]);
+    prompt_key(&mut h, "shift+tab");
+    wait_search(&mut h);
+    assert_eq!(h.tabs[&1].draft, "@");
+    prompt_key(&mut h, "up");
+    assert_eq!(
+        h.tabs[&1].lookup.cursor,
+        Some(h.tabs[&1].mentions.len() - 1)
+    );
+    prompt_key(&mut h, "down");
+    prompt_key(&mut h, "enter");
+    assert_eq!(h.tabs[&1].draft, r#"@"client/""#);
+    assert!(h.tabs[&1].queue.is_empty());
+    assert!(
+        !shown(&h)
+            .iter()
+            .any(|n| text(n, "id") == Some("paths-popup"))
+    );
+    finish(h, &root);
+}
+
+#[test]
+fn path_popup_cancels_pending_search_and_handles_empty_and_paged_results() {
+    let (mut h, _, root) = conversing(false, |_| {});
+    input(&mut h, "prompt", "literal @");
+    h.handle(
+        "winc/submit",
+        &obj([
+            ("page", s("task")),
+            ("tab", num(1.)),
+            ("id", s("prompt")),
+            ("value", s("literal @")),
+        ]),
+    );
+    assert!(h.tabs[&1].queue.is_empty());
+    prompt_key(&mut h, "escape");
+    h.refresh();
+    assert_eq!(h.tabs[&1].draft, "literal @");
+    assert!(h.tabs[&1].lookup.cursor.is_none());
+    input(&mut h, "prompt", "@absent/");
+    wait_search(&mut h);
+    assert!(
+        shown(&h)
+            .iter()
+            .any(|n| text(n, "text") == Some("No matching files or folders"))
+    );
+    prompt_key(&mut h, "enter");
+    assert!(h.tabs[&1].queue.is_empty());
+    std::fs::create_dir(root.join("src")).unwrap();
+    for i in 0..=search::PAGE {
+        std::fs::write(root.join(format!("src/{i:03}.rs")), "").unwrap();
+    }
+    input(&mut h, "prompt", "read @src/");
+    wait_search(&mut h);
+    h.handle("winc/click", &click("paths-next"));
+    assert_eq!(h.tabs[&1].lookup.cursor, Some(search::PAGE));
+    prompt_key(&mut h, "enter");
+    assert_eq!(
+        h.tabs[&1].draft,
+        format!(r#"read @"src/{:03}.rs""#, search::PAGE)
+    );
+    finish(h, &root);
+}
+
+#[test]
+fn inline_paths_keep_their_position_in_the_draft_and_prompt() {
+    let (mut h, fake, root) = conversing(true, |_| {});
+    end_turn(&mut h, &fake);
+    std::fs::create_dir(root.join("docs")).unwrap();
+    let path = "docs/client-update-check-2026-11-30.md";
+    std::fs::write(root.join(path), "").unwrap();
+    let prefix = "引用测试 @client-up";
+    h.handle(
+        "winc/input",
+        &obj([
+            ("tab", num(1.)),
+            ("page", s("task")),
+            ("id", s("prompt")),
+            ("value", s(format!("{prefix} 继续"))),
+            ("caretByte", num(prefix.len() as f64)),
+        ]),
+    );
+    wait_search(&mut h);
+    prompt_key(&mut h, "enter");
+    assert_eq!(h.tabs[&1].draft, format!("引用测试 @\"{path}\" 继续"));
+    assert!(!shown(&h).iter().any(|n| text(n, "id") == Some("attached")));
+    if let Some(dir) = std::env::var_os("WINC_AGENT_FIXTURES") {
+        std::fs::write(
+            PathBuf::from(dir).join("inline.json"),
+            arr(h.tabs[&1].previous.clone()).compact(),
+        )
+        .unwrap();
+    }
+    h.handle("winc/click", &click("send"));
+    assert_eq!(prompts(&fake)[1], format!("引用测试 @{path} 继续"));
+    finish(h, &root);
+}
+
+#[test]
+fn slash_commands_follow_the_session_and_complete_before_submission() {
+    let (mut h, fake, root) = conversing(true, |_| {});
+    end_turn(&mut h, &fake);
+    input(&mut h, "prompt", "/");
+    let has = |h: &Host, id: &str| shown(h).iter().any(|n| text(n, "id") == Some(id));
+    assert!(has(&h, "command-popup") && !has(&h, "command-0"));
+    fake.send(r#"{"method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"compact","description":"压缩会话上下文"},{"name":"review","description":"审查更改","input":{"hint":"可选参数：文件路径"}},{"name":"invalid command"}]}}}"#);
+    h.refresh();
+    assert!(has(&h, "command-1") && !has(&h, "command-2"));
+    prompt_key(&mut h, "down");
+    if let Some(dir) = std::env::var_os("WINC_AGENT_FIXTURES") {
+        std::fs::write(
+            PathBuf::from(dir).join("commands.json"),
+            arr(h.tabs[&1].previous.clone()).compact(),
+        )
+        .unwrap();
+    }
+    prompt_key(&mut h, "enter");
+    assert_eq!(h.tabs[&1].draft, "/review ");
+    assert!(!has(&h, "command-popup"));
+    assert_eq!(prompts(&fake), ["hello"]);
+    input(&mut h, "prompt", "a /review");
+    assert!(!has(&h, "command-popup"));
+    input(&mut h, "prompt", "/co");
+    assert!(has(&h, "command-0") && !has(&h, "command-1"));
+    prompt_key(&mut h, "escape");
+    assert_eq!(h.tabs[&1].draft, "/co");
+    assert!(!has(&h, "command-popup"));
+    input(&mut h, "prompt", "/rev");
+    h.handle("winc/click", &click("command-0"));
+    assert_eq!(h.tabs[&1].draft, "/review ");
+    send_text(&mut h, "/review src");
+    assert_eq!(prompts(&fake), ["hello", "/review src"]);
+    finish(h, &root);
+}
+
+/// 页面节点树里直接包含标识为 `id` 的节点的那个节点。
+fn parent_of<'a>(nodes: &'a [Json], id: &str) -> Option<&'a Json> {
+    nodes.iter().find_map(|node| {
+        if list(node, "children")
+            .iter()
+            .any(|child| text(child, "id") == Some(id))
+        {
+            return Some(node);
+        }
+        parent_of(list(node, "children"), id)
+    })
+}
+
+/// 回滚和重跑的确认是贴着点过的那个按钮的悬浮层，不占页面顶部：点回复下面的「重新生成回复」，
+/// 弹层排在那一行后面、锚在它的按钮上，前一轮和后一轮各贴各的；点自己消息下面的「从此处重新
+/// 运行」或「回滚到这里」，弹层锚在那个按钮上，这一行等确认期间一直显示。取消或点到别处后收起。
+#[test]
+fn confirm_popover_floats_beside_the_button_that_was_clicked() {
+    let (mut h, fake, root) = conversing(true, |_| {});
+    let answer = |h: &mut Host, fake: &crate::fake::Fake, body: &str| {
+        fake.send(&format!(
+            r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"S","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"{body}"}}}}}}}}"#
+        ));
+        end_turn(h, fake);
+    };
+    answer(&mut h, &fake, "first answer");
+    send_text(&mut h, "second question");
+    answer(&mut h, &fake, "second answer");
+    // 对话记录：消息 0、回复 1、结束 2、消息 3、回复 4、结束 5。
+    let popover = |h: &Host, anchor: &str, action: &str, message: &str| {
+        let nodes = shown(h);
+        let top = nodes
+            .iter()
+            .find(|n| text(n, "id") == Some("header"))
+            .unwrap();
+        assert_eq!(list(top, "children").len(), 1, "顶部一行里没有确认");
+        let popover = nodes
+            .iter()
+            .find(|n| text(n, "id") == Some("history-popover"))
+            .unwrap_or_else(|| panic!("没有贴着 {anchor} 的确认弹层"));
+        assert_eq!(text(popover, "float"), Some("auto"));
+        assert_eq!(text(popover, "floatAnchor"), Some(anchor));
+        assert_eq!(text(popover, "floatAlign"), Some("start"));
+        let inside = flat(std::slice::from_ref(popover));
+        assert_eq!(
+            text(inside[1], "text"),
+            Some(format!("{action} · {message}").as_str())
+        );
+        assert_eq!(
+            text(inside[2], "text"),
+            Some("将删除这条消息之后的对话。项目文件保留。")
+        );
+        assert_eq!(text(inside[4], "id"), Some("history-cancel"));
+        assert_eq!(text(inside[4], "text"), Some("取消"));
+        assert_eq!(text(inside[5], "id"), Some("history-confirm"));
+        assert_eq!(text(inside[5], "text"), Some(action));
+        // 弹层排在对话列表里紧跟锚定按钮所在的那一项：前端按顺序登记锚点。
+        let log = nodes.iter().find(|n| text(n, "id") == Some("log")).unwrap();
+        let siblings = list(log, "children");
+        let at = siblings
+            .iter()
+            .position(|n| text(n, "id") == Some("history-popover"))
+            .unwrap();
+        assert!(
+            flat(std::slice::from_ref(&siblings[at - 1]))
+                .iter()
+                .any(|n| text(n, "id") == Some(anchor)),
+            "弹层紧跟在 {anchor} 所在的项后面"
+        );
+    };
+    fn pending(h: &Host) -> Option<(usize, bool, &str)> {
+        h.tabs[&1]
+            .history
+            .as_ref()
+            .map(|p| (p.at, p.resend, p.button.as_str()))
+    }
+    /// 消息下面那一行操作什么时候显示：`Some` 是只在悬停时显示，`None` 是一直显示。
+    fn hover_only<'a>(h: &'a Host, button: &str) -> Option<&'a str> {
+        parent_of(&h.tabs[&1].previous, button).and_then(|row| text(row, "reveal"))
+    }
+    let gone = |h: &Host| {
+        assert!(
+            !shown(h)
+                .iter()
+                .any(|n| text(n, "id") == Some("history-popover")),
+            "确认弹层还在"
+        );
+        assert!(h.tabs[&1].history.is_none());
+    };
+
+    // 回复下面：每一轮结束的那一行都有自己的「重新生成回复」，弹层贴着点的那一行。
+    for (end, at, message) in [(2, 0, "hello"), (5, 3, "second question")] {
+        let button = format!("regenerate-{end}");
+        h.handle("winc/click", &click(&button));
+        popover(&h, &button, "重新运行", message);
+        assert_eq!(pending(&h), Some((at, true, button.as_str())));
+    }
+    h.handle("winc/click", &click("history-cancel"));
+    gone(&h);
+    // 点到别处也收起。
+    h.handle("winc/click", &click("regenerate-2"));
+    h.handle("winc/click", &click("options"));
+    gone(&h);
+    // 包括处理完不重画对话的点击，比如输入区里的上下文用量。
+    h.handle("winc/click", &click("regenerate-2"));
+    h.out.clear();
+    h.handle("winc/click", &click("usage"));
+    assert!(
+        h.out
+            .iter()
+            .any(|m| text(m, "method") == Some("winc/update")
+                && text(m.get("params").unwrap(), "id") == Some("log")),
+        "重画了对话，撤掉弹层：{:?}",
+        h.out
+            .iter()
+            .map(|m| text(m, "method").unwrap_or_default())
+            .collect::<Vec<_>>()
+    );
+    gone(&h);
+    // 自己的消息下面：弹层锚在点的那个按钮上，这一行等确认期间一直显示——指针移到弹层上
+    // 之后它也不收起；别的消息下面那一行照旧悬停才显示。取消后恢复。
+    for (button, action, at, resend, message) in [
+        ("user-rerun-3", "重新运行", 3, true, "second question"),
+        ("user-rollback-0", "回滚", 0, false, "hello"),
+    ] {
+        h.handle("winc/click", &click(button));
+        popover(&h, button, action, message);
+        assert_eq!(pending(&h), Some((at, resend, button)));
+        assert_eq!(hover_only(&h, button), None, "{button} 所在的行一直显示");
+        let other = if at == 0 {
+            "user-rerun-3"
+        } else {
+            "user-rerun-0"
+        };
+        assert_eq!(hover_only(&h, other), Some("previous"));
+        h.handle("winc/click", &click("history-cancel"));
+        gone(&h);
+        assert_eq!(hover_only(&h, button), Some("previous"));
+    }
+    // 在弹层里确认：照样重发所选的消息（截断对话后另起一个会话再发）。
+    h.handle("winc/click", &click("user-rerun-0"));
+    h.handle("winc/click", &click("history-confirm"));
+    gone(&h);
+    fake.ok(
+        "initialize",
+        r#"{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}"#,
+    );
+    h.refresh();
+    fake.ok("session/new", r#"{"sessionId":"new"}"#);
+    h.refresh();
+    let sent = prompts(&fake);
+    assert_eq!(sent, ["hello", "second question", "hello"]);
+    finish(h, &root);
+}
+
+/// 长对话里的确认弹层样本，供编辑器的离屏布局测试使用：对话长到要滚动时，贴着最旧一轮和最新
+/// 一轮的两种，各有中文和英文。
+#[test]
+fn confirm_popover_fixtures_for_a_long_conversation() {
+    let export = |h: &Host, name: &str| {
+        if let Some(dir) = std::env::var_os("WINC_AGENT_FIXTURES") {
+            std::fs::write(
+                PathBuf::from(dir).join(format!("{name}.json")),
+                arr(h.tabs[&1].previous.clone()).compact(),
+            )
+            .unwrap();
+        }
+    };
+    for (zh, name) in [(true, "long"), (false, "long-en")] {
+        let (mut h, fake, root) = conversing(zh, |_| {});
+        for turn in 0..12 {
+            if turn > 0 {
+                let text = match zh {
+                    true => format!("第 {turn} 个问题"),
+                    false => format!("Question {turn}"),
+                };
+                send_text(&mut h, &text);
+            }
+            for line in 0..8 {
+                let text = match zh {
+                    true => {
+                        format!("第 {turn} 轮回复的第 {line} 行。这段文字用来把对话撑到需要滚动。")
+                    }
+                    false => format!(
+                        "Line {line} of answer {turn}. This text makes the conversation long enough to scroll."
+                    ),
+                };
+                fake.send(&format!(
+                    r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"S","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"{text}\n"}}}}}}}}"#
+                ));
+            }
+            end_turn(&mut h, &fake);
+        }
+        h.handle(
+            "winc/pageResized",
+            &obj([("tab", num(1.)), ("page", s("task")), ("width", num(940.))]),
+        );
+        // 每轮三条记录：消息、回复、结束。最旧的一轮（第 2 条）和最新的一轮（第 35 条）各留一份。
+        assert_eq!(
+            h.runner
+                .as_ref()
+                .unwrap()
+                .task(&h.tabs[&1].task)
+                .unwrap()
+                .timeline
+                .entries()
+                .len(),
+            36
+        );
+        for end in [2, 35] {
+            h.handle("winc/click", &click(&format!("regenerate-{end}")));
+            export(&h, &format!("history-{name}-{end}"));
+        }
         finish(h, &root);
     }
 }

@@ -56,6 +56,7 @@ fn wrap_area_field(
     let widths = grapheme_widths(frame, font, &display);
     wrap_display(
         widths.into_iter(),
+        false,
         width,
         Some(&mut field.view),
         display,
@@ -64,8 +65,28 @@ fn wrap_area_field(
     )
 }
 
+fn units(text: &str, chips: bool) -> impl Iterator<Item = (usize, &str)> {
+    let mut refs = chips
+        .then(|| winc_config::plugin::path_chips(text))
+        .into_iter()
+        .flatten()
+        .peekable();
+    let mut skip = 0;
+    text.grapheme_indices(true).filter_map(move |(at, g)| {
+        if at < skip {
+            return None;
+        }
+        if let Some(span) = refs.next_if(|span| span.start == at) {
+            skip = span.end;
+            return Some((at, &text[span]));
+        }
+        Some((at, g))
+    })
+}
+
 fn wrap_display(
     widths: impl Iterator<Item = f32>,
+    chips: bool,
     width: f32,
     mut view: Option<&mut FieldView>,
     display: String,
@@ -87,7 +108,7 @@ fn wrap_display(
     // 当前行中最近一个可折行的边界在 `all` 中的下标，以及上一个字素的最后一个字符。
     let mut opportunity: Option<usize> = None;
     let mut previous: Option<char> = None;
-    'wrap: for ((start, grapheme), w) in display.grapheme_indices(true).zip(widths) {
+    'wrap: for ((start, grapheme), w) in units(&display, chips).zip(widths) {
         let end = start + grapheme.len();
         if grapheme == "\n" {
             row += 1;
@@ -102,10 +123,15 @@ fn wrap_display(
             continue;
         }
         let first = grapheme.chars().next().unwrap_or(' ');
-        if previous.is_some_and(|p| winc_core::wrap::can_break(p, first)) {
+        let chip = chips && grapheme.starts_with("@\"");
+        if chip || previous.is_some_and(|p| winc_core::wrap::can_break(p, first)) {
             opportunity = Some(all.len() - 1);
         }
-        previous = grapheme.chars().next_back();
+        previous = if chip {
+            Some(' ')
+        } else {
+            grapheme.chars().next_back()
+        };
         // 放不下：从最近的可折行处起换到下一行；该行没有可折行处时只把这个字素换到下一行。
         // 折行处的边界归入下一行的开头，上一行末尾的位置另记在 `ends` 中。
         while x > 0.0 && x + w > width {
@@ -285,7 +311,10 @@ pub(super) fn draw_area_field(
         wheeled: None,
         ..std::mem::take(&mut field.view)
     };
-    let view = &field.view;
+    let caret_byte = field.caret();
+    let (from, to) = field.selection();
+    let view = &mut field.view;
+    view.chip_buttons.clear();
     let band = |row: u32| Rect::new(area.x, top + row as f32 * AREA_LINE, area.w, AREA_LINE);
 
     if display.is_empty() {
@@ -301,7 +330,6 @@ pub(super) fn draw_area_field(
     // 选区：逐行绘制（有选区时没有组字，边界就是输入框里的位置）。边界按行排列，逐行向下计算。
     let first = (scroll / AREA_LINE).floor() as u32;
     let last = last_row.min(((scroll + area.h) / AREA_LINE).ceil() as u32);
-    let (from, to) = field.selection();
     if from != to {
         let color = if focused {
             p.selection
@@ -340,15 +368,40 @@ pub(super) fn draw_area_field(
         let line = band(r as u32);
         if !segment.is_empty() && line.bottom() > area.y && line.y < area.bottom() {
             let baseline = ui_baseline(app, line, font.size);
+            if field.path_chips && segment.contains("@\"") {
+                let mut x = area.x;
+                let mut begin = 0;
+                for span in winc_config::plugin::path_chips(segment) {
+                    x = frame.text(
+                        font,
+                        (x, baseline),
+                        &segment[begin..span.start],
+                        color,
+                        area,
+                    );
+                    let token = &segment[span.clone()];
+                    let w = chip_width(frame, font, token, area.w);
+                    let rect = Rect::new(x, line.y, w, line.h);
+                    let button = draw_path_chip(app, frame, rect, area, font, token);
+                    if pl == 0 {
+                        view.chip_buttons
+                            .push((button, start + span.start..start + span.end));
+                    }
+                    begin = span.end;
+                    x += w;
+                }
+                frame.text(font, (x, baseline), &segment[begin..], color, area);
+                continue;
+            }
             let Some(colour) = colour else {
                 frame.text(font, (area.x, baseline), segment, color, area);
                 continue;
             };
             let ink = |offset: usize| {
                 let pos = start + offset;
-                if pos < field.caret() {
+                if pos < caret_byte {
                     colour(pos)
-                } else if pos < field.caret() + pl {
+                } else if pos < caret_byte + pl {
                     p.text
                 } else {
                     colour(pos - pl)
@@ -661,4 +714,74 @@ fn grapheme_widths(frame: &mut Frame<'_>, font: Font, text: &str) -> Vec<f32> {
         }
     }
     widths
+}
+
+fn chip_name(token: &str) -> &str {
+    let path = &token[2..token.len() - 1];
+    path.trim_end_matches('/')
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+}
+
+fn chip_width(frame: &mut Frame<'_>, font: Font, token: &str, width: f32) -> f32 {
+    (frame
+        .measure(Font::ui(font.size - 1.), chip_name(token))
+        .ceil()
+        + 46.)
+        .min(width)
+}
+
+fn draw_path_chip(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    clip: Rect,
+    font: Font,
+    token: &str,
+) -> Rect {
+    let p = &app.palette;
+    let band = rect.inset(2., 0.5);
+    let clip = band.intersect(clip);
+    let cy = band.y + band.h / 2.;
+    let close = Rect::new(band.right() - 18., band.y, 18., band.h).intersect(clip);
+    let hover = close.contains(app.mouse_position().0, app.mouse_position().1);
+    frame.rect_clipped(band, 4., p.text.alpha(0.08), clip);
+    frame.stroke_rounded(
+        band.inset(0.5, 0.5),
+        3.5,
+        cpui_render::StrokeStyle::new(1.),
+        p.separator,
+        clip,
+    );
+    let name = chip_name(token);
+    if token.ends_with("/\"") {
+        crate::icons::folder(frame, (band.x + 5., cy - 6.), false, p.folder, clip);
+    } else {
+        let icon = app.file_menu_icon(name);
+        let (_, ih) = icon.size();
+        app.draw_menu_icon(frame, icon, (band.x + 5., cy - ih / 2.), clip);
+    }
+    let size = font.size - 1.;
+    let label = fit(frame, name, size, (rect.w - 46.).max(0.), true);
+    frame.text(
+        Font::ui(size),
+        (band.x + 21., ui_baseline(app, band, size)),
+        &label,
+        p.text,
+        clip,
+    );
+    if hover {
+        frame.rect_clipped(close.inset(2., 2.), 3., p.hover, clip);
+    }
+    ui_text(
+        frame,
+        app,
+        close.x + 4.,
+        band,
+        "×",
+        if hover { p.text } else { p.text_muted },
+        clip,
+    );
+    close
 }

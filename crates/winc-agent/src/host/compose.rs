@@ -21,12 +21,14 @@ impl Tab {
         };
         if let Some(data) = data {
             t.draft = text(&data, "text").unwrap_or_default().into();
-            t.paths = list(&data, "paths")
+            // 旧草稿将路径单独保存在 paths 数组里。
+            for path in list(&data, "paths")
                 .iter()
                 .filter_map(Json::as_str)
                 .take(32)
-                .map(str::to_owned)
-                .collect();
+            {
+                t.append_path(path);
+            }
             t.queue = list(&data, "queue")
                 .iter()
                 .filter_map(Json::as_str)
@@ -34,18 +36,16 @@ impl Tab {
                 .map(|v| (crate::store::fresh_id(), v.to_owned()))
                 .collect();
             t.paused = !t.queue.is_empty();
-            t.lookup.update(&task.cwd, &t.draft);
         }
         t
     }
 
     fn persist(&self, r: &Runner) -> bool {
-        if self.draft.is_empty() && self.paths.is_empty() && self.queue.is_empty() {
+        if self.draft.is_empty() && self.queue.is_empty() {
             return r.persist_draft(&self.task, None);
         }
         let data = obj([
             ("text", s(&self.draft)),
-            ("paths", arr(self.paths.iter().map(s).collect())),
             ("queue", arr(self.queue.iter().map(|(_, v)| s(v)).collect())),
         ]);
         r.persist_draft(&self.task, Some(&data))
@@ -56,21 +56,73 @@ impl Tab {
     }
 
     pub(super) fn search(&mut self, root: &Path) -> bool {
-        let was = self.lookup.busy || !self.mentions.is_empty();
+        let was = self.lookup.cursor.is_some() || self.command_cursor.is_some();
+        self.command_cursor = self
+            .draft
+            .strip_prefix('/')
+            .filter(|q| !q.contains(['/', '@']) && !q.contains(char::is_whitespace))
+            .map(|_| 0);
         self.mentions.clear();
-        self.lookup.update(root, &self.draft);
+        self.lookup
+            .update(root, &self.draft[..self.draft.len() - self.suffix]);
         self.changed();
-        was || self.lookup.busy
+        if self.lookup.busy || self.command_cursor.is_some() {
+            self.usage_open = false;
+        }
+        was || self.lookup.busy || self.command_cursor.is_some()
+    }
+
+    pub(super) fn commands<'a>(&self, task: &'a Task) -> Vec<&'a crate::acp::SlashCommand> {
+        let Some(query) = self
+            .draft
+            .strip_prefix('/')
+            .filter(|_| self.command_cursor.is_some())
+        else {
+            return Vec::new();
+        };
+        let query = query.to_lowercase();
+        task.commands
+            .iter()
+            .filter(|cmd| cmd.name.to_lowercase().starts_with(&query))
+            .take(search::PAGE)
+            .collect()
+    }
+
+    pub(super) fn append_path(&mut self, path: &str) {
+        let token = format!("@\"{path}\"");
+        if path.is_empty()
+            || path.contains(char::is_control)
+            || path.contains('"')
+            || self.draft.contains(&token)
+            || winc_config::plugin::path_chips(&self.draft).count() >= 32
+            || self.draft.chars().count() + token.chars().count() + 1 > 10_000
+        {
+            return;
+        }
+        if !self.draft.is_empty() && !self.draft.ends_with(char::is_whitespace) {
+            self.draft.push(' ');
+        }
+        self.draft.push_str(&token);
     }
 
     fn prompt(&self) -> String {
-        let mut body = self.draft.clone();
-        for path in &self.paths {
-            if !body.is_empty() && !body.ends_with(char::is_whitespace) {
-                body.push(' ');
+        let mut body = String::new();
+        let mut start = 0;
+        for span in winc_config::plugin::path_chips(&self.draft) {
+            body.push_str(&self.draft[start..span.start]);
+            // 引用紧接后文时保留引号，避免把后面的文字并入路径。
+            if span.end < self.draft.len()
+                && !self.draft[span.end..].starts_with(char::is_whitespace)
+            {
+                body.push_str(&self.draft[span.clone()]);
+            } else {
+                body.push_str(&context::reference(
+                    &self.draft[span.start + 2..span.end - 1],
+                ));
             }
-            body.push_str(&context::reference(path));
+            start = span.end;
         }
+        body.push_str(&self.draft[start..]);
         if !self.images.is_empty() {
             body.push_str(&format!(" [📎 × {}]", self.images.len()));
         }
@@ -201,7 +253,8 @@ impl Host {
         } else {
             t.options_open = false;
             t.images.clear();
-            t.paths.clear();
+            t.suffix = 0;
+            t.command_cursor = None;
             t.mentions.clear();
             t.lookup = Default::default();
             let old = std::mem::take(&mut t.draft);

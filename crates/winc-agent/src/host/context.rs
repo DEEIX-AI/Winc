@@ -99,10 +99,14 @@ impl Host {
 
 // 只补全草稿末尾的词。
 pub(super) fn query(draft: &str) -> Option<(usize, &str)> {
-    let at = draft.rfind('@')?;
-    if at > 0 && !draft[..at].ends_with(char::is_whitespace) {
-        return None;
-    }
+    // 路径自身也可能包含 @（例如 packages/@scope/），只从合法的触发点开始。
+    let at = draft.rmatch_indices('@').find_map(|(at, _)| {
+        (at == 0
+            || draft[..at].ends_with(char::is_whitespace)
+            || draft[..at].ends_with('"')
+            || draft[..at].ends_with(|c: char| ('\u{3400}'..='\u{9fff}').contains(&c)))
+        .then_some(at)
+    })?;
     let value = &draft[at + 1..];
     let value = if let Some(v) = value.strip_prefix('"') {
         v

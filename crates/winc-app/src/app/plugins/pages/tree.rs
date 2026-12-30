@@ -283,6 +283,8 @@ pub(crate) enum NodeKind {
         keys: InputKeys,
         /// 是否接收粘贴的图片和放下的文件。
         images: bool,
+        /// 将带引号的路径引用显示成可删除的行内标签。
+        path_chips: bool,
         /// 头一次出现在页面上时取得键盘焦点，页面当时正接收键盘才会发生。
         focus: bool,
         /// 横排中宽度随节点给出的初始文字，不占固定的 200 像素；放不下时让出宽度。
@@ -325,6 +327,10 @@ pub(crate) enum NodeKind {
         flush: bool,
         /// 是否作为悬浮弹层绘制在锚点上方，不占据文档流高度。
         float_above: bool,
+        /// 上方放不下悬浮弹层时改画到锚点下方（`float` 为 `auto`）。
+        float_auto: bool,
+        /// 悬浮弹层的左沿与锚点的左沿对齐；为假时两者的右沿对齐。
+        float_start: bool,
         /// 悬浮弹层使用的页面控件标识，设置后以该控件的上沿为锚点。
         float_anchor: Option<Arc<str>>,
         /// 是否展开（为假时收起为零高度，配合标识平滑过渡）。

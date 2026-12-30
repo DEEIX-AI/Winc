@@ -16,6 +16,7 @@ pub(crate) struct Slot {
     value: Option<Arc<String>>,
     chars: usize,
     multiline: bool,
+    path_chips: bool,
     min_lines: u8,
     kind: InputKind,
     disabled: bool,
@@ -25,7 +26,7 @@ pub(crate) struct Slot {
 
 impl Slot {
     fn create(&self) -> Box<PageField> {
-        Box::new(PageField::new(
+        let mut input = PageField::new(
             &self.id,
             self.value.as_ref().expect("初值存在"),
             self.chars,
@@ -33,7 +34,9 @@ impl Slot {
             self.kind,
             self.disabled,
             self.language.as_ref(),
-        ))
+        );
+        input.field.path_chips = self.path_chips;
+        Box::new(input)
     }
 
     /// 只检查已有状态，不为未编辑的输入框分配空间。
@@ -80,6 +83,7 @@ impl PluginPage {
                 kind,
                 multiline,
                 min_lines,
+                path_chips,
                 language,
                 caption,
                 ..
@@ -90,6 +94,7 @@ impl PluginPage {
                 slot.language.clone_from(language);
                 let min_changed = slot.min_lines != *min_lines;
                 slot.min_lines = *min_lines;
+                slot.path_chips = *path_chips;
                 if slot.multiline != *multiline || slot.kind != *kind {
                     let was_password = slot.kind == InputKind::Password;
                     let clear_password = was_password && *kind != InputKind::Password;
@@ -116,7 +121,8 @@ impl PluginPage {
                 if let Some(input) = slot.state.get_mut() {
                     input.disabled = caption.disabled;
                     input.language.clone_from(language);
-                    if min_changed {
+                    if min_changed || input.field.path_chips != *path_chips {
+                        input.field.path_chips = *path_chips;
                         input.min_lines = *min_lines;
                         input.edited();
                     }
@@ -140,6 +146,7 @@ impl PluginPage {
                 value,
                 multiline,
                 min_lines,
+                path_chips,
                 kind,
                 language,
                 caption,
@@ -152,6 +159,7 @@ impl PluginPage {
                     chars: tree.initial_chars(id),
                     multiline: *multiline,
                     min_lines: *min_lines,
+                    path_chips: *path_chips,
                     kind: *kind,
                     disabled: caption.disabled,
                     language: language.clone(),

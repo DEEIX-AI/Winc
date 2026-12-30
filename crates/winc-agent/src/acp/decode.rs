@@ -111,7 +111,35 @@ pub fn update(value: &Json) -> Option<Update> {
         "available_commands_update" => Update::Commands(
             list(value, "availableCommands")
                 .iter()
-                .filter_map(|command| text(command, "name").map(str::to_owned))
+                .filter_map(|command| {
+                    let name = text(command, "name")?.trim_start_matches('/');
+                    if name.is_empty()
+                        || name.len() > 128
+                        || name.contains(['/', '@'])
+                        || name.contains(char::is_whitespace)
+                        || name.contains(char::is_control)
+                    {
+                        return None;
+                    }
+                    let brief = |s: &str| {
+                        s.split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                            .chars()
+                            .take(160)
+                            .collect()
+                    };
+                    Some(super::SlashCommand {
+                        name: name.to_owned(),
+                        description: brief(text(command, "description").unwrap_or_default()),
+                        hint: brief(
+                            command
+                                .get("input")
+                                .and_then(|v| text(v, "hint"))
+                                .unwrap_or_default(),
+                        ),
+                    })
+                })
                 .take(MAX_COMMANDS)
                 .collect(),
         ),

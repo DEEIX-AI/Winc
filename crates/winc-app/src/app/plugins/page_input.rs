@@ -408,6 +408,13 @@ impl App {
                     self.request_redraw();
                     return;
                 };
+                let (x, y) = self.pointer.mouse;
+                let remove = paint.geometry.as_ref().and_then(|view| {
+                    view.chip_buttons
+                        .iter()
+                        .find(|(rect, _)| rect.contains(x, y))
+                        .map(|(_, span)| span.clone())
+                });
                 let geometry = paint.geometry.as_ref().map(crate::field::FieldView::linked);
                 self.focus_page_field(doc, id);
                 // 尚未量取坐标时先显示内容，保留原光标位置。
@@ -419,8 +426,16 @@ impl App {
                     return;
                 };
                 input.field.view = geometry;
-                let (x, y) = self.pointer.mouse;
-                if !self.press_page_code(doc) {
+                if let Some(span) = remove
+                    && input.field.path_chips
+                    && winc_config::plugin::path_chips(input.field.text()).any(|r| r == span)
+                {
+                    self.edit_field(|field| {
+                        field.set_caret(span.start, false);
+                        field.set_caret(span.end, true);
+                        field.delete(crate::field::Unit::Char, false)
+                    });
+                } else if !self.press_page_code(doc) {
                     self.click_field(x, y);
                 }
                 return;

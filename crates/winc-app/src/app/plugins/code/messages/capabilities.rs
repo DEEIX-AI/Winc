@@ -345,7 +345,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("progress", "id kind value text tone bleed"),
                 (
                     "input",
-                    "id label tooltip disabled kind multiline minLines submit placeholder value keys images focus autoWidth",
+                    "id label tooltip disabled kind multiline minLines submit placeholder value keys images pathChips focus autoWidth",
                 ),
                 ("checkbox", "id label tooltip disabled value toggle"),
                 (
@@ -417,7 +417,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "tab id item url version view snapshot position",
                 ),
                 ("winc/activate", "page tab id version"),
-                ("winc/submit", "tab version"),
+                ("winc/submit", "tab version caretByte"),
                 ("winc/key", "page tab id key"),
                 ("winc/paste", "page tab id mime data"),
                 ("winc/drop", "page tab id paths"),
@@ -430,7 +430,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "winc/setSelection",
                     "document revision selections.start selections.end selections.reversed applied",
                 ),
-                ("winc/input", "tab version"),
+                ("winc/input", "tab version caretByte"),
                 ("winc/change", "tab item version"),
                 ("winc/viewLayout", "view snapshot page tab id input"),
                 (

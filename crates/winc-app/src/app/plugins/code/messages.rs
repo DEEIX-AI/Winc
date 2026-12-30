@@ -949,15 +949,23 @@ fn open_file(params: &Json) -> Result<Inbound, Reason> {
     })
 }
 
+/// 聚焦现有输入框时是否移动插入点。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FocusAt {
+    Start,
+    End,
+    Keep,
+}
+
 /// Winc 应答的请求及其参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Request {
-    /// 定位页面节点，未指定光标方向时只滚动。
+    /// 定位页面节点，未请求焦点时只滚动。
     Navigate {
         page: String,
         tab: Option<u64>,
         id: String,
-        end: Option<bool>,
+        focus: Option<FocusAt>,
     },
     /// `winc/getEditor`：读取当前文本文档，`text` 为假时不带全文。
     GetEditor {
@@ -1046,11 +1054,12 @@ fn navigate(params: &Json, focus: bool) -> Result<Request, Reason> {
         .filter(|s| valid_id(s))
         .ok_or_else(|| bad("id"))?
         .to_owned();
-    let end = if focus {
+    let focus = if focus {
         Some(match params.get("at") {
-            None => true,
-            Some(Json::String(s)) if s == "end" => true,
-            Some(Json::String(s)) if s == "start" => false,
+            None => FocusAt::End,
+            Some(Json::String(s)) if s == "end" => FocusAt::End,
+            Some(Json::String(s)) if s == "start" => FocusAt::Start,
+            Some(Json::String(s)) if s == "keep" => FocusAt::Keep,
             _ => return Err(bad("at")),
         })
     } else {
@@ -1060,7 +1069,7 @@ fn navigate(params: &Json, focus: bool) -> Result<Request, Reason> {
         page,
         tab: read_tab(params).ok_or_else(|| bad("tab"))?,
         id,
-        end,
+        focus,
     })
 }
 

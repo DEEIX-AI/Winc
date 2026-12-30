@@ -6,11 +6,16 @@ use std::sync::{
 };
 use std::time::Instant;
 
+// 目录可以逐页浏览。模糊搜索只保留最相关的一页，限制每次更新的节点数。
+pub(super) const PAGE: usize = 64;
+
 #[derive(Default)]
 pub(super) struct Search {
     version: Arc<AtomicU64>,
     worker: Option<Worker>,
     pub busy: bool,
+    /// 弹窗打开时的光标。搜索中或没有结果时停在 0。
+    pub cursor: Option<usize>,
 }
 
 struct Worker {
@@ -25,22 +30,29 @@ impl Drop for Search {
 }
 
 impl Search {
-    pub fn update(&mut self, root: &Path, draft: &str) {
-        let n = self.version.fetch_add(1, Ordering::Relaxed) + 1;
+    pub fn close(&mut self) {
+        self.version.fetch_add(1, Ordering::Relaxed);
         self.busy = false;
+        self.cursor = None;
+    }
+
+    pub fn update(&mut self, root: &Path, draft: &str) {
+        self.close();
         let Some((_, query)) = context::query(draft) else {
             return;
         };
         if query.starts_with('/') || query.split('/').any(|p| p.starts_with('.')) {
             return;
         }
+        let n = self.version.load(Ordering::Relaxed);
         let worker = self
             .worker
             .get_or_insert_with(|| Worker::new(self.version.clone()));
         self.busy = worker
             .tx
-            .send((n, root.to_owned(), query.to_lowercase()))
+            .send((n, root.to_owned(), query.to_owned()))
             .is_ok();
+        self.cursor = self.busy.then_some(0);
     }
 
     pub fn poll(&mut self) -> Option<Vec<String>> {
@@ -67,6 +79,30 @@ impl Worker {
             while let Ok(request) = queries.recv() {
                 let (n, root, q) = queries.try_iter().last().unwrap_or(request);
                 let stale = || version.load(Ordering::Relaxed) != n;
+                if q.is_empty() || q.ends_with('/') {
+                    // 从工作区根沿路径逐级筛选，继承忽略规则，也不会穿过符号链接。
+                    let dir = root.join(&q);
+                    let target = dir.clone();
+                    let mut paths = ignore::WalkBuilder::new(&root)
+                        .require_git(false)
+                        .follow_links(false)
+                        .max_depth(Some(q.matches('/').count() + 1))
+                        .filter_entry(move |e| {
+                            target.starts_with(e.path()) || e.path().parent() == Some(&target)
+                        })
+                        .build()
+                        .flatten()
+                        .take_while(|_| !stale())
+                        .filter(|e| e.path().parent() == Some(&dir))
+                        .filter_map(|entry| relative(&root, entry))
+                        .collect::<Vec<_>>();
+                    paths.sort_by_cached_key(|p| (!p.ends_with('/'), p.to_lowercase()));
+                    if !stale() && results.send((n, paths)).is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                let q = q.to_lowercase();
                 if !cache
                     .as_ref()
                     .is_some_and(|(path, time): &(PathBuf, Instant)| {
@@ -84,24 +120,9 @@ impl Worker {
                         if stale() {
                             break;
                         }
-                        let Some(kind) = entry.file_type() else {
+                        let Some(path) = relative(&root, entry) else {
                             continue;
                         };
-                        if !kind.is_dir() && !kind.is_file() {
-                            continue;
-                        }
-                        let Some(rel) =
-                            entry.path().strip_prefix(&root).ok().and_then(Path::to_str)
-                        else {
-                            continue;
-                        };
-                        if rel.is_empty() || rel.contains(char::is_control) || rel.contains('"') {
-                            continue;
-                        }
-                        let mut path = rel.replace(std::path::MAIN_SEPARATOR, "/");
-                        if kind.is_dir() {
-                            path.push('/');
-                        }
                         index.push((path.to_lowercase(), path));
                     }
                     if stale() {
@@ -109,7 +130,7 @@ impl Worker {
                     }
                     cache = Some((root, Instant::now()));
                 }
-                let mut best = Vec::with_capacity(7);
+                let mut best = Vec::with_capacity(PAGE + 1);
                 for (lower, path) in &index {
                     if stale() {
                         break;
@@ -117,9 +138,9 @@ impl Worker {
                     if let Some(rank) = score(lower, &q) {
                         let item = (rank, path);
                         let at = best.partition_point(|v| v < &item);
-                        if at < 6 {
+                        if at < PAGE {
                             best.insert(at, item);
-                            best.truncate(6);
+                            best.truncate(PAGE);
                         }
                     }
                 }
@@ -136,11 +157,24 @@ impl Worker {
     }
 }
 
-// 优先匹配文件名和完整前缀；非连续字符按跨度及路径长度排序。
-fn score(path: &str, q: &str) -> Option<(u8, usize, usize)> {
-    if q.ends_with('/') && (!path.starts_with(q) || q == path) {
+fn relative(root: &Path, entry: ignore::DirEntry) -> Option<String> {
+    let kind = entry.file_type()?;
+    if !kind.is_dir() && !kind.is_file() {
         return None;
     }
+    let rel = entry.path().strip_prefix(root).ok()?.to_str()?;
+    if rel.is_empty() || rel.contains(char::is_control) || rel.contains('"') {
+        return None;
+    }
+    let mut path = rel.replace(std::path::MAIN_SEPARATOR, "/");
+    if kind.is_dir() {
+        path.push('/');
+    }
+    Some(path)
+}
+
+// 优先匹配文件名和完整前缀；非连续字符按跨度及路径长度排序。
+fn score(path: &str, q: &str) -> Option<(u8, usize, usize)> {
     let name = path.trim_end_matches('/').rsplit('/').next()?;
     let tier = if name == q {
         0
