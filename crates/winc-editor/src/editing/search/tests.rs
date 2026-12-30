@@ -161,3 +161,13 @@ fn large_text_filtered_scan_matches_rope_across_chunks_and_lone_cr() {
     assert_eq!(large_cr.matches(), &[(cr_char, cr_char + 3)]);
     assert_eq!(large_cr.lines(), &[cr_line]);
 }
+
+#[test]
+fn replace_all_respects_dotall_in_a_lookahead() {
+    let mut doc = Document::from_text(DocumentId(1), "BEGIN\r\nEND\r\nBEGIN");
+    let mut search = query(r"BEGIN(?!(?s:.*END))");
+    search.regex = true;
+    search.replacement = "missing".into();
+    assert_eq!(search.replace_all(&mut doc), Ok(1));
+    assert_eq!(doc.text().substring(0, 100), "BEGIN\r\nEND\r\nmissing");
+}

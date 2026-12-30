@@ -625,18 +625,29 @@ fn disables_line_anchors(pattern: &str) -> bool {
 }
 
 /// 是否需要跨行查找：查询含换行符，或正则模式下含 `\n`、`\r`、`\W`（`\W` 也能匹配换行符），
-/// 或含只在整篇文本的开头、结尾匹配的 `\A`、`\z`、`\Z`。
+/// 或含只在整篇文本的开头、结尾匹配的 `\A`、`\z`、`\Z`，或有启用了 `s` 标志的 `.`。
 pub fn is_multiline(query: &str, regex: bool) -> bool {
+    use fancy_regex::Expr;
+
     if query.contains('\n') {
         return true;
     }
+    if !regex {
+        return false;
+    }
     let mut chars = query.chars();
     while let Some(c) = chars.next() {
-        if regex && c == '\\' && matches!(chars.next(), Some('n' | 'r' | 'W' | 'A' | 'z' | 'Z')) {
+        if c == '\\' && matches!(chars.next(), Some('n' | 'r' | 'W' | 'A' | 'z' | 'Z')) {
             return true;
         }
     }
-    false
+    // 只对可能用到该标志的表达式检查语法树，区分局部开关、转义的点和字符类中的点。
+    let dot = |expr: &Expr| matches!(expr, Expr::Any { newline: true, .. });
+    query.contains("(?")
+        && query.contains('s')
+        && query.contains('.')
+        && Expr::parse_tree(query)
+            .is_ok_and(|tree| dot(&tree.expr) || tree.expr.has_descendant(dot))
 }
 
 /// 把整篇文本的各行用 `\n` 连接，返回连接结果和每行行首的位置（字符偏移）。
