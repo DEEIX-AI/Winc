@@ -331,6 +331,9 @@ impl Screen<'_> {
             guide_indent,
             (vertical_guides, horizontal_guides),
         );
+        if let Some(suggestion) = self.doc.stored_edit_suggestion() {
+            self.draw_suggestion(frame, &row, suggestion);
+        }
         self.draw_marks(frame, &row);
 
         self.color_line(

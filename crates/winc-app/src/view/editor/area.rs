@@ -8,6 +8,7 @@ mod inline_diagnostics;
 mod line;
 mod notes;
 mod place;
+mod suggestion;
 
 pub(in crate::view) use gutter::{blame_ages, draw_blame_cell};
 pub(super) use line::{collect_bracket_colors, supports_bracket_colorization};
@@ -417,6 +418,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     }
     // 滚动条绘制在固定行的上层，使滚动条从上到下是完整的一条。
     draw_editor_scrollbar(app, frame, index);
+    suggestion::draw_away_hint(app, frame);
 
     if let Some(mut m) = motion {
         let doc = &mut app.editor.documents[index];

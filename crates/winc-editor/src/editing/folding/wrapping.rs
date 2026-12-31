@@ -986,9 +986,13 @@ impl Document {
             .folds
             .ghost_rows()
             .is_some_and(|range| range.contains(&row))
-            && let Some(ghost) = self.ghost()
         {
-            return ghost.at;
+            if let Some(ghost) = self.ghost() {
+                return ghost.at;
+            }
+            if let Some(shown) = self.edit_suggestion() {
+                return self.text.line_start(shown.anchor) + self.text.line_len(shown.anchor);
+            }
         }
         let (line, part) = self.line_and_part(row);
         let window = self.window_at(line, part);

@@ -19,6 +19,7 @@ mod decorations;
 mod diagnostics;
 mod diffs;
 mod documents;
+mod edit_suggestion;
 mod editor;
 mod editor_keys;
 mod events;
@@ -27,6 +28,7 @@ mod folders;
 pub(in crate::app) mod format;
 mod ghost;
 mod host;
+pub(in crate::app) mod hover;
 mod language;
 mod lifetime;
 mod mailbox;
@@ -1011,6 +1013,7 @@ impl App {
                     patterns: Vec::new(),
                     completion: None,
                     formatting: None,
+                    hover: Vec::new(),
                     worktrees: false,
                     messages: false,
                 }),

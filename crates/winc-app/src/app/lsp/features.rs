@@ -528,6 +528,7 @@ impl App {
         let l = linked.then(|| self.lsp_linked_tick(now)).flatten();
         let n = highlights.then(|| self.lsp_highlight_tick(now)).flatten();
         a.into_iter()
+            .chain(self.hover_plugin_tick(now))
             .chain(b)
             .chain(c)
             .chain(d)

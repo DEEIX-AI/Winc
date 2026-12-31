@@ -232,7 +232,7 @@ impl App {
             ..
         }) = call
         {
-            self.code_completion_cancel(&plugin, call);
+            self.code_document_cancel(&plugin, call);
         }
     }
 

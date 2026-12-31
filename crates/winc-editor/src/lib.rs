@@ -38,10 +38,10 @@ pub use document::lsp::Inlay;
 pub use document::progress::ReadProgress;
 pub use document::swatches::{ColorFormat, SWATCH_CELLS, format_color};
 pub use document::{
-    ByteEdit, COPY_LIMIT, DiskChange, Document, DocumentId, EDIT_LIMIT, GhostText, LARGE_FILE,
-    LanguageDefaults, OpenError, PictureState, PreviewKind, PreviewMode, Reading, SaveFormat,
-    TableRows, TableState, TableView, Unsupported, line_highlight_tokens, looks_binary,
-    opens_as_large, size_text,
+    ByteEdit, COPY_LIMIT, DiskChange, Document, DocumentId, EDIT_LIMIT, EditSuggestion, GhostText,
+    LARGE_FILE, LanguageDefaults, OpenError, PictureState, PreviewKind, PreviewMode, Reading,
+    SaveFormat, SuggestedLine, TableRows, TableState, TableView, Unsupported,
+    line_highlight_tokens, looks_binary, opens_as_large, size_text,
 };
 pub use document::{editorconfig, encoding};
 pub use editing::command::{Command, normalize_newlines};

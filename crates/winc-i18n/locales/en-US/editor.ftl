@@ -463,3 +463,4 @@ editor-json-too-deep = Couldn’t { $action ->
 editor-readonly-preview-locked = Editing in the preview is locked
 editor-lock-preview = Lock Editing
 editor-unlock-preview = Enable Editing
+edit-suggestion-away = Press Tab to go to the suggested edit on line { $line }

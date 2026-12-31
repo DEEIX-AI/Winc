@@ -392,3 +392,4 @@ editor-json-too-deep = 无法{ $action ->
 editor-readonly-preview-locked = 预览中的编辑已锁定
 editor-lock-preview = 锁定编辑
 editor-unlock-preview = 启用编辑
+edit-suggestion-away = 按 Tab 前往第 { $line } 行的修改建议

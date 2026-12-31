@@ -272,6 +272,18 @@ impl App {
             .is_none_or(|state| state.vim.mode() == Mode::Insert && !state.vim.awaits_mapping())
     }
 
+    /// 普通模式下，未完成的命令、映射和逐处替换确认仍需由 Vim 接收后续按键。
+    pub(in crate::app) fn vim_normal_idle(&self) -> bool {
+        self.vim.as_ref().is_some_and(|state| {
+            let vim = &state.vim;
+            vim.mode() == Mode::Normal
+                && vim.pending().is_empty()
+                && !vim.awaits_mapping()
+                && !vim.is_suspended()
+                && vim.confirming().is_none()
+        })
+    }
+
     /// 使 Vim 状态的有无与配置一致：开启时创建，关闭时结束未完成的撤销分组并销毁。
     pub(in crate::app) fn vim_apply_config(&mut self) {
         let enabled = self.config.vim_enabled == Some(true);

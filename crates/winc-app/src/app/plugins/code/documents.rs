@@ -321,6 +321,57 @@ pub(super) enum Flush {
 }
 
 impl App {
+    /// 返回仍在运行且跟踪文档这一实例的插件进程启动序号。
+    pub(super) fn code_document_generation(&self, name: &str, doc: &Document) -> Option<u64> {
+        let process = self.plugins.as_ref()?.code.running.get(name)?;
+        (process.running()
+            && process.followed.contains_key(&doc.id)
+            && doc.plugin_attached(process.generation))
+        .then_some(process.generation)
+    }
+
+    /// 向插件 `plugin` 发出涉及文档版本 `(document, revision)` 的请求，返回插件进程的启动序号和
+    /// 请求序号。插件没有持有文档的这一版本或无法接收时返回 `None`。
+    pub(super) fn code_document_ask(
+        &mut self,
+        plugin: &str,
+        (document, revision): (DocumentId, u64),
+        method: &str,
+        fields: Vec<(&'static str, Json)>,
+    ) -> Option<(u64, u64)> {
+        let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
+        let process = running.filter(|p| p.running())?;
+        let generation = process.generation;
+        let already_at_revision = (process.followed.get(&document))
+            .and_then(|followed| followed.sent.back())
+            .is_some_and(|&(sent, _)| sent == revision)
+            && (self.editor.document(document)).is_some_and(|doc| doc.plugin_attached(generation));
+        if !already_at_revision
+            && !matches!(
+                self.code_flush_document(plugin, document, revision, &mut None),
+                Flush::Ready
+            )
+        {
+            return None;
+        }
+        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))?;
+        process.tokens += 1;
+        let token = process.tokens;
+        let body = messages::request(Json::Number(token as f64), method, Json::object(fields));
+        process
+            .send(body, Instant::now())
+            .then_some((generation, token))
+    }
+
+    /// 取消向插件 `plugin` 发出的请求 `call`（进程的启动序号与请求序号）。进程已重新启动或
+    /// 退出时不做什么。
+    pub(in crate::app) fn code_document_cancel(&mut self, plugin: &str, call: (u64, u64)) {
+        if self.code_process_live(plugin, call.0) {
+            let params = Json::object([("id", Json::Number(call.1 as f64))]);
+            self.code_send(plugin, "$/cancelRequest", params);
+        }
+    }
+
     /// 多处预览共享进程中的同一条文档事件流。
     pub(in crate::app::plugins) fn follow_preview(
         &mut self,

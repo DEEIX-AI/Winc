@@ -99,7 +99,7 @@ struct List {
     incomplete: bool,
     /// 是否已包含语言服务器的应答结果。
     has_lsp: bool,
-    /// 任一服务器对触发字符给出完整的空应答，后续输入标识符时需要普通补全。
+    /// 触发字符收到完整空应答，或输入后没有匹配的服务器候选，需要补一次普通查询。
     retry_after_trigger: bool,
     /// 候选按服务器给出的顺序字段排列。
     items: Vec<CompletionItem>,
@@ -307,14 +307,9 @@ impl App {
                     .typed_document()
                     .is_some_and(|doc| growth(doc, list, cursor).is_some())
             {
-                let refresh = if !list.has_lsp
+                let need_lsp = !list.has_lsp
                     && !self.lsp.completion.skip_lsp
-                    && self.typed_any(|caps| caps.completion.is_some())
-                {
-                    Some(CompletionTrigger::Invoked)
-                } else {
-                    list.refresh_after_input(cursor)
-                };
+                    && self.typed_any(|caps| caps.completion.is_some());
                 if keep_lsp {
                     self.lsp.completion.due = None;
                 } else {
@@ -323,7 +318,8 @@ impl App {
                 if edited {
                     self.lsp.completion.plugin.reset_selection_moved();
                 }
-                self.show_completion_rows(cursor);
+                let refresh = self.show_completion_rows(cursor);
+                let refresh = need_lsp.then_some(CompletionTrigger::Invoked).or(refresh);
                 if !keep_lsp && let Some(trigger) = refresh {
                     self.lsp.completion.due = Some((now + DEBOUNCE, trigger));
                 }
@@ -640,17 +636,11 @@ impl App {
         self.install_completion_list(list, current, selected);
     }
 
-    /// 从完整列表与插件代码片段索引按当前前缀筛选，使用公共补全列表的行和滚动状态。
-    fn show_completion_rows(&mut self, cursor: Cursor) {
-        let Some(list) = self.lsp.completion.list.as_ref() else {
-            return;
-        };
-        let Some(doc) = self.typed_document() else {
-            return;
-        };
-        let Some(rope) = doc.text().rope() else {
-            return;
-        };
+    /// 按当前前缀筛选并显示候选，返回继续输入或迟到的应答所需的后续查询。
+    fn show_completion_rows(&mut self, cursor: Cursor) -> Option<CompletionTrigger> {
+        let list = self.lsp.completion.list.as_ref()?;
+        let doc = self.typed_document()?;
+        let rope = doc.text().rope()?;
         let queries: Vec<String> = list
             .starts
             .iter()
@@ -670,9 +660,7 @@ impl App {
                 (Vec::new(), 0)
             };
         let manifest = self.manifest_completion().map(|(_, items)| items);
-        let Some(list) = self.lsp.completion.list.as_mut() else {
-            return;
-        };
+        let list = self.lsp.completion.list.as_mut()?;
         // 为片段保留至多四分之一的行，完整匹配多于此数时优先保留完整匹配。
         let reserved = matched_snippets.len().min(exact.max(MATCHES / 4));
         let limit = MATCHES - reserved;
@@ -710,6 +698,7 @@ impl App {
                 .map(|(_, i)| Hit::LanguageServer(CompletionRow::new(i, &list.items[i])))
                 .collect()
         };
+        let refresh = list.refresh_after_input(cursor, &hits);
         let server_rows = hits.len();
         list.snippets.clear();
         list.snippet_generation += 1;
@@ -750,6 +739,7 @@ impl App {
             (suggest.hits, suggest.selected, suggest.first) = (hits, 0, 0);
         }
         self.request_redraw();
+        refresh
     }
 
     /// 连续按键可能在同一帧内到达。处理选择前按最新的输入筛选，避免沿用旧前缀的选中项。

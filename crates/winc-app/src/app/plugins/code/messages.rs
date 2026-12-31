@@ -139,6 +139,10 @@ const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/setDecorations", annotations::set_decorations),
     ("winc/setDiagnostics", diagnostics::set_diagnostics),
     ("winc/setGhostText", super::ghost::set_ghost_text),
+    (
+        "winc/setEditSuggestion",
+        super::edit_suggestion::set_edit_suggestion,
+    ),
 ];
 
 /// 读取一条插件发来的请求的参数的函数。
@@ -240,9 +244,9 @@ pub(super) enum Reason {
     SelectionOutside(&'static str),
     /// `winc/putImage` 的图片超过上限，值为图片的字节数和上限。
     ImageTooLarge { length: usize, limit: usize },
-    /// `winc/setGhostText` 的建议文字超过上限，值为字节数和上限。
+    /// 幽灵文本或编辑建议超过上限，值为字节数和上限。
     GhostTooLarge { length: usize, limit: usize },
-    /// `winc/setGhostText` 的建议行数超过上限，值为行数和上限。
+    /// 幽灵文本或编辑建议的行数超过上限，值为行数和上限。
     GhostTooManyLines { lines: usize, limit: usize },
 }
 
@@ -451,8 +455,8 @@ pub(super) enum Inbound {
     SetLineMarks(marks::LineMarksUpdate),
     /// 文档中各行的标注。
     SetDecorations(NotesUpdate),
-    /// 文档的幽灵文本建议。
-    SetGhostText(super::ghost::GhostUpdate),
+    /// 文档的幽灵文本或编辑建议。
+    Suggest(super::ghost::Suggestion),
     /// 各文件的问题。
     SetDiagnostics(DiagnosticsUpdate),
     /// 方法不在 [`REQUESTS`] 中的请求。

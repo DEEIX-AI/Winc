@@ -241,7 +241,7 @@ impl App {
     }
 }
 
-/// 文档 `doc` 光标处是否紧邻非纯数字的标识符字符。
+/// 文档 `doc` 光标处是否紧邻非纯数字的标识符字符，或紧邻格式占位符的 `%`。
 fn highlight_word_at_caret(doc: &Document) -> bool {
     let Some(rope) = doc.text().rope() else {
         return false;
@@ -255,6 +255,10 @@ fn highlight_word_at_caret(doc: &Document) -> bool {
         .take_while(is_word)
         .count();
     let right = rope.chars_at(head).take(64).take_while(is_word).count();
+    let percent = |at: usize| rope.get_char(at) == Some('%');
+    if percent(head) || head.checked_sub(1).is_some_and(percent) {
+        return true;
+    }
     left + right > 0
         && !rope
             .slice(head - left..head + right)

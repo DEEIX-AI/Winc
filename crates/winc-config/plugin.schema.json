@@ -1658,6 +1658,27 @@
             }
           }
         },
+        "hover": {
+          "description": "Lets the process change what the hover card shows for the documentation of the language servers, for example to translate it. Winc shows the documentation at once and sends it with winc/hover to the running process for documents the process follows through documents or documentPatterns whose language is listed here. The reply replaces the text in the open card. Without a reply, or with null, the documentation stays. Winc cancels the request when the card closes. When several plugins are listed for a language, each receives the result of the one before it, in the order of their ids.",
+          "type": "object",
+          "required": [
+            "languages"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "languages": {
+              "description": "Language ids, or \"*\" for every language, of the documents Winc asks the process about.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
         "worktrees": {
           "description": "Whether Winc starts the process when it creates a Git worktree, so that the process receives winc/worktreeCreated. Defaults to false. A running process receives it either way.",
           "type": "boolean"

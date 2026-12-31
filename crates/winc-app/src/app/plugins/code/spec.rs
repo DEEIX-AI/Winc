@@ -83,6 +83,8 @@ pub(in crate::app) struct CodePlugin {
     pub(in crate::app) completion: Option<CompletionSpec>,
     /// 主进程格式化文档的声明。
     pub(in crate::app::plugins) formatting: Option<FormattingSpec>,
+    /// 主进程转换说明的文档语言标识。
+    pub(in crate::app) hover: Vec<String>,
     /// Winc 新建工作树后是否启动主进程来通知它。
     pub(super) worktrees: bool,
     /// 同一插件在其他窗口发来消息时是否启动主进程来接收。
@@ -214,6 +216,7 @@ pub(in crate::app) fn resolve(
         patterns: main.document_patterns.clone(),
         completion: main.completion.clone(),
         formatting: main.formatting.clone(),
+        hover: main.hover.clone(),
         worktrees: main.worktrees,
         messages: main.messages,
     })

@@ -1,7 +1,9 @@
 //! 光标和鼠标处的语言服务器说明与图片预览，共用悬停提示的停留时间。
 
+mod plugin;
+
 use std::ops::Range;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 use winc_core::{Lines, Selection};
@@ -59,11 +61,20 @@ pub(super) struct HoverState {
 const NOTES: u64 = u64::MAX;
 
 /// 一次服务器运行在当前查询中的应答。
+#[derive(Default)]
 struct Answer {
     wake: u64,
     display: usize,
     /// 尚未应答时为 `None`，空应答为没有行的列表。
     lines: Option<Vec<HoverLine>>,
+    /// 保留限长后的原文，以便插件启停后重新转换。
+    contents: Vec<Markup>,
+    /// 最近一次转换的插件标识和进程启动序号。尚未转换或转换被打断时为 `None`。
+    providers: Option<Vec<(Arc<str>, u64)>>,
+    /// 当前正在等待的插件请求。
+    asked: Option<plugin::Asked>,
+    /// 插件转换后的行，代替 `lines` 显示。
+    shown: Option<Vec<HoverLine>>,
     /// 该应答在合并后的行列表中的结束位置，不含此位置。
     end: usize,
 }
@@ -94,6 +105,7 @@ impl HoverState {
                 {
                     self.lines.push(HoverLine::rule());
                 }
+                let lines = answer.shown.as_ref().unwrap_or(lines);
                 self.lines.extend_from_slice(lines);
             }
             answer.end = self.lines.len();
@@ -279,7 +291,7 @@ const LINE_CHARS: usize = 480;
 /// 解析与逐字测量都在界面线程上进行，开销与字节数成正比。卡片最宽 700 逻辑像素
 /// （`TOOLTIP_MAX_WIDTH`），一行约 100 个字符，32 KiB 约 330 行，远超卡片的最大高度；
 /// 超出的部分不显示，末尾以「…」一行标明。
-const MARKUP_BYTES: usize = 32 * 1024;
+pub(in crate::app) const MARKUP_BYTES: usize = 32 * 1024;
 
 /// 查找名字时在所指字符两侧读取的字符数（字符，256）。
 ///
@@ -306,6 +318,7 @@ impl App {
     pub(in crate::app) fn dismiss_lsp_hover(&mut self) {
         self.lsp.hover.command = None;
         self.lsp.hover.image = None;
+        self.cancel_hover_plugins();
         if self.lsp.hover.anchor.take().is_some() {
             self.cancel_lsp(Lane::Hover);
             self.request_redraw();
@@ -373,6 +386,7 @@ impl App {
         {
             self.dismiss_lsp_hover();
             self.lsp.hover.cached = None;
+            self.lsp.hover.answers.clear();
             self.lsp.hover.anchor = Some(Anchor {
                 doc: link.doc,
                 revision: link.revision,
@@ -502,6 +516,7 @@ impl App {
             word,
         };
         if self.lsp.hover.anchor == Some(anchor) {
+            self.ask_hover_plugins();
             return;
         }
         self.dismiss_lsp_hover();
@@ -520,6 +535,7 @@ impl App {
             })
         {
             self.lsp.hover.anchor = Some(anchor);
+            self.ask_hover_plugins();
             self.request_redraw();
             return;
         }
@@ -529,13 +545,12 @@ impl App {
             wake: NOTES,
             display: at,
             lines: Some(notes),
-            end: 0,
+            ..Answer::default()
         });
         let servers = servers().map(|wake| Answer {
             wake,
             display: at,
-            lines: None,
-            end: 0,
+            ..Answer::default()
         });
         let answers = notes.into_iter().chain(servers).collect();
         if self.request_lsp_in(id, Feature::Hover, move |doc, caps| {
@@ -566,14 +581,25 @@ impl App {
                 .document(id)
                 .is_some_and(|d| d.lsp_attached_to(wake))
         };
-        if state.command.is_some() || state.inlay.is_some_and(attached) {
+        if state.command.is_some()
+            || state.cached.is_some_and(|(doc, ..)| doc != id)
+            || state.inlay.is_some_and(attached)
+        {
             return;
         }
-        state.answers.retain(|a| attached(a.wake));
+        let cancelled: Vec<_> = state
+            .answers
+            .extract_if(.., |a| !attached(a.wake))
+            .filter_map(|mut a| a.cancel())
+            .collect();
         if state.answers.is_empty() {
             *state = HoverState::default();
         } else {
             state.merge();
+            self.ask_hover_plugins();
+        }
+        for (plugin, call) in cancelled {
+            self.code_document_cancel(&plugin, call);
         }
     }
 
@@ -611,13 +637,16 @@ impl App {
             return;
         }
         answer.display = hover
+            .as_ref()
             .and_then(|h| h.range)
             .and_then(|range| {
                 let rope = self.editor.document(anchor.doc)?.text().rope()?;
                 encoding.offset(rope, range.start)
             })
             .unwrap_or(anchor.at);
+        answer.contents = hover.map_or_else(Vec::new, |h| clipped(h.contents));
         state.merge();
+        self.ask_hover_plugins();
         self.request_redraw();
     }
 
@@ -987,6 +1016,24 @@ fn openable(url: &str) -> bool {
     url.contains("://") || url.starts_with("mailto:")
 }
 
+/// 返回各项说明合计不超过 [`MARKUP_BYTES`] 个字节的开头部分。
+fn clipped(mut items: Vec<Markup>) -> Vec<Markup> {
+    let mut budget = MARKUP_BYTES;
+    items.retain_mut(|item| {
+        if budget == 0 {
+            return false;
+        }
+        if item.value.len() > budget {
+            item.value = clip_markup(&item.value, budget).0.to_owned();
+            budget = 0;
+        } else {
+            budget -= item.value.len();
+        }
+        !item.value.is_empty()
+    });
+    items
+}
+
 /// 返回 `text` 的开头部分：不超过 `budget` 个字节，在行尾截断，以及是否略去了内容。
 ///
 /// 最后一个换行距上限超过 [`LINE_CHARS`] 个字符时在上限处的字符边界截断，超长的行仍保留
@@ -1082,19 +1129,19 @@ mod tests {
                     wake: 1,
                     display: 0,
                     lines: Some(link("https://example.com/a")),
-                    end: 0,
+                    ..Answer::default()
                 },
                 Answer {
                     wake: 2,
                     display: 0,
                     lines: Some(link("https://example.com/b")),
-                    end: 0,
+                    ..Answer::default()
                 },
                 Answer {
                     wake: 3,
                     display: 0,
                     lines: Some(link("https://example.com/b")),
-                    end: 0,
+                    ..Answer::default()
                 },
             ],
             ..HoverState::default()

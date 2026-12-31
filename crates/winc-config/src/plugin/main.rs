@@ -13,7 +13,9 @@ use super::issue::{
     Expected, Issue, Reason, Report, optional_bool, optional_choice, required, text_field,
     unknown_keys,
 };
-use super::keys::{COMPLETION_FIELDS, FORMATTING_FIELDS, MAIN_FIELDS, PAGE_FIELDS, PAGE_PLACES};
+use super::keys::{
+    COMPLETION_FIELDS, FORMATTING_FIELDS, HOVER_FIELDS, MAIN_FIELDS, PAGE_FIELDS, PAGE_PLACES,
+};
 use super::scope::Scope;
 use super::snippets::split_owned;
 use super::{
@@ -56,6 +58,9 @@ pub struct MainProcess {
     pub completion: Option<CompletionSpec>,
     /// 进程格式化文档的声明，没有声明时为 `None`。
     pub formatting: Option<FormattingSpec>,
+    /// 由进程转换语言服务器说明的文档语言标识，`*` 表示所有语言。进程还须跟踪这些文档，没有声明
+    /// 时为空。
+    pub hover: Vec<String>,
     /// 编辑器新建工作树后是否启动进程来通知它。
     pub worktrees: bool,
     /// 同一插件在其他窗口发来消息时是否启动进程来接收。
@@ -210,6 +215,12 @@ impl MainProcess {
                 Json::object([("languages", patterns(&formatting.languages))]),
             ));
         }
+        if !self.hover.is_empty() {
+            fields.push((
+                "hover",
+                Json::object([("languages", patterns(&self.hover))]),
+            ));
+        }
         if self.worktrees {
             fields.push(("worktrees", Json::Bool(true)));
         }
@@ -279,21 +290,25 @@ impl MainProcess {
         let binaries = binaries::read(item, platforms, notes).map_err(|i| i.at("binaries"))?;
         let completion = read_completion(item, notes).map_err(|i| i.at("completion"))?;
         let formatting = read_formatting(item, notes).map_err(|i| i.at("formatting"))?;
+        let hover = read_language_section(item, "hover", HOVER_FIELDS, notes)
+            .map_err(|i| i.at("hover"))?
+            .map_or_else(Vec::new, |(_, languages)| languages);
         let worktrees = optional_bool(item, "worktrees")?.unwrap_or_default();
         let messages = optional_bool(item, "messages")?.unwrap_or_default();
-        if let Some(spec) = &completion
-            && (!documents.is_empty() || document_patterns.is_empty())
-            && !documents.iter().any(|lang| lang == "*")
-            && let Some((index, missing)) = spec
-                .languages
-                .iter()
-                .enumerate()
-                .find(|(_, lang)| !documents.iter().any(|tracked| tracked == *lang))
-        {
-            return Err(Issue::from(Reason::BadLanguage(missing.clone()))
-                .index(index)
-                .at("languages")
-                .at("completion"));
+        let completes = (completion.as_ref()).map_or(&[][..], |spec| spec.languages.as_slice());
+        for (key, languages) in [("completion", completes), ("hover", &hover)] {
+            if (!documents.is_empty() || document_patterns.is_empty())
+                && !documents.iter().any(|lang| lang == "*")
+                && let Some((index, missing)) = languages
+                    .iter()
+                    .enumerate()
+                    .find(|(_, lang)| !documents.iter().any(|tracked| tracked == *lang))
+            {
+                return Err(Issue::from(Reason::BadLanguage(missing.clone()))
+                    .index(index)
+                    .at("languages")
+                    .at(key));
+            }
         }
         Ok(Self {
             command,
@@ -305,6 +320,7 @@ impl MainProcess {
             binaries,
             completion,
             formatting,
+            hover,
             worktrees,
             messages,
         })

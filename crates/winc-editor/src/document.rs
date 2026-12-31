@@ -46,8 +46,10 @@ mod defaults;
 pub use defaults::LanguageDefaults;
 pub(crate) mod diagnostics;
 pub(crate) mod disk;
+mod edit_suggestion;
 pub mod editorconfig;
 mod edits;
+pub use edit_suggestion::{EditSuggestion, SuggestedLine};
 pub mod encoding;
 mod ghost;
 pub use ghost::GhostText;
@@ -420,6 +422,8 @@ pub struct Document {
     pub(crate) spacing_pending: Option<std::sync::mpsc::Receiver<spacing::Spacing>>,
     /// 插件给出的幽灵文本建议。没有时为 `None`。
     ghost: Option<GhostText>,
+    /// 插件给出的编辑建议。没有时为 `None`。
+    suggestion: Option<Box<EditSuggestion>>,
     /// 颜色色块已扫描的行及当时的版本号。
     pub(crate) swatch_scan: swatches::SwatchScan,
     /// 运行命令得到的诊断，与语言服务器的状态分开保存。没有时为 `None`。
@@ -643,6 +647,7 @@ impl Document {
             inlays: Default::default(),
             spacing_pending: None,
             ghost: None,
+            suggestion: None,
             swatch_scan: Default::default(),
             run: None,
             inlay_epoch: 0,
@@ -1296,6 +1301,7 @@ impl Document {
         self.note_edit(line, first_offset);
         self.refresh_folds();
         self.follow_ghost(inserted);
+        self.drop_suggested_rows();
         // 正在预览的 SVG 内容变化（例如文件被外部修改后重新读取）时，按新内容重新绘制。
         if self.picture.is_some() {
             self.picture = Some(PictureState::Loading);

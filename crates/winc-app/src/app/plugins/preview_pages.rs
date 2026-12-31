@@ -456,20 +456,7 @@ impl App {
 }
 
 #[cfg(test)]
-#[test]
-fn a_focused_plugin_preview_does_not_replace_in_the_source() {
-    use winc_keymap::Action;
-
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("fixture.rs");
-    std::fs::write(&file, "needle\n").unwrap();
-    let mut app = App::for_test(Editor::default(), winc_config::Config::default());
-    app.config.plugins_enabled = Some(true);
-    app.open_path(&file);
-    app.open_search(false);
-    app.bars.search.query = "needle".into();
-    app.bars.search.replacement = "different".into();
-    app.search_changed();
+fn attach_focused_preview(app: &mut App, mode: PreviewMode) {
     let doc = app.editor.active().unwrap();
     let source = Source {
         doc: doc.id,
@@ -489,14 +476,53 @@ fn a_focused_plugin_preview_does_not_replace_in_the_source() {
             pattern: "*.rs".into(),
             providers: vec![("fixture".into(), "preview".into())],
             selected: Some(("fixture".into(), "preview".into())),
-            mode: PreviewMode::Preview,
+            mode,
             page: Some(page),
             focused: true,
         },
     );
     app.layout.editor.w = 400.;
+    app.layout.split.w = 400.;
     assert!(app.preview_has_focus());
+}
+
+#[cfg(test)]
+#[test]
+fn a_focused_plugin_preview_does_not_replace_in_the_source() {
+    use winc_keymap::Action;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("fixture.rs");
+    std::fs::write(&file, "needle\n").unwrap();
+    let mut app = App::for_test(Editor::default(), winc_config::Config::default());
+    app.config.plugins_enabled = Some(true);
+    app.open_path(&file);
+    app.open_search(false);
+    app.bars.search.query = "needle".into();
+    app.bars.search.replacement = "different".into();
+    app.search_changed();
+    attach_focused_preview(&mut app, PreviewMode::Preview);
     assert!(app.run_action(Action::ReplaceAll));
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.text().substring(0, doc.text().end_pos()), "needle\n");
+}
+
+#[cfg(test)]
+#[test]
+fn split_preview_keys_leave_the_source_suggestion_untouched() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let mut app = App::for_test(Editor::default(), winc_config::Config::default());
+    let mut doc = Document::from_text(app.editor.allocate_id(), "needle\n");
+    let revision = doc.revision;
+    assert!(doc.set_edit_suggestion("fixture", revision, 0..6, "different".into()));
+    app.editor.insert_document(doc);
+    attach_focused_preview(&mut app, PreviewMode::Split);
+
+    assert!(!app.ghost_key(&Key::Named(NamedKey::Tab)));
+    assert!(!app.ghost_key(&Key::Named(NamedKey::Escape)));
+    assert_eq!(app.editor.active().unwrap().revision, revision);
+
+    app.focus_preview(false);
+    assert!(app.ghost_key(&Key::Named(NamedKey::Escape)));
 }
