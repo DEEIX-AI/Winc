@@ -176,7 +176,9 @@ impl App {
                 ) | Target::Panel(_)
                     | Target::Prompt
             );
-        if self.panels.name_input.is_some() && !keeps_name {
+        if let Some(entry) = &self.panels.name_input
+            && (!keeps_name || (entry.alias.is_some() && !matches!(target, Target::Prompt)))
+        {
             self.finish_name_input();
         }
     }

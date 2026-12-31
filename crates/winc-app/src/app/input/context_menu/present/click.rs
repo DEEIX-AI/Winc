@@ -43,7 +43,7 @@ impl App {
         if self.panels.name_input.is_some()
             && !self.name_input_rect().is_some_and(|r| r.contains(x, y))
         {
-            self.submit_name_input();
+            self.leave_name_input();
         }
 
         // 应用绘制标题栏时，顶栏空白处的右键弹出系统的窗口菜单；窗口系统不支持时没有菜单。

@@ -1013,7 +1013,9 @@ fn draw_name_input(
         frame,
         area,
         &mut entry.field,
-        if entry.rename.is_some() {
+        if entry.alias.is_some() {
+            t!("folder-alias-placeholder")
+        } else if entry.rename.is_some() {
             t!("workspace-tree-rename-placeholder")
         } else {
             t!("workspace-tree-create-placeholder")

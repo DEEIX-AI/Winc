@@ -37,6 +37,8 @@ pub struct NameInput {
     pub error: Option<String>,
     /// 改名时为（原路径，该项是目录时是否已展开）；新建时为 `None`。
     pub rename: Option<(PathBuf, bool)>,
+    /// 编辑顶层目录别名时记录项目文件与原别名。只允许回车写回项目。
+    pub alias: Option<(PathBuf, Option<String>)>,
     /// 把文本或图片粘贴为新文件时要写入的内容；新建空文件、目录或改名时为 `None`。
     pub contents: Option<Vec<u8>>,
     /// 把标签拖到文件树上另存的未命名文档：新建成功后文档保存到新文件，不另开标签；其余情况为
@@ -1055,6 +1057,7 @@ impl App {
             field,
             error: None,
             rename: None,
+            alias: None,
             contents,
             save,
         });
@@ -1094,14 +1097,26 @@ impl App {
             && self.bars.goto_input.is_none()
     }
 
+    /// 离开别名编辑行时取消，避免点击其他位置意外写入项目文件。
+    pub(in crate::app) fn leave_name_input(&mut self) {
+        if self
+            .panels
+            .name_input
+            .as_ref()
+            .is_some_and(|entry| entry.alias.is_some())
+        {
+            self.close_name_input();
+        } else if self.panels.name_input.is_some() {
+            self.submit_name_input();
+        }
+    }
+
     /// 其他输入部件要获得焦点时调用（跳转条、查找条、快速打开、搜索面板、设置）。
     ///
     /// 文件树中正在输入的名字与点击其他位置时一样先提交；提交失败（名字不合法）则放弃。
     /// 跳转条与名字输入共用 `Focus::Prompt`，按键只会输入到其中一个里，因此两者不能同时打开。
     pub(in crate::app) fn finish_name_input(&mut self) {
-        if self.panels.name_input.is_some() {
-            self.submit_name_input();
-        }
+        self.leave_name_input();
         if self.panels.name_input.is_some() {
             self.close_name_input();
         }
@@ -1124,6 +1139,16 @@ impl App {
         let Some(entry) = self.panels.name_input.take() else {
             return;
         };
+        if let Some((file, old)) = &entry.alias {
+            self.close_name_input();
+            if let Some((folder, _)) = &entry.rename {
+                let name = entry.field.text();
+                if old.is_some() || name != winc_editor::segment_name(folder) {
+                    self.save_folder_alias(file, folder, old.as_deref(), name);
+                }
+            }
+            return;
+        }
         if entry.rename.is_some() {
             self.submit_rename(entry);
             return;

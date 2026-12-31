@@ -20,18 +20,37 @@ impl App {
 
     /// 返回文件树菜单中管理附加目录的项；`folder` 是右键点中的目录行，空白处为 `None`。
     pub(in crate::app) fn folder_items(&self, folder: Option<&Path>) -> Vec<MenuEntry> {
+        use MenuEntry::{Item, Separator, Submenu};
         let mut items = Vec::new();
+        let target = self.editor.workspace.as_ref().zip(folder);
+        if let Some((ws, path)) = target
+            && self.alias_project(path).is_some()
+        {
+            if ws.folder_alias(path).is_some() {
+                items.push(Item(MenuCommand::EditFolderAlias, true));
+                items.push(Item(MenuCommand::ResetFolderAlias, true));
+            } else {
+                items.push(Item(MenuCommand::SetFolderAlias, true));
+            }
+            items.push(Separator);
+        }
         if self.can_add_folder() {
-            items.push(MenuEntry::Item(MenuCommand::AddFolder, true));
+            items.push(Item(MenuCommand::AddFolder, true));
         }
-        let extra = self.editor.workspace.as_ref().zip(folder);
-        if extra.is_some_and(|(ws, folder)| ws.extra_folders().iter().any(|f| f == folder)) {
-            items.push(MenuEntry::Item(MenuCommand::RemoveFolder, true));
+        if target.is_some_and(|(ws, path)| ws.extra_folders().iter().any(|f| f == path)) {
+            items.push(Item(MenuCommand::RemoveFolder, true));
         }
-        if !items.is_empty() {
-            items.insert(0, MenuEntry::Separator);
+        match items.len() {
+            0 => items,
+            1 => {
+                items.insert(0, Separator);
+                items
+            }
+            _ => vec![
+                Separator,
+                Submenu(t!("menu-folder-management").to_owned(), items),
+            ],
         }
-        items
     }
 
     /// 选择要添加的目录：本机目录用系统面板，远端目录在同一主机上从打开目录的上级开始浏览。

@@ -220,6 +220,7 @@ impl Workspace {
             return false;
         };
         self.extra.remove(at);
+        self.folder_names.remove(path);
         self.chosen.retain(|folder| folder != path);
         self.links.0.retain(|(_, given)| given != path);
         self.expanded.retain(|dir| !dir.starts_with(path));
@@ -279,8 +280,37 @@ impl Workspace {
         self.set_alias(name.as_deref());
         if file.is_none() {
             self.unavailable.clear();
+            self.folder_names.clear();
         }
         self.project = file;
+    }
+
+    /// 项目文件中的原始名称，不含文件树的同名提示。
+    pub fn folder_names(&self) -> &HashMap<PathBuf, String> {
+        &self.folder_names
+    }
+
+    /// 当前项目给目录指定的显示名。
+    pub fn folder_alias(&self, path: &Path) -> Option<&str> {
+        self.folder_names.get(path).map(String::as_str)
+    }
+
+    /// 在项目文件写入成功后更新文件树。
+    pub fn set_folder_alias(&mut self, path: &Path, name: &str) {
+        if name.is_empty() {
+            self.folder_names.remove(path);
+        } else {
+            self.folder_names.insert(path.to_owned(), name.to_owned());
+        }
+        self.rebuild();
+    }
+
+    /// 按项目文件中的路径更新顶层目录的显示名。
+    pub fn set_folder_names(&mut self, names: &HashMap<PathBuf, String>) {
+        if &self.folder_names != names {
+            self.folder_names.clone_from(names);
+            self.rebuild();
+        }
     }
 
     /// 返回文件树最上一层的各个文件夹；没有附加的文件夹时返回 `None`。
@@ -289,22 +319,76 @@ impl Workspace {
             return None;
         }
         // 同名的文件夹在名字后注明上级目录。
-        let same = |folder: &Path| {
-            let name = segment_name(folder);
-            self.folders()
-                .filter(|other| segment_name(other) == name)
-                .count()
-                > 1
-        };
-        let rows = self.folders().map(|folder| {
-            let name = segment_name(folder);
-            let parent = folder.parent().filter(|_| same(folder)).map(segment_name);
+        let folders: Vec<_> = self
+            .folders()
+            .map(|folder| {
+                let name = self
+                    .folder_alias(folder)
+                    .map_or_else(|| segment_name(folder), Cow::Borrowed);
+                (folder, name)
+            })
+            .collect();
+        // 先统计显示名，只有同名的行才需要检查父目录和路径后缀。
+        let mut counts = HashMap::with_capacity(folders.len());
+        for (_, name) in &folders {
+            *counts.entry(name.as_ref()).or_insert(0usize) += 1;
+        }
+        let mut parents = HashMap::new();
+        let mut leaves = HashMap::new();
+        if counts.len() < folders.len() {
+            for (path, name) in &folders {
+                let name = name.as_ref();
+                if counts[name] > 1 {
+                    if let Some(parent) = path.parent() {
+                        *parents
+                            .entry((name, segment_name(parent)))
+                            .or_insert(0usize) += 1;
+                    }
+                    *leaves.entry((name, path.file_name())).or_insert(0usize) += 1;
+                }
+            }
+        }
+        let mut generated = HashSet::new();
+        let rows = folders.iter().map(|(folder, name)| {
+            let label = if counts[name.as_ref()] == 1 {
+                name.to_string()
+            } else if let Some(parent) = folder.parent().map(segment_name)
+                && !parent.is_empty()
+                && parents[&(name.as_ref(), parent.clone())] == 1
+            {
+                format!("{name} ({parent})")
+            } else {
+                // 同名目录的上级也相同时，用能区分它们的最短路径后缀。
+                let suffix = folder
+                    .ancestors()
+                    .skip(1)
+                    .filter_map(|base| folder.strip_prefix(base).ok())
+                    .find(|suffix| {
+                        leaves[&(name.as_ref(), folder.file_name())] == 1
+                            || !folders.iter().any(|(path, label)| {
+                                label == name && path != folder && path.ends_with(suffix)
+                            })
+                    })
+                    .unwrap_or(folder);
+                format!("{name} ({})", crate::display_path(suffix, None))
+            };
+            // 用户填写的名称优先。自动补全的说明也可能与另一个显示名重合。
+            let label = if label == *name {
+                label
+            } else {
+                let mut candidate = label.clone();
+                let mut n = 2;
+                while counts.contains_key(candidate.as_str())
+                    || !generated.insert(candidate.clone())
+                {
+                    candidate = format!("{label} ({n})");
+                    n += 1;
+                }
+                candidate
+            };
             DirEntry {
                 path: folder.to_path_buf(),
-                name: match parent {
-                    Some(parent) => format!("{name} ({parent})"),
-                    None => name.into_owned(),
-                },
+                name: label,
                 kind: EntryKind::Dir,
                 symlink: false,
                 modified: None,
