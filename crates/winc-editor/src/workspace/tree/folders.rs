@@ -220,6 +220,7 @@ impl Workspace {
             return false;
         };
         self.extra.remove(at);
+        self.folder_names.remove(path);
         self.chosen.retain(|folder| folder != path);
         self.links.0.retain(|(_, given)| given != path);
         self.expanded.retain(|dir| !dir.starts_with(path));
@@ -235,6 +236,7 @@ impl Workspace {
         // 只剩根目录时它不再占一行，内容直接列出；名字属于这组目录，随之取消；有项目文件时保留。
         if self.extra.is_empty() && self.project.is_none() {
             self.expanded.insert(self.root.clone());
+            self.folder_names.clear();
             self.set_alias(None);
         }
         self.rebuild();
@@ -283,33 +285,44 @@ impl Workspace {
         self.project = file;
     }
 
+    /// 按项目文件中的路径设置顶层目录的显示名，不改变目录本身和搜索结果中的路径。
+    pub fn set_folder_names(&mut self, names: HashMap<PathBuf, String>) {
+        if self.folder_names != names {
+            self.folder_names = names;
+            if !self.extra.is_empty() {
+                self.rebuild();
+            }
+        }
+    }
+
+    /// 顶层目录优先用项目文件中的显示名；同名的目录在实际名字后注明上级目录。
+    fn folder_label(&self, folder: &Path) -> String {
+        if let Some(name) = self.folder_names.get(folder) {
+            return name.clone();
+        }
+        let name = segment_name(folder);
+        if let Some(parent) = folder.parent()
+            && self
+                .folders()
+                .any(|other| other != folder && segment_name(other) == name)
+        {
+            return format!("{name} ({})", segment_name(parent));
+        }
+        name.into_owned()
+    }
+
     /// 返回文件树最上一层的各个文件夹；没有附加的文件夹时返回 `None`。
     pub(super) fn folder_rows(&self) -> Option<Rc<[DirEntry]>> {
         if self.extra.is_empty() {
             return None;
         }
-        // 同名的文件夹在名字后注明上级目录。
-        let same = |folder: &Path| {
-            let name = segment_name(folder);
-            self.folders()
-                .filter(|other| segment_name(other) == name)
-                .count()
-                > 1
-        };
-        let rows = self.folders().map(|folder| {
-            let name = segment_name(folder);
-            let parent = folder.parent().filter(|_| same(folder)).map(segment_name);
-            DirEntry {
-                path: folder.to_path_buf(),
-                name: match parent {
-                    Some(parent) => format!("{name} ({parent})"),
-                    None => name.into_owned(),
-                },
-                kind: EntryKind::Dir,
-                symlink: false,
-                modified: None,
-                size: None,
-            }
+        let rows = self.folders().map(|folder| DirEntry {
+            path: folder.to_path_buf(),
+            name: self.folder_label(folder),
+            kind: EntryKind::Dir,
+            symlink: false,
+            modified: None,
+            size: None,
         });
         Some(rows.collect())
     }
