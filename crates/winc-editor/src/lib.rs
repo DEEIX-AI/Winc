@@ -50,8 +50,8 @@ pub use editing::folding::{FinishWrap, Fold, FoldCommand, Folds, LineWindow, Wra
 pub use editing::long_lines::LineSpan;
 pub use editing::modal::{ModalLine, ModalPattern};
 pub use editing::search::{
-    FIRST_SLICE as FIRST_SEARCH_SLICE, MAX_MATCHES, PreparedReplacement, ReplaceAll, ReplaceAllJob,
-    ReplaceConfirmation, SLICE as SEARCH_SLICE, Search, TextSearch, literal_query,
+    FIRST_SLICE as FIRST_SEARCH_SLICE, MAX_MATCHES, MatchLines, PreparedReplacement, ReplaceAll,
+    ReplaceAllJob, ReplaceConfirmation, SLICE as SEARCH_SLICE, Search, TextSearch, literal_query,
 };
 pub use editing::{paste, scopes, snippet};
 pub use navigation::bookmarks::{BookmarkMap, Bookmarks};
