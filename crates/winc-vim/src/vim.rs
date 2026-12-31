@@ -1038,6 +1038,9 @@ impl Vim {
             Action::Increment | Action::Decrement => {
                 self.add(shared, host, command, action == Action::Decrement);
             }
+            Action::IncrementSequence | Action::DecrementSequence => {
+                self.add_sequence(shared, host, command, action == Action::DecrementSequence);
+            }
             Action::SetMark => self.set_mark(host, arg),
             Action::JumpBack | Action::JumpForward => {
                 self.jump(host, action == Action::JumpBack, command.count);
@@ -1228,7 +1231,16 @@ impl Vim {
         let Some(mut repeat) = shared.repeat.clone() else {
             return;
         };
-        if count.is_some() {
+        // 可视序列的步长取原命令的次数，点命令的次数不改变它。
+        if count.is_some()
+            && !matches!(
+                repeat.command.body,
+                Body::Action {
+                    action: Action::IncrementSequence | Action::DecrementSequence,
+                    ..
+                }
+            )
+        {
             repeat.command.count = count;
         }
         // 重复从编号寄存器粘贴时改用下一个编号，依次取出更早删除的文本。
