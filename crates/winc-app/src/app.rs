@@ -958,8 +958,11 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// 取自调参：结果每 100 ms 并入界面一次时，搜索期间的输入仍能及时响应。
 const GLOBAL_POLL: Duration = Duration::from_millis(100);
 
-/// 「只显示匹配的行」的缓存键，各项依次为：文档、版本号、匹配的行数、已搜索到的位置、是否有查询。
-type FilterKey = (DocumentId, u64, usize, usize, bool);
+/// 「只显示匹配的行」的缓存键，各项依次为：文档、版本号、命中位图版本、已搜索到的位置、是否有查询。
+type FilterKey = (DocumentId, u64, u64, usize, bool);
+
+/// 「命中过密而放弃筛选」的缓存键：文档、版本号、查询文本、查找选项。
+type DenseKey = (DocumentId, u64, String, (bool, bool, bool));
 
 /// 同时固定的高亮的最大数量（个），等于高亮调色板的颜色数。
 ///

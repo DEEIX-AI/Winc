@@ -48,6 +48,7 @@ editor-replaced = Replaced { $count ->
        *[other] { $count } occurrences
     }
 editor-find-large-multiline = Multiline regex search isn’t supported in large files
+editor-filter-too-dense = Too many matches to filter; showing all lines
 editor-replace-all-pending = Search isn’t finished yet; try Replace All again shortly
 editor-replace-all-too-many = More than 1,000,000 matches; can’t replace all
 editor-replace-all-gave-up = The regular expression backtracked too much on some lines, so the results are incomplete; can’t replace all

@@ -45,6 +45,7 @@ editor-too-many-cursors = 光标过多，仅保留 { $count } 个
 editor-replace-none = 无可替换的匹配项
 editor-replaced = 已替换 { $count } 处
 editor-find-large-multiline = 大文件不支持正则跨行查找
+editor-filter-too-dense = 匹配行过于密集，无法按行筛选，已显示全部行
 editor-replace-all-pending = 查找尚未完成，请稍后再全部替换
 editor-replace-all-too-many = 匹配超过 1000000 处，无法全部替换
 editor-replace-all-gave-up = 正则表达式在部分行上回溯过多，查找结果不完整，无法全部替换

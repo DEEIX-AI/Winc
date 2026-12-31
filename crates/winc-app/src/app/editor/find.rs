@@ -8,7 +8,9 @@ use std::sync::mpsc;
 
 use winc_config::SearchStyle;
 use winc_editor::goto::{self, TargetPos};
-use winc_editor::{PreparedReplacement, ReplaceAll, ReplaceConfirmation, literal_query};
+use winc_editor::{
+    MatchLines, PreparedReplacement, ReplaceAll, ReplaceConfirmation, literal_query,
+};
 use winc_i18n::t;
 
 use super::*;
@@ -520,6 +522,8 @@ impl App {
             doc.filter_lines(None, 0);
         }
         self.bars.find.filter_key = None;
+        self.bars.find.filter_throttle = 0;
+        self.bars.find.filter_dense_key = None;
         self.caches.sticky_cache.clear();
         // 「未提交的更改」自身的文档不可见。
         if let Some(line) = top.filter(|_| !self.combined_active()) {
@@ -530,7 +534,7 @@ impl App {
 
     /// 每帧绘制之前调用：开启「只显示匹配的行」时，按当前搜索结果更新筛选。
     ///
-    /// 搜索结果没有变化时不处理。
+    /// 搜索结果没有变化时不处理；大文件尚未搜完时按帧节流重建隐藏区间。
     pub(in crate::app) fn apply_line_filter(&mut self) {
         if !self.bars.find.filter_lines {
             return;
@@ -542,14 +546,32 @@ impl App {
             return;
         }
         // 查询为空（尚未输入）时显示全部行。
-        let shown = (!self.bars.search.query.is_empty()).then(|| self.bars.search.lines());
+        let shown = (!self.bars.search.query.is_empty()).then(|| self.bars.search.matched_lines());
+        let searched = self.bars.search.searched_lines();
         let key = (
             doc.id,
             doc.revision,
-            self.bars.search.lines().len(),
-            self.bars.search.searched_lines(),
+            shown.map_or(0, MatchLines::revision),
+            searched,
             shown.is_some(),
         );
+        let options = (
+            self.bars.search.case_sensitive,
+            self.bars.search.whole_word,
+            self.bars.search.regex,
+        );
+        // 同一查询已因命中过密放弃筛选时显示全部行，避免后续时间片反复构建隐藏区间。
+        let dense_key = (key.0, key.1, &self.bars.search.query, options);
+        if self
+            .bars
+            .find
+            .filter_dense_key
+            .as_ref()
+            .is_some_and(|k| (k.0, k.1, &k.2, k.3) == dense_key)
+        {
+            return;
+        }
+        let prev = self.bars.find.filter_key.map(|(k, _)| k);
         // 搜索结果未变，且文档仍保持上次筛选后的状态（没有被替换或重新读取）时不处理。
         // 状态要与 `is_filtered` 的实际结果比较，不能只判断是否有查询：每一行都匹配时筛选不会
         // 隐藏任何行，若只判断是否有查询，每一帧都会重新筛选并把光标滚回可见范围，导致无法滚动。
@@ -561,12 +583,27 @@ impl App {
         {
             return;
         }
-        let searched = self.bars.search.searched_lines();
-        let shown = shown.map(<[usize]>::to_vec);
+        // 同一查询在大文件上按时间片推进时，每隔几帧重建一次隐藏区间，避免每帧线性重算。
+        let same_query = prev.is_some_and(|p| p.0 == key.0 && p.1 == key.1 && p.4 == key.4);
+        let complete = searched == usize::MAX;
+        if same_query && !complete && self.bars.find.filter_throttle > 0 {
+            self.bars.find.filter_throttle -= 1;
+            return;
+        }
+        self.bars.find.filter_throttle = if complete { 0 } else { 6 };
         let mut filtered = false;
+        let mut dense = false;
         if let Some(doc) = self.editor.active_mut() {
-            doc.filter_lines(shown.as_deref(), searched);
+            doc.filter_lines(shown, searched);
             filtered = doc.folds().is_filtered();
+            dense = doc.folds().filter_dense();
+        }
+        if dense {
+            self.bars.find.filter_dense_key =
+                Some((key.0, key.1, self.bars.search.query.clone(), options));
+            self.flash(t!("editor-filter-too-dense"));
+        } else {
+            self.bars.find.filter_dense_key = None;
         }
         self.bars.find.filter_key = Some((key, filtered));
         self.caches.sticky_cache.clear();
@@ -1303,6 +1340,10 @@ pub struct FindBar {
     pub(crate) filter_lines: bool,
     /// 上次筛选使用的缓存键，以及筛选后是否隐藏了行。
     pub(in crate::app) filter_key: Option<(FilterKey, bool)>,
+    /// 大文件搜索尚未完成时，两次重建筛选之间的帧间隔计数。
+    pub(in crate::app) filter_throttle: u8,
+    /// 已就「命中过密而放弃筛选」提示过的查询条件；相同条件下不再重复构建隐藏区间。
+    pub(in crate::app) filter_dense_key: Option<DenseKey>,
     /// 大文件尚未搜索完时等待执行的跳转：（文档，起点位置，是否反向查找），找到下一处匹配后执行。
     pub(in crate::app) pending_jump: Option<(DocumentId, usize, bool)>,
     /// 当前文档中由查找选中的匹配及其文档版本。
@@ -1329,6 +1370,8 @@ impl Default for FindBar {
             top_gap: 0.0,
             filter_lines: false,
             filter_key: None,
+            filter_throttle: 0,
+            filter_dense_key: None,
             pending_jump: None,
             selected_match: None,
             // 查找、替换文字可以含换行符和制表符：粘贴的多行代码保留换行和缩进，跨行查找和替换。

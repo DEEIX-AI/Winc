@@ -30,6 +30,7 @@ use crate::document::lsp::Inlays;
 use crate::editing::long_lines::{Limits, WholeLines};
 use crate::editing::modal::Marks;
 use crate::editing::scopes::{self, FoldRange};
+use crate::editing::search::MatchLines;
 use crate::navigation::bookmarks::Bookmarks;
 
 /// 一个折叠块：`start` 行保持显示，`start + 1..=end` 行不显示。
@@ -72,8 +73,13 @@ pub struct Folds {
     list: Vec<Fold>,
     /// 「只显示匹配的行」隐藏的行：若干段连续的行（含两端，行号从 0 起），按顺序排列，互不相交。
     ///
-    /// 与折叠块不同，可以从第 0 行开始，之前没有保持显示的行。
+    /// 与折叠块不同，可以从第 0 行开始，之前没有保持显示的行。搜索按时间片推进时只追加新增的
+    /// 区间，已构建到 [`Self::filter_from`] 行。
     filter: Vec<(usize, usize)>,
+    /// `filter` 已覆盖到的行数上界：行号小于该值的隐藏区间都已写入 `filter`。
+    filter_from: usize,
+    /// 命中过于密集、隐藏区间超过 [`MAX_FILTER_SPANS`] 而放弃筛选。
+    filter_dense: bool,
     /// 不显示的行：若干段连续的行（含两端，行号从 0 起），按顺序排列，互不相交。
     hidden: Vec<(usize, usize)>,
     /// `before[i]` 是 `hidden[..=i]` 共包含的行数（个）。
@@ -264,11 +270,16 @@ struct Wrapped {
     extra: usize,
 }
 
+/// 筛选隐藏区间的上限（段）：命中极密时放弃筛选，避免隐藏区间和行号换算占用过多内存。
+const MAX_FILTER_SPANS: usize = 400_000;
+
 impl Default for Folds {
     fn default() -> Self {
         Folds {
             list: Vec::new(),
             filter: Vec::new(),
+            filter_from: 0,
+            filter_dense: false,
             hidden: Vec::new(),
             before: vec![0],
             wrap: None,
@@ -288,6 +299,11 @@ impl Folds {
     /// 是否处于「只显示匹配的行」状态。
     pub fn is_filtered(&self) -> bool {
         !self.filter.is_empty()
+    }
+
+    /// 上一次筛选是否因命中过于密集而放弃。
+    pub fn filter_dense(&self) -> bool {
+        self.filter_dense
     }
 
     /// 返回按开头行排序的所有折叠块。
@@ -605,38 +621,59 @@ impl Folds {
     fn clear(&mut self) {
         self.list.clear();
         self.filter.clear();
+        self.filter_from = 0;
+        self.filter_dense = false;
         self.rebuild();
     }
 
-    /// 只显示 `shown` 列出的行（按顺序），第 `end` 行及之后尚未搜索的行全部显示；`shown` 为
-    /// `None` 时取消筛选。
-    fn set_filter(&mut self, shown: Option<&[usize]>, line_count: usize, end: usize) {
-        self.filter.clear();
-        if let Some(shown) = shown {
-            let end = end.min(line_count);
-            let mut next = 0;
-            for &line in shown.iter().filter(|&&l| l < end) {
-                if line > next {
-                    self.filter.push((next, line - 1));
-                }
-                next = next.max(line + 1);
-            }
-            if next < end {
-                self.filter.push((next, end - 1));
-            }
-            // 没有任何行显示时保留最后一行，避免编辑区空白。文件只有一行时无法保留该行之外的行，
-            // 因此不筛选，该行仍然显示。
-            if shown.is_empty() && end == line_count && end <= 1 {
+    /// 只显示 `shown` 中命中的行，第 `end` 行及之后尚未搜索的行全部显示；`shown` 为 `None` 时
+    /// 取消筛选。
+    ///
+    /// `end` 随搜索时间片递增，因此只追加 `[filter_from, end)` 内新增的隐藏区间。命中行数超过
+    /// [`MAX_FILTER_SPANS`] 段时放弃筛选，避免出现大量隐藏区间拖慢行号换算。
+    fn set_filter(&mut self, shown: Option<&MatchLines>, line_count: usize, end: usize) {
+        let end = end.min(line_count);
+        let Some(shown) = shown else {
+            self.filter.clear();
+            self.filter_from = 0;
+            self.filter_dense = false;
+            self.rebuild();
+            return;
+        };
+        // 文件只有一行时无法保留该行之外的行，因此不筛选，该行仍然显示。
+        if end == line_count && end <= 1 {
+            self.filter.clear();
+            self.filter_from = 0;
+            self.filter_dense = false;
+            self.rebuild();
+            return;
+        }
+        if self.filter_from > end {
+            self.filter.clear();
+            self.filter_from = 0;
+        }
+        if self.filter_from < end {
+            shown.hidden_spans(self.filter_from, end, &mut self.filter);
+            if self.filter.len() > MAX_FILTER_SPANS {
                 self.filter.clear();
-            } else if shown.is_empty() && end == line_count {
-                if let Some(last) = self.filter.last_mut() {
-                    last.1 -= 1;
-                }
-                if let Some(&(a, b)) = self.filter.last()
-                    && b < a
-                {
-                    self.filter.pop();
-                }
+                self.filter_from = 0;
+                self.filter_dense = true;
+                self.rebuild();
+                return;
+            }
+            self.filter_from = end;
+        }
+        self.filter_dense = false;
+        // 没有任何行匹配且整篇已搜完时保留最后一行，避免编辑区空白。文件只有一行时无法保留该行
+        // 之外的行，因此不筛选，该行仍然显示。
+        if end == line_count
+            && shown.count() == 0
+            && end > 1
+            && let Some(last) = self.filter.last_mut()
+        {
+            last.1 = last.1.saturating_sub(1);
+            if last.1 < last.0 {
+                self.filter.pop();
             }
         }
         self.rebuild();
@@ -650,7 +687,8 @@ impl Folds {
             .map(|fold| (fold.start + 1, fold.end))
             .chain(self.filter.iter().copied())
             .collect();
-        if !self.filter.is_empty() {
+        // `list` 与 `filter` 各自已按开头行升序；仅在两者都存在时才需要归并排序。
+        if !self.filter.is_empty() && !self.list.is_empty() {
             spans.sort_unstable();
         }
         for (a, b) in spans {
@@ -822,6 +860,8 @@ impl Folds {
     ) {
         // 文本修改后筛选出的行号不再对应，待重新搜索完成后再按新的结果筛选。
         self.filter.clear();
+        self.filter_from = 0;
+        self.filter_dense = false;
         let end = start + removed;
         let delta = inserted.chars().count() as isize - removed as isize;
         let breaks = inserted.contains(['\n', '\r']);

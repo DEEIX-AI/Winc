@@ -1,6 +1,7 @@
 //! 文档上的折叠：能折叠的块、折叠和展开的命令、光标避开折起来的行、按搜索结果过滤行。
 
 use super::*;
+use crate::editing::search::MatchLines;
 
 impl Document {
     /// 是否可以折叠：大文件和无法显示文本的文件不能折叠。
@@ -347,9 +348,10 @@ impl Document {
 
     /// 只显示 `shown` 列出的行（「只显示匹配的行」），`None` 表示都显示；返回是否应用了筛选。
     ///
-    /// `searched` 是已搜索到的行号（从 0 起），其后尚未搜索的行仍然显示。按匹配行直接构造
-    /// 隐藏区间（`O(|shown|)`），大文件同样可用；非文本文档（图片等）不能筛选，返回 `false`。
-    pub fn filter_lines(&mut self, shown: Option<&[usize]>, searched: usize) -> bool {
+    /// `searched` 是已搜索到的行数上界（见
+    /// [`crate::editing::search::Search::searched_lines`]），其后尚未搜索的行仍然显示。位图按时间片
+    /// 增量转换为隐藏区间，大文件同样可用；非文本文档（图片等）不能筛选，返回 `false`。
+    pub fn filter_lines(&mut self, shown: Option<&MatchLines>, searched: usize) -> bool {
         if !self.shows_text() && (shown.is_some() || !self.folds.is_filtered()) {
             return false;
         }
