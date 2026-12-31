@@ -1121,10 +1121,10 @@ pub const SETTINGS_MARGIN: f32 = 32.0;
 ///
 /// 取自调参：放得下图标、最长的分类名和搜索框的占位文字，其余宽度留给右侧的设置项。
 pub const SETTINGS_NAV_W: f32 = 200.0;
-/// 分类栏中每一项的高度（与顶部搜索框 [`SETTINGS_CONTROL_H`] 一致）。
-pub const SETTINGS_NAV_ROW: f32 = SETTINGS_CONTROL_H;
+/// 分类栏搜索框和分类项上下各留的内边距（逻辑像素）。
+pub const SETTINGS_NAV_P_Y: f32 = 10.0;
 /// 分类栏中相邻两项之间的间距。
-pub const SETTINGS_NAV_GAP: f32 = 3.0;
+pub const SETTINGS_NAV_GAP: f32 = 2.0;
 /// 右侧顶部标题行（「设置 › 外观」和关闭按钮）的高度。
 pub const SETTINGS_HEADER: f32 = 52.0;
 /// macOS 独立设置窗口顶部标题带的高度（与系统交通灯水平居中对齐）。

@@ -720,6 +720,8 @@ pub struct SettingsView<'a> {
     pub fold: Option<SettingsFold<'a>>,
     /// 各模块的实际启用状态，搜索结果与键盘导航同步切换。
     pub modules: Modules,
+    /// 按界面字号计算的搜索框和完整分类项的高度。
+    pub nav_row_height: f32,
     /// 分类栏中各模块的显示比例（0 到 1）。正在收起的项仍占高度，但已不参与搜索。
     pub nav_shares: Modules<f32>,
     /// 正在输入的设置项：输入格式化命令时换成更宽的输入框。
@@ -776,6 +778,8 @@ pub struct SettingsLayout {
     pub search: Rect,
     /// 分类列表可滚动的区域，搜索框固定在上方。
     pub nav_body: Rect,
+    /// 分类项完全展开时的高度，供动画期间居中绘制图标和文字。
+    pub nav_row_height: f32,
     /// 分类列表限制到有效范围内的滚动量。
     pub nav_scroll: f32,
     /// 分类列表的最大滚动量。
@@ -848,14 +852,12 @@ impl SettingsLayout {
             query,
             listed,
             modules,
-            nav_shares,
+            nav_row_height,
             editing,
-            nav_scroll,
             scroll,
             detail_scroll,
             offset,
             standalone,
-            nav_top,
             ..
         } = view;
         let searching = !query.trim().is_empty();
@@ -875,7 +877,7 @@ impl SettingsLayout {
             scroll: nav_scroll,
             max_scroll: nav_max_scroll,
             pages,
-        } = nav::NavParts::compute(nav, search_x, nav_top, nav_scroll, nav_shares);
+        } = nav::NavParts::compute(nav, search_x, view);
         let plugin_back = listed
             .plugin_page
             .filter(|_| page == SettingsPage::Plugins && !searching)
@@ -926,6 +928,7 @@ impl SettingsLayout {
                     nav,
                     search,
                     nav_body,
+                    nav_row_height,
                     nav_scroll,
                     nav_max_scroll,
                     modules,
@@ -1051,6 +1054,7 @@ impl SettingsLayout {
             nav,
             search,
             nav_body,
+            nav_row_height,
             nav_scroll,
             nav_max_scroll,
             modules,

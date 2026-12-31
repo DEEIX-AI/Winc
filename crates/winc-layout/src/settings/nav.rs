@@ -18,26 +18,21 @@ pub(super) struct NavParts {
 
 impl NavParts {
     /// 计算分类栏 `nav` 中各部分的位置：搜索框的左边缘在 `search_x`（关闭按钮在左上角时让到它
-    /// 右边），列表滚动到 `scroll`，`shares` 给出各模块的显示比例（模块开关时按比例收放，为 0 时
-    /// 不列出）。
-    pub(super) fn compute(
-        nav: Rect,
-        search_x: f32,
-        nav_top: f32,
-        scroll: f32,
-        shares: Modules<f32>,
-    ) -> Self {
+    /// 右边），模块开关时按显示比例收放行高和间距，为 0 时不列出。
+    pub(super) fn compute(nav: Rect, search_x: f32, view: &SettingsView<'_>) -> Self {
+        let nav_top = view.nav_top;
+        let row_height = view.nav_row_height;
         let row_inset = if nav_top > 0.0 { 10.0 } else { 8.0 };
         let search_y = if nav_top > 0.0 {
             nav.y + nav_top
         } else {
-            nav.y + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0
+            nav.y + (SETTINGS_HEADER - row_height) / 2.0
         };
         let search = Rect::new(
             search_x,
             search_y,
             (nav.right() - row_inset - search_x).max(0.0),
-            SETTINGS_CONTROL_H,
+            row_height,
         );
         let top = (search.bottom() + 4.0).min(nav.bottom());
         let list = Rect::new(nav.x, top, nav.w, (nav.bottom() - top - 4.0).max(0.0));
@@ -45,21 +40,21 @@ impl NavParts {
         let mut pages: Vec<_> = SettingsPage::ALL
             .into_iter()
             .filter_map(|page| {
-                let share = shares.for_page(page, 1.0);
+                let share = view.nav_shares.for_page(page, 1.0);
                 let row = Rect::new(
                     nav.x + row_inset,
                     y,
                     (nav.w - 2.0 * row_inset).max(0.0),
-                    SETTINGS_NAV_ROW * share,
+                    row_height * share,
                 );
-                y += (SETTINGS_NAV_ROW + SETTINGS_NAV_GAP) * share;
+                y += (row_height + SETTINGS_NAV_GAP) * share;
                 (share > 0.0).then_some((page, row))
             })
             .collect();
         let max_scroll = (pages.last()).map_or(0.0, |(_, row)| {
             (row.bottom() + 4.0 - list.bottom()).max(0.0)
         });
-        let scroll = scroll.clamp(0.0, max_scroll);
+        let scroll = view.nav_scroll.clamp(0.0, max_scroll);
         // 能滚动时各项右侧让出滚动条的位置。
         let inset = if max_scroll > 0.0 {
             SCROLLBAR_HIT - 8.0

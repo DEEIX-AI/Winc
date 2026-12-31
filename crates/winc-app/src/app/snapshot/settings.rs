@@ -91,6 +91,43 @@ fn standalone_settings_allows_native_resize_below_the_title_bar() {
 }
 
 #[test]
+fn settings_nav_rows_follow_ui_size() {
+    let mut app = blank_app(false);
+    app.frame.renderer = Some(offscreen(&app, (860.0, 360.0), SCALE));
+    app.relayout();
+    app.open_settings_local(crate::winc::SettingsTarget::Default);
+    let initial = app.settings_layout();
+    for (size, height) in [(8.0, 28.0), (13.0, 33.0), (16.5, 37.0), (24.0, 44.0)] {
+        app.config.ui_size = Some(size);
+        app.apply_font_sizes();
+        let layout = app.settings_layout();
+        let search = layout.search;
+        assert_eq!(search.h, height);
+        assert_eq!(
+            search.y + search.h / 2.0,
+            layout.header.y + layout.header.h / 2.0
+        );
+        assert_eq!(
+            app.settings_part_at(search.x + 1.0, search.bottom() - 1.0),
+            Some(SettingsPart::SearchField)
+        );
+        assert_eq!(layout.body, initial.body);
+        let (page, first) = layout.pages[0];
+        assert_eq!(first.y - search.bottom(), 8.0);
+        assert_eq!(first.h, height);
+        assert_eq!(layout.pages[1].1.y - first.bottom(), 2.0);
+        assert_eq!(
+            app.settings_part_at(first.x + 1.0, first.bottom() - 1.0),
+            Some(SettingsPart::Page(page))
+        );
+    }
+    app.settings_show_page(SettingsPage::About);
+    let layout = app.settings_layout();
+    assert!(layout.nav_scroll > 0.0);
+    assert!(layout.pages.last().unwrap().1.bottom() <= layout.nav_body.bottom());
+}
+
+#[test]
 fn settings_window_header_clears_window_controls() {
     let mut app = blank_app(false);
     app.config.plugins_enabled = Some(true);
@@ -121,6 +158,7 @@ fn settings_window_header_clears_window_controls() {
         right: Vec::new(),
     });
     let left_search = app.settings_layout().search;
+    assert_eq!(left_search.h, layout.nav_row_height);
     assert!(left_search.y >= app.layout.controls_left.bottom());
     assert!(left_search.w > 120.0);
 }

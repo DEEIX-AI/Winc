@@ -749,6 +749,7 @@ impl App {
             listed: &self.settings.listed,
             fold,
             modules,
+            nav_row_height: (self.fonts.ui + 2.0 * SETTINGS_NAV_P_Y).round(),
             nav_shares: self
                 .motion
                 .module_fx

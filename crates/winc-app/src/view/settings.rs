@@ -212,7 +212,7 @@ fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         .module_fx
         .settings_nav(layout.modules, crate::app::animation::Presence::opacity);
     for &(page, row) in &layout.pages {
-        let full = Rect::new(row.x, row.y, row.w, SETTINGS_NAV_ROW);
+        let full = Rect::new(row.x, row.y, row.w, layout.nav_row_height);
         frame.with_opacity(opacity.for_page(page, 1.0), |frame| {
             draw_nav_row(app, frame, layout, page, row, full);
         });
