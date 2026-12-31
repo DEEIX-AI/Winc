@@ -117,6 +117,8 @@ pub struct LogView {
     head: Option<usize>,
     /// 提交图的泳道状态，跨批次保留。
     lanes: Graph,
+    /// 固定在提交图最左侧的主干分支尖端提交；为 `None` 时按默认方式分配车道。
+    trunk: Option<String>,
     /// 已经取完了（最后一批不满所要的个数）。
     pub complete: bool,
     /// 后台取提交取到哪一步了。
@@ -159,8 +161,8 @@ pub struct LogView {
     pub stale: bool,
     /// 重取之后先接上了按提交号找到的提交（[`LogView::finish_pinned`]），第一批的其余提交还没到。
     pinned_first: bool,
-    /// 按非当前分支筛选时，该分支可达但尚未合入当前 `HEAD` 的提交号集合；不按分支筛选或仅筛选
-    /// 当前分支时为 `None`。
+    /// 按非当前分支筛选时，该分支可达但尚未合入当前 `HEAD` 的提交号集合。
+    /// 未按其他分支筛选或未取得完整集合时为 `None`。
     pub unmerged: Option<std::collections::HashSet<String>>,
     /// 最近看过或预取过的提交详情，新的在后面，最多 [`DETAILS_CACHE`] 个；来回选择、用键盘
     /// 上下移动时不必再等后台。
@@ -394,7 +396,7 @@ impl LogView {
                 Arrival::Dropped
             };
         }
-        let first = self.stale || self.commits.is_empty() || std::mem::take(&mut self.pinned_first);
+        let first = std::mem::take(&mut self.pinned_first) || self.stale || self.commits.is_empty();
         match result {
             Ok(commits) => self.append(commits, max),
             Err(e) => {
@@ -428,46 +430,58 @@ impl LogView {
         self.push(commits);
     }
 
+    /// 按当前筛选条件与固定主干构造空的提交图状态。
+    fn new_graph(&self) -> Graph {
+        if self.query.graphless() || self.query.skips_commits() {
+            Graph::default()
+        } else {
+            Graph::with_trunk(self.trunk.clone())
+        }
+    }
+
+    /// 设置固定在最左侧的主干分支尖端提交，并在非 `stale` 状态下就地重建提交图。
+    pub fn set_trunk(&mut self, trunk: Option<String>) {
+        if self.trunk == trunk {
+            return;
+        }
+        self.trunk = trunk;
+        if self.stale {
+            return;
+        }
+        self.lanes = self.new_graph();
+        self.graph.clear();
+        self.graph.reserve(self.commits.len());
+        let (graphless, skips) = (self.query.graphless(), self.query.skips_commits());
+        for commit in &self.commits {
+            let row = compute_row(
+                &mut self.lanes,
+                &self.repositories,
+                graphless,
+                skips,
+                commit,
+            );
+            self.graph.push(row);
+        }
+    }
+
     /// 接上提交（重取之后的第一批先换掉重取之前的提交），算好它们的提交图（见
     /// [`crate::git::LogQuery::graphless`]）。
     fn push(&mut self, commits: Vec<Commit>) {
         if std::mem::take(&mut self.stale) {
             self.drop_stale();
         }
-        let graphless = self.query.graphless();
+        let (graphless, skips) = (self.query.graphless(), self.query.skips_commits());
         for (i, commit) in commits.iter().enumerate() {
             if self.head.is_none() && commit.is_head() {
                 self.head = Some(self.commits.len() + i);
             }
-            // 给对象号加来源编号，同一提交在两个工作树中也不会连接到另一仓库的车道。
-            let source = commit
-                .repository
-                .as_ref()
-                .and_then(|root| self.repositories.iter().position(|r| r == root.as_ref()));
-            let row = match (source, &commit.links) {
-                _ if graphless || (self.query.skips_commits() && commit.links.is_none()) => {
-                    GraphRow::default()
-                }
-                (None, Some(links)) => self.lanes.push_links(&commit.oid, links),
-                (None, None) => self.lanes.push(&commit.oid, &commit.parents),
-                (Some(i), links) => {
-                    let qualify = |oid: &str| format!("{i}:{oid}");
-                    let oid = qualify(&commit.oid);
-                    if let Some(links) = links {
-                        let links: Vec<_> = links
-                            .iter()
-                            .map(|link| winc_core::graph::Link {
-                                oid: qualify(&link.oid),
-                                skips: link.skips,
-                            })
-                            .collect();
-                        self.lanes.push_links(&oid, &links)
-                    } else {
-                        let parents: Vec<_> = commit.parents.iter().map(|p| qualify(p)).collect();
-                        self.lanes.push(&oid, &parents)
-                    }
-                }
-            };
+            let row = compute_row(
+                &mut self.lanes,
+                &self.repositories,
+                graphless,
+                skips,
+                commit,
+            );
             self.graph.push(row);
         }
         self.commits.extend(commits);
@@ -584,9 +598,10 @@ impl LogView {
     fn drop_stale(&mut self) {
         self.stale = false;
         self.commits.clear();
+        self.unmerged = None;
         self.graph.clear();
         self.head = None;
-        self.lanes = Graph::default();
+        self.lanes = self.new_graph();
         self.selected = None;
         self.anchor = None;
         self.marked.clear();
@@ -760,3 +775,40 @@ impl LogView {
 
 #[cfg(test)]
 mod tests;
+
+/// 计算单个提交对应的提交图行，并推进 `lanes`。
+fn compute_row(
+    lanes: &mut Graph,
+    repositories: &[PathBuf],
+    graphless: bool,
+    skips_commits: bool,
+    commit: &Commit,
+) -> GraphRow {
+    // 给对象号加来源编号，同一提交在两个工作树中也不会连接到另一仓库的车道。
+    let source = commit
+        .repository
+        .as_ref()
+        .and_then(|root| repositories.iter().position(|r| r == root.as_ref()));
+    match (source, &commit.links) {
+        _ if graphless || (skips_commits && commit.links.is_none()) => GraphRow::default(),
+        (None, Some(links)) => lanes.push_links(&commit.oid, links),
+        (None, None) => lanes.push(&commit.oid, &commit.parents),
+        (Some(i), links) => {
+            let qualify = |oid: &str| format!("{i}:{oid}");
+            let oid = qualify(&commit.oid);
+            if let Some(links) = links {
+                let links: Vec<_> = links
+                    .iter()
+                    .map(|link| winc_core::graph::Link {
+                        oid: qualify(&link.oid),
+                        skips: link.skips,
+                    })
+                    .collect();
+                lanes.push_links(&oid, &links)
+            } else {
+                let parents: Vec<_> = commit.parents.iter().map(|p| qualify(p)).collect();
+                lanes.push(&oid, &parents)
+            }
+        }
+    }
+}

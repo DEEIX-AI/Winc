@@ -2,7 +2,7 @@
 
 use super::*;
 
-use crate::app::plugins::pages::{MAX_NODES, PluginPage, PluginPages};
+use crate::app::plugins::pages::{InputUpdate, MAX_NODES, PluginPage, PluginPages};
 
 /// 同一轮读取和续传共用配额，单棵树可独占一轮。
 #[derive(Default)]
@@ -133,13 +133,14 @@ pub(super) enum Operation {
         value: Arc<String>,
         single: Arc<String>,
         expected: Option<Arc<String>>,
+        insert: bool,
         found: bool,
     },
 }
 
 impl Operation {
     /// 单行和多行输入框分别共享处理后的取值。
-    pub(super) fn input(id: String, value: String, expected: Option<String>) -> Self {
+    pub(super) fn input(id: String, value: String, expected: Option<String>, insert: bool) -> Self {
         let value = Arc::new(value);
         let single = if value.contains('\n') {
             Arc::new(value.replace('\n', " "))
@@ -151,6 +152,7 @@ impl Operation {
             value,
             single,
             expected: expected.map(Arc::new),
+            insert,
             found: false,
         }
     }
@@ -463,6 +465,7 @@ impl App {
                         value,
                         single,
                         expected,
+                        insert,
                         found,
                     } => {
                         if !work.deliver(value.len() + expected.as_ref().map_or(0, |s| s.len()), 0)
@@ -485,17 +488,23 @@ impl App {
                                     .any(|f| f.local && f.id == *id)
                         {
                             *found = true;
-                        } else if let Some(accepted) =
-                            open.set_input(id, value, single, &mut window, room)
+                        } else if let Some(update) =
+                            open.set_input(id, value, single, *insert, &mut window, room)
                         {
                             *found = true;
-                            if accepted && let Some(process) = plugins.code.running.get_mut(plugin)
-                            {
-                                process.files.replaced(doc, id);
+                            redraw |= !matches!(update, InputUpdate::Refused);
+                            match update {
+                                InputUpdate::Refused => broadcast.refused = true,
+                                InputUpdate::Replaced => {
+                                    pages.field_chars = window;
+                                    if let Some(process) = plugins.code.running.get_mut(plugin) {
+                                        process.files.replaced(doc, id);
+                                    }
+                                }
+                                InputUpdate::Inserted => self.record_field_edit(doc, Some(id)),
+                                InputUpdate::Deferred(event) => self.send_page_event(doc, event),
+                                InputUpdate::Unchanged => {}
                             }
-                            pages.field_chars = window;
-                            broadcast.refused |= !accepted;
-                            redraw |= accepted;
                         }
                     }
                     Operation::Title(title) => {
@@ -642,7 +651,7 @@ impl App {
                         && matches!(&open.state, PageState::Ready(old) if old.image_bytes() != 0 || old.animated))
                 {
                     if let Some(layout) = self.preview.pages.current(doc) {
-                        layout.remember(&mut open.view, open.scroll, open.focus.as_deref());
+                        layout.remember(tree, &mut open.view, open.scroll, open.focus.as_deref());
                     }
                     self.preview.pages.replace_media(doc, tree);
                 }

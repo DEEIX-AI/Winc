@@ -3,12 +3,14 @@
 mod large;
 mod lsp;
 mod plugin;
+mod save;
+mod selection;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ropey::Rope;
-use winc_core::{Change, LineEnding};
+use winc_core::{Change, Indent, LineEnding};
 use winc_editor::LargeText;
 use winc_editor::format::{
     Cancel, FormatError, FormatRange, Formatted, Formatter, Job, LargeJob, Plan, Program, Survey,
@@ -16,8 +18,9 @@ use winc_editor::format::{
 };
 use winc_i18n::t;
 
+use self::save::{SaveActions, note_for, save_note};
+use self::selection::Sections;
 use super::*;
-
 use crate::app::lsp::features::LspTaskStep;
 use crate::app::plugins::Bins;
 use crate::app::plugins::requires::{Need, Needs, tool_missing};
@@ -50,23 +53,10 @@ type Outcome = (DocumentId, Result<FormatOutput, FormatError>);
 /// 折叠、书签和断点，并统计实际修改的行数。
 pub(in crate::app) fn formatted_from_changes(changes: Vec<Change>, tool: String) -> Formatted {
     let changes = match &changes[..] {
-        [whole] => {
-            let mut split = winc_core::diff::line_changes(&whole.removed, &whole.inserted);
-            for change in &mut split {
-                change.start += whole.start;
-            }
-            split
-        }
+        [whole] => winc_core::diff::line_changes_at(whole.start, &whole.removed, &whole.inserted),
         _ => changes,
     };
-    let lines = (changes.iter())
-        .map(|c| c.removed.lines().count().max(c.inserted.lines().count()))
-        .sum();
-    Formatted {
-        changes,
-        lines,
-        tool,
-    }
+    Formatted::new(changes, tool)
 }
 
 /// 返回设置 `config` 中 `task`（格式化或修复）的各语言命令，键为语言 ID。
@@ -132,6 +122,8 @@ pub struct FormatState {
     receiver: Receiver<Outcome>,
     /// 分配给语言服务器格式化/修复请求的递增序号。
     next_lsp_token: u64,
+    /// 本轮保存的操作队列，包含 `fixOnSave` 触发的 LSP 修复。
+    code_actions: HashMap<DocumentId, SaveActions>,
 }
 
 /// 送去格式化时的文档快照，用于校验结果返回时文档是否已被修改。
@@ -152,16 +144,17 @@ struct Running {
     id: DocumentId,
     /// 任务种类：格式化或修复。
     task: Task,
-    /// 是否为保存时的整理导入：与修复同样应用代码操作，此时 `task` 为 [`Task::Fix`]。
-    organize: bool,
+    /// 当前正在执行的保存时代码操作类别（如 `source.organizeImports`、`source.removeUnusedImports.ts`）；
+    /// 普通格式化或 `Task::Fix` 时为 `None`。
+    code_action: Option<String>,
     /// 送去格式化时的内容快照。
     ///
     /// 结果返回时文档内容已变化则不应用结果。
     source: RunningSource,
     /// 完成后是否继续保存（`⌘S` 时启用了「保存时格式化」或「保存时修复问题」）。
     save: bool,
-    /// 是否只格式化选中的部分。
-    partial: bool,
+    /// 分段格式化的进度，全文任务为 None。
+    sections: Option<Box<Sections>>,
     /// 开始运行的时刻，用来决定何时在状态栏显示进度（[`SHOW_PROGRESS`]）。
     started: Instant,
     /// 状态栏是否已经显示「正在格式化…」。
@@ -188,6 +181,7 @@ impl FormatState {
             sender,
             receiver,
             next_lsp_token: 0,
+            code_actions: HashMap::new(),
         }
     }
 }
@@ -198,6 +192,8 @@ pub(in crate::app) struct CommitTool {
     task: Task,
     /// 文件的语言。
     language: &'static winc_syntax::Language,
+    /// 文件内容看不出缩进时使用的一级缩进和 Tab 宽度。
+    pub(in crate::app) indent: (Indent, usize),
     /// 设置中写的命令：项目设置优先于用户设置。
     configured: Option<String>,
     plugin: bool,
@@ -261,7 +257,7 @@ struct Launch {
     /// 完成后是否继续保存。
     save: bool,
     /// 只处理的区段；`None` 是整个文档。
-    range: Option<FormatRange>,
+    range: Option<Box<Sections>>,
     /// 送去格式化的内容。
     source: LaunchSource,
     line_ending: winc_core::LineEnding,
@@ -334,7 +330,7 @@ pub struct ToolAnswer {
     /// 完成后是否继续保存。
     pub save: bool,
     /// 仅处理的区段（格式化选中部分时）。
-    pub range: Option<FormatRange>,
+    pub(in crate::app) range: Option<Box<Sections>>,
     /// 记录用户选择的目录（见 `Approval::folder`）。
     pub folder: PathBuf,
     /// 询问的是项目设置中的命令时，命令的原文（见 `Approval::command`）。
@@ -346,12 +342,14 @@ pub struct ToolAnswer {
 impl App {
     /// 格式化当前文档（`⇧⌥F`、右键菜单中的「格式化文档」）。
     pub(in crate::app) fn format_active(&mut self) {
-        self.format_current(false);
+        self.format_current(Vec::new());
     }
 
     /// 格式化选中部分（右键菜单、命令面板）。
     pub(in crate::app) fn format_selection(&mut self) {
-        self.format_current(true);
+        if let Some(doc) = self.editor.active() {
+            self.format_current(vec![doc.selection.range()]);
+        }
     }
 
     /// 用 lint 工具修复当前文档中能自动修复的问题（右键菜单中的「修复问题」）。
@@ -361,31 +359,6 @@ impl App {
         };
         if let Err(e) = self.start(Task::Fix, id, false, None) {
             self.task_failed(Task::Fix, id, &e);
-        }
-    }
-
-    /// 格式化当前文档；`selection` 为 `true` 时只处理选中部分。
-    fn format_current(&mut self, selection: bool) {
-        let Some(doc) = self.editor.active() else {
-            return;
-        };
-        let id = doc.id;
-        let range = if selection {
-            let Some(rope) = doc.text().rope() else {
-                let error = FormatError::Unavailable(t!("format-file-too-large").to_owned());
-                self.task_failed(Task::Format, id, &error);
-                return;
-            };
-            Some(FormatRange::new(
-                rope,
-                doc.selection.from(),
-                doc.selection.to(),
-            ))
-        } else {
-            None
-        };
-        if let Err(e) = self.start(Task::Format, id, false, range) {
-            self.task_failed(Task::Format, id, &e);
         }
     }
 
@@ -403,11 +376,8 @@ impl App {
         if winc_backend::is_remote(path) {
             return None;
         }
-        let name = path.file_name()?.to_string_lossy();
-        let language = self.editor.detect_language(&name);
-        let excluded =
-            |config: &Config| (config.format_on_save_exclude.iter()).any(|l| l == language.id);
-        if excluded(&self.config) || project.is_some_and(excluded) {
+        let language = self.editor.detect_language(path);
+        if self.excluded_on_save(project, language.id) {
             return None;
         }
         let (configured, project, plugin) =
@@ -422,6 +392,7 @@ impl App {
         Some(CommitTool {
             task,
             language,
+            indent: self.editor.default_indentation(language),
             configured,
             project,
             plugin: plugin.is_some(),
@@ -436,14 +407,6 @@ impl App {
         let host = self.workspace_host();
         let host = host.as_ref().map(winc_backend::Target::as_str);
         host_command(&self.config, task, language, host).cloned()
-    }
-
-    /// 是否需要在保存（`⌘S`）前先修复、整理导入或格式化文档 `id`。
-    pub(in crate::app) fn prepares_on_save(&mut self, id: DocumentId) -> bool {
-        let project = self.project_format();
-        self.on_save_with(project.as_ref(), Task::Fix, id)
-            || self.organizes_on_save(project.as_ref(), id)
-            || self.on_save_with(project.as_ref(), Task::Format, id)
     }
 
     /// 是否需要在保存（`⌘S`）前对文档 `id` 先执行 `task`（见 [`App::on_save_with`]）。
@@ -546,48 +509,6 @@ impl App {
         self.local_project(&root)
     }
 
-    /// 执行保存时的修复、整理导入和格式化，之后保存。
-    ///
-    /// 先修复，再整理导入（前两步之后可能需要重新排版），最后格式化。全部完成或无法执行后再保存。
-    pub(in crate::app) fn format_then_save(&mut self, id: DocumentId) {
-        if self.on_save(Task::Fix, id) {
-            if let Err(e) = self.start(Task::Fix, id, true, None) {
-                self.save_step_done(Task::Fix, id, note_for(Task::Fix, e));
-            }
-        } else {
-            self.save_step_done(Task::Fix, id, None);
-        }
-    }
-
-    /// 处理保存前某一步的结束（完成或未能执行），`note` 为保存后要显示的提示。
-    ///
-    /// 修复后继续整理导入和格式化，最后执行保存。
-    fn save_step_done(&mut self, task: Task, id: DocumentId, note: Option<String>) {
-        if let Some(note) = note {
-            self.format.notes.push((id, note));
-        }
-        match task {
-            Task::Fix if self.organize_imports(id) => {}
-            Task::Fix => self.format_or_save(id),
-            Task::Format => self.save_with_notes(id),
-        }
-    }
-
-    /// 修复和整理导入都已结束：需要格式化时开始格式化，否则保存。
-    fn format_or_save(&mut self, id: DocumentId) {
-        if self.on_save(Task::Format, id) {
-            match self.start(Task::Format, id, true, None) {
-                Ok(()) => return,
-                Err(e) => {
-                    if let Some(note) = note_for(Task::Format, e) {
-                        self.format.notes.push((id, note));
-                    }
-                }
-            }
-        }
-        self.save_with_notes(id);
-    }
-
     /// 文档 `id` 已有任务在进行时返回 `true`，`save` 为 `true` 时该任务完成后继续保存。
     fn join_task(&mut self, id: DocumentId, save: bool) -> bool {
         if let Some(running) = self.format.running.iter_mut().find(|r| r.id == id) {
@@ -615,14 +536,18 @@ impl App {
         task: Task,
         id: DocumentId,
         save: bool,
-        range: Option<FormatRange>,
+        mut range: Option<Box<Sections>>,
     ) -> Result<(), FormatError> {
         if self.join_task(id, save) {
             return Ok(());
         }
 
         let project = self.project_format();
-        if save && let Some(folder) = self.project_on_save(project.as_ref(), task) {
+        // 保存接管手动格式化时只等待剩余区段，不启动项目设置中的保存操作。
+        if save
+            && range.is_none()
+            && let Some(folder) = self.project_on_save(project.as_ref(), task)
+        {
             match self.state.tool_choice(&folder) {
                 Some(true) => {}
                 // 不允许：本次保存仍正常进行，但不修复、不格式化，也不提示。
@@ -644,6 +569,12 @@ impl App {
         let Some(doc) = self.editor.document(id) else {
             return Err(FormatError::Cancelled);
         };
+        if range.as_ref().is_some_and(|r| r.revision != doc.revision) {
+            return Err(FormatError::Unavailable(t!(
+                "format-modified-during",
+                task = task.key()
+            )));
+        }
         let language = doc.highlighter.language();
         let is_large = doc.is_large();
         if task == Task::Format && range.is_none() && is_large {
@@ -666,7 +597,7 @@ impl App {
         if configured.is_none()
             && let Some(plugin) = self.plugin_formatter(task, language.id)
         {
-            return self.start_plugin_format(plugin.to_owned(), id, save, range.is_some());
+            return self.start_plugin_format(plugin.to_owned(), id, save, range);
         }
         // 读磁盘文件的命令在远端没有临时副本可用，读到的不是未保存的内容。
         if doc_path.as_deref().is_some_and(winc_backend::is_remote)
@@ -696,8 +627,9 @@ impl App {
             if configured.is_none() {
                 server = has_signs(task, language.id);
                 let step = lsp::task_step(task);
-                let selected = range.as_ref().map(FormatRange::chars);
-                if !server && self.start_lsp_task(step, id, sent.clone(), save, selected, None) {
+                if !server
+                    && self.start_lsp_task(step, id, sent.clone(), save, &mut range, None, None)
+                {
                     return Ok(());
                 }
             }
@@ -815,20 +747,24 @@ impl App {
             }
         }
 
+        if let Some(doc) = self.editor.document(id) {
+            plan.set_indent(doc.indent(), doc.tab_width(self.editor.tab_width));
+        }
+
         let cancel = Cancel::default();
         let (formatter, sender) = (self.format.formatter.clone(), self.format.sender.clone());
         let proxy = self.link.proxy.clone();
-        let timeout = if save { SAVE_TIMEOUT } else { TIMEOUT };
+        let (started, timeout) = selection::timing(save, range.as_deref());
         match source {
             LaunchSource::Rope(sent) => {
                 self.format.running.push(Running {
                     id,
                     task,
-                    organize: false,
+                    code_action: None,
                     source: RunningSource::Rope(sent.clone()),
                     save,
-                    partial: plan.is_restricted(),
-                    started: Instant::now(),
+                    sections: range,
+                    started,
                     shown: false,
                     cancel: cancel.clone(),
                     call: None,
@@ -838,7 +774,7 @@ impl App {
                     plan,
                     text: sent,
                     line_ending,
-                    timeout,
+                    timeout: timeout.saturating_sub(started.elapsed()),
                 };
                 // 格式化工具最长运行 `TIMEOUT`（30 秒），在单独的线程上等待，不占用共用的线程池。
                 winc_editor::background::spawn_blocking(move || {
@@ -854,7 +790,7 @@ impl App {
                 self.format.running.push(Running {
                     id,
                     task,
-                    organize: false,
+                    code_action: None,
                     source: RunningSource::Large {
                         revision,
                         line_ending,
@@ -862,8 +798,8 @@ impl App {
                         transform: false,
                     },
                     save,
-                    partial: false,
-                    started: Instant::now(),
+                    sections: None,
+                    started,
                     shown: false,
                     cancel: cancel.clone(),
                     call: None,
@@ -903,7 +839,7 @@ impl App {
         task: Task,
         id: DocumentId,
         save: bool,
-        range: Option<FormatRange>,
+        range: Option<Box<Sections>>,
         approval: Approval,
     ) -> Result<(), FormatError> {
         if self.window.handle.is_some() {
@@ -1010,7 +946,7 @@ impl App {
                 Some(need) => self.notify_missing_program(&need),
                 None => {}
             }
-            if launch.server && self.launch_lsp(&launch) {
+            if launch.server && self.launch_lsp(&mut launch) {
                 continue;
             }
             if let Err(e) = plan.and_then(|plan| self.launch(launch, plan)) {
@@ -1029,16 +965,29 @@ impl App {
     /// 处理文档 `id` 的格式化（修复）结果 `result`：应用修改并在状态栏提示。
     ///
     /// 作为保存流程一部分的任务，处理后继续保存流程。
-    fn formatting_done(&mut self, id: DocumentId, result: Result<FormatOutput, FormatError>) {
+    fn formatting_done(&mut self, id: DocumentId, mut result: Result<FormatOutput, FormatError>) {
         // 标签已关闭或任务已取消时，任务不在 `running` 中，丢弃结果。
         let Some(index) = self.format.running.iter().position(|r| r.id == id) else {
             return;
         };
         let running = self.format.running.remove(index);
-        if running.organize {
-            return self.imports_organized(id, running.source, result);
+        if let Some(kind) = running.code_action {
+            return self.save_code_action_done(id, &kind, running.source, result);
         }
         let task = running.task;
+        let partial = running.sections.is_some();
+        if let Some(mut sections) = running.sections
+            && let Ok(FormatOutput::Rope(formatted)) = &mut result
+        {
+            match sections.advance(formatted, running.started, running.save) {
+                Ok(true) => match self.start(task, id, running.save, Some(sections)) {
+                    Ok(()) => return,
+                    Err(e) => result = Err(e),
+                },
+                Ok(false) => {}
+                Err(e) => result = Err(e),
+            }
+        }
 
         let output = match result {
             Ok(output) => output,
@@ -1072,14 +1021,19 @@ impl App {
                 }
                 None => {
                     let tab_width = self.editor.tab_width;
-                    if let Some(doc) = self.editor.document_mut(id)
+                    let applied = if let Some(doc) = self.editor.document_mut(id)
                         && doc.revision == revision
+                        && doc.can_format_large()
+                        && !doc.in_provisional()
                     {
                         doc.line_ending = line_ending;
                         if let Some(to_tabs) = use_indent {
                             doc.use_indent(to_tabs, tab_width);
                         }
-                    }
+                        true
+                    } else {
+                        false
+                    };
                     self.relayout();
                     self.request_redraw();
                     if transform {
@@ -1088,7 +1042,7 @@ impl App {
                         }
                         return;
                     }
-                    (true, 0, t!("format-json-builtin").to_owned())
+                    (applied, 0, t!("format-json-builtin").to_owned())
                 }
             },
             _ => return,
@@ -1096,14 +1050,7 @@ impl App {
         let (key, count) = (task.key(), lines);
 
         if running.save {
-            let note = (applied && lines > 0).then(|| {
-                t!(
-                    "format-save-note",
-                    tool = tool.as_str(),
-                    task = key,
-                    count = count
-                )
-            });
+            let note = (applied && lines > 0).then(|| save_note(task, &tool, count));
             return self.save_step_done(task, id, note);
         }
 
@@ -1119,10 +1066,10 @@ impl App {
         self.flash(match (applied, lines, self.background_name(id)) {
             (false, _, None) => t!("format-modified-during", task = key),
             (false, _, Some(name)) => t!("format-modified-during-named", name = name, task = key),
-            (true, 0, None) if running.partial => clean_part.to_owned(),
+            (true, 0, None) if partial => clean_part.to_owned(),
             (true, 0, None) => clean.to_owned(),
             (true, 0, Some(name)) => clean_named(name),
-            (true, _, None) if running.partial => {
+            (true, _, None) if partial => {
                 t!(
                     "format-applied-selection",
                     tool = tool,
@@ -1213,37 +1160,6 @@ impl App {
         self.request_redraw();
     }
 
-    /// 保存文档 `id`，之后在状态栏提示修复、格式化的结果。
-    ///
-    /// 保存失败时只提示保存的错误。关闭标签或退出的流程正在等待本次保存时，保存成功后继续关闭，
-    /// 保存失败则放弃整个关闭流程（处理方式同直接保存失败）。
-    fn save_with_notes(&mut self, id: DocumentId) {
-        // 等待的是哪个文档由提示记着：另一个文档的保存不能取走它。
-        let awaited = |prompt: &mut SavePrompt| prompt.dirty.first().is_some_and(|d| d.0 == id);
-        let closing = self.format.then_close.take_if(awaited);
-        let (notes, others) = std::mem::take(&mut self.format.notes)
-            .into_iter()
-            .partition::<Vec<_>, _>(|(d, _)| *d == id);
-        self.format.notes = others;
-        let Some(name) = self.editor.document(id).map(|d| d.name().into_owned()) else {
-            self.plugin_command_save_done(id, false);
-            return;
-        };
-        if !self.save_document(id, None) {
-            self.plugin_command_save_done(id, false);
-            return;
-        }
-        if !notes.is_empty() {
-            let notes: Vec<String> = notes.into_iter().map(|(_, note)| note).collect();
-            let notes = notes.join(t!("format-note-separator"));
-            self.flash(t!("format-saved-with-notes", name = name, notes = notes));
-        }
-        self.plugin_command_save_done(id, true);
-        if let Some(prompt) = closing {
-            self.save_then_close(prompt);
-        }
-    }
-
     /// 是否已把格式化结果 `changes`（相对于送去格式化时的内容 `sent`）应用到文档 `id`。
     ///
     /// 滚动位置保持稳定：光标原先在屏幕上时，仍留在屏幕上的同一显示行；不在屏幕上时，
@@ -1303,6 +1219,7 @@ impl App {
         }
         self.format.planning.retain(|(d, _)| *d != id);
         self.format.notes.retain(|(d, _)| *d != id);
+        self.format.code_actions.remove(&id);
         // 等着这个文档保存的关闭流程一并放弃，否则之后的关闭请求都会被当作仍在进行。
         (self.format.then_close).take_if(|prompt| prompt.dirty.first().is_some_and(|d| d.0 == id));
     }
@@ -1316,6 +1233,7 @@ impl App {
         }
         self.format.planning.clear();
         self.format.notes.clear();
+        self.format.code_actions.clear();
     }
 
     /// 文档 `id` 是否正在格式化（修复），包括正在后台选择工具。
@@ -1328,7 +1246,13 @@ impl App {
     pub(crate) fn format_in_progress(&self) -> Option<&'static str> {
         let running = self.format.running.iter().find(|r| r.shown)?;
         Some(match running.task {
-            _ if running.organize => t!("workspace-status-organizing-imports"),
+            _ if running
+                .code_action
+                .as_deref()
+                .is_some_and(save::organizes_imports) =>
+            {
+                t!("workspace-status-organizing-imports")
+            }
             Task::Format => t!("workspace-status-formatting"),
             Task::Fix => t!("workspace-status-fixing"),
         })
@@ -1361,13 +1285,13 @@ impl App {
 
 /// 路径是否适合交由内置严格 RFC 8259 流式 JSON 格式化器处理。
 ///
-/// `.jsonc`/`.json5` 允许注释与尾逗号，`.jsonl`/`.ndjson` 为按行分隔的多条 JSON，均交由外部工具处理。
+/// `.json5` 允许注释与尾逗号，`.jsonl`/`.ndjson` 为按行分隔的多条 JSON，均交由外部工具处理。
 fn is_strict_json_path(path: Option<&Path>) -> bool {
     let ext = path
         .and_then(Path::extension)
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase);
-    !matches!(ext.as_deref(), Some("jsonc" | "json5" | "jsonl" | "ndjson"))
+    !matches!(ext.as_deref(), Some("json5" | "jsonl" | "ndjson"))
 }
 
 /// 返回未保存过、语言为 `language` 的文件交给格式化工具时使用的路径。
@@ -1427,8 +1351,9 @@ fn approval(plan: &Plan, root: Option<&Path>, project: Option<&str>) -> Option<A
 ///
 /// 工具不支持只处理所选内容，或命令中以相对路径写的程序不存在时返回 [`FormatError`]。
 fn fit(mut plan: Plan, launch: &Launch, formatter: &Formatter) -> Result<Plan, FormatError> {
-    if let Some(range) = &launch.range {
-        plan.restrict(range)?;
+    if let (Some(sections), LaunchSource::Rope(text)) = (&launch.range, &launch.source) {
+        let range = sections.current();
+        plan.restrict(&FormatRange::new(text, range.start, range.end))?;
     }
     // 命令中的相对路径指向不存在的程序时直接报错，无需询问能否运行。
     // 远端程序在运行前查找，此处无需额外向远端发送请求。
@@ -1442,23 +1367,6 @@ fn fit(mut plan: Plan, launch: &Launch, formatter: &Formatter) -> Result<Plan, F
         });
     }
     Ok(plan)
-}
-
-/// 返回保存前的修复或格式化没有开始、或失败时，保存后应显示的提示。
-///
-/// 无法执行（认不出语言、项目没有配置、没装工具）和已取消的情况不提示，返回 `None`。
-fn note_for(task: Task, error: FormatError) -> Option<String> {
-    match error {
-        FormatError::Unavailable(_)
-        | FormatError::Unset(_)
-        | FormatError::NoTool { .. }
-        | FormatError::Cancelled => None,
-        error => Some(t!(
-            "format-save-step-failed",
-            task = task.key(),
-            error = error.to_string()
-        )),
-    }
 }
 
 // 仅 Unix 上的测试使用：这些测试用 sh 脚本代替格式化工具，Git 相关的测试也只在 Unix 上运行。

@@ -13,6 +13,9 @@ terminal-tab-remote = { $name } ({ $host })
 terminal-new = New Terminal
 terminal-more = More Actions
 terminal-switch = Switch Terminal
+terminal-keep-running = Keep Running After Window Closes
+terminal-stop-keeping = Don’t Keep Running After Window Closes
+terminal-keep-failed = This terminal can’t keep running after the window closes
 terminal-module-disabled = The terminal module isn’t enabled
 
 ## Terminal helper
@@ -39,6 +42,14 @@ terminal-quoted-command = “{ $command }”
 terminal-command-failed = { $name } failed with exit code { $code } ({ $duration })
 terminal-command-finished = { $name } finished ({ $duration })
 terminal-command-copied = Command copied
+terminal-recent-dirs-placeholder = Filter recent directories…
+terminal-recent-dirs-count = { $count ->
+    [one] 1 directory
+   *[other] { $count } directories
+}
+terminal-recent-dirs-empty = No other recent directories in this terminal
+terminal-recent-dirs-busy = A program is running in the terminal
+terminal-recent-dirs-unavailable = No active terminal session
 terminal-output-restored = Output from the previous session
 terminal-no-failed-commands = No failed commands
 terminal-run-failed-diagnostic = Command failed: { $command }
@@ -100,8 +111,9 @@ terminal-paste-confirm = { $count ->
        *[other] Paste { $count } lines into the terminal?
     }
 terminal-paste-confirm-detail = The program in the terminal hasn’t enabled bracketed paste, so each line will run as a separate command right away.
-terminal-upload-started = Sending the clipboard to { $host }…
-terminal-upload-failed = Couldn’t send the clipboard to the remote host: { $error }
+terminal-upload-started = Sending files to { $host }…
+terminal-upload-failed = Couldn’t send files to the remote host: { $error }
+terminal-upload-other-host = Files on another host can’t be sent to this terminal
 terminal-upload-folder = Folders can’t be pasted into a remote terminal: { $name }
 terminal-upload-too-large = { $size } is too large to send to the remote host ({ $limit } at most)
 terminal-upload-no-image = Couldn’t read the image on the clipboard
@@ -113,6 +125,8 @@ terminal-image-saved-elsewhere = Saved the clipboard image to { $path }
 ## 运行配置。
 
 terminal-shell-select = Select Shell
+terminal-run-menu = Run
+terminal-run-init = Initialize Run Configurations
 terminal-run-select = Select Run Configuration
 terminal-run-again = Run Again
 terminal-run-confirm = Run “{ $name }”?
@@ -121,6 +135,13 @@ terminal-run-confirm-detected = Winc generated this command from the project’s
 terminal-run-confirm-command = Command: { $command }
 terminal-run-confirm-cwd = Working directory: { $cwd }
 terminal-run-confirm-env = Environment variable: { $variable }
+terminal-run-confirm-env-file = Environment file: { $path }
+terminal-run-env-file-remote = This remote connection cannot securely pass variables from “{ $path }”
+terminal-run-env-file-outside = The environment file “{ $path }” must be inside the project folder
+terminal-run-env-file-read = Cannot read environment file “{ $path }”: { $error }
+terminal-run-env-file-encoding = Save the environment file “{ $path }” as UTF-8
+terminal-run-env-file-invalid = Invalid line { $line } in “{ $path }”. Use KEY=VALUE
+terminal-run-config-gone = Run configuration “{ $name }” was not found
 terminal-run-confirm-action = Run
 terminal-python-confirm = Load this project’s Python environment in terminals?
 terminal-python-confirm-detail = The environment is at { $path }. Once loaded, its programs run ahead of system commands with the same name. Load it only if you trust this project.

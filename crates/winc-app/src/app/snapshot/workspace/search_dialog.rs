@@ -50,6 +50,22 @@ fn replace_all_in_files_ignores_the_search_dialog() {
     }
 }
 
+#[test]
+fn regex_prefill_keeps_the_selected_match_and_uses_the_destination_mode() {
+    let mut app = blank_app(false);
+    app.editor.open_untitled_with("example", "[甲] [甲]");
+    app.state.search_regex = true;
+    app.apply_saved_search_options();
+    app.select(7, 4);
+    app.open_search(false);
+    assert_eq!(app.bars.search.current_match(), Some((4, 7)));
+
+    // 无目录窗口的跨文件查找转入侧栏，按侧栏的选项转义。
+    app.search_dialog.regex = false;
+    app.open_search_dialog();
+    assert_eq!(app.panels.global.query.text(), r"\[甲\]");
+}
+
 /// 当前文件查找（含无工作区的未命名文档）可直接停靠到底部「搜索」面板，并支持复制全部匹配行
 /// 与在编辑器中打开结果。
 #[test]
@@ -61,10 +77,19 @@ fn dock_find_in_current_file_works_on_untitled_and_exports_or_copies() {
         "INFO boot\nERROR first ERROR repeat\nWARN skip\nERROR second\n",
     );
     app.open_search(false);
+    app.bars.find.input.set_text("ERROR");
     app.bars.search.query = "ERROR".to_owned();
     app.search_changed();
 
+    // 另一窗口清空历史后，停靠和关闭查询框都不能把原词写回。
+    app.state.remember_search("ERROR");
+    let mut stored = app.state.clone();
+    stored.search_history.clear();
+    app.state_stored(app.store.state_requests, stored, None);
     app.dock_find_in_current_file();
+    app.set_focus(Focus::SearchDialog);
+    app.search_dialog_escape();
+    assert!(app.state.search_history.is_empty());
     app.search_dialog.engine.wait();
     app.poll_search_dialog(Instant::now());
 
@@ -75,8 +100,9 @@ fn dock_find_in_current_file_works_on_untitled_and_exports_or_copies() {
         crate::app::workspace::search_dialog::SearchScope::File
     );
     assert_eq!(app.search_dialog.hits.len(), 3);
+    app.copy_all_docked_results();
     assert_eq!(
-        app.collect_engine_lines(&app.search_dialog.engine),
+        app.clipboard.copied.as_deref().unwrap(),
         "ERROR first ERROR repeat\nERROR second"
     );
 
@@ -96,7 +122,7 @@ fn dock_find_in_current_file_works_on_untitled_and_exports_or_copies() {
     assert!(!exported.contains("WARN skip"));
 }
 
-/// 指定目录查找只返回该目录下的匹配，停靠到底部面板后可导出到编辑器。
+/// 从历史中重新搜索仍限定在指定目录，不改动侧栏查询；停靠后可导出到编辑器。
 #[test]
 fn open_search_dialog_in_dir_scopes_results_and_docks_to_panel() {
     let dir = search_folder("search-dialog-dir-dock");
@@ -109,19 +135,31 @@ fn open_search_dialog_in_dir_scopes_results_and_docks_to_panel() {
 
     let mut app = app_with(&dir, false);
     paint(&mut app);
+    app.state.remember_search("needle");
+    app.panels.global.query.set_text("other");
     app.open_search_dialog_in_dir(sub_a.clone());
-    app.search_dialog.query.set_text("needle");
-    app.search_dialog_changed(true);
+    app.toggle_search_mask();
+    let button = app.search_dialog_parts().history;
+    click(
+        &mut app,
+        (button.x + button.w / 2.0, button.y + button.h / 2.0),
+    );
+    // 另一窗口刚写入一条历史，仍应使用菜单打开时显示的查询。
+    app.state.remember_search("other");
+    app.run_menu_command(MenuCommand::PickSearchHistory(0));
+    assert_eq!(app.focus, Focus::SearchDialog);
+    assert_eq!(app.panels.global.query.text(), "other");
     app.search_dialog.engine.wait();
     app.poll_search_dialog(Instant::now());
 
+    // 清空历史不能清掉当前结果，停靠时关闭浮窗也不能重新保存已清除的查询。
+    app.clear_search_history();
     app.dock_search_results();
+    assert!(app.state.search_history.is_empty());
     assert!(app.docked_search_shown());
     assert_eq!(app.search_dialog.hits.len(), 1);
-    assert_eq!(
-        app.collect_engine_lines(&app.search_dialog.engine),
-        "needle in alpha"
-    );
+    app.copy_all_docked_results();
+    assert_eq!(app.clipboard.copied.as_deref().unwrap(), "needle in alpha");
 
     app.open_docked_results_in_editor();
     let exported = app
@@ -332,7 +370,8 @@ fn search_dialog_tracks_the_sidebar_directory_and_open_files_scope() {
         app.open_search_dialog_from_panel();
         app.search_dialog.engine.wait();
         app.poll_search_dialog(Instant::now());
-        let lines = app.collect_engine_lines(&app.search_dialog.engine);
+        app.copy_all_docked_results();
+        let lines = app.clipboard.copied.take().unwrap_or_default();
         app.close_search_dialog();
         lines
     };

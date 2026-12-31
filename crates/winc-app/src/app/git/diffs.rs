@@ -215,15 +215,15 @@ pub(super) fn prepare(
             let bytes = staged(path)?;
             let language = snapshot
                 .as_ref()
-                .map_or_else(|| winc_syntax::detect(&name), |s| s.language);
+                .map_or_else(|| winc_editor::file_language(path), |s| s.language);
             let known = snapshot.map(|s| s.encoding);
             let decoded = bytes.map(|b| checked_text(&b, &name, known)).transpose()?;
             let title = index_title(decoded.is_some());
             let (text, encoding) = decoded.unzip();
-            (text, encoding.or(known), title, language)
+            (text.map(Rope::from), encoding.or(known), title, language)
         }
         (_, Some(s)) => (
-            Some(s.text.to_string()),
+            Some(s.text),
             Some(s.encoding),
             worktree_title(s.dirty),
             s.language,
@@ -235,7 +235,12 @@ pub(super) fn prepare(
             } else {
                 t!("git-diff-side-worktree-deleted")
             };
-            (text, encoding, title, winc_syntax::detect(&name))
+            (
+                text.map(Rope::from),
+                encoding,
+                title,
+                winc_editor::file_language(path),
+            )
         }
     };
     let old = left
@@ -251,8 +256,9 @@ pub(super) fn prepare(
     if kind != DiffKind::Unstaged {
         left = left.with_blame(BlameSource::commit(root, old_path, oid.unwrap_or("HEAD")));
     }
-    let mut right = DiffSide::new(title, new.as_deref().unwrap_or(""), editable, language)
-        .with_missing(new.is_none());
+    let missing = new.is_none();
+    let mut right = DiffSide::from_rope(title, new.unwrap_or_default(), editable, language)
+        .with_missing(missing);
     if worktree && let Some(encoding) = encoding {
         right = right.with_blame(BlameSource::worktree(root, path, encoding));
     }
@@ -481,6 +487,7 @@ impl App {
     ///
     /// 暂存区视图中按选中的一行所在的组，分别显示暂存的更改和未暂存的更改（见 [`DiffKind`]）。
     pub(in crate::app) fn git_preview_changes(&mut self, path: &Path) {
+        self.make_room_for_editor();
         let kind = self.commit_diff_kind(path);
         // 合并差异视图（`git.combinedDiff`）：滚到这个文件那一段，焦点留在列表里。
         if self.config.git_combined_diff == Some(true) {

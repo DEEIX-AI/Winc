@@ -7,6 +7,7 @@
 //! 直接跳过。
 
 mod integration;
+mod keep;
 #[cfg(unix)]
 mod pty;
 #[cfg(windows)]
@@ -23,6 +24,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use keep::Keep;
 use pty::{Command, Pty};
 use remote::Remote;
 use winc_pty::Terminal;
@@ -63,7 +65,7 @@ const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
 ///
 /// 500 ms 取自调参：响应 SIGHUP 的程序一般在一个轮询周期内退出。
 const HANGUP_GRACE: Duration = Duration::from_millis(500);
-/// 关掉的终端里 shell 已经回收、前台作业还在时，检查前台作业是否退出的间隔。
+/// 关掉终端后，排空输出和检查前台作业是否退出的间隔。
 ///
 /// 作业不是辅助进程的子进程，退出时没有 SIGCHLD，只能按 50 ms 的间隔查看。
 const JOB_POLL: Duration = Duration::from_millis(50);
@@ -98,7 +100,7 @@ struct Tab {
     eof: bool,
     /// 读到了、这一轮的工作量用完时还没交给终端仿真的输出，下一轮先处理。
     unfed: Vec<u8>,
-    /// 本地进程已回收，等最后的输出处理完后再报告退出码和信号。
+    /// 本地或远端程序已结束，等最后的输出和事件处理完后再报告退出码和信号。
     exit: Option<(i32, Option<u8>)>,
     /// 开始等待同步输出结束的时刻；不在同步中时为 `None`。
     sync_since: Option<Instant>,
@@ -121,6 +123,10 @@ struct Tab {
     record: Option<PathBuf>,
     /// 程序在远端主机上运行时的传送状态，这时没有 `pty`。程序结束或连接断开以后为 `None`。
     remote: Option<Remote>,
+    /// 启动的程序的路径。
+    program: Vec<u8>,
+    /// 主程序退出后保留终端的状态，见 [`ToHelper::Keep`]。
+    keep: Option<Keep>,
 }
 
 impl Tab {
@@ -144,6 +150,8 @@ impl Tab {
             banner,
             record,
             remote: None,
+            program: Vec::new(),
+            keep: None,
         }
     }
 
@@ -152,13 +160,26 @@ impl Tab {
         self.pty.is_some() || self.remote.is_some()
     }
 
-    /// 程序以 `code` 退出：结束 `banner` 开始的命令块，丢弃没写出去的输入。
-    fn exited(&mut self, code: i32) {
-        if self.banner {
-            self.term.feed(format!("\x1b]133;D;{code}\x07").as_bytes());
+    /// 主程序收到退出通知后可能关闭标签，依赖来源终端的打开请求必须先送达。
+    fn collect_events(&mut self, id: u16, messages: &mut Vec<FromHelper>) {
+        let exit = self.exit.take_if(|_| self.unfed.is_empty());
+        if let Some((code, _)) = exit {
+            if self.banner {
+                self.term.feed(format!("\x1b]133;D;{code}\x07").as_bytes());
+            }
+            self.term.process_exited();
+            self.input.clear();
         }
-        self.term.process_exited();
-        self.input.clear();
+        for event in coalesce(self.term.take_events()) {
+            messages.push(FromHelper::Event { tab: id, event });
+        }
+        if let Some((code, signal)) = exit {
+            messages.push(FromHelper::Exited {
+                tab: id,
+                code,
+                signal,
+            });
+        }
     }
 }
 
@@ -174,6 +195,9 @@ struct Closing {
     ///
     /// 回收以后再查 `try_wait` 拿不到状态，因此单独记下：`kill` 只发给进程组。
     reaped: bool,
+    /// 从端关闭后停止轮询，避免 POLLHUP 反复唤醒。
+    #[cfg(unix)]
+    eof: bool,
     /// 到这个时刻仍未退出就发 SIGKILL；已经发过时为 `None`。
     kill_at: Option<Instant>,
 }
@@ -191,6 +215,8 @@ struct Helper {
     theme: Option<Theme>,
     /// 是否新建过终端；没有开过终端时 stdin 结束才退出。
     spawned: bool,
+    /// 主程序已经退出，只为保留的终端继续运行。
+    detached: bool,
     /// SIGCHLD 的自写管道。
     #[cfg(unix)]
     children: OwnedFd,
@@ -213,12 +239,15 @@ pub fn run() -> io::Result<()> {
         out: Vec::new(),
         theme: None,
         spawned: false,
+        detached: false,
         #[cfg(unix)]
         children: pty::child_signals()?,
         buf: vec![0; READ_CHUNK],
     };
     #[cfg(windows)]
     {
+        // 控制台沿用这个目录：继承的可能是安装目录，保留终端期间会占用它。
+        let _ = std::env::set_current_dir(std::env::temp_dir());
         pty::restore_ctrl_c();
         pty::read_stdin_in_background();
     }
@@ -230,10 +259,13 @@ pub fn run() -> io::Result<()> {
     helper.flush()?;
 
     let result = loop {
-        match helper.turn() {
-            Ok(true) => {}
-            Ok(false) => break Ok(()),
-            Err(error) => break Err(error),
+        let ended = match helper.turn() {
+            Ok(true) => continue,
+            Ok(false) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if !helper.detach() {
+            break ended;
         }
     };
     helper.finish();
@@ -254,6 +286,8 @@ impl Helper {
             pty,
             job,
             reaped: false,
+            #[cfg(unix)]
+            eof: false,
             kill_at: Some(Instant::now() + HANGUP_GRACE),
         });
     }
@@ -265,8 +299,8 @@ impl Helper {
     fn finish(&mut self) {
         let tabs = std::mem::take(&mut self.tabs);
         tabs.values().for_each(record);
-        for pty in tabs.into_values().filter_map(|tab| tab.pty) {
-            self.close(pty);
+        for (id, tab) in tabs {
+            self.release(id, tab, false);
         }
         let deadline = Instant::now() + FINISH_WAIT;
         loop {
@@ -280,10 +314,13 @@ impl Helper {
     }
 
     fn send(&mut self, message: &FromHelper) {
-        message.encode(&mut self.out);
+        if !self.relay(message) {
+            message.encode(&mut self.out);
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        self.flush_links();
         if !self.out.is_empty() {
             let mut stdout = io::stdout().lock();
             stdout.write_all(&self.out)?;
@@ -301,12 +338,12 @@ impl Helper {
     fn turn(&mut self) -> io::Result<bool> {
         let timeout = self.timeout();
         pty::wait((timeout >= 0).then(|| Duration::from_millis(timeout as u64)));
-        if pty::stdin_pending() && !self.read_messages()? {
+        if !self.detached && pty::stdin_pending() && !self.read_messages()? {
             return Ok(false);
         }
         let mut ended = Vec::new();
         for (&id, tab) in &mut self.tabs {
-            if !tab.eof && tab.remote.is_none() {
+            if !tab.eof && tab.remote.is_none() && !tab.paused() {
                 read_output(tab, &mut self.buf, READ_BUDGET);
                 if tab.eof {
                     ended.push(id);
@@ -319,6 +356,7 @@ impl Helper {
         // 退出不另外通知：每一轮都看一遍（终端只有几个，查询不阻塞）。
         self.reap();
         self.report_disconnected(ended);
+        self.serve_links();
         self.update_remote();
         self.settle_closing();
         self.kill_overdue();
@@ -328,9 +366,9 @@ impl Helper {
         // 的上限）留到下一轮，不等下一次唤醒。
         let unread = |tab: &Tab| {
             let waiting = !tab.eof && tab.pty.as_ref().is_some_and(pty::Pty::has_output);
-            waiting || !tab.unfed.is_empty()
+            !tab.paused() && (waiting || !tab.unfed.is_empty())
         };
-        if pty::stdin_pending() || self.tabs.values().any(unread) {
+        if !self.detached && pty::stdin_pending() || self.tabs.values().any(unread) {
             pty::wake();
         }
 
@@ -343,14 +381,14 @@ impl Helper {
     #[cfg(unix)]
     fn turn(&mut self) -> io::Result<bool> {
         let mut fds = vec![
-            pollfd(0, libc::POLLIN),
+            pollfd(if self.detached { -1 } else { 0 }, libc::POLLIN),
             pollfd(self.children.as_raw_fd(), libc::POLLIN),
         ];
         let mut ids = Vec::new();
         for (&id, tab) in &self.tabs {
             let Some(pty) = &tab.pty else { continue };
             let mut events = 0;
-            if !tab.eof {
+            if !tab.eof && !tab.paused() {
                 events |= libc::POLLIN;
             }
             if !tab.input.is_empty() {
@@ -360,6 +398,15 @@ impl Helper {
                 fds.push(pollfd(pty.fd(), events));
                 ids.push(id);
             }
+        }
+        // 放在带标签号的描述符之后，仅用来唤醒循环，输出由 settle_closing 排空。
+        for closing in &self.closing {
+            if !closing.eof {
+                fds.push(pollfd(closing.pty.fd(), libc::POLLIN));
+            }
+        }
+        for tab in self.tabs.values() {
+            tab.poll_link(self.detached, &mut fds);
         }
         pty::poll(&mut fds, self.timeout())?;
 
@@ -378,7 +425,7 @@ impl Helper {
                     write_input(tab);
                 }
                 let readable = fd.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0;
-                if readable || !tab.unfed.is_empty() {
+                if !tab.paused() && (readable || !tab.unfed.is_empty()) {
                     let budget = if tab.credit {
                         READ_BUDGET
                     } else {
@@ -391,6 +438,7 @@ impl Helper {
         if children_exited {
             self.reap();
         }
+        self.serve_links();
         self.update_remote();
         self.settle_closing();
         self.kill_overdue();
@@ -402,8 +450,8 @@ impl Helper {
 
     /// 返回 `poll` 最多等待的毫秒数。
     ///
-    /// 取同步输出、SIGKILL、前台作业（[`JOB_POLL`]）和前台进程查询各期限中最近的一个，上限 1000 加
-    /// 1 毫秒（加 1 避免 0 被当作一直等待）；没有期限时返回 -1，表示一直等待。
+    /// 取同步输出、SIGKILL、前台作业（[`JOB_POLL`]）、前台进程查询和保留的终端的地址各期限中最近的
+    /// 一个，上限 60000 加 1 毫秒（加 1 避免 0 被当作一直等待），没有期限时返回 -1，表示一直等待。
     fn timeout(&self) -> i32 {
         let now = Instant::now();
         let sync = self
@@ -413,23 +461,29 @@ impl Helper {
             .filter_map(|t| t.sync_since.map(|s| s + SYNC_TIMEOUT));
         let kills = self.closing.iter().filter_map(|c| c.kill_at);
         let stops = (self.tabs.values()).filter_map(|t| t.stopping.map(|(_, at)| at));
-        let jobs = (self.closing.iter())
-            .filter(|c| c.reaped)
-            .map(|_| now + JOB_POLL);
+        // Unix 上退出前可能仍在写终端，尚无 SIGCHLD。Windows 的输出由读线程处理。
+        let jobs = self
+            .closing
+            .iter()
+            .any(|c| cfg!(unix) || c.reaped)
+            .then_some(now + JOB_POLL);
         let processes = (self.tabs.values())
             .filter(|t| t.process_due)
             .map(|t| t.process_checked.map_or(now, |at| at + PROCESS_INTERVAL));
         // 上一轮没处理完的输出：不等新的输出，马上再来一轮。
-        let unfed = (self.tabs.values().any(|t| !t.unfed.is_empty())).then_some(now);
+        let unfed = |t: &Tab| !t.unfed.is_empty() && !t.paused();
+        let unfed = self.tabs.values().any(unfed).then_some(now);
+        let checks = (self.tabs.values().filter(|_| self.detached)).filter_map(Tab::next_check);
         match sync
             .chain(unfed)
             .chain(kills)
             .chain(stops)
             .chain(jobs)
             .chain(processes)
+            .chain(checks)
             .min()
         {
-            Some(at) => at.saturating_duration_since(now).as_millis().min(1000) as i32 + 1,
+            Some(at) => at.saturating_duration_since(now).as_millis().min(60_000) as i32 + 1,
             None => -1,
         }
     }
@@ -471,20 +525,31 @@ impl Helper {
                 banner,
                 replay,
                 record,
-            } => self.spawn(
-                tab,
-                program,
-                args,
-                login,
-                &cwd,
-                env,
-                scrollback,
-                size,
-                integration,
-                &banner,
-                &replay,
-                record.map(path_of),
-            ),
+                keep,
+            } => {
+                let (record, keep) = (record.map(path_of), keep.map(path_of));
+                if self.attach(tab, keep.as_ref(), scrollback, size, record.clone()) {
+                    return;
+                }
+                self.spawn(
+                    tab,
+                    program,
+                    args,
+                    login,
+                    &cwd,
+                    env,
+                    scrollback,
+                    size,
+                    integration,
+                    &banner,
+                    &replay,
+                    record,
+                );
+                if keep.is_some() {
+                    self.keep(tab, keep);
+                }
+            }
+            ToHelper::Keep { tab, endpoint } => self.keep(tab, endpoint.map(path_of)),
             ToHelper::Input { tab, bytes, rest } => {
                 let Some(tab) = self.tabs.get_mut(&tab) else {
                     return;
@@ -523,6 +588,7 @@ impl Helper {
             ToHelper::Clear { tab } => {
                 if let Some(tab) = self.tabs.get_mut(&tab) {
                     tab.term.clear();
+                    Self::clear_kept(tab);
                 }
             }
             ToHelper::Record { tab, save } => {
@@ -535,14 +601,8 @@ impl Helper {
                 }
             }
             ToHelper::Close { tab } => {
-                if let Some(Tab { pty, remote, .. }) = self.tabs.remove(&tab) {
-                    if let Some(pty) = pty {
-                        self.close(pty);
-                    }
-                    if remote.is_some() {
-                        let request = RemoteRequest::Close;
-                        self.send(&FromHelper::Remote { tab, request });
-                    }
+                if let Some(closed) = self.tabs.remove(&tab) {
+                    self.release(tab, closed, true);
                 }
             }
             ToHelper::Stop { tab } => {
@@ -653,7 +713,13 @@ impl Helper {
             None
         };
         // 远端主机上的 shell：脚本已在那台主机上，这里只生成随机数。
-        let nonce = nonce.or_else(|| integration::inject_remote(&path, &mut args));
+        let nonces = nonce
+            .map(|nonce| integration::Nonces {
+                nonce,
+                browser: None,
+                editor: None,
+            })
+            .or_else(|| integration::inject_remote(&path, &mut args));
         #[cfg(windows)]
         if integration::is_wsl(&path) {
             integration::forward_to_wsl(&mut env);
@@ -692,10 +758,11 @@ impl Helper {
                 #[cfg(not(windows))]
                 let repaints = false;
                 #[cfg_attr(not(windows), allow(unused_mut))]
-                let mut term = self.terminal(size, scrollback, banner, (replay, repaints), nonce);
+                let mut term = self.terminal(size, scrollback, banner, (replay, repaints), nonces);
                 #[cfg(windows)]
                 term.set_msys(msys);
-                let tab = Tab::new(term, Some(pty), !banner.is_empty(), record);
+                let mut tab = Tab::new(term, Some(pty), !banner.is_empty(), record);
+                tab.program = path;
                 self.tabs.insert(id, tab);
                 self.spawned = true;
             }
@@ -729,7 +796,7 @@ impl Helper {
         scrollback: u32,
         banner: &[u8],
         (replay, repaints): (&[u8], bool),
-        nonce: Option<String>,
+        nonces: Option<integration::Nonces>,
     ) -> Terminal {
         let mut term = Terminal::new(
             usize::from(size.cols),
@@ -740,8 +807,14 @@ impl Helper {
         term.set_theme(self.theme);
         restore_output(&mut term, replay, repaints);
         term.feed(banner);
-        if let Some(nonce) = nonce {
-            term.set_nonce(nonce);
+        if let Some(nonces) = nonces {
+            term.set_nonce(nonces.nonce);
+            if let Some(browser) = nonces.browser {
+                term.set_browser_nonce(browser);
+            }
+            if let Some(editor) = nonces.editor {
+                term.set_editor_nonce(editor);
+            }
         }
         term
     }
@@ -762,14 +835,8 @@ impl Helper {
             }
             // Unix 只收到一次退出通知。关闭主端前取出剩余字节，限制后台进程仍在写入时的读取量。
             #[cfg(unix)]
-            while !tab.eof && tab.unfed.len() < READ_BUDGET {
-                let want = self.buf.len().min(READ_BUDGET - tab.unfed.len());
-                match pty.read(&mut self.buf[..want]) {
-                    Ok(0) => break,
-                    Ok(n) => tab.unfed.extend_from_slice(&self.buf[..n]),
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                    Err(_) => break,
-                }
+            if !tab.eof {
+                tab.eof = drain_output(pty, &mut self.buf, Some(&mut tab.unfed));
             }
             tab.exit = Some(exit);
             tab.input.clear();
@@ -781,6 +848,8 @@ impl Helper {
                     pty,
                     job,
                     reaped: true,
+                    #[cfg(unix)]
+                    eof: tab.eof,
                     kill_at: Some(at),
                 });
             }
@@ -806,6 +875,11 @@ impl Helper {
     /// SIGCHLD，不能只在 [`Helper::reap`] 里看。关闭的终端只有几个，`waitpid` 不阻塞。
     fn settle_closing(&mut self) {
         self.closing.retain_mut(|closing| {
+            // 终端已从 tabs 移除。macOS 可能等主端取走最后的输出才让进程退出。
+            #[cfg(unix)]
+            if !closing.eof {
+                closing.eof = drain_output(&closing.pty, &mut self.buf, None);
+            }
             closing.reaped = closing.reaped || closing.pty.try_wait().is_some();
             !closing.reaped
                 || closing.job.is_some_and(pty::job_alive)
@@ -870,21 +944,10 @@ impl Helper {
         let mut messages = Vec::new();
 
         for (&id, tab) in &mut self.tabs {
-            if let Some((code, signal)) = tab.exit {
+            if tab.exit.is_some() && !tab.unfed.is_empty() {
                 read_output(tab, &mut self.buf, READ_BUDGET);
-                if tab.unfed.is_empty() {
-                    tab.exit = None;
-                    tab.exited(code);
-                    messages.push(FromHelper::Exited {
-                        tab: id,
-                        code,
-                        signal,
-                    });
-                }
             }
-            for event in coalesce(tab.term.take_events()) {
-                messages.push(FromHelper::Event { tab: id, event });
-            }
+            tab.collect_events(id, &mut messages);
             // 命令块不等额度，变了就发：后台标签没有额度，它的命令结束时也要知道。重排、清回滚以后
             // 行号变了、那一帧还没发出去时标上 `early`，主程序等那一帧到了再换上。
             if let Some(blocks) = tab.term.take_blocks() {
@@ -899,6 +962,7 @@ impl Helper {
             // 程序一直查询又不读回答（`yes $'\e[6n'`）时，回答和输入一样有上限。
             if !responses.is_empty()
                 && tab.running()
+                && !tab.watched()
                 && tab.input.len() + responses.len() <= MAX_PENDING_INPUT
             {
                 tab.input.extend(&responses);
@@ -1125,6 +1189,28 @@ fn feed(term: &mut Terminal, bytes: &[u8], total: &mut usize, budget: usize) -> 
     fed
 }
 
+/// 非阻塞地取走终端退出时的输出。仍有标签时留给仿真处理，标签已关闭时丢弃。
+/// 返回是否应停止轮询。每轮限量，避免持续写入的后台进程拖住其他终端。
+#[cfg(unix)]
+fn drain_output(pty: &Pty, buf: &mut [u8], mut pending: Option<&mut Vec<u8>>) -> bool {
+    let mut left = READ_BUDGET.saturating_sub(pending.as_ref().map_or(0, |bytes| bytes.len()));
+    while left > 0 {
+        let want = left.min(buf.len());
+        match pty.read(&mut buf[..want]) {
+            Ok(0) => return true,
+            Ok(n) => {
+                if let Some(bytes) = &mut pending {
+                    bytes.extend_from_slice(&buf[..n]);
+                }
+                left -= n;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return e.kind() != io::ErrorKind::WouldBlock,
+        }
+    }
+    false
+}
+
 /// 把伪终端里现有的输出交给终端仿真，一轮的工作量最多 `budget`，读到结尾时标记 [`Tab::eof`]。
 fn read_output(tab: &mut Tab, buf: &mut [u8], budget: usize) {
     if feed_output(tab, buf, budget) {
@@ -1141,19 +1227,24 @@ fn feed_output(tab: &mut Tab, buf: &mut [u8], budget: usize) -> bool {
     if !tab.unfed.is_empty() {
         let pending = std::mem::take(&mut tab.unfed);
         let fed = feed(&mut tab.term, &pending, &mut total, budget);
+        tab.forward(&pending[..fed]);
+        if let Some(remote) = &mut tab.remote {
+            remote.requests.push(RemoteRequest::Read(fed as u32));
+        }
         if fed < pending.len() {
             tab.unfed = pending[fed..].to_vec();
             return false;
         }
     }
-    let Some(pty) = &tab.pty else { return false };
     while total < budget {
+        let Some(pty) = &tab.pty else { return false };
         // 一次读取不超过剩余的工作量，读到的输出基本都能在这一轮处理完，不必留到 `unfed`。
         let want = (budget - total).clamp(FEED_PIECE, buf.len());
         match pty.read(&mut buf[..want]) {
             Ok(0) => return true,
             Ok(n) => {
                 let fed = feed(&mut tab.term, &buf[..n], &mut total, budget);
+                tab.forward(&buf[..fed]);
                 tab.unfed.extend_from_slice(&buf[fed..n]);
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
@@ -1182,11 +1273,7 @@ fn restore_output(term: &mut Terminal, replay: &[u8], repaints: bool) {
 /// 先把按旧尺寸输出、已经读到的内容交给终端仿真，再改尺寸，回滚缓冲中的行留在原处（见
 /// [`Terminal::resize_keeping_history`]）。读到结尾的情况留给下一轮的 [`read_output`] 报告。
 fn resize(tab: &mut Tab, size: Size, buf: &mut [u8]) {
-    #[cfg(windows)]
-    let repaints = tab.pty.as_ref().is_some_and(Pty::repaints_on_resize);
-    #[cfg(not(windows))]
-    let repaints = false;
-    if repaints {
+    if tab.repaints() {
         feed_output(tab, buf, READ_BUDGET);
         tab.term.resize_keeping_history(size);
     } else {

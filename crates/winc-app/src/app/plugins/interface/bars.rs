@@ -331,6 +331,7 @@ impl App {
                 .plugins
                 .as_ref()
                 .map_or(&[], |plugins| plugins.interface.right_rects.as_slice()),
+            ButtonLocation::GitCommit => &[],
             _ if self.showing_background_pane() => &[],
             ButtonLocation::TabBar => self
                 .plugins

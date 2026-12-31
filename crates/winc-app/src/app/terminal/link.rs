@@ -12,7 +12,6 @@ use super::App;
 use super::helper::{bytes_path, reported_path};
 use super::locate::{location_across, position, url_across};
 use super::tab::{TermTab, cells_text, col_at, logical_text};
-use crate::app::NoticeKind;
 use crate::app::plugins::problems::char_column;
 use crate::system;
 use cpui_render::Rect;
@@ -200,7 +199,7 @@ fn osc8_at(
             && line.is_none()
         {
             let label = cells_text(text, start, end);
-            (*line, *col) = match goto::split_position(&label) {
+            (*line, *col) = match goto::split_position(label) {
                 (name, Some(pos)) if Path::new(name.trim()).file_name() == path.file_name() => {
                     line_col(Some(pos))
                 }
@@ -319,6 +318,28 @@ fn plugin_problem_at(tab: &TermTab, text: &str, col: usize) -> Option<(usize, us
 }
 
 impl App {
+    /// 返回窗口坐标 `(x, y)` 处的终端链接；`held` 为真时匹配需要按住修饰键才识别的裸文件名。
+    pub(in crate::app) fn terminal_link_at(&self, x: f32, y: f32, held: bool) -> Option<TermLink> {
+        let view = self.terminal_view();
+        // 吸顶的命令行、折起的那一行底下的字看不见，不认链接。
+        if !view.contains(x, y) || !self.terminal_shows_line(y) {
+            return None;
+        }
+        let point = self.terminal_point(x, y, false)?;
+        let tab = self.terminal.tab()?;
+        let root = self.terminal_root(tab.id);
+        let root = root.as_deref();
+        let exists = |path: &Path, explicit| self.terminal_target(root, path, explicit);
+        let (start, end, target) = link_at(tab, point.line, point.col, root, held, &exists)?;
+        Some(TermLink {
+            tab: tab.id,
+            line: point.line,
+            start,
+            end,
+            target,
+        })
+    }
+
     /// 鼠标动了或者修饰键变了：鼠标在网格上时认鼠标下的链接；按住 ⌘（别的系统上是 Ctrl）时
     /// 它成为可以点开的链接。
     pub(in crate::app) fn update_terminal_link(&mut self) {
@@ -328,27 +349,7 @@ impl App {
             self.pointer.modifiers.control_key()
         };
         let (x, y) = self.pointer.mouse;
-        let view = self.terminal_view();
-        // 吸顶的命令行、折起的那一行底下的字看不见，不认链接。
-        let pointed = if view.contains(x, y) && self.terminal_shows_line(y) {
-            self.terminal_point(x, y, false).and_then(|point| {
-                let tab = self.terminal.tab()?;
-                let root = self.terminal_root(tab.id);
-                let root = root.as_deref();
-                let exists = |path: &Path, explicit| self.terminal_target(root, path, explicit);
-                let (start, end, target) =
-                    link_at(tab, point.line, point.col, root, held, &exists)?;
-                Some(TermLink {
-                    tab: tab.id,
-                    line: point.line,
-                    start,
-                    end,
-                    target,
-                })
-            })
-        } else {
-            None
-        };
+        let pointed = self.terminal_link_at(x, y, held);
         let link = pointed.clone().filter(|_| held);
         if pointed != self.terminal.pointed {
             self.terminal.pointed = pointed;
@@ -393,7 +394,7 @@ impl App {
         Some((anchor, text))
     }
 
-    /// ⌘ 单击：打开鼠标下的链接（`reveal` 为真时文件在文件树里定位）。
+    /// ⌘ 单击：打开鼠标下的链接（`reveal` 为真时在文件树里定位，本机工作区外路径在文件管理器中显示）。
     ///
     /// 有链接时返回真。
     pub(in crate::app) fn open_terminal_link(&mut self, reveal: bool) -> bool {
@@ -401,24 +402,24 @@ impl App {
         let Some(link) = self.terminal.link.take() else {
             return false;
         };
-        match link.target {
-            Target::Url(url) => {
-                // 远端终端里指向回环地址的网址：先把端口转发到本机，转发完再打开。
-                let remote = self.terminal_remote_target(link.tab);
-                if !remote.is_some_and(|target| self.open_remote_url(target, &url))
-                    && let Err(e) = system::open_url(&url)
-                {
-                    self.notify(
-                        NoticeKind::Error,
-                        winc_i18n::t!("terminal-link-open-failed", error = e.to_string()),
-                    );
-                }
-            }
+        self.open_terminal_target(link.tab, link.target, reveal);
+        self.request_redraw();
+        true
+    }
+
+    /// 打开或定位终端链接目标 `target`。
+    ///
+    /// `reveal` 为真时，工作区内路径在文件树里定位，本机工作区外路径在系统文件管理器中显示。
+    pub(in crate::app) fn open_terminal_target(&mut self, tab: u16, target: Target, reveal: bool) {
+        match target {
+            Target::Url(url) => self.open_url_for_target(self.terminal_remote_target(tab), &url),
             Target::File { path, .. } | Target::Problem { path, .. } if reveal => {
                 let doc_path = self.editor.document_path(&path);
                 if self.path_in_workspace(&doc_path) {
                     self.show_files();
                     self.reveal_path(&doc_path);
+                } else if !winc_backend::is_remote(&path) {
+                    self.reveal_in_file_manager(&path);
                 }
             }
             Target::File {
@@ -443,8 +444,6 @@ impl App {
                 });
             }
         }
-        self.request_redraw();
-        true
     }
 
     /// 打开终端链接指向的无行号路径：本机和已知类型的远端路径直接分发；未知类型的远端路径在

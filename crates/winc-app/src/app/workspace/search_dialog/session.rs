@@ -36,6 +36,7 @@ impl App {
         d.docked.then(|| AuxSearch {
             query: d.query.text().to_owned(),
             mask: d.mask.text().to_owned(),
+            mask_root: d.engine.mask_root.clone(),
             exclude: d.exclude.text().to_owned(),
             include_ignored: d.include_ignored,
             mask_on: d.mask_on,
@@ -52,6 +53,7 @@ impl App {
     /// 「搜索」标签第一次显示时才重新搜索。书签标签显示时按工作区的书签列出，记下的文件已打开时
     /// 它的书签排在最前。
     pub(in crate::app) fn restore_result_tabs(&mut self, session: Option<&AuxSession>) {
+        self.close_calls();
         self.list_results();
         let first = session
             .and_then(|s| s.bookmarks.as_deref())
@@ -71,6 +73,7 @@ impl App {
         if let Some(s) = &session.search {
             d.query.set_text(&s.query);
             d.mask.set_text(&s.mask);
+            d.engine.mask_root.clone_from(&s.mask_root);
             d.exclude.set_text(&s.exclude);
             d.include_ignored = s.include_ignored;
             d.mask_on = s.mask_on;

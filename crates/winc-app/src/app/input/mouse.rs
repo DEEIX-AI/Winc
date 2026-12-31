@@ -62,6 +62,9 @@ impl App {
         if button == MouseButton::Left && self.alert_mouse_up() {
             return;
         }
+        if button == MouseButton::Left && self.form_dialog_mouse_up() {
+            return;
+        }
         if self.popup_mouse_up(button) {
             return;
         }
@@ -127,13 +130,29 @@ impl App {
             let (x, y) = self.pointer.mouse;
             match self.aux_drop_at(tab, x, y).filter(|_| moving) {
                 Some((drop, _)) => self.drop_aux_tab(tab, drop),
-                // 没有拖动：按在文件树下方大纲的标题行上是展开或收起。
+                // 没有拖动：按在文件树下方大纲或上方「已打开的编辑器」的标题行上是展开或收起。
                 None if !moving && tab == crate::app::AuxTab::Outline && !self.outline_docked() => {
                     self.toggle_outline_section();
+                }
+                None if !moving
+                    && tab == crate::app::AuxTab::OpenEditors
+                    && !self.open_editors_docked() =>
+                {
+                    self.press_open_editors(crate::app::OpenEditorTarget::Header);
                 }
                 None => {}
             }
             self.request_redraw();
+        }
+        // 在日志详情中单击链接（未拖选文字）时打开链接。
+        if button == MouseButton::Left
+            && matches!(self.pointer.drag, Drag::LogText)
+            && self.git.log.text_sel.is_none_or(|(a, b)| a == b)
+            && let Some(url) = self
+                .log_link_at(self.pointer.mouse.0, self.pointer.mouse.1)
+                .map(str::to_owned)
+        {
+            self.open_link(&url);
         }
         // 拖动块时松开左键放下；松开其他按键时取消拖动，不改写原文。
         let was_block = matches!(self.pointer.drag, Drag::MarkdownBlock);
@@ -143,7 +162,10 @@ impl App {
             self.cancel_markdown_block_drag();
         }
         let was_scrollbar = matches!(self.pointer.drag, Drag::Scrollbar { .. });
-        let was_diff_split = matches!(self.pointer.drag, Drag::DiffSplit { .. });
+        let was_split = matches!(
+            self.pointer.drag,
+            Drag::DiffSplit { .. } | Drag::CallDivider { .. }
+        );
         let was_divider = matches!(
             self.pointer.drag,
             Drag::Splitter { .. }
@@ -157,9 +179,17 @@ impl App {
                 | Drag::TerminalGroupSplit { .. }
                 | Drag::TerminalListEdge { .. }
                 | Drag::OutlineDivider { .. }
+                | Drag::OpenEditorsDivider { .. }
                 | Drag::SectionDivider { .. }
                 | Drag::CommitDrawerDivider { .. }
+                | Drag::LogCommitInfoDivider { .. }
         );
+        if let Drag::LogCommitInfoDivider { start_height, .. } = self.pointer.drag
+            && let Some(h) = self.state.log_commit_info_height
+            && (h - start_height).abs() >= 0.5
+        {
+            self.update_state(move |s| s.log_commit_info_height = Some(h));
+        }
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
             self.terminal_dragging(false);
             self.remember_session();
@@ -174,18 +204,24 @@ impl App {
         self.end_stale_text_drag();
         let (text_drag, dropped) = (self.pointer.drag, self.text_drop());
         self.end_pointer_drag();
+        if button == MouseButton::Left
+            && let Drag::AltClick { origin, pos, shift } = text_drag
+        {
+            if shift {
+                self.select_columns(origin, None);
+            } else {
+                self.toggle_cursor(pos);
+            }
+        }
         if let Drag::MoveText { at, .. } = text_drag {
             self.release_text_drag(at, dropped);
         }
         // 拖动分隔条期间不重新断行（`sync_wrap`）；松开后重绘，重绘前的布局按最终宽度断行。
-        if was_divider {
+        // 松开分栏时去掉拖动高亮，松开表格选区时恢复完整文字卡片。
+        if was_divider || was_split || matches!(text_drag, Drag::Table { card: false, .. }) {
             self.request_redraw();
         }
-        // 松开连接带后重绘，去掉拖动时的强调色竖线。
-        if was_diff_split {
-            self.request_redraw();
-        }
-        if was_scrollbar || was_tab || was_block || was_diff_split {
+        if was_scrollbar || was_tab || was_block || was_split {
             self.refresh_pointer_hover();
         }
         self.update_cursor_icon();
@@ -201,7 +237,7 @@ impl App {
             || self.popup().is_some()
             || self.overlays.form_dialog.is_some()
             || self.settings.open
-            || (self.overlays.picker.open && self.layout.picker.contains(x, y))
+            || self.over_picker(x, y)
     }
 
     /// 处理窗口的滚轮事件：按住主修饰键时调整字号（见 [`Self::wheel_zoom`]），否则滚动。
@@ -231,10 +267,15 @@ impl App {
             }
             return;
         }
-        // 诊断卡片和追溯卡片也接收滚轮，避免滚动下方的编辑区。
+        // 诊断卡片、追溯卡片和提交历史卡片也接收滚轮，避免滚动下方内容。
         if !covered
             && ((self.hits.lsp_diagnostic_card).is_some_and(|card| card.zone.contains(x, y))
-                || (self.hits.blame_card).is_some_and(|card| card.card.contains(x, y)))
+                || (self.hits.blame_card)
+                    .as_ref()
+                    .is_some_and(|card| card.card.contains(x, y))
+                || (self.hits.history_card)
+                    .as_ref()
+                    .is_some_and(|card| card.card.contains(x, y)))
         {
             return;
         }
@@ -322,6 +363,7 @@ impl App {
         // 全屏查看的图自行缩放，浮层下面的内容不缩放：都交给滚动处理。
         let zoomed = match self.target_at(x, y) {
             _ if self.on_diagram_view(x, y) || self.overlay_covers(x, y) => None,
+            _ if self.on_document_view(x, y) => Some(Zoomed::Document),
             Target::Editor if self.on_pdf_body() => Some(Zoomed::Pdf),
             Target::Picture => Some(Zoomed::Picture),
             Target::MarkdownText(_) => Some(Zoomed::Markdown),
@@ -369,12 +411,6 @@ impl App {
             let up = self.scroll.wheel.zoom > 0.0;
             self.scroll.wheel.zoom = 0.0;
             self.dismiss_hint();
-            if zoomed == Zoomed::Editor
-                && self.plugins.is_some()
-                && self.document_zoom(None, Some(if up { 0.25 } else { -0.2 }))
-            {
-                return true;
-            }
             self.zoom_target(zoomed, up);
         }
         true
@@ -444,13 +480,14 @@ impl App {
         match zoomed {
             Zoomed::Pdf => drop(self.zoom_pdf(Some(up), Some(self.pointer.mouse))),
             Zoomed::Picture => drop(self.zoom_picture(Some(up), Some(self.pointer.mouse))),
+            Zoomed::Document => drop(self.document_zoom(None, Some(if up { 0.25 } else { -0.2 }))),
             Zoomed::Editor | Zoomed::Terminal | Zoomed::Markdown => {}
         }
         if zoomed == Zoomed::Markdown {
             self.settings_adjust(winc_layout::Setting::MarkdownSize, up);
             return;
         }
-        if matches!(zoomed, Zoomed::Pdf | Zoomed::Picture) {
+        if matches!(zoomed, Zoomed::Pdf | Zoomed::Picture | Zoomed::Document) {
             return;
         }
         // 调整字号会把光标滚入视野；这里保持编辑区顶部的行不变。
@@ -483,4 +520,6 @@ enum Zoomed {
     Markdown,
     Pdf,
     Picture,
+    /// 插件页面中的文档视图。
+    Document,
 }

@@ -57,8 +57,7 @@ pub(super) struct Found {
 impl App {
     pub(super) fn action_revisions(&self) -> Revisions {
         self.editor
-            .documents
-            .iter()
+            .every()
             .filter(|doc| doc.path.is_some())
             .map(|doc| (doc.id, doc.revision))
             .collect()
@@ -131,16 +130,7 @@ impl App {
         let Some(anchor) = self.actions_anchor() else {
             return;
         };
-        let asked = (self.lsp.sessions.values())
-            .any(|session| session.requests.contains_key(&Lane::Actions));
-        if self.lsp.actions.anchor == Some(anchor)
-            && self.lsp.actions.found.is_some()
-            && self.lsp.actions.due.is_none()
-            && !asked
-        {
-            self.open_action_menu();
-            return;
-        }
+        // 停留时的自动查询可能只返回快速修复。显式请求要让服务器补全重构等操作。
         self.lsp.actions.anchor = Some(anchor);
         self.lsp.actions.show = true;
         self.lsp.actions.due = None;
@@ -252,7 +242,7 @@ impl App {
         ))
     }
 
-    /// 用鼠标或光标作为弹出菜单的定位基准。
+    /// 用鼠标或光标作为弹出菜单的定位基准，停在第一项上。
     fn open_action_menu(&mut self) {
         if self
             .lsp
@@ -415,7 +405,7 @@ pub(in crate::app) fn actions_request(
     doc: &Document,
     caps: &winc_lsp::Capabilities,
     span: std::ops::Range<usize>,
-    only: Option<&'static str>,
+    only: Option<String>,
     automatic: bool,
 ) -> Option<Request> {
     let rope = doc.text().rope()?;

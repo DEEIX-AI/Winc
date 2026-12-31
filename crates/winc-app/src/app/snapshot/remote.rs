@@ -1,7 +1,8 @@
 //! 远程模块的测试：模块开关、经连接打开目录和文件、失败的提示，以及最近列表中的远端目录；
 //! 系统面板选不了目录时，在同一个面板中选本机的目录。
 //!
-//! 服务端在本进程内运行。关闭模块会断开所有连接，因此该检查独占连接状态。
+//! 在本进程内运行服务端。
+//! 关闭模块会断开所有连接，因此该检查独占连接状态。
 
 use std::os::unix::ffi::OsStrExt;
 use std::sync::{RwLock, RwLockReadGuard};
@@ -14,10 +15,13 @@ use winc_keymap::Action;
 use winc_pty::protocol::Modes;
 
 mod project;
+mod save;
+mod stdin;
+mod windows;
 
 static CONNECTIONS: RwLock<()> = RwLock::new(());
 
-pub(super) fn remote_test() -> RwLockReadGuard<'static, ()> {
+pub(in crate::app) fn remote_test() -> RwLockReadGuard<'static, ()> {
     let guard = CONNECTIONS
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -26,7 +30,7 @@ pub(super) fn remote_test() -> RwLockReadGuard<'static, ()> {
 }
 
 /// 在本进程内启动服务端并登记为到 `name` 的连接：该目标的虚拟路径指向本机的同名路径。
-pub(super) fn loopback(name: &str) -> winc_backend::Target {
+pub(in crate::app) fn loopback(name: &str) -> winc_backend::Target {
     // 对端在本进程内，没有服务进程的程序可以运行：搜索、列出文件改在对端的线程上进行。
     for (name, run) in winc_search::host::COMMANDS {
         remote::register_builtin(name, run);
@@ -72,7 +76,7 @@ fn connection_error_details_preserve_the_output_and_the_form() {
     app.overlays.form_dialog.as_mut().unwrap().error = Some(error.into());
     shoot_if_asked(&mut app, "ssh-error");
     let (_, details) = app.dialog_layout().error.unwrap();
-    app.click_form_dialog(details.x + 1.0, details.y + 1.0);
+    click(&mut app, (details.x + 1.0, details.y + 1.0));
     shoot_if_asked(&mut app, "ssh-details");
     assert!(app.alert_key(&winit::keyboard::Key::Character("c".into()), true));
     assert_eq!(app.clipboard.copied.as_deref(), Some(error));
@@ -161,14 +165,16 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
     assert!(app.remote_picker_host().is_none() && !app.remote_picker_back());
     select_host(&mut app);
     assert_eq!(app.remote_picker_host(), Some("app-remote-open"));
-    assert_eq!(titles(&app)[0], "打开此目录");
+    assert_eq!(titles(&app)[0], "从本机打开…");
+    assert_eq!(titles(&app)[1], "打开此目录");
+    assert_eq!(app.overlays.picker.selected, 1);
     // 输入路径：到 `/` 为止的部分是要进入的目录，之后的用来筛选。
     typed(&mut app, &format!("{}/", link.display()));
     assert_eq!(
         app.overlays.picker.input.text(),
         format!("{}/", link.display())
     );
-    assert_eq!(titles(&app), ["打开此目录", "..", "src", "打开本机目录…"]);
+    assert_eq!(titles(&app), ["从本机打开…", "打开此目录", "..", "src"]);
     typed(&mut app, "sr");
     assert_eq!(titles(&app), ["src"]);
     typed(&mut app, "x");
@@ -185,7 +191,7 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
         app.overlays.picker.input.text(),
         format!("{}/src/", link.display())
     );
-    assert_eq!(titles(&app), ["打开此目录", "..", "打开本机目录…"]);
+    assert_eq!(titles(&app), ["从本机打开…", "打开此目录", ".."]);
     app.edit_field(|field| {
         field.select_all();
         field.delete(crate::field::Unit::Char, false)
@@ -195,13 +201,13 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
         app.overlays.picker.input.text(),
         format!("{}/", link.display())
     );
-    assert_eq!(titles(&app), ["打开此目录", "..", "src", "打开本机目录…"]);
+    assert_eq!(titles(&app), ["从本机打开…", "打开此目录", "..", "src"]);
     if repository {
         typed(&mut app, ".");
         assert_eq!(titles(&app), [".git"]);
         app.edit_field(|field| field.delete(crate::field::Unit::Char, false));
     }
-    // 回车执行选中的一行：第一行是打开此目录。经符号链接走到的目录按远端的真实路径打开。
+    // 回车执行选中的一行：默认停在首个远端项（打开此目录）。经符号链接走到的目录按远端的真实路径打开。
     app.picker_accept();
     assert!(!app.overlays.picker.open);
     let root = winc_backend::virtual_path(&target, dir.as_os_str().as_bytes());
@@ -323,7 +329,7 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
     row_of(&app, "renamed.rs");
     std::fs::create_dir_all(dir.join("old/deep")).unwrap();
     std::fs::write(dir.join("old/deep/x"), "").unwrap();
-    app.delete_entries(&[root.join("renamed.rs"), root.join("old")], true);
+    app.delete_entries(vec![root.join("renamed.rs"), root.join("old")], true);
     assert!(!dir.join("renamed.rs").exists() && !dir.join("old").exists());
     assert!(app.notices.is_empty(), "{:?}", app.notices.text());
 
@@ -545,7 +551,7 @@ fn clipboard_images_pasted_into_a_remote_terminal_are_sent_there_first() {
     std::fs::write(&shot, &png).unwrap();
     app.clipboard.copied_image = None;
     app.clipboard.copied = Some("my shot.png".into());
-    app.clipboard.copied_files = vec![shot];
+    app.clipboard.copied_files = vec![shot.clone()];
     let before = app.input_sent_to(&log, id).len();
     app.terminal_paste();
     let path = pasted(&app, before);
@@ -603,11 +609,85 @@ fn clipboard_images_pasted_into_a_remote_terminal_are_sent_there_first() {
     let file = std::fs::File::create(&large).unwrap();
     file.set_len(crate::app::terminal::upload::MAX_UPLOAD + 1)
         .unwrap();
-    app.clipboard.copied_files = vec![large];
+    app.clipboard.copied_files = vec![large.clone()];
     app.terminal_paste();
     assert_eq!(app.input_sent_to(&log, id).len(), before);
     let notice = app.notices.take_text().unwrap();
     assert!(notice.contains("太大"), "{notice}");
+
+    // Finder 同批拖放的文件名转义后重名，仍按原顺序分别粘贴，不能覆盖前一个附件。
+    app.terminal
+        .tab_mut()
+        .unwrap()
+        .set_remote_target(Some(target.clone()));
+    paint(&mut app);
+    let card = app.terminal_content_card();
+    let before = app.input_sent_to(&log, id).len();
+    let (x, y) = (card.x + card.w / 2.0, card.y + card.h / 2.0);
+    let same_name = dir.join("my_shot.png");
+    std::fs::write(&same_name, b"other").unwrap();
+    app.drop_file_at(&shot, x, y);
+    app.drop_file_at(&same_name, x, y);
+    app.flush_terminal_drop();
+    let sent = pasted(&app, before);
+    let (first, second) = sent.split_once("\x1b[201~ \x1b[200~").unwrap();
+    assert_eq!(std::fs::read(first).unwrap(), png);
+    assert_eq!(std::fs::read(second).unwrap(), b"other");
+
+    app.move_terminal_to_editor();
+    paint(&mut app);
+    let document = app.editor.active().unwrap().id;
+    let pane = app.editor_terminal_pane(document).unwrap();
+    let (x, y) = (
+        pane.editor.x + pane.editor.w / 2.0,
+        pane.editor.y + pane.editor.h / 2.0,
+    );
+    // 文件超过一帧的容量，仍可完整传到同一台主机。
+    let data = vec![42; (1 << 20) + 1];
+    std::fs::write(&shot, &data).unwrap();
+    let before = app.input_sent_to(&log, id).len();
+    app.drop_file_at(&shot, x, y);
+    app.flush_terminal_drop();
+    let path = pasted(&app, before);
+    assert!(path.starts_with(folder.to_str().unwrap()));
+    assert!(std::fs::read(&path).unwrap() == data);
+    assert_eq!(app.editor.active().unwrap().id, document);
+
+    let foreign = winc_backend::Target::new("other-terminal-host").unwrap();
+    let before = app.input_sent_to(&log, id).len();
+    let requests = remote::requests(&target);
+    // 同一次拖放里各个文件都没超限，合计超限时连第一个也不传。
+    file.set_len(crate::app::terminal::upload::MAX_UPLOAD)
+        .unwrap();
+    app.drop_file_at(&shot, x, y);
+    app.drop_file_at(&large, x, y);
+    app.flush_terminal_drop();
+    assert!(app.notices.take_text().unwrap().contains("太大"));
+    assert_eq!(remote::requests(&target), requests);
+    assert_eq!(app.input_sent_to(&log, id).len(), before);
+
+    // 系统送完文件后若落点终端已换主机，不能把附件投递给新主机。
+    app.drop_file_at(&shot, x, y);
+    app.terminal
+        .tab_mut()
+        .unwrap()
+        .set_remote_target(Some(foreign.clone()));
+    app.flush_terminal_drop();
+    assert_eq!(remote::requests(&target), requests);
+    assert_eq!(app.input_sent_to(&log, id).len(), before);
+    app.terminal
+        .tab_mut()
+        .unwrap()
+        .set_remote_target(Some(target.clone()));
+
+    // 另一远端的文件不经过本机中转，有本机文件混在同一批时也不发。
+    let other = winc_backend::virtual_path(&foreign, b"/file.png");
+    let group = app.terminal.group_at;
+    app.drop_paths_on_terminal(group, x, y, &[shot, other]);
+    app.flush_terminal_drop();
+    assert!(app.notices.take_text().unwrap().contains("其他主机"));
+    assert_eq!(remote::requests(&target), requests);
+    assert_eq!(app.input_sent_to(&log, id).len(), before);
 
     *crate::app::terminal::upload::CACHE.lock().unwrap() = None;
     remote::disconnect(&target);
@@ -764,4 +844,101 @@ fn remote_ssh_host_is_shown_in_status_bar_left_pill() {
 
     remote::disconnect(&target);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// 通过正常的事件收尾同步目录快照。无头窗口没有配置文件，分别启用远程模块。
+fn shared_host(
+    target: &winc_backend::Target,
+    dir: &Path,
+) -> (
+    crate::winc::Winc,
+    crate::winc::WindowKey,
+    crate::winc::WindowKey,
+) {
+    let root = winc_backend::virtual_path(target, dir.as_os_str().as_bytes());
+    let mut winc = crate::winc::Winc::new(None, None);
+    let mut open = |folder: &Path| {
+        let mut app = blank_app(false);
+        app.config.remote_enabled = Some(true);
+        app.open_folder(folder);
+        winc.add_detached(app)
+    };
+    let a = open(&root);
+    let b = open(&root.join("src"));
+    winc.settle_for_test();
+    (winc, a, b)
+}
+
+#[test]
+fn disconnect_keeps_the_same_connection_until_the_last_window_leaves() {
+    let _connections = remote_test();
+    check_shared_disconnect("shared-ssh");
+    check_shared_disconnect("wsl=shared-wsl");
+}
+
+fn check_shared_disconnect(host: &str) {
+    let dir = search_folder(host);
+    let target = loopback(host);
+    let (mut winc, a, b) = shared_host(&target, &dir);
+    let second = winc.app(b).editor.root().unwrap().to_owned();
+    let serial = remote::connection_state(&target).unwrap().0;
+
+    assert!(winc.app(a).run_action(Action::RemoteDisconnect));
+    assert_eq!(winc.app(a).editor.root(), None);
+    assert_eq!(winc.app(b).editor.root(), Some(second.as_path()));
+    assert_eq!(remote::connection_state(&target).unwrap().0, serial);
+    winc.app(b).open_path(&second.join("main.rs"));
+    assert_eq!(winc.app(b).editor.tab_count(), 1);
+
+    winc.settle_for_test();
+    assert!(winc.app(b).run_action(Action::RemoteDisconnect));
+    assert!(!remote::is_connected(&target));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn shared_recovery_respects_cancel_and_refreshes_each_workspace_after_login() {
+    use std::time::{Duration, Instant};
+
+    let _connections = remote_test();
+    let dir = search_folder("ssh-resume");
+    let target = loopback("ssh-resume");
+    let (mut winc, a, b) = shared_host(&target, &dir);
+    remote::disconnect(&target);
+
+    winc.app(a).check_remote(None);
+    let shared = winc.app(a).link.shared.clone();
+    let attempt = || {
+        shared
+            .recovering(&target, remote::Abort::default())
+            .unwrap()
+    };
+    let now = Instant::now();
+    attempt().send(false).unwrap();
+    let wake = now + Duration::from_secs(2);
+    assert_eq!(winc.retry_remotes(now), Some(wake));
+    let second = winc.app(b);
+    assert!(matches!(
+        second.notices.action(),
+        Some(crate::app::NoticeAction::Reconnect(folder)) if Some(folder.as_path()) == second.editor.root()
+    ));
+    winc.app(b).check_remote(None);
+    assert_eq!(winc.retry_remotes(now), Some(wake));
+
+    // 用户取消后，稍晚到达的网络错误不能重新启动重试。
+    let late = attempt();
+    shared.pause_recovery(&target);
+    late.send(false).unwrap();
+    winc.app(a).check_remote(None);
+    assert_eq!(winc.retry_remotes(wake), None);
+
+    std::fs::write(dir.join("changed.txt"), "").unwrap();
+    std::fs::write(dir.join("src/changed.rs"), "").unwrap();
+    remote::register(target.clone(), loopback_connection());
+    assert_eq!(winc.retry_remotes(wake), None);
+    row_of(winc.app(a), "changed.txt");
+    row_of(winc.app(b), "changed.rs");
+    assert!(winc.app(b).notices.action().is_none());
+    remote::disconnect(&target);
+    let _ = std::fs::remove_dir_all(dir);
 }

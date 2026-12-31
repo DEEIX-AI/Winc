@@ -94,6 +94,8 @@ impl Action {
             | ClearRecent
             | OpenRecentFile
             | CopyReference
+            | CopyGitWebLink
+            | OpenGitWebLink
             | CopyAbsoluteReference => Group::File,
             Undo
             | Redo
@@ -220,7 +222,8 @@ impl Action {
             | FormatSelection
             | Fix
             | CompareWithClipboard
-            | CompareWithSaved => Group::Edit,
+            | CompareWithSaved
+            | CompareOpenTabs => Group::Edit,
             Find | Replace | FindNext | FindPrevious | HighlightWord | ClearWordHighlights
             | ReplaceOne | ReplaceAll | SelectAllMatches | ToggleCase | ToggleWord
             | ToggleRegex | FilterLines | FindInFiles | OpenSearchDialog | ReplaceInFiles
@@ -231,10 +234,12 @@ impl Action {
             | OpenSelected
             | PreviewSelected
             | FindInFolder
-            | CollapseAllFolders => Group::Tree,
+            | CollapseAllFolders
+            | ToggleHiddenFiles => Group::Tree,
             ToggleSidebar
             | FocusSidebar
             | ShowFiles
+            | ShowOpenEditors
             | ShowOutline
             | ToggleProblems
             | OpenInBrowser
@@ -346,6 +351,7 @@ impl Action {
             | ShowDebugPanel
             | SendHttpRequest
             | ClearTerminal
+            | TerminalRecentDirs
             | TerminalCopy
             | TerminalPaste
             | NewTerminal
@@ -453,6 +459,7 @@ impl Action {
             | Action::StopConfiguration
             | Action::EditRunConfigurations
             | Action::ClearTerminal
+            | Action::TerminalRecentDirs
             | Action::TerminalCopy
             | Action::TerminalPaste
             | Action::NewTerminal

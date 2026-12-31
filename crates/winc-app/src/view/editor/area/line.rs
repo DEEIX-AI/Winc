@@ -1,7 +1,9 @@
 //! 文本区的一行：行号栏中的部分（见 `gutter`）、缩进参考线、各类标注、文字、折叠标记和光标。
 
+mod guides;
+
 use cpui_render::Color;
-use winc_config::{BracketGuides, RenderWhitespace, SmoothCaret};
+use winc_config::{RenderWhitespace, SmoothCaret};
 use winc_editor::SWATCH_CELLS;
 use winc_i18n::t;
 
@@ -9,6 +11,7 @@ use super::*;
 use crate::app::animation::CaretTarget;
 use crate::app::hits::{DiagnosticHit, InlayHit, InlaySpot};
 use crate::app::vim::CaretShape;
+pub(in crate::view::editor) use guides::active_guide;
 use inline_diagnostics::Worst;
 use winc_lsp::Severity;
 
@@ -110,6 +113,7 @@ impl Screen<'_> {
             note_hits,
             lsp_hits,
             inlay_hits,
+            bidi_hits,
             faded,
             bracket_colors,
             lsp_actions,
@@ -210,6 +214,11 @@ impl Screen<'_> {
         let gutter_rows = rows.max(first_part + breaks.rows());
         let gutter_room = (gutter_rows - 1) as f64 * f64::from(lh);
         let gutter_shift = (f64::from(text_rect.y) - y).clamp(0.0, gutter_room);
+        let mut gaps = match (&window, &span, truncated) {
+            (None, None, false) => self.doc.inlay_gaps(line),
+            _ => text::Gaps::NONE,
+        };
+        let mut kept = Vec::new();
         // 仅在选区相交时复用绘制缓冲。换行符在行内不绘制也不占宽度，保留原列号供着色和断行。
         let chars = if let Some(sel) = self.replacing
             && sel.from() < start + chars.len()
@@ -220,16 +229,13 @@ impl Screen<'_> {
             let from = sel.from().saturating_sub(start);
             let to = (sel.to() - start).min(chars.len());
             composing[from..to].fill('\n');
+            gaps = gaps.replacing(from, to, &mut kept);
             &composing[..]
         } else {
             chars
         };
         // 组字文字所在的主光标在这一行时，在光标处为它预留虚拟宽度，其后的文字右移。
         let preedit = self.app.preedit_at(Focus::Editor);
-        let gaps = match (&window, &span, truncated) {
-            (None, None, false) => self.doc.inlay_gaps(line),
-            _ => text::Gaps::NONE,
-        };
         let reserve = (line == self.caret_line && !preedit.is_empty() && aligned.is_none())
             .then(|| self.caret_col.checked_sub(first_col))
             .flatten()
@@ -254,7 +260,7 @@ impl Screen<'_> {
         });
         let mut reserved = Vec::new();
         if ghost_cells.is_some() || reserve.is_some() {
-            reserved.extend_from_slice(gaps.0);
+            reserved.extend_from_slice(gaps.cells);
             if let Some((col, cells)) = ghost_cells {
                 match reserved.binary_search_by_key(&col, |&(at, _)| at) {
                     Ok(i) => reserved[i].1 += cells,
@@ -303,13 +309,21 @@ impl Screen<'_> {
             gaps: if reserved.is_empty() {
                 gaps
             } else {
-                text::Gaps(&reserved)
+                gaps.with_cells(&reserved)
             },
             preedit,
             collapsed: self.doc.folds().is_collapsed(line),
             prefix: std::cell::OnceCell::new(),
         };
 
+        let reordered = !self.doc.is_large()
+            && !row.truncated
+            && window.is_none()
+            && span.is_none()
+            && row.aligned.is_none()
+            && row.gaps.is_empty()
+            && !content.is_ascii()
+            && self.prepare_bidi(frame, &row);
         self.draw_gutter(frame, &row, number, (lsp_actions, http_hits, note_hits));
         self.draw_guides(
             frame,
@@ -327,7 +341,7 @@ impl Screen<'_> {
         );
         self.draw_whitespace(frame, &row);
         faded.clear();
-        if self.doc.lsp_attached() {
+        if self.doc.lsp_attached() || self.doc.has_diagnostics() {
             self.faded_columns(&row, faded);
         }
         bracket_colors.clear();
@@ -347,14 +361,14 @@ impl Screen<'_> {
             brackets: bracket_colors,
         };
         let units = self.draw_content_units(frame, &row, style);
-        if !gaps.is_empty() {
+        if !gaps.cells.is_empty() {
             self.draw_inlays(frame, &row, inlay_hits);
             self.draw_swatches(frame, &row, gaps);
         }
         if let Some((col, ghost)) = ghost {
             self.draw_ghost(frame, &row, (col, gaps.at(col), ghost));
         }
-        self.draw_line_ending(frame, &row);
+        self.draw_line_ending(frame, &row, units);
         let worst = (self.doc.has_diagnostics())
             .then(|| self.draw_diagnostics(frame, (&row, tokens), lsp_hits))
             .flatten();
@@ -367,6 +381,9 @@ impl Screen<'_> {
             (folded_hits, long_hits, inline_blame_hit),
         );
         self.draw_carets(frame, &row, ime_cursor, caret);
+        if reordered && !self.app.frame.incremental.partial {
+            row.record_bidi(self.doc, bidi_hits);
+        }
     }
 
     /// 在行号栏中绘制行 `row` 的行号、改动标记、作者、书签或快速修复灯泡或插件图标、HTTP 请求
@@ -443,256 +460,14 @@ impl Screen<'_> {
         } else {
             tokens.clear();
         }
-        if self.doc.lsp_attached() {
-            self.app.lsp_highlight_line(
-                self.doc,
-                row.line,
-                first_col,
-                row.chars.len(),
-                tokens,
-                merged_tokens,
-            );
-        }
-        let shown = (first_col, row.chars.len());
-        (self.app).plugin_highlight_line(self.doc, row.line, shown, tokens, merged_tokens);
-    }
-
-    /// 绘制缩进参考线和括号对引导线。
-    ///
-    /// 同一列上两者都要画时只画括号对引导线。空行的缩进参考线沿用上一行的缩进 `guide_indent`。
-    fn draw_guides(
-        &self,
-        frame: &mut Frame<'_>,
-        row: &Row<'_>,
-        guide_indent: &mut usize,
-        (vertical, horizontal): (&mut Vec<VerticalGuide>, &mut Vec<HorizontalGuide>),
-    ) {
-        let breaks = &row.breaks;
-        if !text::is_blank(row.head) {
-            *guide_indent = text::indent_cells(row.head, self.tab_width);
-        }
-        vertical.clear();
-        horizontal.clear();
-        self.bracket_guides(row, vertical, horizontal);
-
-        let indent_mode = self.app.indent_guides();
-        if indent_mode != winc_config::BracketGuides::Off {
-            for level in (0..*guide_indent).step_by(self.indent_unit.max(1)) {
-                if vertical.iter().any(|guide| guide.cells as usize == level) {
-                    continue;
-                }
-                let active = self
-                    .active_guide
-                    .as_ref()
-                    .is_some_and(|(at, lines)| *at == level && lines.contains(&row.line));
-                if indent_mode == winc_config::BracketGuides::Active && !active {
-                    continue;
-                }
-                let x = (self.origin_x + level as f32 * self.cell).round();
-                // 折成多段且后续各段与第一段缩进相同时，参考线绘制到最后一段；后续各段不缩进时
-                // 只绘制在整行的第一段上。
-                let spanned = match (level < breaks.indent / text::SUB, row.first_part) {
-                    (true, _) => breaks.rows(),
-                    (false, 0) => 1,
-                    (false, _) => 0,
-                };
-                let height = self.lh * spanned as f32;
-                let guide = Rect::new(x, row.y, 1.0, height);
-                let p = &*self.app.palette;
-                let color = if active {
-                    p.indent_guide_active
-                } else {
-                    p.indent_guide
-                };
-                frame.rect_clipped(guide, 0.0, color, self.text_rect);
-            }
-        }
-
-        // 括号对竖线穿过本行显示的各段，软换行的后续各段也延续竖线。
-        for guide in vertical.iter() {
-            let x = self.guide_x(guide.cells);
-            for part in row.parts.clone() {
-                let y = row.y + part as f32 * self.lh;
-                let line = Rect::new(x, y, 1.0, self.lh);
-                frame.rect_clipped(line, 0.0, guide.color, self.text_rect);
-            }
-        }
-        for guide in horizontal.iter() {
-            let rect = Rect::new(guide.x0, guide.y, (guide.x1 - guide.x0).max(1.0), 1.0);
-            frame.rect_clipped(rect, 0.0, guide.color, self.text_rect);
-        }
-    }
-
-    /// 收集本行的括号对引导线。
-    ///
-    /// 竖线按逻辑行定位，覆盖本行显示的各段；横线只在括号所在的那一段上，把竖线与括号连
-    /// 起来。缩进（而非开括号）决定竖线所在的列，见 [`winc_syntax::Brackets::guide`]。
-    fn bracket_guides(
-        &self,
-        row: &Row<'_>,
-        vertical: &mut Vec<VerticalGuide>,
-        horizontal: &mut Vec<HorizontalGuide>,
-    ) {
-        let vertical_mode = self.app.bracket_pair_guides();
-        if vertical_mode == BracketGuides::Off {
-            return;
-        }
-        let Some(brackets) = self.doc.brackets() else {
-            return;
-        };
-        let horizontal_mode = self.app.bracket_pair_guides_horizontal();
-        let include_inactive = vertical_mode == BracketGuides::All;
-        // 光标所在的括号对总是显示；其余括号对只在「全部显示」时绘制。
-        // `highlightActiveBracketPair` 只决定激活对的颜色：关掉后仍显示激活对，只是改用普通色。
-        let shown = |is_active: bool| is_active || include_inactive;
-        // 激活括号对的横线在「只显示激活对」时也画，其余括号对的横线只在「全部显示」时画。
-        let horizontal_shown = |is_active: bool| {
-            if is_active {
-                horizontal_mode != BracketGuides::Off
-            } else {
-                horizontal_mode == BracketGuides::All
-            }
-        };
-        let color = |level: u32, is_active: bool| self.bracket_guide_color(level, is_active);
-
-        // 本行开始的括号对：单行括号对从开括号之后连到闭括号；多行括号对在开括号下方补横线。
-        for open in brackets.opening_on(row.line) {
-            let Some(guide) = brackets.guide(open) else {
-                continue;
-            };
-            let is_active = self.active_pairs.contains(&open);
-            if !shown(is_active) || !horizontal_shown(is_active) {
-                continue;
-            }
-            if guide.single_line {
-                // 只在开、闭括号落在同一段时画：软换行把它们分到两段时无从连接。
-                let Some((open_part, x0)) = self.bracket_at(row, guide.open.col + 1) else {
-                    continue;
-                };
-                let Some((close_part, x1)) = self.bracket_at(row, guide.close.col) else {
-                    continue;
-                };
-                if open_part != close_part {
-                    continue;
-                }
-                let y = row.y + open_part as f32 * self.lh + self.lh - 1.0;
-                horizontal.push(HorizontalGuide {
-                    x0: x0.min(x1),
-                    x1: x0.max(x1),
-                    y,
-                    color: color(guide.level, is_active),
-                });
-                continue;
-            }
-            if guide.open_aligned() {
-                continue;
-            }
-            let Some((part, x)) = self.bracket_at(row, guide.open.col) else {
-                continue;
-            };
-            let guide_x = self.guide_x(guide.cells);
-            let y = row.y + part as f32 * self.lh + self.lh - 1.0;
-            horizontal.push(HorizontalGuide {
-                x0: guide_x.min(x),
-                x1: guide_x.max(x),
-                y,
-                color: color(guide.level, is_active),
-            });
-        }
-
-        // 行首已打开的括号对：竖线、闭括号所在的横线。按从最内层到最外层的顺序处理，同一列
-        // 上只画最内层的那条，除非它是激活括号对。
-        let mut last = u32::MAX;
-        for open in brackets.enclosing(row.line) {
-            let Some(guide) = brackets.guide(open) else {
-                continue;
-            };
-            let is_active = self.active_pairs.contains(&open);
-            let color = color(guide.level, is_active);
-            if guide.close.line == row.line
-                && shown(is_active)
-                && horizontal_shown(is_active)
-                && !guide.close_aligned()
-                && let Some((part, x, bottom)) = self.close_position(brackets, row, &guide)
-            {
-                let guide_x = self.guide_x(guide.cells);
-                let y = row.y + part as f32 * self.lh;
-                let y = if bottom { y + self.lh - 1.0 } else { y };
-                horizontal.push(HorizontalGuide {
-                    x0: guide_x.min(x),
-                    x1: guide_x.max(x),
-                    y,
-                    color,
-                });
-                // 横线在行的下边时，竖线要向下延伸到这一行，才能接上横线。
-                if bottom {
-                    vertical.push(VerticalGuide {
-                        cells: guide.cells,
-                        color,
-                    });
-                }
-            }
-            if !guide.single_line && guide.open.line < row.line && row.line < guide.close.line {
-                if guide.cells >= last && !is_active {
-                    continue;
-                }
-                last = guide.cells;
-                if shown(is_active) {
-                    vertical.push(VerticalGuide {
-                        cells: guide.cells,
-                        color,
-                    });
-                }
-            }
-        }
-    }
-
-    /// 返回括号在行内的段号和横坐标；括号不在绘制范围内时为 `None`。
-    fn bracket_at(&self, row: &Row<'_>, col: usize) -> Option<(usize, f32)> {
-        let pos = row.origin + col;
-        if pos < row.line_start || pos >= row.line_end {
-            return None;
-        }
-        let (part, x) = self.place(row, pos);
-        row.parts.contains(&part).then_some((part, x))
-    }
-
-    /// 返回闭括号的段号、横坐标，以及横线是否画在行的下边。
-    ///
-    /// 闭括号前面还有其他非空白字符时，横线画在行的下边，并补一段竖线；闭括号是行首第一个
-    /// 非空白字符时画在行的上边，与上方的竖线相连。
-    fn close_position(
-        &self,
-        brackets: &winc_syntax::Brackets,
-        row: &Row<'_>,
-        guide: &winc_syntax::Guide,
-    ) -> Option<(usize, f32, bool)> {
-        let (part, x) = self.bracket_at(row, guide.close.col)?;
-        let bottom = brackets
-            .indent(row.line)
-            .is_some_and(|indent| guide.close_cells > indent);
-        Some((part, x, bottom))
-    }
-
-    /// 返回括号对引导线的颜色：按嵌套层级复用彩虹括号的 6 色循环。
-    ///
-    /// 引导线与彩虹括号共用主题已有的语法色，不单独定义颜色。不透明度取自调参：普通色低于文字、
-    /// 高于缩进参考线（`indent_guide`），激活色接近文字。
-    fn bracket_guide_color(&self, level: u32, active: bool) -> Color {
-        let p = &*self.app.palette;
-        let base = bracket_level_color(p, level);
-        if active && self.app.highlight_active_bracket_pair() {
-            base.alpha(0.9)
-        } else {
-            base.alpha(if p.dark { 0.4 } else { 0.45 })
-        }
-    }
-
-    /// 返回显示列 `cells` 处的横坐标。
-    ///
-    /// 长行只显示可见的列时以行内窗口的起点计算，避免由数千万像素之外的行首算起的精度损失。
-    fn guide_x(&self, cells: u32) -> f32 {
-        (self.origin_x + cells as f32 * self.cell).round()
+        self.app.overlay_highlight_line(
+            self.doc,
+            row.line,
+            first_col,
+            row.chars.len(),
+            tokens,
+            merged_tokens,
+        );
     }
 
     /// 绘制查找结果、光标所在词或重命名符号的其他出现和配对的括号。
@@ -742,7 +517,25 @@ impl Screen<'_> {
             }
         }
 
-        if let Some(occurrences) = &self.occurrences {
+        if let Some(marks) = self.lsp_highlights {
+            let from = marks.partition_point(|mark| mark.range.end <= line_start);
+            for mark in &marks[from..] {
+                if mark.range.start >= line_end {
+                    break;
+                }
+                let start = mark.range.start.max(line_start);
+                let end = mark.range.end.min(line_end);
+                let color = if mark.kind == winc_lsp::HighlightKind::Write {
+                    p.occurrence_write
+                } else {
+                    p.occurrence
+                };
+                self.spans(row, start, end, &mut |top, x0, x1| {
+                    let rect = Rect::new(x0, top + 1.0, x1 - x0, lh - 2.0);
+                    frame.rect_clipped(rect, 3.0, color, text_rect);
+                });
+            }
+        } else if let Some(occurrences) = &self.occurrences {
             // 前后各多检查 `OCCURRENCE_MARGIN` 个字符，使跨越屏幕边缘的词按完整的词判断。
             let from = shown.start.saturating_sub(OCCURRENCE_MARGIN);
             let to = (shown.end + OCCURRENCE_MARGIN).min(row.chars.len());
@@ -800,8 +593,7 @@ impl Screen<'_> {
             .flat_map(|(a, b)| [a, b])
             .filter(|p| (line_start..line_end).contains(p))
         {
-            let (part, x) = self.place(row, pos);
-            let width = self.char_width(row, part, pos - line_start);
+            let (part, x, width) = self.char_box(row, pos - line_start);
             let rect = Rect::new(x, row.y + part as f32 * lh + 1.0, width, lh - 2.0);
             frame.rect_clipped(rect, 3.0, p.match_brace, text_rect);
         }
@@ -1041,13 +833,13 @@ impl Screen<'_> {
             if !whitespace_shown(mode, row.chars, col, boundary, outside, in_selection) {
                 continue;
             }
-            let (part, x) = self.place(row, pos);
-            // 字符绘制在其前的内联提示之后。
-            let x = x + row.gaps.at(col) as f32 * self.cell;
-            if x > self.text_rect.right() && row.breaks.rows() == 1 {
+            let (part, x, width) = self.char_box(row, col);
+            if x > self.text_rect.right()
+                && row.breaks.rows() == 1
+                && !matches!(self.row_x(row, part), text::RowX::Visual(_))
+            {
                 break;
             }
-            let width = self.char_width(row, part, col);
             let y = row.y + part as f32 * self.lh;
             draw_whitespace_mark(self.app, frame, c, (x, y), width, self.text_rect);
         }
@@ -1077,7 +869,7 @@ impl Screen<'_> {
     /// 按 `editor.renderLineEndings` 在行尾绘制本行的换行符：↓ 为 LF，↵ 为 CRLF，← 为 CR。
     ///
     /// 最后一行没有换行符；截断、折叠的行和按列对齐的表格中行尾另有内容，不绘制。
-    fn draw_line_ending(&self, frame: &mut Frame<'_>, row: &Row<'_>) {
+    fn draw_line_ending(&self, frame: &mut Frame<'_>, row: &Row<'_>, units: usize) {
         let shown = self.app.config.render_line_endings == Some(true);
         if !shown || !row.ends || row.truncated || row.collapsed || row.aligned.is_some() {
             return;
@@ -1090,9 +882,9 @@ impl Screen<'_> {
             "\r" => "←",
             _ => return,
         };
-        let (part, x) = self.place(row, row.line_end);
-        // 换行符绘制在行尾的内联提示之后。
-        let x = x + row.gaps.at(row.chars.len()) as f32 * self.cell;
+        // 换行标记在显示行最右侧。逻辑行尾的光标可能位于右向左文字左侧。
+        let part = row.breaks.rows() - 1;
+        let x = self.app.metrics.text_x(row.x0).x(units);
         let baseline = row.baseline + part as f32 * self.lh;
         let color = self.app.palette.indent_guide_active;
         let size = self.app.fonts.code;
@@ -1306,57 +1098,12 @@ impl Screen<'_> {
         shape: CaretShape,
     ) {
         let (app, lh, clip) = (self.app, self.lh, self.text_rect);
-        let (part, x) = self.place(row, pos);
+        let (part, x, width) = self.char_box(row, pos - row.line_start);
         let y = row.y + part as f32 * lh;
-        let col = pos - row.line_start;
-        let x = x + row.gaps.at(col) as f32 * self.cell;
-        let width = self.char_width(row, part, col);
         let baseline = row.baseline + part as f32 * lh;
         let under = Some((row.chars, pos - row.line_start));
         draw_modal_caret(app, frame, (x, y, width), under, baseline, shape, clip);
     }
-}
-
-/// 返回光标所在代码块的缩进参考线（所在的格与行范围），用于加深绘制以标示嵌套层级。
-///
-/// 光标位于块的开头一行（下一个非空行缩进更深，如 `if x {`）时取块内一层，否则取光标行
-/// 所在的层；从光标向上、向下扩展，空行和缩进更深的行均属于该块。只在 `visible` 内查找：
-/// 光标不在屏幕上时返回 `None`，块很长时只计算到屏幕边缘。
-pub(in crate::view::editor) fn active_guide(
-    text: &impl Lines,
-    caret_line: usize,
-    visible: &Range<usize>,
-    tab_width: usize,
-    unit: usize,
-) -> Option<(usize, Range<usize>)> {
-    if !visible.contains(&caret_line) || unit == 0 {
-        return None;
-    }
-    let indent = |line: usize| {
-        let content = text.line_prefix(line, MAX_LINE_BYTES);
-        let slice = content.slice();
-        (!text::is_blank(slice)).then(|| text::indent_cells(slice, tab_width))
-    };
-    // 空行按其下方第一个非空行计算缩进，与参考线在空行上连续绘制的规则一致。
-    let own = (caret_line..visible.end).find_map(indent)?;
-    let next = (caret_line + 1..visible.end).find_map(indent);
-    let (level, first) = match next {
-        Some(next) if next > own && indent(caret_line).is_some() => {
-            (own / unit * unit, caret_line + 1)
-        }
-        _ if own == 0 => return None,
-        _ => ((own - 1) / unit * unit, caret_line),
-    };
-    let inside = |line: usize| indent(line).is_none_or(|i| i > level);
-    let start = (visible.start..first)
-        .rev()
-        .take_while(|&l| inside(l))
-        .last()
-        .unwrap_or(first);
-    let end = (first..visible.end).take_while(|&l| inside(l)).last()? + 1;
-    // 块尾的空行不属于该块：参考线只绘制到最后一个非空行。
-    let end = (start..end).rev().find(|&l| indent(l).is_some())? + 1;
-    Some((level, start..end))
 }
 
 impl Screen<'_> {
@@ -1466,67 +1213,96 @@ impl Screen<'_> {
     ) {
         let p = &*self.app.palette;
         let scale = frame.scale();
-        let middle = row.baseline - row.y - self.app.metrics.mono.x_height / 2.0;
+        let x_height = self.app.metrics.mono.x_height;
+        let baseline_off = row.baseline - row.y;
         let base = row.line_start;
         let (first, last) = (range.start - base, range.end - base);
-        let mut at = first;
-        let mut run = |a: usize, b: usize, kind: TokenKind| {
-            if a >= b {
-                return;
-            }
-            let color = p.token(kind);
+        draw_token_strike(p, tokens, first..last, |a, b, color| {
             self.spans(row, base + a, base + b, &mut |y, x0, x1| {
-                let top = ((y + middle - TEXT_LINE_WIDTH / 2.0) * scale).round() / scale;
-                let line = Rect::new(x0, top, x1 - x0, TEXT_LINE_WIDTH);
-                frame.rect_clipped(line, 0.0, color, self.text_rect);
+                let rect = strike_rect(x0, x1, y + baseline_off, x_height, scale);
+                frame.rect_clipped(rect, 0.0, color, self.text_rect);
             });
-        };
-        for token in tokens.iter().filter(|t| t.end > first && t.start < last) {
-            run(at, token.start.max(at), TokenKind::Text);
-            at = at.max(token.start);
-            run(at, token.end.min(last), token.kind);
-            at = token.end.min(last).max(at);
-        }
-        run(at, last, TokenKind::Text);
+        });
     }
 
     /// 按起点合并未启用代码和标为未使用的诊断，将本行需淡化的列写入 `out`。
     ///
-    /// 错误和警告本身不引起淡化。列相对 `row.chars`，超长行截断后未显示的部分不计入。
+    /// 淡化与诊断的级别无关。列相对 `row.chars`，超长行截断后未显示的部分不计入。
     fn faded_columns(&self, row: &Row<'_>, out: &mut Vec<Range<usize>>) {
-        let len = row.chars.len();
-        let mut add = |range: Range<usize>| {
-            let start = range.start.saturating_sub(row.line_start).min(len);
-            let end = range.end.saturating_sub(row.line_start).min(len);
-            if start >= end {
-                return;
-            }
-            match out.last_mut() {
-                Some(last) if start <= last.end => last.end = last.end.max(end),
-                _ => out.push(start..end),
-            }
-        };
-        let mut inactive = self
-            .doc
-            .inactive_regions(row.line_start..row.line_start + len)
-            .peekable();
-        let line = row.line;
-        for (range, diagnostic) in self.doc.lsp_diagnostics(line..line + 1) {
-            if !diagnostic.tags.unnecessary
-                || !matches!(
-                    diagnostic.severity,
-                    Some(Severity::Information | Severity::Hint)
-                )
-            {
-                continue;
-            }
-            while let Some(region) = inactive.next_if(|region| region.start <= range.start) {
-                add(region);
-            }
-            add(range);
-        }
-        inactive.for_each(add);
+        collect_faded_columns(self.doc, row.line, row.line_start, row.chars.len(), out);
     }
+}
+
+/// 返回在 `baseline` 处对齐物理像素的删除线矩形（水平 `[x0, x1]`，线宽 [`TEXT_LINE_WIDTH`]）。
+pub(in crate::view) fn strike_rect(
+    x0: f32,
+    x1: f32,
+    baseline: f32,
+    x_height: f32,
+    scale: f32,
+) -> Rect {
+    let middle = baseline - x_height / 2.0;
+    let top = ((middle - TEXT_LINE_WIDTH / 2.0) * scale).round() / scale;
+    Rect::new(x0, top, x1 - x0, TEXT_LINE_WIDTH)
+}
+
+/// 按 `tokens` 的着色分段遍历行内列区间 `range`，逐段回调 `(起列, 止列, 颜色)` 绘制删除线。
+pub(in crate::view) fn draw_token_strike(
+    p: &Palette,
+    tokens: &[Token],
+    range: Range<usize>,
+    mut draw_span: impl FnMut(usize, usize, Color),
+) {
+    let (first, last) = (range.start, range.end);
+    let mut at = first;
+    let mut run = |a: usize, b: usize, kind: TokenKind| {
+        if a < b {
+            draw_span(a, b, p.token(kind));
+        }
+    };
+    for token in tokens.iter().filter(|t| t.end > first && t.start < last) {
+        run(at, token.start.max(at), TokenKind::Text);
+        at = at.max(token.start);
+        run(at, token.end.min(last), token.kind);
+        at = token.end.min(last).max(at);
+    }
+    run(at, last, TokenKind::Text);
+}
+
+/// 按起点合并文档 `doc` 第 `line` 行的未启用代码与标为未使用的诊断，将需淡化的列写入 `out`。
+///
+/// 淡化与诊断的级别无关。列相对 `line_start`，不超过 `len`。
+pub(in crate::view) fn collect_faded_columns(
+    doc: &Document,
+    line: usize,
+    line_start: usize,
+    len: usize,
+    out: &mut Vec<Range<usize>>,
+) {
+    let mut add = |range: Range<usize>| {
+        let start = range.start.saturating_sub(line_start).min(len);
+        let end = range.end.saturating_sub(line_start).min(len);
+        if start >= end {
+            return;
+        }
+        match out.last_mut() {
+            Some(last) if start <= last.end => last.end = last.end.max(end),
+            _ => out.push(start..end),
+        }
+    };
+    let mut inactive = doc
+        .inactive_regions(line_start..line_start + len)
+        .peekable();
+    for (range, diagnostic) in doc.diagnostics(line..line + 1) {
+        if !diagnostic.tags.unnecessary {
+            continue;
+        }
+        while let Some(region) = inactive.next_if(|region| region.start <= range.start) {
+            add(region);
+        }
+        add(range);
+    }
+    inactive.for_each(add);
 }
 
 /// 返回文档是否应启用彩虹括号着色：跳过正文类语言与分隔符表格，避免正文括号误着色。

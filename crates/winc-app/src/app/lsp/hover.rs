@@ -55,6 +55,9 @@ pub(super) struct HoverState {
     command: Option<Selection>,
 }
 
+/// 代码框的诊断在应答中的来源编号，不与服务器的编号重复。
+const NOTES: u64 = u64::MAX;
+
 /// 一次服务器运行在当前查询中的应答。
 struct Answer {
     wake: u64,
@@ -83,6 +86,13 @@ impl HoverState {
                     && let Some((_, _, _, display)) = &mut self.cached
                 {
                     *display = answer.display;
+                }
+                // 诊断与其后的说明之间用分隔线隔开。
+                if earlier
+                    .first()
+                    .is_some_and(|a| a.wake == NOTES && a.end == self.lines.len())
+                {
+                    self.lines.push(HoverLine::rule());
                 }
                 self.lines.extend_from_slice(lines);
             }
@@ -279,8 +289,16 @@ const NAME_WINDOW: usize = 256;
 impl App {
     /// 供键位表调用，立即查找光标处的说明。
     pub(in crate::app) fn show_lsp_hover(&mut self) {
-        if let Some((at, _)) = self.name_span().filter(|_| self.lsp_any(|caps| caps.hover)) {
-            self.request_hover(at, None);
+        self.sync_code_boxes();
+        if let Some(doc) = (self.code_box_document()).and_then(|id| self.editor.document(id)) {
+            let head = doc.selection.head;
+            let at = name_range(doc, head).map_or(head, |name| name.start);
+            return self.request_hover(doc.id, at, None, head);
+        }
+        if let Some((at, _)) = self.name_span().filter(|_| self.lsp_any(|caps| caps.hover))
+            && let Some(doc) = self.editor.active()
+        {
+            self.request_hover(doc.id, at, None, at);
         }
     }
 
@@ -314,11 +332,10 @@ impl App {
         let in_card = self.lsp_tip_holds(TipCard::Hover);
         let point = self.hover_point().filter(|_| !in_card);
         if self.lsp.hover.anchor.is_some_and(|anchor| {
-            (!in_card && anchor.word.is_some_and(|word| !self.on_word(point, word)))
+            (!in_card && anchor.word.is_some() && !self.on_word(point, anchor))
                 || !self
-                    .editor
-                    .active()
-                    .is_some_and(|doc| doc.id == anchor.doc && doc.revision == anchor.revision)
+                    .shown_document(anchor.doc)
+                    .is_some_and(|doc| doc.revision == anchor.revision)
         }) {
             self.dismiss_lsp_hover();
         }
@@ -339,6 +356,14 @@ impl App {
         }
         self.lsp.hover.due = None;
         let (x, y) = point?;
+        if let Some((doc, at)) = self.code_box_under((x, y)) {
+            let word = (name_range(self.editor.document(doc)?, at))
+                .filter(|range| range.contains(&at))
+                .or_else(|| self.code_box_notes(doc, at).1)?;
+            let end = word.end.saturating_sub(1).max(word.start);
+            self.request_hover(doc, word.start, Some((word.start, end)), at);
+            return None;
+        }
         if self.lsp.hover.image.is_some() || (hover && self.lsp_inlay_tip(x, y)) {
             return None;
         }
@@ -360,8 +385,9 @@ impl App {
         if !hover {
             return None;
         }
-        let range = name_range(self.editor.active()?, at).filter(|range| range.contains(&at))?;
-        self.request_hover(range.start, Some((range.start, range.end - 1)));
+        let doc = self.editor.active()?;
+        let range = name_range(doc, at).filter(|range| range.contains(&at))?;
+        self.request_hover(doc.id, range.start, Some((range.start, range.end - 1)), at);
         None
     }
 
@@ -431,7 +457,7 @@ impl App {
         ))
     }
 
-    /// 返回可以查询说明的鼠标位置：鼠标在窗口内、位于编辑区的文字区域且没有被浮层或面板
+    /// 返回可以查询说明的鼠标位置：鼠标在窗口内、位于编辑区或代码框的文字区域且没有被浮层或面板
     /// 挡住，不要求键盘焦点在编辑区，没有拖动、对话框、设置浮层或快速打开面板。
     fn hover_point(&self) -> Option<(f32, f32)> {
         let mouse = self.mouse();
@@ -441,21 +467,32 @@ impl App {
             && !self.settings.open
             && !self.overlays.has_dialog()
             && !self.overlays.picker.open
-            && self.layout.text.contains(mouse.0, mouse.1)
-            && self.over_editor_text())
+            && (self.layout.text.contains(mouse.0, mouse.1) && self.over_editor_text()
+                || self.code_box_under(mouse).is_some()))
         .then_some(mouse)
     }
 
-    /// 鼠标位置 `point` 是否落在名字 `word`（起点，终点）上；终点处也算在内。
-    fn on_word(&self, point: Option<(f32, f32)>, (start, end): (usize, usize)) -> bool {
-        point
-            .and_then(|(x, y)| self.pos_under(x, y))
-            .is_some_and(|at| (start..=end).contains(&at))
+    /// 鼠标位置 `point` 是否落在 `anchor` 的名字（起点，终点）上，终点处也算在内。
+    fn on_word(&self, point: Option<(f32, f32)>, anchor: Anchor) -> bool {
+        let at = point.and_then(|(x, y)| {
+            if self.code_box_owner(anchor.doc) {
+                let (doc, at) = self.code_box_under((x, y))?;
+                return (doc == anchor.doc).then_some(at);
+            }
+            self.pos_under(x, y)
+        });
+        (anchor.word.zip(at)).is_some_and(|((start, end), at)| (start..=end).contains(&at))
     }
 
-    /// 将已经定位的名字交给服务器查询。
-    fn request_hover(&mut self, at: usize, word: Option<(usize, usize)>) {
-        let Some(doc) = self.editor.active() else {
+    /// 将文档 `id` 中已经定位的名字交给服务器查询。名字在代码框中时，先列出 `point` 处的诊断。
+    fn request_hover(
+        &mut self,
+        id: DocumentId,
+        at: usize,
+        word: Option<(usize, usize)>,
+        point: usize,
+    ) {
+        let Some(doc) = self.editor.document(id) else {
             return;
         };
         let anchor = Anchor {
@@ -486,27 +523,38 @@ impl App {
             self.request_redraw();
             return;
         }
-        let answers = servers()
-            .map(|wake| Answer {
-                wake,
-                display: at,
-                lines: None,
-                end: 0,
-            })
-            .collect();
-        if self.request_lsp(Feature::Hover, move |doc, caps| {
+        let notes = self.code_box_notes(id, point).0;
+        let noted = !notes.is_empty();
+        let notes = noted.then_some(Answer {
+            wake: NOTES,
+            display: at,
+            lines: Some(notes),
+            end: 0,
+        });
+        let servers = servers().map(|wake| Answer {
+            wake,
+            display: at,
+            lines: None,
+            end: 0,
+        });
+        let answers = notes.into_iter().chain(servers).collect();
+        if self.request_lsp_in(id, Feature::Hover, move |doc, caps| {
             if !caps.hover {
                 return None;
             }
             let position = caps.encoding.position(doc.text().rope()?, at)?;
             Some(Request::Hover(position))
-        }) {
+        }) || noted
+        {
             let state = &mut self.lsp.hover;
             state.anchor = Some(anchor);
             state.cached = Some((anchor.doc, anchor.revision, at, at));
             state.inlay = None;
-            state.lines.clear();
             state.answers = answers;
+            state.merge();
+            if noted {
+                self.request_redraw();
+            }
         }
     }
 
@@ -539,8 +587,12 @@ impl App {
         let Some(anchor) = self.lsp.hover.anchor else {
             return;
         };
-        if let Some(word) = anchor.word
-            && !self.on_word(self.hover_point(), word)
+        // 选取诊断正文时保持卡片和文字位置不变，下次悬停再查询未显示的说明。
+        if anchor.word.is_some() && self.lsp_tip_selecting(TipCard::Diagnostic) {
+            return;
+        }
+        if anchor.word.is_some()
+            && !self.on_word(self.hover_point(), anchor)
             && !self.lsp_tip_holds(TipCard::Hover)
             && !self.lsp_in_pointer_card()
         {
@@ -561,7 +613,7 @@ impl App {
         answer.display = hover
             .and_then(|h| h.range)
             .and_then(|range| {
-                let rope = self.editor.active()?.text().rope()?;
+                let rope = self.editor.document(anchor.doc)?.text().rope()?;
                 encoding.offset(rope, range.start)
             })
             .unwrap_or(anchor.at);
@@ -673,9 +725,8 @@ impl App {
         if (cached_doc, cached_revision, query) != (anchor.doc, anchor.revision, anchor.at) {
             return None;
         }
-        let doc = self.editor.active()?;
-        if doc.id != anchor.doc
-            || doc.revision != anchor.revision
+        let doc = self.shown_document(anchor.doc)?;
+        if doc.revision != anchor.revision
             || !(doc.lsp_attached() || self.lsp.hover.command.is_some())
             || self.lsp.hover.lines.is_empty()
             || (anchor.word.is_some() && !self.cursor_inside())
@@ -685,11 +736,17 @@ impl App {
         Some((display, &self.lsp.hover.lines))
     }
 
+    /// 当前说明所属的代码框文档，说明在编辑区中时返回 `None`。
+    pub(crate) fn lsp_hover_box(&self) -> Option<DocumentId> {
+        let doc = self.lsp.hover.anchor?.doc;
+        self.code_box_owner(doc).then_some(doc)
+    }
+
     /// 返回由指针触发、可与诊断合并显示的说明。
     ///
     /// 与 [`Self::lsp_hover_card`] 不同，指针移出所查的名字后仍然返回：指针移入诊断卡片时说明
     /// 保持显示，离开卡片时由悬停计时收起。
-    pub(crate) fn lsp_pointer_hover(&self) -> Option<&[HoverLine]> {
+    pub(crate) fn lsp_pointer_hover(&self, card: &card::DiagnosticCard) -> Option<&[HoverLine]> {
         let anchor = self
             .lsp
             .hover
@@ -697,10 +754,20 @@ impl App {
             .filter(|anchor| anchor.word.is_some())?;
         let (doc, revision, query, _) = self.lsp.hover.cached?;
         let active = self.editor.active()?;
-        ((doc, revision, query) == (anchor.doc, anchor.revision, anchor.at)
-            && (active.id, active.revision) == (doc, revision)
-            && !self.lsp.hover.lines.is_empty())
-        .then_some(&self.lsp.hover.lines[..])
+        if (doc, revision, query) != (anchor.doc, anchor.revision, anchor.at)
+            || (active.id, active.revision) != (doc, revision)
+            || (card.doc, card.revision) != (doc, revision)
+        {
+            return None;
+        }
+        // 只略去说明末尾重复的诊断正文和分隔线，保留代码、链接及其原行号。
+        let lines = &self.lsp.hover.lines;
+        let last = lines.iter().rposition(|line| {
+            !matches!(line.kind, HoverKind::Text | HoverKind::Rule)
+                || !line.links.is_empty()
+                || !(line.text.is_empty() || card.entries.iter().any(|e| e.message == line.text))
+        })?;
+        Some(&lines[..=last])
     }
 }
 

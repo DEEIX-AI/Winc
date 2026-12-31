@@ -172,6 +172,9 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
             case "$body" in
                 *'"data":2'*)
                     case "$uri" in
+                        *lsp-save-command*)
+                            reply "{\"title\":\"Fix and run\",\"kind\":\"source.fixAll.fake\",\"edit\":{\"changes\":{\"$uri\":[{\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}},\"newText\":\"eprint\"}]}},\"command\":{\"command\":\"sample.fix\",\"title\":\"Run\",\"arguments\":[\"cross\"]}}"
+                            ;;
                         *disabled.rs*)
                             reply "{\"title\":\"Fix all issues\",\"kind\":\"source.fixAll.fake\",\"disabled\":{\"reason\":\"No applicable fixes\"},\"edit\":{\"changes\":{\"$uri\":[{\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}},\"newText\":\"eprint\"}]}}}"
                             ;;
@@ -185,6 +188,23 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
             reply '{"title":"Replace name with a preferred form","command":{"command":"sample.fix","title":"Replace name with a preferred form"}}'
             ;;
         *'"method":"workspace/executeCommand"'*)
+            case "$uri" in
+                *lsp-save-command-busy*) continue ;;
+                *lsp-save-command*)
+                    edit='[{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":7}},"newText":"fixed"}]'
+                    case "$body" in
+                        *'"arguments":["cross"]'*)
+                            send "{\"jsonrpc\":\"2.0\",\"id\":\"cross\",\"method\":\"workspace/applyEdit\",\"params\":{\"edit\":{\"changes\":{\"$uri\":$edit,\"${uri%/*}/a.txt\":$edit}}}}"
+                            ;;
+                        *)
+                            send "{\"jsonrpc\":\"2.0\",\"id\":\"stale\",\"method\":\"workspace/applyEdit\",\"params\":{\"edit\":{\"documentChanges\":[{\"textDocument\":{\"uri\":\"$uri\",\"version\":999},\"edits\":$edit}]}}}"
+                            send "{\"jsonrpc\":\"2.0\",\"id\":\"valid\",\"method\":\"workspace/applyEdit\",\"params\":{\"edit\":{\"changes\":{\"$uri\":$edit}}}}"
+                            ;;
+                    esac
+                    reply null
+                    continue
+                    ;;
+            esac
             reply null
             case "$uri" in
                 *lsp-stale-edit*) sleep 0.5 ;;
@@ -257,6 +277,7 @@ fn server_app(name: &str, fail: bool) -> (App, PathBuf, ServerKey, PathBuf) {
         user_options: None,
         overrides: Vec::new(),
         plugin_env: false,
+        python: None,
         project: None,
         env: Vec::new(),
     };
@@ -333,6 +354,15 @@ fn starts(trace: &Path) -> usize {
     methods(trace).iter().filter(|m| *m == "initialize").count()
 }
 
+/// 服务器收到的请求或通知所指向的文档。
+fn document_uri(frame: &winc_config::Json) -> Option<&str> {
+    frame
+        .get("params")?
+        .get("textDocument")?
+        .get("uri")?
+        .as_str()
+}
+
 /// 最新的 `root` 服务器是否收到了 `file` 的打开通知，且尚未关闭它。
 fn opened_on(trace: &Path, root: &Path, file: &Path) -> bool {
     let Ok(frames) = std::fs::read_to_string(trace) else {
@@ -363,12 +393,7 @@ fn opened_on(trace: &Path, root: &Path, file: &Path) -> bool {
         } else if server == Some(pid) {
             if method == Some("shutdown") {
                 open = false;
-            } else if params
-                .and_then(|params| params.get("textDocument"))
-                .and_then(|doc| doc.get("uri"))
-                .and_then(winc_config::Json::as_str)
-                == Some(uri.as_str())
-            {
+            } else if document_uri(&frame) == Some(uri.as_str()) {
                 match method {
                     Some("textDocument/didOpen") => open = true,
                     Some("textDocument/didClose") => open = false,
@@ -918,6 +943,7 @@ fn plugin_servers_found_in_project_folders_ask_before_starting() {
         user_options: None,
         overrides: Vec::new(),
         plugin_env: false,
+        python: None,
         project: None,
         env: Vec::new(),
     };
@@ -982,4 +1008,82 @@ fn invalid_project_config_keeps_the_last_approved_server_options() {
         1
     );
     finish_server_fixture(app, dir);
+}
+
+/// 将主题色换算为 8 位 RGB 三元组，供离屏快照像素对比使用。
+fn color_rgb(c: cpui_render::Color) -> [i32; 3] {
+    [
+        (c.r * 255.0).round() as i32,
+        (c.g * 255.0).round() as i32,
+        (c.b * 255.0).round() as i32,
+    ]
+}
+
+/// 返回两个 8 位 RGB 颜色的平方欧氏距离。
+fn rgb_dist2(a: [i32; 3], b: [i32; 3]) -> i32 {
+    (a[0] - b[0]).pow(2) + (a[1] - b[1]).pow(2) + (a[2] - b[2]).pow(2)
+}
+
+/// 计算 `px - bg` 与 `fg - bg` 的余弦相似度；对前景色在背景上的任意抗锯齿混合系数保持不变。
+fn blend_cosine(px: [i32; 3], bg: [i32; 3], fg: [i32; 3]) -> f64 {
+    let v = [
+        (px[0] - bg[0]) as f64,
+        (px[1] - bg[1]) as f64,
+        (px[2] - bg[2]) as f64,
+    ];
+    let u = [
+        (fg[0] - bg[0]) as f64,
+        (fg[1] - bg[1]) as f64,
+        (fg[2] - bg[2]) as f64,
+    ];
+    let dot = v[0] * u[0] + v[1] * u[1] + v[2] * u[2];
+    let norm = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+        * (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
+    if norm > 0.0 { dot / norm } else { 0.0 }
+}
+
+/// 扫描当前差异视图第 `side` 侧 `line` 行 `cols` 列区域，返回相对编辑区底色对比度最高的像素
+/// 及其平方距离。
+fn diff_peak_pixel(
+    app: &App,
+    side: usize,
+    line: usize,
+    cols: std::ops::Range<usize>,
+) -> ([i32; 3], i32) {
+    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let parts = app.diff_parts(view);
+    let pane = parts.panes[side];
+    let cell = app.metrics.cell;
+    let lh = app.fonts.line_height;
+    let x0 = ((pane.text.x + crate::app::diff::DIFF_TEXT_PAD + cols.start as f32 * cell) * SCALE)
+        .floor()
+        .max(0.0) as usize;
+    let x1 = ((pane.text.x + crate::app::diff::DIFF_TEXT_PAD + cols.end as f32 * cell) * SCALE)
+        .ceil()
+        .max(0.0) as usize;
+    let y0 = ((parts.body.y + line as f32 * lh) * SCALE).floor().max(0.0) as usize;
+    let y1 = ((parts.body.y + (line + 1) as f32 * lh) * SCALE)
+        .ceil()
+        .max(0.0) as usize;
+    let bg = color_rgb(app.palette.editor_bg);
+    let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+    let (w, h) = (image.width as usize, image.height as usize);
+    let mut peak = bg;
+    let mut best = 0;
+    for y in y0..y1.min(h) {
+        for x in x0..x1.min(w) {
+            let px = image.pixels[y * w + x];
+            let c = [
+                ((px >> 16) & 0xff) as i32,
+                ((px >> 8) & 0xff) as i32,
+                (px & 0xff) as i32,
+            ];
+            let d = rgb_dist2(c, bg);
+            if d > best {
+                best = d;
+                peak = c;
+            }
+        }
+    }
+    (peak, best)
 }

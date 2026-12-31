@@ -223,16 +223,21 @@ impl App {
         if !doc.shows_text() {
             return None;
         }
-        let inside = (doc.selections().0.iter()).any(|s| (s.from()..=s.to()).contains(&pos));
-        if !inside {
-            doc.selection = Selection::point(pos);
-            doc.goal_cell = None;
-        }
+        Self::place_context_caret(doc, pos);
         let id = doc.id;
 
         self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
         Some(id)
+    }
+
+    /// 源码和可编辑预览共用右键定位规则：点在任一选区内时保留选区，否则移动主光标。
+    pub(in crate::app) fn place_context_caret(doc: &mut winc_editor::Document, pos: usize) {
+        let inside = |s: &Selection| (s.from()..=s.to()).contains(&pos);
+        if !inside(&doc.selection) && !doc.extra_selections().iter().any(inside) {
+            doc.selection = Selection::point(pos);
+            doc.goal_cell = None;
+        }
     }
 
     /// 右键点在终端的标签上：它成为正在看的标签，返回它的编号。
@@ -275,7 +280,11 @@ impl App {
     pub(super) fn terminal_new_context_target(&mut self, x: f32, y: f32) -> bool {
         use crate::app::terminal::HeaderHit;
         winc_layout::hit(self.terminal_hits_at(x, y), x, y) == Some(HeaderHit::New)
-            && self.terminal_menu_shown()
+            && (self.terminal_menu_shown() || {
+                let mut entries = Vec::new();
+                self.add_plugin_menu(&MenuTarget::TerminalShells, &mut entries);
+                !entries.is_empty()
+            })
     }
 
     /// 右键点在终端面板的网格上（标签栏以下）：焦点给终端，弹终端的菜单；返回点着的命令块。

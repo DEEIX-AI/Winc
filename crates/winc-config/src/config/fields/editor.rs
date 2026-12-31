@@ -220,6 +220,7 @@ pub(super) const EDITOR: &[Field] = &[
         },
     },
     bool_field!("stickyScroll", sticky_scroll),
+    bool_field!("scrollBeyondLastLine", scroll_beyond_last_line),
     bool_field!("dragAndDrop", drag_and_drop),
     auto_pair_field!(Brackets),
     auto_pair_field!(Quotes),
@@ -228,6 +229,16 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("alignColumns", align_columns),
     bool_field!("wholeLines", whole_lines),
     bool_field!("minimap", minimap),
+    Field {
+        key: "scrollbarWidth",
+        hint: Hint::Number,
+        read: |config, value, name, problems| {
+            let label = t!("settings-scrollbar-width");
+            config.scrollbar_width =
+                read_number(value, name, Config::SCROLLBAR_WIDTH_RANGE, label, problems)
+        },
+        write: |config| config.scrollbar_width.map(number),
+    },
     bool_field!("markUnsavedChanges", mark_unsaved_changes),
     bool_field!("renderLineEndings", render_line_endings),
     bool_field!("renderControlCharacters", render_control_characters),
@@ -305,6 +316,20 @@ pub(super) const EDITOR: &[Field] = &[
             }
         },
         write: |config| Some(Json::String(config.outline_position?.key().into())),
+    },
+    bool_field!("openEditors", open_editors),
+    Field {
+        key: "openEditorsPosition",
+        hint: Hint::String,
+        read: |config, value, name, problems| {
+            let found = (OutlinePosition::ALL.into_iter())
+                .find(|position| value.as_str() == Some(position.key()));
+            match found {
+                Some(position) => config.open_editors_position = Some(position),
+                None => problems.push(t!("config-outline-position-invalid", name = name)),
+            }
+        },
+        write: |config| Some(Json::String(config.open_editors_position?.key().into())),
     },
     Field {
         key: "renderWhitespace",

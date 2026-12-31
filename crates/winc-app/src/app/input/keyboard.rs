@@ -56,23 +56,27 @@ impl PendingChord {
         }
     }
 
-    /// 等待是否仍然有效：未超时，焦点仍在按下第一段时的位置。
-    fn holds(&self, focus: Focus) -> bool {
-        self.focus == focus && Instant::now() < self.until
+    /// 焦点移走、等待超时或终端程序接管输入后，按键恢复原来的含义。
+    fn holds(&self, app: &App) -> bool {
+        self.focus == app.focus
+            && Instant::now() < self.until
+            && (app.focus != Focus::Terminal || app.terminal_allows_chord(self.first))
     }
 }
 
 impl App {
-    /// 处理键盘按下事件 `event`。
+    /// 处理键盘事件 `event`。先处理拖动与浮层，再按键位表和焦点分发。
     ///
     /// 要退出时置 `Closing::quit_requested`，由应用层结束事件循环。
-    ///
-    /// 处理顺序：取消文件树拖动、关闭「⋯」菜单、设置浮层（模态）、键位表中的快捷键，
-    /// 最后按焦点分发。
     pub(in crate::app) fn on_key(&mut self, event: &KeyEvent) {
+        if self.input.menu_repeat(event.physical_key, event.repeat) {
+            return;
+        }
         let composed = ime::composed_with_space(event, self.pointer.modifiers);
         let event = composed.as_ref().unwrap_or(event);
+        self.input.repeating_key = event.repeat;
         self.key_pressed(event);
+        self.input.repeating_key = false;
         self.sweep_ghost_text();
         self.settle_tree();
         if self.plugins.is_some()
@@ -88,6 +92,12 @@ impl App {
         self.track_tap(&event.logical_key, event.state, event.repeat);
         if event.state != ElementState::Pressed {
             return;
+        }
+        if !is_modifier(&event.logical_key) {
+            self.tab_number_hints_key(&event.logical_key, event.physical_key);
+            if self.pointer.drag.pending_selection() {
+                self.end_pointer_drag();
+            }
         }
         self.clear_ime_empty_wait();
         // 模态提示框先于下层的筛选、取色和拖动处理按键。
@@ -113,8 +123,9 @@ impl App {
                 _ => {}
             }
         }
+        let escape = event.logical_key == Key::Named(NamedKey::Escape);
         // 对话框、设置、命令面板和菜单盖着完整引用弹窗时，Escape 先交给它们。
-        if event.logical_key == Key::Named(NamedKey::Escape)
+        if escape
             && !self.overlays.has_dialog()
             && !self.overlays.picker.open
             && !self.settings.open
@@ -144,52 +155,37 @@ impl App {
         self.scroll.keyed = true;
         self.check_lsp_rename();
 
-        if matches!(event.logical_key, Key::Named(NamedKey::Escape))
-            && self.tree_dragging().is_some()
-        {
+        if escape && self.tree_dragging().is_some() {
             self.cancel_tree_drag();
             return;
         }
-        if matches!(event.logical_key, Key::Named(NamedKey::Escape))
-            && self.commit_dragging().is_some()
-        {
+        if escape && self.commit_dragging().is_some() {
             self.cancel_commit_drag();
             return;
         }
-        if matches!(event.logical_key, Key::Named(NamedKey::Escape))
-            && self.pointer.drag == Drag::MarkdownBlock
-        {
+        if escape && self.pointer.drag == Drag::MarkdownBlock {
             self.cancel_markdown_block_drag();
             return;
         }
-        if matches!(event.logical_key, Key::Named(NamedKey::Escape)) && self.tab_dragging() {
+        if escape && self.tab_dragging() {
             self.cancel_tab_drag();
             return;
         }
-        if matches!(event.logical_key, Key::Named(NamedKey::Escape))
-            && self.dragged_terminal_id().is_some()
-        {
+        if escape && self.dragged_terminal_id().is_some() {
             self.cancel_terminal_tab_drag();
             return;
         }
 
-        // 「⋯」菜单打开时，按任意键（单独按修饰键除外）都会先关闭菜单；按的是 `Esc` 时只关闭
-        // 菜单，不再继续处理。
-        let modifier = is_modifier(&event.logical_key);
         // 名字旁边的提示气泡在按下任意键（单独按修饰键除外）时淡出。
-        if !modifier {
+        if !is_modifier(&event.logical_key) {
             self.dismiss_hint();
             self.dismiss_lsp_hover();
         }
-        if self.popup_key(event) {
-            return;
-        }
-        // 就地重命名时回车确认、`Esc` 取消，先于 Vim 层和键位表。
-        if self.lsp_rename_key(&event.logical_key) {
-            return;
-        }
-        // 标签页切换列表打开时，选择用的按键先给它。
-        if self.tab_switch_key(event) {
+        // 菜单、就地重命名和标签页切换列表依次处理按键，先于 Vim 层和键位表。
+        if self.popup_key(&event.logical_key, event.physical_key, stroke, altgr)
+            || self.lsp_rename_key(&event.logical_key)
+            || self.tab_switch_key(event)
+        {
             return;
         }
         // 插件运行时输入对话框是模态窗口，打开时覆盖在设置页与主界面之上。
@@ -218,10 +214,9 @@ impl App {
         if self.snippet.is_some() && self.snippet_key(&event.logical_key) {
             return;
         }
-        // 链接地址的补全列表开着时，选择、写入和关掉列表的键先给它。
-        if self.suggest_key(&event.logical_key)
-            || matches!(event.logical_key, Key::Named(NamedKey::Escape))
-                && self.dismiss_editor_completion_on_escape()
+        // 补全列表打开时，先交给它处理选择、写入和关闭。
+        if self.pointer.modifiers.is_empty() && self.suggest_key(&event.logical_key)
+            || escape && self.dismiss_editor_completion_on_escape()
         {
             return;
         }
@@ -229,21 +224,40 @@ impl App {
         if self.ghost_key(&event.logical_key) {
             return;
         }
+        if escape
+            && self.pointer.modifiers.is_empty()
+            && self.focus == Focus::Editor
+            && self.input.pending_chord.is_none()
+            && !self.overlays.picker.open
+            && !self.bars.find.open
+            && self.cancel_pending_navigation()
+        {
+            return;
+        }
         self.code_editor_key(&event.logical_key, event.physical_key, altgr);
 
         // Vim 模式开启时，编辑区的按键先交给 Vim 层，列表中的移动按键换成方向键；Vim 层不处理
         // 的按键继续按原有的顺序处理。
-        // 两步组合键的第二步仍由键位表处理；Vim 没有带 `Alt` 的命令，应用绑定的 `Alt` 组合归应用。
-        // 就地重命名期间按键照常输入，不交给 Vim 层。插件预览中只有焦点所在的树形列表使用列表
-        // 按键。
+        // 两步组合键的第二步仍由键位表处理，应用绑定的 `Alt` 组合归应用，Helix 键位中有定义的除外。
+        // 就地重命名期间按键照常输入，不交给 Vim 层。
         let preview = self.preview_has_focus();
+        let log = self.log_focused();
         if self.vim.is_some()
             && !self.lsp_renaming()
             && self.input.pending_chord.is_none()
-            && !self.alt_shortcut(event, &base)
-            && (!preview && self.vim_key_event(event)
-                || (!preview || self.page_tree_focused())
-                    && self.vim_list_key(&event.logical_key, &base))
+            && (self.helix_takes_alt(event) || !self.reserved_alt(&event.logical_key, stroke))
+            && ((!preview && !log || self.vim_in_field()) && self.vim_key_event(event)
+                || self.vim_list_key(&event.logical_key, &base))
+        {
+            return;
+        }
+
+        // Vim 命令行和查找提示中的 Ctrl-W / Ctrl-R 等键优先于全局快捷键（如 Ctrl-W 关闭标签）。
+        if self.focus == Focus::Prompt
+            && self.panels.name_input.is_none()
+            && self.input.pending_chord.is_none()
+            && self.bars.prompt_kind.is_vim()
+            && self.vim_prompt_key(&event.logical_key, &base)
         {
             return;
         }
@@ -407,22 +421,19 @@ impl App {
             })
     }
 
-    /// 按键 `event` 是否为应用在当前上下文中绑定的 `Alt` 组合；`Ctrl`+`Alt`（AltGr）不算。
-    fn alt_shortcut(&self, event: &KeyEvent, base: &str) -> bool {
-        let stroke =
-            || self.stroke_of(&event.logical_key, base, event.physical_key, event.location);
-        self.pointer.modifiers.alt_key()
-            && !self.pointer.modifiers.control_key()
-            && stroke().is_some_and(|stroke| self.binds(stroke))
-    }
-
-    /// 应用是否在当前的上下文中绑定了按键 `stroke`，含两步组合键的第一步。
-    pub(in crate::app) fn binds(&self, stroke: Stroke) -> bool {
-        if self.plugin_key(stroke, None).is_some() {
-            return true;
-        }
-        let lookup = self.lookup_shortcut(stroke, None);
-        !matches!(lookup, Lookup::None)
+    /// `Alt` 组合是否留给应用。进入 Vim 前传入 `stroke`，同时检查快捷键和两步组合键的第一步。
+    ///
+    /// Windows 的 `Alt` 组合即使未绑定也会产生字符，不能当作 Vim 命令或写入文档。
+    /// `Ctrl`+`Alt` 可能是 `AltGr` 输入，仍按原来的按键分发。
+    pub(super) fn reserved_alt(&self, key: &Key, stroke: Option<Stroke>) -> bool {
+        let mods = self.pointer.modifiers;
+        mods.alt_key()
+            && !mods.control_key()
+            && (cfg!(windows) && matches!(key, Key::Character(_))
+                || stroke.is_some_and(|s| {
+                    self.plugin_key(s, None).is_some()
+                        || !matches!(self.lookup_shortcut(s, None), Lookup::None)
+                }))
     }
 
     /// 放弃等待中的两段组合键，撤下状态栏的提示；没有在等待时不做任何事。
@@ -436,7 +447,10 @@ impl App {
 
     /// 返回等待第二段的组合键中已按下的第一段；没有在等待时返回 `None`。
     pub(in crate::app) fn pending_stroke(&self) -> Option<Stroke> {
-        self.input.pending_chord.map(|chord| chord.first)
+        self.input
+            .pending_chord
+            .filter(|chord| chord.holds(self))
+            .map(|chord| chord.first)
     }
 
     /// 等待第二段时状态栏显示的提示；没有在等待时返回 `None`。
@@ -477,20 +491,11 @@ impl App {
     pub(in crate::app) fn on_shortcut(&mut self, stroke: Stroke) -> bool {
         let table = winc_keymap::current();
 
-        // 程序开始运行或输入策略改变后，旧的组合键等待不能继续截获程序输入。
-        if self.focus == Focus::Terminal
-            && self.input.pending_chord.is_some()
-            && (!self.terminal_at_prompt()
-                || self.config.terminal_application_priority == Some(true))
-        {
-            self.cancel_chord();
-        }
-
         if let Some(chord) = self.input.pending_chord.take() {
             self.request_redraw();
             // 等待已经作废：这次按键按原来的含义处理。
             let first = chord.first;
-            if !chord.holds(self.focus) {
+            if !chord.holds(self) {
                 return self.on_shortcut(stroke);
             }
             if stroke.key == winc_keymap::KeyCode::Escape {
@@ -525,6 +530,9 @@ impl App {
             return self.run_action(action);
         }
 
+        if self.code_box_shortcut(&table, stroke) {
+            return true;
+        }
         let lookup = match self.plugin_key(stroke, None) {
             Some(key) => match self.run_plugin_key(key) {
                 Some(handled) => return handled,
@@ -533,6 +541,7 @@ impl App {
             None => self.lookup_shortcut(stroke, None),
         };
         match lookup {
+            Lookup::Run(actions) if self.suggest_shortcut(stroke, &actions) => true,
             Lookup::Run(actions)
                 if self.focus == Focus::Terminal
                     && self.run_terminal_shortcut(stroke, &actions) =>
@@ -591,6 +600,10 @@ impl App {
         // 面板模式下日志在 Git 面板中，按键经 `Focus::GitPanel` 交给它。
         if !self.git.panel.docked && self.log_active() {
             self.log_key(event.key);
+            return;
+        }
+        // 差异视图会在加载文档前缓存输入，因此在转交之前排除未绑定的 `Alt` 字符。
+        if self.reserved_alt(event.key, None) {
             return;
         }
         let diff = self.combined_active() || self.editor.active().is_some_and(|d| d.diff.is_some());
@@ -683,7 +696,9 @@ impl App {
             Key::Named(NamedKey::Escape) => {
                 if self.bars.find.open {
                     self.close_search();
-                } else if let Some(doc) = self.editor.active_mut() {
+                } else if !self.vim_helix_commands()
+                    && let Some(doc) = self.editor.active_mut()
+                {
                     doc.selection = Selection::point(doc.selection.head);
                 }
                 return;
@@ -843,6 +858,8 @@ impl App {
     fn on_key_search_dock(&mut self, key: &Key) {
         match key {
             Key::Named(NamedKey::Escape) => self.set_focus(Focus::Editor),
+            Key::Named(NamedKey::ArrowLeft) => self.toggle_call(Some(false)),
+            Key::Named(NamedKey::ArrowRight) => self.toggle_call(Some(true)),
             key => self.search_list_key(key),
         }
     }
@@ -971,12 +988,9 @@ impl App {
     /// 处理跳转条和文件树「输入名字」行中的按键。
     fn on_key_prompt(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
         let name_input = self.panels.name_input.is_some();
-        // Vim 模式的命令行与查找：`Esc` 与在空的输入框中退格放弃输入，历史、补全与寄存器的
-        // 插入由 `vim_prompt_key` 处理。
+        // Vim 模式的命令行与查找：`Esc` 与在空的输入框中退格放弃输入，历史、补全、单词删除与寄存器
+        // 插入由 `vim_prompt_key`（在快捷键分发之前）处理。
         if !name_input && self.bars.prompt_kind.is_vim() {
-            if self.vim_prompt_key(&event.logical_key, base) {
-                return;
-            }
             let empty = (self.bars.goto_input.as_ref()).is_none_or(|field| field.text().is_empty());
             match &event.logical_key {
                 Key::Named(NamedKey::Escape) => {}
@@ -985,7 +999,7 @@ impl App {
                 _ => return self.on_key_field(event, base, cmd),
             }
             self.close_prompt();
-            self.set_focus(Focus::Editor);
+            self.set_focus(self.vim_prompt_home());
             self.vim_prompt_cancel();
             return;
         }
@@ -997,7 +1011,7 @@ impl App {
                     self.set_focus(Focus::Tree);
                 } else {
                     self.close_prompt();
-                    self.set_focus(Focus::Editor);
+                    self.set_focus(self.prompt_home());
                 }
             }
             Key::Named(NamedKey::Enter) => self.submit_prompt(),
@@ -1143,18 +1157,11 @@ impl App {
                 self.toggle_log_choice();
                 return;
             }
-            Key::Named(NamedKey::Enter) => {
-                self.picker_accept();
-                return;
-            }
-            Key::Named(NamedKey::ArrowDown) => {
-                self.picker_move(true);
-                return;
-            }
-            Key::Named(NamedKey::ArrowUp) => {
-                self.picker_move(false);
-                return;
-            }
+            Key::Named(NamedKey::Enter) => return self.picker_accept(),
+            Key::Named(NamedKey::ArrowDown) => return self.picker_move(true),
+            Key::Named(NamedKey::ArrowUp) => return self.picker_move(false),
+            Key::Named(NamedKey::PageDown) => return self.picker_page(true),
+            Key::Named(NamedKey::PageUp) => return self.picker_page(false),
             // 分支、位置选择器没有输入查询时，左右键展开、收起目录，右键打开操作菜单。片段选择器
             // 的光标在输入框末尾时，右键打开选中片段的菜单。
             Key::Named(NamedKey::ArrowRight) if self.picker_side(true) => return,
@@ -1191,26 +1198,23 @@ impl App {
             Unit::Char
         };
 
-        if (cmd && base == "v")
-            || (!mac && shift && event.logical_key == Key::Named(NamedKey::Insert))
-        {
-            return self.paste();
-        }
-
-        if cmd {
-            match base {
-                "a" => {
-                    return self.edit_field(|f| {
-                        f.select_all();
-                        false
-                    });
-                }
-                "c" | "x" => return self.copy_field(base == "x"),
-                "z" if shift => return self.edit_field(TextField::redo),
-                "z" => return self.edit_field(TextField::undo),
-                "y" if !mac => return self.edit_field(TextField::redo),
-                _ => {}
+        let shortcut = match base {
+            _ if !mac && shift && event.logical_key == Key::Named(NamedKey::Insert) => {
+                Some(Action::Paste)
             }
+            _ if !cmd => None,
+            "a" => Some(Action::SelectAll),
+            "c" => Some(Action::Copy),
+            "x" => Some(Action::Cut),
+            "v" => Some(Action::Paste),
+            "z" if shift => Some(Action::Redo),
+            "z" => Some(Action::Undo),
+            "y" if !mac => Some(Action::Redo),
+            _ => None,
+        };
+        if let Some(action) = shortcut {
+            self.run_field_action(action);
+            return;
         }
 
         let movement = |forward: bool, unit: Unit| {

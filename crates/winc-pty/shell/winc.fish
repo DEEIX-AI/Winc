@@ -46,42 +46,39 @@ if test "$remote_open" = 1; and test -n "$__winc_nonce"; and builtin -q path
         printf '%s\n' "$number"
     end
 
-    # 多读一个字节判断是否超限，超限时将临时文件截断至 256 MiB。
-    function __winc_open_stdin
-        command head -c 268435457 > "$argv[1]"; or return 1
-        set -l size (command wc -c < "$argv[1]" | builtin string match -r '\d+'); or return 1
-        if builtin test "$size" -gt 268435456
-            command dd if=/dev/null of="$argv[1]" bs=1048576 seek=256 2>/dev/null; or return 1
-            builtin printf 'winc: standard input truncated to 256 MiB\n' >&2
-        end
-        return 0
-    end
+    set -g __winc_stdin_script (string replace -r '/fish/fish/vendor_conf.d/winc.fish$' '/winc-stdin.sh' -- (status filename))
+    set -g __winc_editor_script (string replace -r '/fish/fish/vendor_conf.d/winc.fish$' '/winc-editor.sh' -- (status filename))
 
     # 解析路径和行列号，通过终端发送打开请求。
     function winc
         if test (count $argv) -eq 0
-            printf '%s\n' 'Usage: winc <path[:line[:col]]|-> ...'
+            printf '%s\n' 'Usage: winc [-w|--wait] <path[:line[:col]]|-> ...'
             return 0
+        end
+        for arg in $argv
+            switch "$arg"
+                case --
+                    break
+                case -w --wait
+                    set -l token "$WINC_EDITOR_NONCE"
+                    test -n "$token"; or set token "$__winc_nonce"
+                    env WINC_EDITOR_NONCE="$token" command sh "$__winc_editor_script" $argv
+                    return $status
+            end
         end
         set -l code 0
         set -l control '[\x00-\x1f\x7f-\x9f]'
-        set -l stdin_file
+        set -l sent_stdin
         for arg in $argv
             if builtin test "$arg" = -
-                builtin test -z "$stdin_file"; or continue
-                set -l dir "$TMPDIR"
-                builtin test -n "$dir"; or set dir /tmp
-                if builtin string match -rq "$control" -- "$dir"; or \
-                    not set stdin_file (command mktemp -- "$dir/winc.XXXXXXXXXX")
-                    builtin printf 'winc: could not create temporary file\n' >&2
-                    return 1
-                end
-                if not __winc_open_stdin "$stdin_file"
-                    command rm -f -- "$stdin_file"
-                    builtin printf 'winc: could not save standard input\n' >&2
-                    return 1
-                end
-                set arg "$stdin_file"
+                builtin test -z "$sent_stdin"; or continue
+                set sent_stdin 1
+                # 先保留用户输入，再用独立管道把会话随机数交给脚本。
+                begin
+                    builtin printf '%s\n' "$__winc_nonce" | command sh "$__winc_stdin_script"
+                end 3<&0
+                or return 1
+                continue
             end
             # 控制字符会混入 OSC 序列；引号中的 `~` 未经 shell 展开，按主目录处理。
             if test -z "$arg"; or string match -rq "$control" -- "$arg"

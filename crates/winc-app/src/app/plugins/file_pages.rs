@@ -38,21 +38,14 @@ pub(super) fn names_ignore_case(path: &Path) -> bool {
     }
 }
 
-/// 返回编辑器当前工作区的逻辑根目录及已缓存的真实根目录（无阻塞系统调用）。
+/// 返回编辑器当前工作区的所有显式根目录及已缓存的真实路径（无阻塞系统调用）。
 pub(in crate::app::plugins) fn editor_roots(
     editor: &winc_editor::Editor,
-) -> (Option<&Path>, Option<&Path>) {
-    let root = editor.root();
-    let real = root.and_then(|r| {
-        editor
-            .workspace
-            .as_ref()
-            .and_then(|ws| ws.links().real_of(r))
-    });
-    (root, real)
+) -> code::scope::WorkspaceRoots<'_> {
+    code::scope::WorkspaceRoots::from_editor(editor)
 }
 
-/// 若 `file` 位于编辑器工作区逻辑根或真实根之内，返回命中的根目录。
+/// 若 `file` 位于编辑器工作区任一逻辑根或真实根之内，返回命中的根目录。
 pub(in crate::app::plugins) fn editor_workspace_root_for(
     editor: &winc_editor::Editor,
     file: &Path,
@@ -81,7 +74,16 @@ impl App {
             .collect()
     }
 
-    /// 打开文件 `path` 的第一个页面，见 [`App::file_pages_for`]。
+    /// 页面 `page` 是否只在“打开方式”中列出。
+    fn open_with_only(&self, (plugin, page): &FilePage) -> bool {
+        (self.contributions())
+            .and_then(|all| all.code.get(plugin))
+            .and_then(|code| code.pages.iter().find(|each| each.id == *page))
+            .is_some_and(|page| page.open_with_only)
+    }
+
+    /// 打开文件 `path` 的页面：用户选为默认的页面，没有选过时为第一个不限于“打开方式”的页面，
+    /// 见 [`App::file_pages_for`]。
     pub(in crate::app) fn file_page_for(&mut self, path: &Path) -> Option<FilePage> {
         if self.contributions()?.opens.is_empty() {
             return None;
@@ -93,7 +95,7 @@ impl App {
             .and_then(|s| self.state.file_page_default(s, names_ignore_case(path)));
         let mut pages = pages.into_iter().map(|(p, id, _)| (p, id));
         match saved {
-            None => pages.next(),
+            None => pages.find(|page| !self.open_with_only(page)),
             Some(None) => None,
             Some(Some((p, id))) => {
                 let chosen = pages.find(|(plugin, page)| plugin == p && page == id);
@@ -132,8 +134,8 @@ impl App {
         Some((open.doc, (open.plugin.clone(), open.page.clone())))
     }
 
-    /// 返回当前打开的工作区逻辑根目录及已缓存的真实根目录（无阻塞系统调用）。
-    pub(in crate::app::plugins) fn workspace_roots(&self) -> (Option<&Path>, Option<&Path>) {
+    /// 返回当前打开的工作区的所有显式根目录及已缓存的真实路径（无阻塞系统调用）。
+    pub(in crate::app::plugins) fn workspace_roots(&self) -> code::scope::WorkspaceRoots<'_> {
         editor_roots(&self.editor)
     }
 
@@ -455,8 +457,10 @@ impl App {
                 id: page.to_owned(),
                 title: page.to_owned(),
                 opens: opens.iter().map(|&each| each.to_owned()).collect(),
+                open_with_only: false,
                 preview: None,
                 sidebar: false,
+                project_files: None,
                 section: false,
                 panel: false,
                 dock: false,

@@ -347,7 +347,7 @@ impl App {
 
     /// 展开面板并显示插件 `plugin` 的面板页面 `page`，键盘焦点交给页面。页面第一次显示时登记
     /// 页面，进程已在运行时告诉进程页面已打开，没有运行时启动它。
-    fn show_plugin_panel_page(&mut self, plugin: &str, page: &str) {
+    pub(super) fn show_plugin_panel_page(&mut self, plugin: &str, page: &str) {
         if !self.code_page_in_panel(plugin, page) {
             return;
         }
@@ -375,6 +375,23 @@ impl App {
         self.activate_page(plugin, doc, opened);
         self.code_interacted(plugin);
         self.request_redraw();
+    }
+
+    /// 记录当前展开的面板页面，供工作区会话保存。
+    pub(in crate::app) fn panel_session(&self) -> Option<winc_config::SessionSection> {
+        let panel = self.plugin_panel().filter(|panel| panel.open)?;
+        panel.page.clone().map(|(plugin, page)| winc_config::SessionSection { plugin, page })
+    }
+
+    /// 恢复工作区会话中的面板页面。
+    pub(in crate::app) fn restore_panel_session(
+        &mut self,
+        saved: Option<winc_config::SessionSection>,
+    ) {
+        self.panels.saved_panel = saved;
+        if let Some(saved) = self.panels.saved_panel.clone() {
+            self.show_plugin_panel_page(&saved.plugin, &saved.page);
+        }
     }
 
     /// 展开或收起面板，带动画。收起时输入框的组字和面板里的键盘焦点结束。

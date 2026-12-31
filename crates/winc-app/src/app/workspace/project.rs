@@ -9,7 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
-use winc_config::{PROJECT_EXTENSION, ProjectError, ProjectKind, read_project, write_project};
+use winc_config::{
+    PROJECT_EXTENSION, ProjectError, ProjectKind, read_project_with_watch, write_project,
+};
 use winc_i18n::t;
 
 use super::files::Pick;
@@ -23,6 +25,8 @@ pub(crate) struct ProjectFolders {
     pub file: PathBuf,
     /// 是否为本机上 Winc 的项目文件；只有这种文件会被写回。
     pub native: bool,
+    /// 项目指定的递归监视和快速打开索引开关。
+    pub watch: Option<bool>,
     /// 打开的目录：项目文件中的第一个目录。
     pub root: PathBuf,
     /// 附加的目录，按文件中的顺序，不含打开的目录。
@@ -35,10 +39,11 @@ pub(crate) struct ProjectFolders {
 ///
 /// # Errors
 ///
-/// 同 [`read_project`]。
+/// 同 [`read_project_with_watch`]。
 pub(crate) fn project_folders(file: &Path) -> Result<ProjectFolders, ProjectError> {
     let given = |path: PathBuf| winc_editor::given_path(&path);
-    let mut folders = read_project(file)?.into_iter().map(|f| given(f.path));
+    let (folders, watch) = read_project_with_watch(file)?;
+    let mut folders = folders.into_iter().map(|f| given(f.path));
     let root = folders.next().ok_or(ProjectError::Invalid)?;
     let mut extra: Vec<PathBuf> = Vec::new();
     for folder in folders {
@@ -48,6 +53,7 @@ pub(crate) fn project_folders(file: &Path) -> Result<ProjectFolders, ProjectErro
     }
     Ok(ProjectFolders {
         native: winc_config::is_project_file(file) && !winc_backend::is_remote(file),
+        watch,
         file: given(file.to_path_buf()),
         root,
         extra,
@@ -235,9 +241,15 @@ impl App {
             workspace.set_unavailable(Vec::new());
             return;
         }
+        let mut chosen = workspace.extra_folders().to_vec();
+        chosen.retain(|folder| workspace.is_chosen(folder));
+        if let Some(session) = self.state.session_for(&project.file) {
+            chosen.extend_from_slice(&session.chosen_folders);
+        }
         for extra in workspace.extra_folders().to_vec() {
             workspace.remove_folder(&extra);
         }
+        workspace.choose_folders(chosen);
         let mut skipped = Vec::new();
         let mut unavailable = Vec::new();
         for (index, folder) in project.extra.iter().enumerate() {
@@ -264,10 +276,24 @@ impl App {
         }
     }
 
-    /// 在已打开项目第一个目录的窗口中就地载入项目 `project`。
-    pub(in crate::app) fn apply_project(&mut self, project: &ProjectFolders) {
+    /// 在已打开第一个目录的窗口中就地载入项目，目录不变时也要应用新的监视设置。
+    pub(super) fn apply_project(&mut self, project: &ProjectFolders) {
         self.load_project(project);
+        self.set_project_watch(project.watch);
+    }
+
+    /// 在已打开项目主目录的窗口中载入项目并显示文件树。
+    pub(crate) fn open_project_here(&mut self, project: &ProjectFolders) {
+        self.apply_project(project);
         self.folders_changed();
+        self.show_files();
+    }
+
+    /// 只采用已保存的项目文件中的监视开关。编辑中暂时不是有效项目时保留原设置。
+    pub(super) fn project_watch_saved(&mut self, file: &Path) {
+        if let Ok((_, watch)) = read_project_with_watch(file) {
+            self.set_project_watch(watch);
+        }
     }
 
     /// 打开的目录 `root` 是基于目录的 IDEA 项目时，加入在它之外的模块目录（见
@@ -345,6 +371,7 @@ impl App {
             Ok(_) => {
                 let name = winc_editor::display_name(&file).into_owned();
                 self.carry_choices_to(&file);
+                self.project_watch_saved(&file);
                 if let Some(workspace) = &mut self.editor.workspace {
                     workspace.set_project(Some(file));
                 }

@@ -90,6 +90,10 @@ fn launch_command(
         LaunchFailure::Missing(t!("settings-plugin-code-program-missing", program = ""))
     })?;
     let prog = expand(program, &launch.folder);
+    // Windows 上启动之后安装的程序只出现在系统记录的 `PATH` 中，它也决定插件能找到哪些程序。
+    if cfg!(windows) {
+        shell.refresh_path();
+    }
     let path = program_path(shell, Some(&launch.folder), &prog).map_err(LaunchFailure::Missing)?;
     let mut command = shell.command(&path);
     command
@@ -115,7 +119,7 @@ impl Process {
         &mut self,
         pages: &super::super::pages::PluginPages,
         grants: &[Permission],
-        roots: (Option<&Path>, Option<&Path>),
+        roots: scope::WorkspaceRoots<'_>,
         now: Instant,
     ) -> Option<Instant> {
         for _ in 0..BATCH {
@@ -250,7 +254,7 @@ impl App {
             reopen.push(page.doc);
         }
         self.reset_plugin_pages(plugin, |page| {
-            page.view.near_end = None;
+            page.view.scroll_report = None;
             page.view.reveal = None;
             page.size = SentSize::default();
             PageState::Starting
@@ -412,6 +416,7 @@ impl App {
         let workspace = place::place(root);
         let folders = workspace::folder_list(&self.extra_folders());
         let window = projects::window_number(self.link.key);
+        let appearance = self.code_appearance();
         // 工作区所在主机的连接不正常时，紧接着 `winc/initialize` 告知进程。
         let link = (root.and_then(winc_backend::locate))
             .map(|at| (workspace::Link::of(&at.target), at.target))
@@ -441,6 +446,7 @@ impl App {
                     ("workspace", workspace),
                     ("folders", folders),
                     ("window", window),
+                    ("appearance", appearance.clone()),
                 ]);
                 let hello = messages::notification("winc/initialize", hello);
                 let ready = peer.send(hello)
@@ -454,6 +460,7 @@ impl App {
                 process.peer = Some(peer);
                 process.phase = Phase::Running;
                 process.settings = settings;
+                process.appearance = appearance;
                 process.activity = now;
                 plugins.code.missing_programs.remove(&plugin);
                 let grants = plugins
@@ -710,6 +717,7 @@ impl App {
                 Request::GetEditor { .. } => self.code_document().map(|doc| doc.id),
                 Request::ApplyEdit(edit) => Some(DocumentId(edit.document)),
                 Request::SetSelection(request) => Some(DocumentId(request.document)),
+                Request::ScrollEditor(request) => Some(DocumentId(request.document)),
                 Request::Language(request) => Some(DocumentId(request.document())),
                 Request::Buffers(request) => self.buffer_target(request),
                 _ => None,
@@ -833,11 +841,12 @@ impl App {
                 id,
                 value,
                 expected,
+                insert,
             } => self.broadcast(
                 plugin,
                 page,
                 tab,
-                Operation::input(id, value, expected),
+                Operation::input(id, value, expected, insert),
                 bytes,
                 work,
             ),
@@ -902,14 +911,14 @@ impl App {
                 file,
                 line,
                 column,
-                text,
+                how,
             } => {
                 if self
                     .plugins
                     .as_ref()
                     .is_some_and(|p| receipt.current(&p.code, self.editor.root()))
                 {
-                    self.code_open_file(plugin, &file, (line, column), text, (received, &receipt));
+                    self.code_open_file(plugin, &file, (line, column), how, (received, &receipt));
                 }
             }
             Inbound::Request { id, method } => {
@@ -1043,14 +1052,14 @@ impl App {
     /// 在编辑器中打开插件 `plugin` 请求的文件 `file`，读好之后跳到 `line` 和 `column`（从 1 起）。
     ///
     /// 本机的相对路径相对于本机的工作区根目录。远端的位置须在本窗口工作区所在、连接可用的主机上。
-    /// `text` 为真时总在文本编辑器中打开，否则按文件树中打开的方式打开：由插件页面打开的文件
-    /// 在页面中打开，不跳到指定的位置。
+    /// `how.text` 为假时按文件树中打开的方式打开：由插件页面打开的文件在页面中打开，不跳到指定的
+    /// 位置。
     pub(super) fn code_open_file(
         &mut self,
         plugin: &str,
         file: &FileRef,
         (line, column): (Option<usize>, Option<usize>),
-        text: bool,
+        how: messages::Opens,
         (received, receipt): (Instant, &workspace::Receipt),
     ) {
         let reached = match file {
@@ -1079,10 +1088,10 @@ impl App {
         if !self.code_allowed(plugin, "winc/openFile", received) {
             return;
         }
-        match self.code_file_root(plugin) {
+        match self.code_file_root_for(plugin, &path) {
             Err((_, reason)) => return self.code_log(plugin, &reason),
             Ok(Some(root)) => {
-                return self.code_open_scoped(plugin, root, path, (line, column), text, bound);
+                return self.code_open_scoped(plugin, root, path, (line, column), how, bound);
             }
             Ok(None) => {}
         }
@@ -1092,16 +1101,15 @@ impl App {
             self.code_log(plugin, &text);
             return;
         }
-        let page = !text
-            && self.open_in_file_page(&path, false, super::super::file_pages::OpenOrigin::Plugin);
-        if !page {
-            if let Some(line) = line {
-                let column = column.unwrap_or(1);
-                self.open_path_then(&path, move |app| app.jump_to(line - 1, column - 1, 0));
-            } else {
-                self.open_text_path(&path);
+        self.code_open_in(plugin, how, |app| {
+            let origin = super::super::file_pages::OpenOrigin::Plugin;
+            if !how.text && app.open_in_file_page(&path, false, origin) {
+                return;
             }
-        }
+            let before = app.code_text_opening(&path, how);
+            app.open_file_text(&path, false, false, None, before.origin());
+            app.code_text_opened(&before, (line, column));
+        });
         self.request_redraw();
     }
 

@@ -24,7 +24,7 @@ enum TreeAction {
     NewFolder,
     /// 重命名选中的项。
     Rename,
-    /// 删除选中的各项（先询问）。
+    /// 删除选中的各项，沿用文件树的确认设置。
     Delete,
     /// 在选中的目录中查找。
     FindInFolder,
@@ -83,6 +83,8 @@ enum Listed {
     Dock,
     /// 插件页面中的树形列表。
     PageTree,
+    /// 插件页面的其余部分：上下滚动，或在输入框之间移动。
+    Page,
     /// 编辑区中不显示文字、Vim 层不处理的视图：只读的预览、PDF、表格、十六进制视图等。只上下
     /// 移动和翻页。
     View,
@@ -111,8 +113,16 @@ impl App {
             {
                 Some(Listed::PageTree)
             }
-            Focus::GitPanel if self.log_active() => Some(Listed::Log),
-            Focus::Editor if self.log_active() && !self.git.panel.docked => Some(Listed::Log),
+            Focus::SidebarPage
+            | Focus::SectionPage(_)
+            | Focus::PanelPage
+            | Focus::DockPage
+            | Focus::Editor
+                if self.keyboard_page().is_some() && !self.canvas_focused() =>
+            {
+                Some(Listed::Page)
+            }
+            _ if self.log_focused() => Some(Listed::Log),
             Focus::Editor
                 if self
                     .editor
@@ -135,13 +145,11 @@ impl App {
     /// `j` `k` 上下移动，`gg` `G` 到首尾，`Ctrl-D` `Ctrl-U` `Ctrl-F` `Ctrl-B` 翻页；列表中另有
     /// `o` 打开，可以折叠的列表中另有 `h` `l` 收起展开，文件树中另有文件操作（见
     /// [`TREE_KEYS`]）。普通模式中的查找对话框里 `i` `a` 回到输入，`I` `A` 回到输入的开头、
-    /// 末尾，其余字符不输入。`Ctrl-W` 之后的 `h` `l` `j` `k` `w` 移动焦点。其余的按键不处理。
+    /// 末尾，其余字符不输入。插件页面的焦点停在输入框上时，`j` `k` 移到下一个、上一个输入框，`i`
+    /// `a` 和回车进入该输入框。`Ctrl-W` 之后的 `h` `l` `j` `k` `w` 移动焦点。其余的按键不处理。
     pub(in crate::app) fn vim_list_key(&mut self, key: &Key, base: &str) -> bool {
         let modifiers = self.pointer.modifiers;
         let listed = self.vim_listed();
-        let mac = cfg!(target_os = "macos");
-        let handle = &self.config.vim_handle_keys;
-        let claims = |c: char| super::claims(winc_vim::Key::ctrl(c), mac, handle);
         let Some(state) = &mut self.vim else {
             return false;
         };
@@ -149,11 +157,44 @@ impl App {
         let Some(listed) = listed.filter(|_| !modifiers.super_key() && !modifiers.alt_key()) else {
             return false;
         };
+        let ctrl = modifiers.control_key();
+        if *key == Key::Named(NamedKey::Enter) && listed == Listed::Page && !ctrl {
+            return self.enter_page_field();
+        }
         let Key::Character(text) = key else {
             return false;
         };
         let typed = text.chars().next().unwrap_or(' ');
-        let ctrl = modifiers.control_key();
+        if listed == Listed::Page && prefix.is_none() && !ctrl {
+            let handled = match typed {
+                'j' | 'k' => self.step_page_field(typed == 'k'),
+                'i' | 'a' => {
+                    self.enter_page_field() && {
+                        self.vim_press(winc_vim::Key::char(typed));
+                        true
+                    }
+                }
+                _ => false,
+            };
+            if handled {
+                return true;
+            }
+        }
+        let mac = cfg!(target_os = "macos");
+        let handle = &self.config.vim_handle_keys;
+        let claims = |c: char| super::claims(winc_vim::Key::ctrl(c), mac, handle);
+        let Some(state) = &mut self.vim else {
+            return false;
+        };
+        // 日志是只读列表。复制详情选区或提交号，不把操作交给面板后方的编辑器。
+        if listed == Listed::Log
+            && prefix.is_none()
+            && !modifiers.shift_key()
+            && ((!ctrl && typed == 'y') || (ctrl && !mac && base == "c" && claims('c')))
+        {
+            self.copy(false);
+            return true;
+        }
         if listed == Listed::Tree
             && prefix.is_none()
             && !ctrl
@@ -236,9 +277,15 @@ impl App {
             Listed::Results => self.results_key(&key),
             Listed::Outline => self.outline_key(&key),
             Listed::Changes => self.commit_list_key(&key),
+            Listed::Log
+                if self.log_list_focused()
+                    && matches!(named, NamedKey::ArrowLeft | NamedKey::ArrowRight) =>
+            {
+                self.go_to_log_relative(named == NamedKey::ArrowRight);
+            }
             Listed::Log => self.log_key(&key),
             Listed::Dialog | Listed::Dock => self.search_list_key(&key),
-            Listed::PageTree => {
+            Listed::PageTree | Listed::Page => {
                 self.page_key(&key);
             }
             Listed::View => {
@@ -407,10 +454,10 @@ impl App {
     /// 把状态文件中属于 Vim 层操作的文档的大写标记设到该文档上，之后随编辑移动；文档尚未
     /// 读入时返回假。
     pub(super) fn vim_attach_marks(&mut self) -> bool {
-        let Some(index) = self.vim_target().or(self.editor.active) else {
+        let target = self.vim_target().or(self.editor.active);
+        let Some(doc) = target.and_then(|index| self.editor.documents.get_mut(index)) else {
             return true;
         };
-        let doc = &mut self.editor.documents[index];
         if doc.is_pending() {
             return false;
         }

@@ -38,11 +38,13 @@ pub enum MenuLocation {
     Stash,
     /// 提交视图中的仓库。
     Repository,
+    /// 右键点按终端栏「+」按钮弹出的菜单。
+    Terminal,
 }
 
 impl MenuLocation {
     /// 插件菜单位置的数量。
-    pub const COUNT: usize = Self::Repository as usize + 1;
+    pub const COUNT: usize = Self::Terminal as usize + 1;
 
     /// 清单中 `where` 的写法。
     pub fn name(self) -> &'static str {
@@ -66,6 +68,7 @@ impl MenuLocation {
             "tag" => Self::Tag,
             "stash" => Self::Stash,
             "repository" => Self::Repository,
+            "terminal" => Self::Terminal,
             _ => return None,
         })
     }
@@ -94,11 +97,13 @@ pub enum ButtonLocation {
     Sidebar,
     /// 窗口右边缘的竖向工具栏，未打开文档时也可使用。
     RightBar,
+    /// 提交视图底部的提交卡片按钮行。
+    GitCommit,
 }
 
 impl ButtonLocation {
     /// 插件按钮栏的数量。
-    pub const COUNT: usize = Self::RightBar as usize + 1;
+    pub const COUNT: usize = Self::GitCommit as usize + 1;
 
     /// 各栏按枚举下标排列，供按栏收集和遍历按钮。
     pub const ALL: [Self; Self::COUNT] = [
@@ -107,11 +112,12 @@ impl ButtonLocation {
         Self::Toolbar,
         Self::Sidebar,
         Self::RightBar,
+        Self::GitCommit,
     ];
 
     /// 此栏的按钮是否只在有可用文档时显示。
     pub fn requires_document(self) -> bool {
-        !matches!(self, Self::Sidebar | Self::RightBar)
+        !matches!(self, Self::Sidebar | Self::RightBar | Self::GitCommit)
     }
 }
 
@@ -271,6 +277,7 @@ impl Button {
             "statusBar" => ButtonLocation::StatusBar,
             "sidebar" => ButtonLocation::Sidebar,
             "rightBar" => ButtonLocation::RightBar,
+            "gitCommit" => ButtonLocation::GitCommit,
             _ => ButtonLocation::Toolbar,
         };
         let icon = (item.get("icon").map(button_icon).transpose()).map_err(|i| i.at("icon"))?;

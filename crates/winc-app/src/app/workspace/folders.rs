@@ -92,7 +92,10 @@ impl App {
             return;
         };
         match workspace.add_folder(path) {
-            Ok(_) => self.folders_changed(),
+            Ok(folder) => {
+                workspace.choose_folders([folder]);
+                self.save_folder_changes();
+            }
             Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {
                 self.notify(NoticeKind::Warning, t!("workspace-add-folder-overlaps"));
             }
@@ -113,8 +116,14 @@ impl App {
     /// 从窗口中移除附加的目录 `path`。
     pub(in crate::app) fn remove_folder(&mut self, path: &Path) {
         if self.detach_folder(path) {
-            self.folders_changed();
+            self.save_folder_changes();
         }
+    }
+
+    /// 增减目录后写回项目，载入或恢复项目时保留文件原文。
+    fn save_folder_changes(&mut self) {
+        self.write_back_project();
+        self.folders_changed();
     }
 
     /// 从工作区中移除附加的目录 `path` 和其中的仓库，返回是否移除了。其余状态由调用方更新
@@ -124,8 +133,20 @@ impl App {
         if !removed {
             return false;
         }
+        // 作废这次搜索，旧的单行替换回调不能把已移除的文件带回结果。
+        if !self.searches_open_only()
+            || self.panels.global.engine.mask_root.as_deref() == Some(path)
+        {
+            self.files_changed_under_results();
+        }
+        if self.search_dialog.engine.mask_root.as_deref() == Some(path) {
+            self.search_dialog.engine.clear();
+            if self.search_dialog.open || self.docked_search_shown() {
+                self.search_dialog_changed(true);
+            }
+        }
         // 其中的仓库不再属于这个窗口；正在看的是其中之一时换到剩下的第一个。
-        self.git.repositories.retain(|repo| !repo.starts_with(path));
+        self.retain_git_repositories(|repo| !repo.starts_with(path));
         if (self.git.root.as_deref()).is_some_and(|root| root.starts_with(path)) {
             let next = self.git.repositories.first().cloned();
             self.git_set_root(next);
@@ -219,6 +240,13 @@ impl App {
         }
     }
 
+    pub(in crate::app) fn has_extra_folders(&self) -> bool {
+        self.editor
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| !ws.extra_folders().is_empty())
+    }
+
     /// 返回附加的目录。
     pub(in crate::app) fn extra_folders(&self) -> Vec<PathBuf> {
         (self.editor.workspace.as_ref()).map_or_else(Vec::new, |ws| ws.extra_folders().to_vec())
@@ -234,20 +262,21 @@ impl App {
         links.map(|row| row.path.clone()).collect()
     }
 
-    /// 附加目录或项目名称变化后：重新监视，写回项目文件，记录现场和最近列表，重新读取运行配置，
+    /// 附加目录或项目名称变化后重新监视，记录现场和最近列表，重新读取运行配置，
     /// 更新窗口标题并重新布局。
     pub(in crate::app) fn folders_changed(&mut self) {
+        self.panels.tree.scans.cancel_fetches();
         self.prune_config_problems();
         self.refresh_exclude();
         self.watch_extra_folders();
         self.reload_run_configs();
-        self.write_back_project();
         self.remember_workspace();
         self.git_discover();
         self.git_scan_repositories();
         self.index_folder();
         self.remember_session();
         self.refresh_project_icon();
+        self.code_watch_host();
         self.update_window_title();
         self.relayout();
         self.request_redraw();
@@ -261,11 +290,14 @@ impl App {
         let Some(session) = session else {
             return;
         };
+        if let Some(workspace) = &mut self.editor.workspace {
+            workspace.choose_folders(session.chosen_folders.iter().cloned());
+        }
         let project = (session.project.as_deref())
             .and_then(|file| super::project::project_folders(file).ok())
             .filter(|project| project.root == session.folder);
         if let Some(project) = project {
-            self.load_project(&project);
+            self.apply_project(&project);
             return;
         }
         let mut skipped = Vec::new();
@@ -335,6 +367,7 @@ impl App {
             for extra in self.extra_folders() {
                 self.detach_folder(&extra);
             }
+            self.set_project_watch(None);
             self.folders_changed();
             return;
         }

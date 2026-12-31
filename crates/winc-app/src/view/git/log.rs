@@ -34,8 +34,8 @@ use winc_i18n::t;
 use crate::app::Focus;
 use crate::app::git::log::{
     AUTHOR_PAD, AVATAR_W, LOG_FILTER_GAP, LOG_LIST_PAD, LogColumn, LogParts, LogPill, LogTarget,
-    SUBJECT_MIN, TextRun, details_top, display_time, is_relative_time, list_time, log_author_width,
-    short, since_label,
+    SUBJECT_MIN, TextRun, display_time, is_relative_time, list_time, log_author_width, short,
+    since_label,
 };
 use crate::app::{StatusEntry, StatusRow};
 use crate::icons::Direction;
@@ -102,7 +102,7 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
     let mut long_branches = Vec::new();
     let mut truncated_badges = Vec::new();
     let mut runs = Vec::new();
-    let details_bottom;
+    let (files_bottom, info_bottom);
     let branches_max;
     let rail_max;
     let shown = (app.log_document(id))
@@ -143,6 +143,7 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
     let names = app.animate_log_names();
     app.git.log.details_names.begin_frame(names);
     app.git.log.branch_names.begin_frame(names);
+    let mut log_links = Vec::new();
     {
         let app = &*app;
         let Some(view) = app.log_document(id).and_then(|d| d.log.as_deref()) else {
@@ -160,28 +161,44 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
         // 分支面板放不下的名字可以伸到提交列表上面，后画。
         branches_max = draw_branches(app, frame, view, &parts, (&mut hits, &mut long_branches));
         // 切换到另一个提交时内容淡入（`App::note_log_details_shown`）。
-        draw_details_footer(app, frame, view, &parts);
         let opacity = app.git.log.fade.map_or(1.0, |c| 0.4 + 0.6 * c.progress());
-        details_bottom = frame.with_opacity(opacity, |frame| {
+        (files_bottom, info_bottom) = frame.with_opacity(opacity, |frame| {
             draw_details(
                 app,
                 frame,
                 view,
                 &parts,
-                (&mut hits, &mut long_files, &mut runs),
+                (&mut hits, &mut long_files, &mut runs, &mut log_links),
             )
         });
     }
     app.git.log.details_names.end_frame();
     app.git.log.branch_names.end_frame();
-    // 详情一栏的最大滚动位置：内容下方留 16 逻辑像素，使底部的提示行（高 30 逻辑像素）不遮挡
-    // 最后一行内容。
+    // 文件列表区与底部「提交信息」抽屉各自维护最大滚动位置。
     let details = parts.details;
+    let comparing = app
+        .log_document(id)
+        .and_then(|d| d.log.as_deref())
+        .is_some_and(|v| v.compare.is_some());
+    let (files_area, _, info_content) = app.log_details_split(details);
+    let info_max = if comparing || info_content.h <= 0.0 {
+        0.0
+    } else {
+        let content = info_bottom + app.git.log.commit_info_scroll - info_content.y + 8.0;
+        (content - info_content.h).max(0.0)
+    };
+    app.git.log.commit_info_max = info_max;
+    app.git.log.commit_info_scroll = app.git.log.commit_info_scroll.min(info_max);
     if let Some(view) =
         (app.git.panel.doc_mut(&mut app.editor, id)).and_then(|d| d.log.as_deref_mut())
     {
-        let content = details_bottom + view.details_scroll - details.y + 16.0;
-        let max = (content - (details.h - 30.0)).max(0.0);
+        let (view_y, view_h) = if comparing {
+            (details.y, details.h.max(0.0))
+        } else {
+            (files_area.y, files_area.h)
+        };
+        let content = files_bottom + view.details_scroll - view_y + 12.0;
+        let max = (content - view_h).max(0.0);
         app.git.log.details_max = max;
         view.details_scroll = view.details_scroll.min(max);
     }
@@ -207,6 +224,7 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
         );
     }
     app.hits.log = hits;
+    app.hits.log_links = log_links;
     app.git.log.clipped = clipped;
     app.git.log.author_room = author_room;
     app.git.log.refs_room = refs_room;
@@ -278,35 +296,11 @@ pub(super) fn repository_dot(
     );
 }
 
-/// 多仓库时保留分支树所属仓库的名称，输入搜索词时仍可识别来源。
+/// 分支面板的搜索框，搜索范围为日志当前列出的所有仓库。
 fn draw_branch_search(app: &mut App, frame: &mut Frame<'_>, parts: &LogParts) -> Rect {
-    let mut search = parts.branch_search();
+    let search = parts.branch_search();
     if search.w <= 0.0 {
         return search;
-    }
-    if app.log_view().is_some_and(|v| !v.repositories.is_empty())
-        && let Some(root) = app.git.root.as_deref()
-    {
-        let size = app.fonts.ui_small;
-        let name = app.git_current_repository_name();
-        let room = (search.w * 0.42 - 20.0).max(0.0);
-        let shown = ellipsize(frame, &name, size, room);
-        let width = frame.measure(Font::ui(size), &shown);
-        if width > 0.0 {
-            repository_dot(app, frame, root, search.x + 5.0, search, search);
-            ui_text_small(
-                frame,
-                app,
-                search.x + 14.0,
-                search,
-                &shown,
-                app.palette.text_muted,
-                search,
-            );
-            let taken = width + 22.0;
-            search.x += taken;
-            search.w = (search.w - taken).max(0.0);
-        }
     }
     let mut field = std::mem::take(&mut app.git.log.branch_filter);
     let base = app.palette.editor_bg;
@@ -621,7 +615,9 @@ fn pill_info(pill: LogPill, view: &LogView) -> (&'static str, bool) {
         LogPill::Repo => (t!("git-log-filter-repo"), !view.repositories.is_empty()),
         LogPill::Branch => (
             t!("git-log-filter-branch"),
-            !query.branches.is_empty() || query.branch_scope != BranchScope::All,
+            !query.branches.is_empty()
+                || !query.repository_branches.is_empty()
+                || query.branch_scope != BranchScope::All,
         ),
         LogPill::Author => (t!("git-log-filter-author"), !query.authors.is_empty()),
         LogPill::Date => (t!("git-log-filter-date"), query.since_days.is_some()),
@@ -635,6 +631,14 @@ pub(in crate::view) fn pill_value(app: &App, view: &LogView, pill: LogPill) -> S
     let all = t!("git-log-filter-all");
     match pill {
         LogPill::Repo => app.log_repository_label(),
+        LogPill::Branch if !query.repository_branches.is_empty() => {
+            match query.repository_branches.as_slice() {
+                [(root, reference)] => {
+                    LogPill::branch_label(&app.log_repository_title(root), reference)
+                }
+                many => t!("git-log-filter-branches", count = many.len()),
+            }
+        }
         LogPill::Branch => match (query.branches.as_slice(), query.branch_scope) {
             ([], _) if query.lines.is_some() => "HEAD".to_owned(),
             ([], BranchScope::All) => all.to_owned(),
@@ -663,7 +667,7 @@ pub(in crate::view) fn pill_value(app: &App, view: &LogView, pill: LogPill) -> S
 
 /// 本帧标题栏的各个筛选下拉：值（例如「全部」「张伟」「最近 7 天」）和按文字量出的宽度，交给
 /// 过渡（`LogState::pills`）。文件历史只看那一个文件，没有「路径」和「仓库」；多仓库时在最左
-/// 显示「仓库」下拉切换主仓与子仓。`compact` 时只写名字，是否在按它筛选由底色表示。
+/// 显示「仓库」下拉选择要查看的仓库。`compact` 时只写名字，是否在按它筛选由底色表示。
 fn log_pills(
     app: &App,
     frame: &mut Frame<'_>,
@@ -1047,7 +1051,7 @@ fn draw_list(
             app,
             frame,
             commit,
-            (author_x, (date_x, date_w), hash_x, row, show),
+            (author_x, date_x, hash_x, row, show),
             columns,
             now,
             list,
@@ -1123,7 +1127,7 @@ fn draw_author_and_time(
     app: &App,
     frame: &mut Frame<'_>,
     commit: &Commit,
-    (author_x, (date_x, date_w), hash_x, row, show): (f32, (f32, f32), f32, Rect, f32),
+    (author_x, date_x, hash_x, row, show): (f32, f32, f32, Rect, f32),
     columns: Columns,
     now: i64,
     list: Rect,
@@ -1132,15 +1136,20 @@ fn draw_author_and_time(
 ) {
     let p = &*app.palette;
     let (y, lh) = (row.y, row.h);
+    // 日期右对齐、头像左对齐。短日期空出的宽度留给同一行的作者，不移动列分隔线。
+    let time = columns.date.then(|| list_time(commit, now));
+    let time_x = time.as_ref().map_or(hash_x, |time| {
+        hash_x - frame.measure(Font::mono(app.fonts.ui_small), time)
+    });
     if let Some(author_w) = columns.author {
-        let clip = Rect::new(author_x, y, date_x - author_x - 8.0, lh).intersect(list);
+        let clip = Rect::new(author_x, y, (time_x - author_x - 8.0).max(0.0), lh).intersect(list);
         draw_avatar(app, frame, commit, (author_x + 8.0, y + lh / 2.0), clip);
         // 头像的可点击范围：宽 16 逻辑像素、高为整行，略大于头像本身。
         let avatar = Rect::new(author_x, y, 16.0, lh).intersect(list);
         hits.push((avatar, LogTarget::Avatar(i)));
         if show > 0.0 {
             // 按完全展开后的宽度截短，展开过程中由该列裁切，「…」的位置不随展开变化。
-            let room = author_w - AUTHOR_PAD;
+            let room = (author_w + (time_x - date_x) - AUTHOR_PAD).max(0.0);
             let name = truncate_end(frame, &commit.author, app.fonts.ui_small, room);
             let ink = p.text_muted.alpha(p.text_muted.a * show);
             ui_text_small(frame, app, author_x + 22.0, row, &name, ink, clip);
@@ -1157,22 +1166,10 @@ fn draw_author_and_time(
             clip,
         );
     }
-    if !columns.date {
-        return;
+    if let Some(time) = time {
+        let clip = Rect::new(time_x, y, hash_x - time_x, lh).intersect(list);
+        mono(app, frame, (time_x, row), &time, p.text_dim, clip);
     }
-    // 等宽字体、右对齐，使各行的时、分逐位对齐（见 `list_time`）。
-    let time = list_time(commit, now);
-    // 作者一列在时间左边让出 8：较长的写法（英文的「Yesterday」）可以伸进这一段。
-    let clip = Rect::new(date_x - 8.0, y, date_w + 8.0, lh).intersect(list);
-    let w = frame.measure(Font::mono(app.fonts.ui_small), &time);
-    mono(
-        app,
-        frame,
-        (date_x + date_w - w, row),
-        &time,
-        p.text_dim,
-        clip,
-    );
 }
 
 /// 算出时间一列的宽度（逻辑像素）：列表中时间各种写法（今天、昨天、今年、往年）里最宽的一种，

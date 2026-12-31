@@ -1,6 +1,17 @@
-//! 差异视图的几何布局与横向滚动范围计算。
+//! 差异视图的几何布局与滚动范围计算。
 
 use super::*;
+
+/// 展开靠近文件末尾的折叠段后，允许其后的改动留在视口顶部。滚动条和滚动限制共用此范围。
+pub(crate) fn diff_max_scroll(view: &DiffView, height: f32, line_height: f32) -> f64 {
+    let normal = winc_layout::editor_max_scroll(view.scroll_rows().max(1), height, line_height);
+    let last = view
+        .open_folds
+        .iter()
+        .rev()
+        .find(|(gap, _)| *gap < view.hunks.len());
+    last.map_or(normal, |&(gap, _)| normal.max(view.hunk_pos(gap)))
+}
 
 /// 差异的横向滚动范围，以及两侧水平滚动条的轨道。
 ///
@@ -15,8 +26,15 @@ pub(crate) struct DiffHScroll {
 }
 
 impl DiffHScroll {
-    /// 计算差异 `view` 在布局 `parts` 中的横向滚动范围和轨道；`cell` 是字符宽度（逻辑像素）。
-    pub(crate) fn of(parts: &DiffParts, view: &DiffView, cell: f32, tab_width: usize) -> Self {
+    /// 计算差异 `view` 在布局 `parts` 中的横向滚动范围和轨道，`cell` 是字符宽度，`bar` 是竖直
+    /// 滚动条占的宽度（逻辑像素）。
+    pub(crate) fn of(
+        parts: &DiffParts,
+        view: &DiffView,
+        cell: f32,
+        tab_width: usize,
+        bar: f32,
+    ) -> Self {
         let [left, right] = [parts.panes[LEFT].text, parts.panes[RIGHT].text];
         let max = if view.is_wrapping() {
             0.0
@@ -25,12 +43,7 @@ impl DiffHScroll {
             let widest = view.widest_units(tab_width) as f32 * (cell / winc_core::text::SUB as f32);
             (widest - left.w.min(right.w) + DIFF_TEXT_PAD + cell * 8.0).max(0.0)
         };
-        let right = Rect::new(
-            right.x,
-            right.y,
-            (right.w - SCROLLBAR_HIT).max(0.0),
-            right.h,
-        );
+        let right = Rect::new(right.x, right.y, (right.w - bar).max(0.0), right.h);
         Self {
             max,
             tracks: [(!view.is_unified()).then_some(left), Some(right)],
@@ -126,7 +139,13 @@ impl App {
         let view = self.editor.active()?.diff.as_deref()?;
         let parts = self.diff_parts(view);
         let tab_width = self.editor.active_tab_width();
-        Some(DiffHScroll::of(&parts, view, self.metrics.cell, tab_width))
+        Some(DiffHScroll::of(
+            &parts,
+            view,
+            self.metrics.cell,
+            tab_width,
+            self.layout.scrollbar_hit(),
+        ))
     }
 }
 

@@ -235,7 +235,10 @@ impl App {
         // 语言请求的应答按请求方法核对工作区；参数有误时也要如此，因此同时按方法名判断。
         let editor_request = matches!(
             &request,
-            Ok(Request::GetEditor { .. } | Request::ApplyEdit(_) | Request::SetSelection(_))
+            Ok(Request::GetEditor { .. }
+                | Request::ApplyEdit(_)
+                | Request::SetSelection(_)
+                | Request::ScrollEditor(_))
         ) || matches!(method, "winc/lspRequest" | "winc/lspServers");
         let result = match request {
             Err(reason) => Err(Failure::Params(reason)),
@@ -281,6 +284,17 @@ impl App {
             Ok(Request::ApplyEdit(edit)) => self.code_apply_edit(plugin, &edit, received, receipt),
             Ok(Request::SetSelection(request)) => {
                 self.code_set_selection(plugin, &request, receipt)
+            }
+            Ok(Request::ScrollEditor(request)) => {
+                self.code_scroll_editor(plugin, &request, receipt)
+            }
+            Ok(Request::ShowPage { page, focus }) => {
+                let result = self.code_show_page(plugin, &page, focus, received);
+                return self.code_answer(plugin, id, method, result);
+            }
+            Ok(Request::CommitMessage(message)) => {
+                let result = self.code_commit_message(plugin, message, received);
+                return self.code_answer(plugin, id, method, result);
             }
             Ok(Request::Host(request)) => {
                 return self.code_host(plugin, id, method, request, received, receipt);

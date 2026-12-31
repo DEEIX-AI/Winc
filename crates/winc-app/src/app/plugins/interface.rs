@@ -507,7 +507,7 @@ impl App {
                     .find(|doc| doc.path.as_deref() == Some(path) && !doc.is_pending());
                 let language = open
                     .map(|doc| doc.highlighter.language().id)
-                    .or_else(|| Some(self.editor.detect_language(name.as_deref()?).id));
+                    .or_else(|| name.as_ref().map(|_| self.editor.detect_language(path).id));
                 (name, language, false)
             }
             PluginTarget::Folder(path) => (winc_editor::file_name(path), None, true),
@@ -697,6 +697,10 @@ impl App {
                 PluginTarget::Folder(self.editor.root()?),
                 MenuLocation::Project,
             )),
+            MenuTarget::Markdown { live: Some(_), .. } => {
+                Some((PluginTarget::Active, MenuLocation::Editor))
+            }
+            MenuTarget::TerminalShells => Some((PluginTarget::Active, MenuLocation::Terminal)),
             MenuTarget::Editor(id)
                 if self.editor.active().is_some_and(|doc| doc.id == *id)
                     && !self
@@ -923,7 +927,11 @@ impl App {
                     self.run_interface_target(target, PluginTarget::Folder(&root), source, force);
                 }
             }
-            MenuTarget::Editor(_) if location.is_some() => {
+            _ if matches!(
+                location,
+                Some(MenuLocation::Editor | MenuLocation::Terminal)
+            ) =>
+            {
                 self.run_interface_target(target, PluginTarget::Active, source, force)
             }
             _ => {}

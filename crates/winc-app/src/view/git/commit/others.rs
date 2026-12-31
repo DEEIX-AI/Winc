@@ -62,8 +62,7 @@ pub(super) fn draw_other_rows(
                 }
                 OtherRow::Dir(repo, group, ref dir, ref label, depth) => {
                     let target = CommitTarget::OtherDir(i);
-                    let staged = (app.git.commit.staging()).then_some(group == OtherGroup::Staged);
-                    let actions = other_dir_actions(i, staged);
+                    let actions = other_dir_actions(i, group, app.git.commit.staging());
                     let hovered = app.pointer.hover == Hover::Commit(target)
                         || matches!(app.pointer.hover, Hover::Commit(t) if actions.holds(t));
                     if hovered {
@@ -82,13 +81,11 @@ pub(super) fn draw_other_rows(
                         list,
                     );
                     let icon_x = arrow + check_gap(app) + ICON;
-                    icons::folder(
-                        frame,
-                        (icon_x, (cy - 6.0).round()),
-                        open,
-                        app.palette.folder,
-                        list,
-                    );
+                    let name = dir
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or(label);
+                    draw_directory_icon(frame, app, (icon_x, cy), name, open, list);
                     let text_x = icon_x + icons::FOLDER_WIDTH + LABEL_GAP;
                     let strip = hovered.then(|| actions_home(band, actions.len(), 0.0));
                     let end = strip.map_or(band.right() - 6.0, |s| s.first.x - 4.0);
@@ -588,6 +585,7 @@ fn draw_other_file(
             None
         };
         let fixed = entry.conflicted();
+        let untracked = entry.untracked();
         let selected = app.other_file_selected(root, entry, side);
         let diag = (!entry.is_dir && change != Change::Deleted)
             .then(|| app.file_diagnostics(&entry.path).severity())
@@ -599,11 +597,12 @@ fn draw_other_file(
             stats,
             entry.is_dir,
             fixed,
+            untracked,
             selected,
             diag,
         ))
     };
-    let Some((name, dir, change, stats, is_dir, fixed, selected, diag)) =
+    let Some((name, dir, change, stats, is_dir, fixed, untracked, selected, diag)) =
         app.other_status(repo, read).flatten()
     else {
         return;
@@ -612,7 +611,7 @@ fn draw_other_file(
         Some(true) => CommitTarget::OtherStagedFile(repo, entry),
         _ => CommitTarget::OtherFile(repo, entry),
     };
-    let actions = other_file_actions((repo, entry), side, fixed);
+    let actions = other_file_actions((repo, entry), side, fixed, untracked);
     let hover = app.pointer.hover;
     let hovered =
         hover == Hover::Commit(target) || matches!(hover, Hover::Commit(t) if actions.holds(t));

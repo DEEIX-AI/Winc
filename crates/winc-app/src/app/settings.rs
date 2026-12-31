@@ -8,8 +8,11 @@ mod adopt;
 pub(in crate::app) mod ai_key;
 mod card;
 mod choices;
+mod debug;
 pub(in crate::app) mod diagnostics;
+mod editor_requests;
 mod fields;
+mod fold;
 mod fonts;
 mod formatters;
 mod headers;
@@ -22,10 +25,11 @@ mod stepper;
 mod switches;
 mod transfer;
 mod user_themes;
+mod validation;
 mod values;
 
-pub(crate) use lists::{exclude_text, rulers_text};
-use stepper::step;
+pub(crate) use lists::{exclude_text, fallback_encodings_text, rulers_text};
+use stepper::step_amount;
 pub(in crate::app) use transfer::{EXPORTED_SETTINGS, SETTINGS_EXTENSIONS};
 pub(crate) use values::ProxyMode;
 
@@ -74,13 +78,13 @@ pub struct SettingsState {
     /// `check` 所属的一行。选中项经鼠标、搜索、通知或重新载入换到别的行时与选中项不同，
     /// `check` 随之作废。
     pub(crate) check_row: Option<Setting>,
-    /// 正在编辑字体名或格式化命令时，对应的设置项和输入框的当前内容。
+    /// 正在编辑的设置项和输入框的当前内容。
     pub editing: Option<(Setting, TextField)>,
-    /// 开始编辑前的字体设置；按 `Esc` 或关闭浮层时退回该值。
-    pub editing_original: Option<String>,
-    /// 字体名无法识别等错误：出错的设置项和原因，原因用错误色写在该行输入框的左侧。
+    /// 开始编辑时显示的文字。草稿未改动时不写回，保留原始配置。
+    pub editing_original: String,
+    /// 输入校验失败的设置项和原因。名称旁显示感叹号，浮动提示显示原因。
     ///
-    /// 离开输入框后，输入退回原值，原因仍留在该行，换页、再次编辑或关闭浮层时清除。
+    /// 输入退回原值后清除草稿错误。配置中原本就不可用的字体单独检查。
     pub error: Option<(Setting, String)>,
     /// 分类列表的纵向滚动位置（逻辑像素）。
     pub nav_scroll: f32,
@@ -113,7 +117,7 @@ pub struct SettingsState {
     pub hover: Option<SettingsPart>,
     /// 「系统集成」一组的状态（Windows），打开设置和切换开关时从注册表读出。
     pub(crate) integration: crate::shell_integration::Integration,
-    /// 取值与默认不同的设置项：名称后面有「恢复默认」。打开设置和配置变化时重新算。
+    /// 取值与默认不同的设置项：名称后面有恢复按钮。打开设置和配置变化时重新算。
     pub changed: Vec<Setting>,
     /// 随状态列出的行。
     ///
@@ -126,13 +130,13 @@ pub struct SettingsState {
     pub tool_plans: formatters::ToolPlans,
     /// 正在后台查询工具所在的系统中装了哪些工具，查完后重新计算各行。
     pub probing: bool,
-    /// 分类栏顶部的搜索框：按设置项的名称和说明搜索，不为空白时正文换成搜索结果。
+    /// 分类栏顶部的搜索框：按设置项的名称、配置键和说明搜索，不为空白时正文换成搜索结果。
     pub search: TextField,
     /// 插件页的筛选框。
     pub(crate) plugin_query: TextField,
     /// 本窗口已经发出的社区插件请求数。
     pub(in crate::app) community_request: u64,
-    /// 搜索开始前选中的设置项，以及搜索时自动选中的第一条结果：清空搜索框时仍选中后者（没有另选
+    /// 搜索开始前选中的设置项，以及搜索时自动选中的结果：清空搜索框时仍选中后者（没有另选
     /// 结果）则回到前者。进入结果或换页后为 `None`。
     pub before_search: Option<(Setting, Setting)>,
     /// 「关于」页顶部的产品图标：渲染时的边长（物理像素）和 RGBA 像素；关闭浮层时释放。
@@ -164,6 +168,8 @@ pub struct SettingsState {
     pub mode_slide: Option<(ThemeChoice, super::animation::Clock)>,
     /// 刚切换的开关（`Setting`）：圆钮滑到另一侧，底色渐变到新状态的颜色。
     pub switch_slide: Option<(Setting, super::animation::Clock)>,
+    /// 主项下方一段子项的展开或收起。
+    pub(in crate::app) fold: Option<fold::DetailSlide>,
     /// 出现、消失动画用的快照，动画开头画一次存下来，动画结束就释放。
     pub cache: Option<DialogCache>,
     /// 设置页滚动或拖动期间保存的窗口画面（含遮罩），用于代替逐帧重绘浮层下方的界面。
@@ -193,7 +199,7 @@ pub struct DialogCache {
 }
 
 /// 格式化页中一种语言的一行（格式化工具或修复工具），或语言服务器页中一种语言的一行：右侧显示
-/// 工具，名称下方显示来源和提醒。
+/// 工具，名称下方显示来源，工具旁的图标提示警告。
 #[derive(Debug, Clone, PartialEq)]
 pub struct FormatRow {
     /// 按钮上显示的文字：工具名（例如「Ruff」）；自己写的命令为「自定义」；
@@ -211,7 +217,7 @@ pub struct FormatRow {
     ///
     /// 当前使用项目命令时为该命令，其余情况为 `None`。
     pub project: Option<String>,
-    /// 「未安装」等提醒，接在 `detail` 之后。
+    /// 「未安装」等提醒，悬停在警告图标上时显示。
     pub warning: Option<String>,
     /// 没装但知道安装方法的工具，菜单中有「安装方法…」。
     pub install: Vec<String>,
@@ -299,122 +305,6 @@ impl App {
         );
     }
 
-    /// 在独立设置窗口中把 `request` 交给最近活跃的主编辑窗口，设置窗口保持打开。
-    pub(in crate::app) fn hand_to_editor(&self, request: crate::winc::EditorRequest) {
-        self.link
-            .shared
-            .request(crate::winc::Request::InEditor(request));
-    }
-
-    /// 执行独立设置窗口交来的 `request`，本窗口是接收它的主编辑窗口。
-    pub(crate) fn run_editor_request(&mut self, request: crate::winc::EditorRequest) {
-        use crate::winc::EditorRequest as Request;
-        match request {
-            Request::OpenFile(path) => self.open_path(&path),
-            Request::OpenProjectConfig => self.open_project_config(),
-            Request::PluginDoc(folder, kind) => self.open_plugin_doc(&folder, kind),
-            Request::Output(title, text) => self.show_output_tab(&title, &text),
-            Request::PluginLog(plugin, text) => self.show_plugin_log_text(&plugin, &text),
-            Request::ShowPluginLog(plugin, fallback) => {
-                if let Some(text) = self.plugin_runtime.command_runs.logs.text(&plugin) {
-                    self.show_plugin_log_text(&plugin, &text);
-                } else if let Some(text) = fallback {
-                    self.show_plugin_log_text(&plugin, &text);
-                } else {
-                    self.show_plugin_log(&plugin);
-                }
-            }
-            Request::ReleaseNotes => self.open_release_notes(crate::release_notes::Scope::All),
-            Request::CommunityReadme(doc) => self.open_community_readme_of(doc),
-            Request::Changelog(title, text) => self.show_changelog_tab(&title, text),
-            Request::RunPluginCommand(id) => self.run_plugin_command_by_id(&id),
-        }
-    }
-
-    /// 从设置里打开一个可编辑文件：独立设置窗口路由到最近活跃的主编辑窗口，浮层模式关闭设置并在当前窗口打开。
-    pub(in crate::app) fn open_from_settings(&mut self, path: PathBuf) {
-        if self.is_settings_window() {
-            self.hand_to_editor(crate::winc::EditorRequest::OpenFile(path));
-        } else {
-            self.close_settings();
-            self.open_path(&path);
-        }
-    }
-
-    /// 打开全局配置文件（`config.json`）；文件尚未创建时先写入当前配置。
-    pub(in crate::app) fn open_global_config(&mut self) {
-        let Some(path) = self.store.config_path.clone() else {
-            return;
-        };
-        if !winc_backend::fs::exists(&path) {
-            self.save_config();
-        }
-        self.open_from_settings(path);
-    }
-
-    /// 打开或新建当前项目的 `.winc/config.json`（多根目录时取主目录）。
-    ///
-    /// 独立设置窗口将请求交由最近活跃的主编辑窗口处理；远端项目在后台线程准备文件，避免阻塞
-    /// 界面线程。
-    pub(in crate::app) fn open_project_config(&mut self) {
-        if self.is_settings_window() {
-            self.hand_to_editor(crate::winc::EditorRequest::OpenProjectConfig);
-            return;
-        }
-        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
-            self.flash(t!("settings-open-project-config-no-folder"));
-            return;
-        };
-        self.close_settings();
-        let path = winc_config::project_config_path(&root);
-        if winc_backend::is_remote(&path) {
-            if let Some(at) = winc_backend::locate(&path)
-                && !winc_backend::remote::is_connected(&at.target)
-            {
-                self.notify(
-                    NoticeKind::Error,
-                    t!("workspace-remote-lost", host = at.target.display_name()),
-                );
-                return;
-            }
-            if let Some(proxy) = self.link.proxy.clone() {
-                let _ = std::thread::Builder::new()
-                    .name("winc-project-config".into())
-                    .spawn(move || {
-                        let result = prepare_project_config(&path).map_err(|e| e.to_string());
-                        let _ = proxy
-                            .send_event(crate::app::UserEvent::ProjectConfigReady(path, result));
-                    });
-                return;
-            }
-        }
-        let result = prepare_project_config(&path).map_err(|e| e.to_string());
-        self.project_config_ready(path, result);
-    }
-
-    /// 项目配置文件准备完成后在编辑器中打开；新建的 `{}` 文件把光标放在两个括号之间。
-    pub(in crate::app) fn project_config_ready(
-        &mut self,
-        path: PathBuf,
-        result: Result<bool, String>,
-    ) {
-        match result {
-            Ok(created) => {
-                self.open_path_then(&path, move |app| {
-                    if created {
-                        app.jump_to(0, 1, 0);
-                    }
-                });
-            }
-            Err(error) => {
-                self.notify(
-                    NoticeKind::Error,
-                    t!("settings-open-project-config-failed", error = error),
-                );
-            }
-        }
-    }
-
     /// 同步设置页依赖运行态的动态列表（如已信任 Git 仓库），并使设置布局缓存失效。
     pub(in crate::app) fn sync_settings_listed(&mut self) {
         self.settings.listed.git_trusted_repos = self
@@ -462,6 +352,8 @@ impl App {
                 self.settings.listed.format.clear();
                 self.settings.listed.fix.clear();
                 self.settings.tool_plans.restart(self.format_dir());
+                self.refresh_debug_rows();
+                self.settle_settings_selection();
                 self.refresh_format_rows(true);
             }
             self.reset_lsp_settings();
@@ -482,9 +374,11 @@ impl App {
             }
             crate::winc::SettingsTarget::Setting(setting) => {
                 self.settings_show_page(setting.page());
-                self.settings.selected = setting;
-                self.settings.keyboard = true;
-                self.settings_scroll_into_view();
+                if self.settings.selected.page() == setting.page() {
+                    self.settings.selected = self.settings.listed.visible_target(setting);
+                    self.settings.keyboard = true;
+                    self.settings_scroll_into_view();
+                }
             }
             crate::winc::SettingsTarget::Plugin(index) => {
                 self.open_plugin_settings_local(index);
@@ -519,7 +413,6 @@ impl App {
         self.finish_name_input();
 
         self.settings.open = true;
-        self.sync_settings_listed();
         self.settings.custom_commit_prompt = !matches!(self.read_commit_prompt(), Ok(None));
         self.settings.motion = if self.is_settings_window() {
             None
@@ -542,7 +435,11 @@ impl App {
         self.settings.error = self.broken_font(self.settings.selected.page());
         self.settings.keyboard = false;
         self.settings.hover = None;
-        self.settings.listed = Listed::default();
+        self.settings.listed = Listed {
+            frame_callback: self.waits_for_callback(),
+            ..Default::default()
+        };
+        self.sync_settings_listed();
         if self.plugins.is_some() {
             self.refresh_plugin_details();
         }
@@ -577,14 +474,19 @@ impl App {
 
     /// 关闭设置浮层。
     ///
-    /// 正在编辑的字体名按 `Esc` 处理：没有按回车确认就不生效。
+    /// 正在输入的数值按失焦处理，其他输入框按 `Esc` 处理。
     pub(crate) fn close_settings(&mut self) {
         if !self.settings.open {
             return;
         }
 
         self.remember_settings_view();
-        self.settings_cancel_field();
+        self.settings.fold = None;
+        if self.editing_stepper() {
+            self.settings_leave_field();
+        } else {
+            self.settings_cancel_field();
+        }
         self.cancel_key_edit();
         if self.settings_dragging() {
             self.pointer.drag = Drag::None;
@@ -697,7 +599,7 @@ impl App {
         let Some(page) = SettingsPage::from_key(&view.page) else {
             return;
         };
-        if !SettingsPage::listed(self.settings_modules()).any(|listed| listed == page) {
+        if !self.settings_modules().for_page(page, true) {
             return;
         }
         self.settings_show_page(page);
@@ -708,10 +610,15 @@ impl App {
 
     /// 返回设置浮层中窗口坐标 (`x`, `y`) 处的部件。
     ///
-    /// 先判断上一帧绘制出的「安装方法…」和「恢复默认」，再判断布局中的部件。滚动到标题之下而
-    /// 不可见的链接不可点击。
+    /// 上一帧按文字宽度定位的图标和链接优先，滚动到标题之下而不可见的部件不可点击。
     pub(super) fn settings_part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
         let layout = self.settings_layout();
+        if let Some(issue) = self
+            .settings_issues(&layout)
+            .find(|i| i.area.contains(x, y))
+        {
+            return Some(SettingsPart::Issue(issue.setting));
+        }
         if layout.page == SettingsPage::Keys
             && !layout.searching
             && let Some(part) = self.keys_part_at(&layout, x, y)
@@ -744,13 +651,16 @@ impl App {
         if let Some(&(setting, _)) = link {
             return Some(SettingsPart::Install(setting));
         }
-        let reset = (self.hits.reset_links.iter())
-            .find(|(_, r)| r.contains(x, y) && layout.body.contains(x, y));
-        if let Some(&(setting, _)) = reset
-            && layout.row(setting).is_some()
-            && !(layout.searching && matches!(setting, Setting::PluginValue(..)))
+        if let Some(link) = self
+            .hits
+            .reset_links
+            .iter()
+            .find(|link| link.area.contains(x, y))
+            && self.settings.changed.contains(&link.setting)
+            && layout.title_row(link.setting, link.area).is_some()
+            && !(layout.searching && matches!(link.setting, Setting::PluginValue(..)))
         {
-            return Some(SettingsPart::Reset(setting));
+            return Some(SettingsPart::Reset(link.setting));
         }
         match layout.part_at(x, y, &self.appearance.themes)? {
             // 版本号和链接只有文字那一块可点，与悬停底色一致。
@@ -831,23 +741,21 @@ impl App {
         &self,
         measure: &mut dyn FnMut(&str, SettingsText) -> f32,
     ) -> SettingsLayout {
+        let (fold, scroll) = self.settings.fold_frame();
+        let modules = self.settings_modules();
         let view = SettingsView {
             page: self.settings.selected.page(),
             query: self.settings.search.text(),
             listed: &self.settings.listed,
-            terminal: self
+            fold,
+            modules,
+            nav_shares: self
                 .motion
                 .module_fx
-                .terminal
-                .share(self.terminal_enabled()),
-            git: self.motion.module_fx.git.share(self.git_enabled()),
-            remote: self.motion.module_fx.remote.share(self.remote_enabled()),
-            plugins: self.plugins_enabled(),
-            lsp: self.settings_modules().lsp,
-            debug: self.settings_modules().debug,
+                .settings_nav(modules, super::animation::Presence::share),
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             nav_scroll: self.settings.nav_scroll,
-            scroll: self.settings.scroll,
+            scroll,
             detail_scroll: self.settings.plugin_detail_scroll,
             offset: self.settings.offset,
             standalone: self.is_settings_window(),
@@ -883,10 +791,8 @@ impl App {
             terminal: self.terminal_enabled(),
             remote: self.remote_enabled(),
             plugins: self.plugins_enabled(),
-            lsp: self
-                .contributions()
-                .is_some_and(|active| active.has_servers()),
-            debug: !self.settings.listed.debug_adapters.is_empty(),
+            lsp: self.lsp_enabled(),
+            debug: self.debug_enabled(),
         }
     }
 
@@ -956,8 +862,9 @@ impl App {
         self.request_redraw();
     }
 
-    /// 搜索框的内容变化后：结果从顶部显示，选中第一条结果；清空后回到搜索之前选中的项。
+    /// 搜索框的内容变化后，结果从顶部显示；清空后回到搜索之前选中的项。
     pub(in crate::app) fn settings_search_changed(&mut self) {
+        self.settings.fold = None;
         if self.settings_searching()
             && self.settings.selected.page() == SettingsPage::Plugins
             && self.settings.plugin_page.is_none()
@@ -969,12 +876,17 @@ impl App {
         self.settings.scroll = 0.0;
         self.settings.keyboard = false;
         if self.settings_searching() {
-            if let Some(&first) = self.settings_items().first() {
+            let items = self.settings_items();
+            if let Some(first) = self
+                .settings
+                .listed
+                .search_target(&items, self.settings.search.text())
+            {
                 let before = (self.settings.before_search).map_or(self.settings.selected, |b| b.0);
                 self.settings.selected = first;
                 self.settings.before_search = Some((before, first));
             }
-            self.look_up_found_secrets();
+            self.look_up_found_secrets(&items);
         } else if let Some((before, first)) = self.settings.before_search.take()
             && self.settings.selected == first
         {
@@ -982,6 +894,7 @@ impl App {
             self.settle_settings_selection();
         }
         if !self.settings_searching() {
+            self.settle_setting_details();
             if let Some(index) = self.settings.listed.plugin_page {
                 if self.settings.selected.page() != SettingsPage::Plugins {
                     self.settings.selected = Setting::PluginHeader(index);
@@ -996,10 +909,23 @@ impl App {
         self.request_redraw();
     }
 
+    /// 离开搜索或从其他窗口同步设置时，选中的子项可能已经收起。
+    fn settle_setting_details(&mut self) {
+        let selected = self.settings.selected;
+        let target = if selected.page() == SettingsPage::Git && !self.git_enabled() {
+            Setting::GitModule
+        } else {
+            self.settings.listed.visible_target(selected)
+        };
+        if target != selected {
+            self.settings.selected = target;
+            self.settings_scroll_into_view();
+        }
+    }
+
     /// 搜索结果中有系统凭据存储中的密钥时，查找它们是否已保存：结果不属于当前页时，打开页面时
     /// 的查找没有覆盖到。
-    fn look_up_found_secrets(&mut self) {
-        let items = self.settings_items();
+    fn look_up_found_secrets(&mut self, items: &[Setting]) {
         for secret in AppSecret::ALL {
             if items.contains(&secret.setting()) {
                 self.look_up_app_secret(secret);
@@ -1007,8 +933,7 @@ impl App {
         }
     }
 
-    /// 从搜索框进入结果列表：键盘焦点回到浮层，选中第一条结果；没有结果时不处理。搜索框为空时
-    /// 回到当前页。
+    /// 从搜索框进入结果列表，选中匹配的设置项；没有结果时不处理。搜索框为空时回到当前页。
     pub(super) fn settings_enter_results(&mut self) {
         if !self.settings_searching() {
             if self.settings.plugin_page.is_some() {
@@ -1020,7 +945,11 @@ impl App {
             self.settings.keyboard = true;
             return;
         }
-        let Some(&first) = self.settings_items().first() else {
+        let Some(first) = self
+            .settings
+            .listed
+            .search_target(&self.settings_items(), self.settings.search.text())
+        else {
             return;
         };
         self.settings.before_search = None;
@@ -1036,8 +965,9 @@ impl App {
     /// 正在编辑时先离开输入框（见 [`App::settings_leave_field`]）。进入快捷键页时，光标直接
     /// 位于搜索框中。
     pub(super) fn settings_show_page(&mut self, page: SettingsPage) {
+        self.settings.fold = None;
         // 未列出的页（模块关闭后正在淡出的那一项）不切换过去。
-        if !SettingsPage::listed(self.settings_modules()).any(|listed| listed == page) {
+        if !self.settings_modules().for_page(page, true) {
             return;
         }
         self.settings_leave_field();
@@ -1046,7 +976,8 @@ impl App {
         self.settings.before_search = None;
         self.settings.key_spot = None;
         // 换页即离开搜索结果；选中的结果在该页时仍选中它。
-        if self.settings_searching() {
+        let leaving_search = self.settings_searching();
+        if leaving_search {
             self.settings.search.set_text("");
             self.settings.scroll = 0.0;
         }
@@ -1054,6 +985,9 @@ impl App {
             self.settings.selected = page.first(&self.settings.listed);
             self.settings.scroll = 0.0;
             self.settings.error = self.broken_font(page);
+        } else if leaving_search {
+            self.settings.selected = self.settings.listed.visible_target(self.settings.selected);
+            self.settings_scroll_into_view();
         }
         self.set_recording(false);
         let focus = if page == SettingsPage::Keys {
@@ -1210,6 +1144,7 @@ impl App {
 
     /// 滚动设置页，使选中的设置项进入可见范围。
     pub(in crate::app) fn settings_scroll_into_view(&mut self) {
+        self.settings.fold = None;
         let layout = self.settings_layout();
         let selected = self.settings.selected;
         if selected == Setting::PluginBreadcrumb {
@@ -1280,6 +1215,7 @@ impl App {
 
     /// 按滚轮增量 `dy`（逻辑像素）滚动当前页，滚动位置限制在有效范围内。
     pub(in crate::app) fn settings_scroll_by(&mut self, dy: f32) {
+        self.settings.fold = None;
         if self.settings.selected.page() == SettingsPage::Plugins && !self.settings_searching() {
             let layout = self.settings_layout();
             let (mx, my) = self.pointer.mouse;
@@ -1365,9 +1301,7 @@ impl App {
         }
     }
 
-    /// 处理 `↩` 或空格：输入框进入编辑，开关切换，格式化命令、「添加语言…」「排除的语言」弹出菜单，
-    /// 字重进入编辑，其他数值项和主题项向前一步（等同 `→`），版本号复制到剪贴板，链接在浏览器中
-    /// 打开，搜索项把焦点移到搜索框。
+    /// 处理 `↩` 或空格。输入框和可直接输入的数值进入编辑，其他数值项和主题项向前一步。
     pub(super) fn settings_activate(&mut self) {
         self.settings.keyboard = true;
         let setting = self.settings.selected;
@@ -1401,8 +1335,7 @@ impl App {
             _ => {}
         }
         match setting.control() {
-            SettingControl::Font => self.settings_start_editing(setting),
-            _ if setting.is_font_weight() => self.settings_start_editing(setting),
+            SettingControl::Font | SettingControl::Stepper => self.settings_start_editing(setting),
             SettingControl::Switch => self.settings_toggle(setting),
             SettingControl::Command
             | SettingControl::Action
@@ -1411,9 +1344,7 @@ impl App {
             SettingControl::Product => self.settings_copy_value(setting),
             SettingControl::Preview => {}
             SettingControl::Link => self.settings_open_link(setting),
-            SettingControl::Stepper | SettingControl::Themes | SettingControl::ThemeList => {
-                self.settings_step(true)
-            }
+            SettingControl::Themes | SettingControl::ThemeList => self.settings_step(true),
             SettingControl::Search => self.set_focus(Focus::KeySearch),
             SettingControl::Checks => self.toggle_plugin_check(setting, self.plugin_check_focus()),
         }
@@ -1527,21 +1458,6 @@ pub(crate) struct Store {
     pub(crate) state_requests: u64,
     /// 配置的版本号：本窗口每写入一次配置文件加 1，应用层据此把新配置发给其他窗口。
     pub(crate) config_rev: u64,
-}
-
-/// 确保项目配置文件 `path`（`<项目>/.winc/config.json`）存在：仅在文件明确不存在时创建父目录
-/// 并写入 `{}\n`，避免在临时读取错误时误覆写已有配置。返回是否为本次新建。
-fn prepare_project_config(path: &Path) -> std::io::Result<bool> {
-    match winc_backend::fs::metadata(path) {
-        Ok(_) => return Ok(false),
-        Err(error) if !winc_backend::fs::is_absent(&error) => return Err(error),
-        Err(_) => {}
-    }
-    if let Some(parent) = path.parent() {
-        winc_backend::fs::create_dir_all(parent)?;
-    }
-    winc_backend::fs::write(path, "{}\n")?;
-    Ok(true)
 }
 
 /// 在长度 `len` 的选项列表中从 `current` 向左或向右移一格，到两端后停止，不绕回。

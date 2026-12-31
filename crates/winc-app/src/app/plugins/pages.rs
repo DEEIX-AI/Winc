@@ -34,7 +34,7 @@ pub(crate) use shown::{
     title_mark,
 };
 pub(crate) use tree::{
-    CodeAction, MAX_CODE_INPUTS, MAX_CONTROLS, MAX_DEPTH, MAX_INPUTS, MAX_METADATA, MAX_NODES,
+    CodeAction, CodeDocument, MAX_CODE_INPUTS, MAX_CONTROLS, MAX_DEPTH, MAX_INPUTS, MAX_METADATA, MAX_NODES,
     MAX_PAGE_TEXT, MAX_VIEWS, NodeKind, Nodes, PageNode, PageTree, RichText, Span, SpanColor,
     SpanStyle, TextTarget, Tone, tabs_key,
 };
@@ -58,7 +58,7 @@ pub(crate) const MAX_LINES: usize = 30;
 pub(crate) const MAX_CODE_TEXT: usize = 100_000;
 
 /// 返回可原样编辑的代码字符数，超长或含不支持的控制字符时拒绝整段文字。
-pub(super) fn code_length(text: &str) -> Option<usize> {
+pub(in crate::app) fn code_length(text: &str) -> Option<usize> {
     if text.len() > 4 * MAX_CODE_TEXT {
         return None;
     }
@@ -317,7 +317,25 @@ pub(crate) struct PageField {
     pub min_lines: u8,
 }
 
+/// 页面输入更新的结果。
+pub(super) enum InputUpdate {
+    Refused,
+    Replaced,
+    Inserted,
+    Deferred(PageEvent),
+    Unchanged,
+}
+
 impl PageField {
+    /// 生成只在待定粘贴分支生效后投递的输入事件。
+    pub(super) fn deferred_event(&self) -> PageEvent {
+        let mut value = self.field.field_value();
+        value.deferred_only = true;
+        PageEvent::Input {
+            id: self.id.clone(),
+            value,
+        }
+    }
     /// 只有编辑方式不变时，旧输入框的组字、按键和提交才仍适用于新节点。
     pub(super) fn compatible(&self, tree: &PageTree) -> bool {
         matches!(tree.find(&self.id).map(|n| &n.kind),
@@ -516,26 +534,30 @@ impl PluginPage {
         id: &str,
         value: &Arc<String>,
         single: &Arc<String>,
+        insert: bool,
         window: &mut usize,
         room: usize,
-    ) -> Option<bool> {
+    ) -> Option<InputUpdate> {
         let page = self.static_chars() + self.live_chars();
         let input = self
             .inputs
             .iter_mut()
             .find(|input| input.id == id && input.language.is_none())?;
         let input = &mut **input;
-        let chars = value.chars().count();
-        if chars > input.chars
+        let kept = if insert {
+            input.chars - input.field.selected_text().chars().count()
+        } else {
+            0
+        };
+        let chars = kept + value.chars().count();
+        if chars > MAX_FIELD_TEXT
+            || chars > input.chars
             && (page - input.chars + chars > MAX_PAGE_TEXT
                 || *window - input.chars + chars > WINDOW_FIELD_CHARS
                 || chars - input.chars > room)
         {
-            return Some(false);
+            return Some(InputUpdate::Refused);
         }
-        *window = *window - input.chars + chars;
-        self.live = self.live - input.chars + chars;
-        input.chars = chars;
         let text = if input.field.is_multiline() {
             self.view.geometry += 1;
             self.view.revision += 1;
@@ -543,6 +565,19 @@ impl PluginPage {
         } else {
             single
         };
+        if insert {
+            let (changed, deferred) = input.field.edit(&|field| field.insert_once(text));
+            return Some(if changed {
+                InputUpdate::Inserted
+            } else if deferred {
+                InputUpdate::Deferred(input.deferred_event())
+            } else {
+                InputUpdate::Unchanged
+            });
+        }
+        *window = *window - input.chars + chars;
+        self.live = self.live - input.chars + chars;
+        input.chars = chars;
         // 补全只替换光标前的查询，光标仍停在原后文之前。
         let suffix = &input.field.text()[input.field.caret()..];
         let caret =
@@ -554,7 +589,7 @@ impl PluginPage {
         input.edited();
         input.changed = false;
         input.local = false;
-        Some(true)
+        Some(InputUpdate::Replaced)
     }
 
     /// 键盘焦点所在的输入框，焦点不在输入框上时返回 `None`。

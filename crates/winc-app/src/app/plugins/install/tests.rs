@@ -79,15 +79,18 @@ fn update_all_advances_past_plugin_blocked_by_dirty_pages() {
 }
 
 #[test]
-fn official_code_plugin_requires_matching_manifest_kind_and_allows_bom() {
+fn code_plugin_prepare_checks_manifest_kind_bom_and_binary_repository() {
     use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
-    use winc_config::Json;
+    use winc_config::{
+        Json,
+        plugin::{Arch, Platform},
+    };
     use winc_editor::format::Cancel;
     use winc_preview::zip::write;
 
     let commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    let build = |kind: &str, manifest: &[u8]| {
+    let build = |id: &str, repository: &str, official: bool, kind: &str, manifest: &[u8]| {
         let mut files = BTreeMap::new();
         files.insert(
             "plugin.json".to_owned(),
@@ -96,17 +99,18 @@ fn official_code_plugin_requires_matching_manifest_kind_and_allows_bom() {
         let mut map = Json::Object(files).write(0);
         map.push('\n');
         let digest = format!("{:x}", Sha256::digest(map.as_bytes()));
+        let (_, repo_name) = repository.split_once('/').unwrap();
         let index_json = format!(
             r#"{{
               "schemaVersion": 1,
               "plugins": [{{
-                "id": "winc.demo",
+                "id": "{id}",
                 "kind": "{kind}", "status": "active",
                 "version": "1.0.0",
                 "names": {{"en-US": "Demo"}},
-                "descriptions": {{"en-US": "Official demo"}},
-                "source": {{"ownerId":"282221413","repositoryId":"1486748215","url":"https://github.com/DEEIX-AI/winc-plugins","path":"plugins/demo","commit":"{commit}","committedAt":"2026-12-27T00:00:00Z","official":true}},
-                "download": {{"type":"github-archive","url":"https://codeload.github.com/DEEIX-AI/winc-plugins/zip/{commit}","filesSha256":"{digest}"}}
+                "descriptions": {{"en-US": "Demo plugin"}},
+                "source": {{"ownerId":"282221413","repositoryId":"1486748215","url":"https://github.com/{repository}","path":"plugins/demo","commit":"{commit}","committedAt":"2026-12-27T00:00:00Z","official":{official}}},
+                "download": {{"type":"github-archive","url":"https://codeload.github.com/{repository}/zip/{commit}","filesSha256":"{digest}"}}
               }}]
             }}"#
         );
@@ -114,7 +118,7 @@ fn official_code_plugin_requires_matching_manifest_kind_and_allows_bom() {
             .unwrap()
             .entries
             .remove(0);
-        let prefix = format!("winc-plugins-{commit}/plugins/demo");
+        let prefix = format!("{repo_name}-{commit}/plugins/demo");
         let zip = write(&[
             (&format!("{prefix}/"), b"", false),
             (&format!("{prefix}/plugin.json"), manifest, false),
@@ -128,15 +132,80 @@ fn official_code_plugin_requires_matching_manifest_kind_and_allows_bom() {
     let decl_manifest = r#"{"manifestVersion":1,"type":"declarative","license":"MIT","id":"winc.demo","name":"Demo","version":"1.0.0","winc":">=0.2.0"}"#;
 
     // 官方代码插件（含 UTF-8 BOM 清单）允许准备安装。
-    let (entry, zip) = build("code", code_manifest.as_bytes());
+    let (entry, zip) = build(
+        "winc.demo",
+        "DEEIX-AI/winc-plugins",
+        true,
+        "code",
+        code_manifest.as_bytes(),
+    );
     let prepared = registry::prepare(&entry, root.path(), &zip, &Cancel::default()).unwrap();
     assert_eq!(prepared.id, "winc.demo");
 
     // 索引类型与清单类型/main 不一致时必须拒绝。
-    let (entry, zip) = build("code", decl_manifest.as_bytes());
+    let (entry, zip) = build(
+        "winc.demo",
+        "DEEIX-AI/winc-plugins",
+        true,
+        "code",
+        decl_manifest.as_bytes(),
+    );
     assert!(registry::prepare(&entry, root.path(), &zip, &Cancel::default()).is_err());
-    let (entry, zip) = build("declarative", code_manifest.as_bytes());
+    let (entry, zip) = build(
+        "winc.demo",
+        "DEEIX-AI/winc-plugins",
+        true,
+        "declarative",
+        code_manifest.as_bytes(),
+    );
     assert!(registry::prepare(&entry, root.path(), &zip, &Cancel::default()).is_err());
+
+    // 社区代码插件的预编译程序必须来自注册仓库的 GitHub Release，拒绝跨仓库、任意域名与路径穿越。
+    let Some(arch) = Arch::local() else {
+        return;
+    };
+    let target = format!("{}-{}", Platform::LOCAL.key(), arch.key());
+    let community_manifest = |url: &str| {
+        format!(
+            r#"{{"manifestVersion":1,"type":"code","license":"MIT","id":"acme.demo","name":"Demo","version":"1.0.0","winc":">=0.2.0","permissions":[{{"kind":"process","command":"demo"}}],"main":{{"command":"demo","platforms":["{}"],"binaries":{{"{target}":{{"url":"{url}","sha256":"{}","size":12}}}}}}}}"#,
+            Platform::LOCAL.key(),
+            "a".repeat(64)
+        )
+    };
+    let good_url = "https://github.com/Acme/winc-demo/releases/download/v1.0.0/demo.zip";
+    let (entry, zip) = build(
+        "acme.demo",
+        "acme/winc-demo",
+        false,
+        "code",
+        community_manifest(good_url).as_bytes(),
+    );
+    let prepared = registry::prepare(&entry, root.path(), &zip, &Cancel::default()).unwrap();
+    assert_eq!(prepared.id, "acme.demo");
+    assert_eq!(
+        prepared.binary.as_ref().map(|b| b.url.as_str()),
+        Some(good_url)
+    );
+
+    for bad_url in [
+        "https://github.com/other/winc-demo/releases/download/v1.0.0/demo.zip",
+        "https://evil.example/acme/winc-demo/releases/download/v1.0.0/demo.zip",
+        "https://github.com/acme/winc-demo/releases/download/../../other/repo/releases/download/v1/demo.zip",
+        "https://github.com/acme/winc-demo/releases/download/%2e%2e/demo.zip",
+        "https://github.com/acme/winc-demo/releases/download/v1.0.0/demo.zip?token=1",
+    ] {
+        let (entry, zip) = build(
+            "acme.demo",
+            "acme/winc-demo",
+            false,
+            "code",
+            community_manifest(bad_url).as_bytes(),
+        );
+        assert!(
+            registry::prepare(&entry, root.path(), &zip, &Cancel::default()).is_err(),
+            "should reject binary url: {bad_url}"
+        );
+    }
 }
 
 #[test]

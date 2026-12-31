@@ -25,7 +25,7 @@ use winc_syntax::{Highlighter, Token, TokenContext};
 use crate::Command;
 use crate::diff_view::DiffView;
 use crate::editing::cursors::others;
-use crate::editing::folding::{Folds, LineWindow, Tracked, WindowKey, WrapCancel, WrapKey};
+use crate::editing::folding::{Folds, LineWindow, WindowKey, WrapCancel, WrapKey};
 use crate::editing::long_lines::WholeLines;
 use crate::editing::modal::Marks;
 use crate::editing::scopes::{self, FoldRange, ImportRule, Scope, ScopeMemo};
@@ -37,11 +37,9 @@ use edits::EditLog;
 pub(crate) use edits::{Measured, measure};
 use encoding::{self as charset, Encoding, UTF8_BOM, utf16_text, utf16_unmarked};
 use large::LargeText;
-use winc_preview::image::Picture;
-use winc_preview::table::Table;
-
 mod brackets;
 mod changed;
+pub(crate) mod closed;
 mod columns;
 pub(crate) mod content;
 mod defaults;
@@ -61,9 +59,11 @@ mod parked;
 pub(crate) use parked::Parked;
 pub(crate) mod large;
 mod preview;
+mod spacing;
+pub use preview::{PictureState, PreviewKind, PreviewMode, TableRows, TableState, TableView};
 pub(crate) mod progress;
 mod provisional;
-mod replaced;
+pub(crate) mod replaced;
 pub(crate) mod swatches;
 #[cfg(test)]
 mod tests;
@@ -135,149 +135,6 @@ impl std::fmt::Display for OpenError {
 
 impl std::error::Error for OpenError {}
 
-/// 编辑区中显示的图像的状态：解码或绘制中、已就绪，或失败原因。
-#[derive(Debug, Clone)]
-pub enum PictureState {
-    /// 已交给后台线程解码（图片）或绘制（SVG）。
-    Loading,
-    /// 已生成可直接显示的位图。
-    Ready(Arc<Picture>),
-    /// 生成失败的原因（例如 SVG 语法错误）。
-    Failed(String),
-}
-
-/// 表格读取的状态，见 [`TableView`]。
-#[derive(Debug, Clone)]
-pub enum TableState {
-    /// 已交给后台线程读取。
-    Loading,
-    /// 已读取的表格。
-    Ready(Arc<Table>),
-    /// 读取失败的原因（例如文件损坏）。
-    Failed(String),
-}
-
-/// 后台按读取时的条件算好的可见行。
-#[derive(Debug)]
-pub struct TableRows {
-    /// 工作表的序号（从 0 起）。
-    pub sheet: usize,
-    /// 计算所用的筛选与排序条件。
-    pub filter: winc_preview::table::SheetFilter,
-    /// 可见行映射，见 [`TableView::visible_rows`]。
-    pub rows: Option<Arc<[usize]>>,
-}
-
-/// 编辑区中只读的表格：xlsx 工作簿，或切换到预览、分栏的 csv、tsv。
-#[derive(Debug, Clone)]
-pub struct TableView {
-    /// 读取的状态。
-    pub state: TableState,
-    /// 显示的表格依据的文档版本号（`revision`）：落后于文档时重新读取表格。
-    pub revision: u64,
-    /// 显示的是第几张工作表（从 0 起）。
-    pub sheet: usize,
-    /// 横向、纵向的滚动位置（逻辑像素）。纵向用 `f64`：行数很多时总高度超出 `f32` 能精确
-    /// 表示的范围。
-    pub scroll: (f32, f64),
-    /// 选中的单元格：起点（按下处，或按住 `⇧` 之前所在的单元格）和当前格，均为（行号，列号）。
-    ///
-    /// 选区是以两者为对角的区域，打开时选中 A1。
-    pub selection: ((usize, usize), (usize, usize)),
-    /// 当前格卡片（完整显示单元格中未显示全的文字）的滚动位置（逻辑像素）。
-    pub card_scroll: f32,
-    /// 当前格的卡片是否已按 Esc 收起；切换到另一格时重新显示。
-    pub card_closed: bool,
-    /// 底部工作表标签栏的横向滚动位置（逻辑像素）。
-    pub bar_scroll: f32,
-    /// 当前工作表的标签是否已滚入标签栏的可见范围。
-    pub bar_revealed: bool,
-    /// 各工作表的筛选与排序条件（工作表序号 -> 条件），仅作用于预览，不修改源文件。
-    pub filters: std::collections::HashMap<usize, winc_preview::table::SheetFilter>,
-    /// 当前工作表应用筛选/排序后的可见行映射（显示行号 -> 原始行号）；未启用筛选排序时为 `None`。
-    pub visible_rows: Option<Arc<[usize]>>,
-    /// 可见行映射的变化次数：筛选、排序、切换工作表或重新读取后递增，供查找等缓存判断是否过期。
-    pub generation: u64,
-}
-
-impl TableView {
-    /// 待读取的表格，依据文档版本 `revision`。
-    fn loading(revision: u64) -> Box<Self> {
-        Box::new(Self {
-            state: TableState::Loading,
-            revision,
-            sheet: 0,
-            scroll: (0.0, 0.0),
-            selection: ((0, 0), (0, 0)),
-            card_scroll: 0.0,
-            card_closed: false,
-            bar_scroll: 0.0,
-            bar_revealed: false,
-            filters: std::collections::HashMap::new(),
-            visible_rows: None,
-            generation: 0,
-        })
-    }
-
-    /// 返回已读取的表格；尚未读完或读取失败时返回 `None`。
-    pub fn table(&self) -> Option<&Arc<Table>> {
-        match &self.state {
-            TableState::Ready(table) => Some(table),
-            _ => None,
-        }
-    }
-
-    /// 返回当前显示的总行数（含表头）。
-    pub fn display_row_count(&self, sheet: &winc_preview::table::Sheet) -> usize {
-        self.visible_rows
-            .as_ref()
-            .map_or_else(|| sheet.row_count(), |rows| rows.len())
-    }
-
-    /// 将显示行号映射为原始工作表中的行号。
-    pub fn sheet_row(&self, display_row: usize) -> usize {
-        self.visible_rows.as_ref().map_or(display_row, |rows| {
-            rows.get(display_row).copied().unwrap_or(display_row)
-        })
-    }
-
-    /// 当前工作表是否处于筛选或排序状态。
-    pub fn is_filtered_or_sorted(&self) -> bool {
-        self.visible_rows.is_some()
-    }
-
-    /// 返回当前工作表的筛选与排序条件（若有）。
-    pub fn active_filter(&self) -> Option<&winc_preview::table::SheetFilter> {
-        self.filters.get(&self.sheet)
-    }
-
-    /// 按当前工作表的筛选与排序条件重建可见行映射，并修正越界的选区。
-    pub fn rebuild_visible_rows(&mut self) {
-        let rows = self
-            .table()
-            .and_then(|t| t.sheets.get(self.sheet))
-            .and_then(|sheet| {
-                self.filters
-                    .get(&self.sheet)
-                    .and_then(|f| f.compute_rows(sheet))
-            });
-        self.show_rows(rows.map(Arc::from));
-    }
-
-    /// 采用可见行映射 `rows`，并修正越界的选区。
-    fn show_rows(&mut self, rows: Option<Arc<[usize]>>) {
-        self.visible_rows = rows;
-        let max_row = self
-            .table()
-            .and_then(|t| t.sheets.get(self.sheet))
-            .map(|s| self.display_row_count(s).saturating_sub(1))
-            .unwrap_or(0);
-        self.selection.0.0 = self.selection.0.0.min(max_row);
-        self.selection.1.0 = self.selection.1.0.min(max_row);
-        self.generation = self.generation.wrapping_add(1);
-    }
-}
-
 /// 阅读标签的内容：由界面在后台取回，取回之前和未能取回时编辑区显示相应的说明。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reading {
@@ -289,63 +146,6 @@ pub enum Reading {
     Failed,
     /// 插件页面：内容由插件进程提供，由界面绘制。
     Page,
-}
-
-/// 可预览文件的种类，见 `Document::preview_kind`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PreviewKind {
-    /// SVG：预览为绘制出的图像（`Document::picture`）。
-    Svg,
-    /// Markdown：预览为排版后的文档，由界面解析和排版。
-    Markdown,
-    /// csv、tsv：预览为表格（`Document::table`）。
-    Table,
-    /// LaTeX：预览只读。
-    Latex,
-    /// Mermaid：整个文件按一张图排版，预览只读。
-    Mermaid,
-}
-
-impl PreviewKind {
-    /// 全部种类。
-    pub const ALL: [PreviewKind; 5] = [
-        PreviewKind::Svg,
-        PreviewKind::Markdown,
-        PreviewKind::Table,
-        PreviewKind::Latex,
-        PreviewKind::Mermaid,
-    ];
-
-    /// 是否按 Markdown 预览排版（Markdown，以及转换成 Markdown 的 LaTeX、Mermaid）。
-    pub fn typeset(self) -> bool {
-        matches!(
-            self,
-            PreviewKind::Markdown | PreviewKind::Latex | PreviewKind::Mermaid
-        )
-    }
-
-    /// 返回语言 `language` 的文本可以预览成哪一种；不能预览的语言返回 `None`。
-    pub fn of(language: &winc_syntax::Language) -> Option<PreviewKind> {
-        match language.id {
-            "svg" => Some(PreviewKind::Svg),
-            "markdown" => Some(PreviewKind::Markdown),
-            "csv" | "tsv" => Some(PreviewKind::Table),
-            "latex" => Some(PreviewKind::Latex),
-            "mermaid" => Some(PreviewKind::Mermaid),
-            _ => None,
-        }
-    }
-}
-
-/// 可预览文件（SVG、Markdown）的显示方式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PreviewMode {
-    /// 只显示源代码。
-    Source,
-    /// 左侧显示源代码（可以继续编辑），右侧随文字实时预览。
-    Split,
-    /// 只显示预览，文档暂时只读。
-    Preview,
 }
 
 /// 没有文本内容的标签：图片，或无法作为文本显示的文件。
@@ -540,7 +340,7 @@ pub struct Document {
     /// 撤销与重做栈，同时记录内容是否已保存。
     pub history: History,
     /// 撤销历史中各个整体替换的版本号和为它保存的文本（见 `replaced` 模块）。
-    replaced: Vec<(u64, Content)>,
+    replaced: Vec<replaced::Snapshot>,
     /// 逐行的词法高亮状态。
     pub highlighter: Highlighter,
     /// 括号对解析结果。只在需要绘制括号对引导线时构建（见 [`Document::update_brackets`]）。
@@ -616,13 +416,15 @@ pub struct Document {
     pub(crate) plugin_watch: Option<Box<crate::plugin_events::Watch>>,
     /// 语言服务器的内联提示与颜色色块，随修改移动。
     pub(crate) inlays: lsp::Inlays,
+    /// 当前文档正在后台计算的 Markdown 源码间距。每次最多保留一个任务。
+    pub(crate) spacing_pending: Option<std::sync::mpsc::Receiver<spacing::Spacing>>,
     /// 插件给出的幽灵文本建议。没有时为 `None`。
     ghost: Option<GhostText>,
     /// 颜色色块已扫描的行及当时的版本号。
     pub(crate) swatch_scan: swatches::SwatchScan,
     /// 运行命令得到的诊断，与语言服务器的状态分开保存。没有时为 `None`。
     pub(crate) run: Option<Box<diagnostics::RunDiagnostics>>,
-    /// 内联提示每变化一次加 1：提示改变行宽而不改变文本，按版本号缓存的行宽据此一并失效。
+    /// 行内虚拟宽度变化时加 1：行宽可能在文本未变时改变，按版本号缓存的行宽据此一并失效。
     inlay_epoch: u64,
     /// 滚动位置的首行（行，从 0 起，可以是小数，用于平滑滚动）。
     pub scroll_line: f64,
@@ -687,6 +489,8 @@ pub struct Document {
     /// 最近一次读写时磁盘文件的修改时间。
     disk_mtime: Option<Stamp>,
     source: Option<loaded::Source>,
+    /// 检测冲突时记录的目标版本。选择「保留我的更改」只认可此版本，不改旧片段的来源。
+    observed_version: Option<loaded::FileVersion>,
     /// 最近一次读写时磁盘文件的大小（字节，含 BOM），用于判断文件是否只在末尾追加了内容。
     disk_len: u64,
     /// 磁盘文件已被其他程序修改，而文档也有未保存的修改：任何一边的内容都不能被静默覆盖。
@@ -698,6 +502,10 @@ pub struct Document {
     /// 是否为恢复会话时尚未读取的标签（见 `Document::pending`）：文本为空、只读，切换到该标签
     /// 时由 `crate::Editor::load` 替换为已读取的文档。
     pending: bool,
+    /// 待异步恢复的增量备份；恢复失败时保留引用，防止误删或覆盖。
+    pub(crate) recovery: Option<Arc<crate::backup::Backup>>,
+    /// 从增量恢复后首次保存必须由用户主动发起。随文档跨窗口移动或复制，不依赖窗口编号。
+    pub(crate) recovered_incremental: bool,
     /// 尚未读取的文档在读取时是否把二进制内容也按文本读入（「以文本方式打开」）。
     pending_as_text: bool,
     /// 尚未读取的文档读取时是否打开成十六进制视图。
@@ -748,7 +556,7 @@ impl Document {
             }
             return Some(copy);
         }
-        let mut copy = Self::from_content(id, replaced::snapshot(&self.text)?);
+        let mut copy = Self::from_content(id, self.text.snapshot()?);
         copy.path = self.path.clone();
         copy.opened_path = self.opened_path.clone();
         copy.untitled_name = self.untitled_name.clone();
@@ -773,9 +581,12 @@ impl Document {
         copy.preview_locked = self.preview_locked;
         copy.disk_mtime = self.disk_mtime;
         copy.source = self.source.clone();
+        copy.observed_version = self.observed_version;
         copy.disk_len = self.disk_len;
         copy.conflict = self.conflict;
         copy.deleted_on_disk = self.deleted_on_disk;
+        copy.recovery = self.recovery.clone();
+        copy.recovered_incremental = self.recovered_incremental;
         if self.is_dirty() {
             copy.history.mark_unsaved();
         }
@@ -830,6 +641,7 @@ impl Document {
             lsp: None,
             plugin_watch: None,
             inlays: Default::default(),
+            spacing_pending: None,
             ghost: None,
             swatch_scan: Default::default(),
             run: None,
@@ -866,10 +678,13 @@ impl Document {
             text,
             disk_mtime: None,
             source: None,
+            observed_version: None,
             disk_len: 0,
             conflict: false,
             deleted_on_disk: false,
             pending: false,
+            recovery: None,
+            recovered_incremental: false,
             pending_as_text: false,
             pending_hex: false,
             pending_new: false,
@@ -907,10 +722,7 @@ impl Document {
     /// 文件无法读取、超出大小限制或为二进制文件时返回错误。
     pub fn read_search_preview(path: &Path) -> Result<Self, OpenError> {
         let text = load(path, false)?.text;
-        let first = text.line_prefix(0, SHEBANG_CHARS * 4);
-        let first: String = first.slice().chars().take(SHEBANG_CHARS).collect();
-        let name = crate::display_name(path);
-        let language = winc_syntax::detect_with_first_line(&name, &first);
+        let language = language::detect(&text, &winc_backend::native_lossy(path), None);
         let mut preview = Self::empty(DocumentId(0));
         preview.text = text;
         preview.highlighter = Highlighter::new(language);
@@ -1185,6 +997,9 @@ impl Document {
             return None;
         }
 
+        if matches!(command, Command::Undo | Command::Redo) {
+            return self.history_blocked(command);
+        }
         if let Some(reason) = self.readonly_reason() {
             return Some(reason);
         }
@@ -1204,19 +1019,30 @@ impl Document {
             return Some(t!("editor-large-whole-file"));
         }
 
-        if matches!(command, Command::Undo | Command::Redo) {
-            return None;
-        }
         self.oversized_blocked(command)
     }
 
-    /// 返回按 `layout` 美化或压缩 JSON（[`Command::ReformatJson`]）时第一个无法转换的选区的原因，
-    /// 先看主选区；都能转换时返回 `None`。
-    pub fn json_problem(&self, layout: JsonLayout) -> Option<JsonError> {
+    /// 逐个检查选区并合计 JSON 格式化候选的字节数，不生成展开文本或撤销记录。
+    ///
+    /// # Errors
+    ///
+    /// 任一选区不能转换时返回第一个错误，先检查主选区。
+    pub fn json_output_bytes(&self, layout: JsonLayout) -> Result<u64, JsonError> {
         let (unit, line_ending) = (self.indent().unit(), self.line_ending.as_str());
         let whole = self.json_whole_file();
-        self.all_selections().find_map(|selection| {
-            transform::reformat_json(&self.text, selection, layout, unit, line_ending, whole).err()
+        self.all_selections().try_fold(0u64, |total, selection| {
+            let bytes = transform::json_output_bytes(
+                &self.text,
+                selection,
+                layout,
+                unit,
+                line_ending,
+                whole,
+            )?;
+            total
+                .checked_add(bytes)
+                .filter(|&sum| sum <= isize::MAX as u64)
+                .ok_or(JsonError::OutputTooLarge)
         })
     }
 
@@ -1429,19 +1255,7 @@ impl Document {
 
         let measured = self.measure_change(&transaction.changes, false);
 
-        transaction.apply(&mut Tracked {
-            text: &mut self.text,
-            folds: &mut self.folds,
-            bookmarks: &mut self.bookmarks,
-            whole: &mut self.whole,
-            marks: &mut self.marks,
-            parked: &mut self.parked,
-            lsp: &mut self.lsp,
-            inlays: &mut self.inlays,
-            run: &mut self.run,
-            snippet: &mut self.snippet_edits,
-            hold: false,
-        });
+        transaction.apply(&mut self.tracked(transaction.kind, false).0);
         self.selection = transaction.after.clamped(self.text.end_pos());
         let extra = transaction.extra_after.clone();
 

@@ -95,7 +95,7 @@ impl App {
     }
 
     /// 页面被遮挡时不接受定位请求。
-    fn page_covered(&self) -> bool {
+    pub(super) fn page_covered(&self) -> bool {
         self.settings.open
             || self.modal_open()
             || self.overlays.has_dialog()

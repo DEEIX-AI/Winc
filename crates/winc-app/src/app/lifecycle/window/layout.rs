@@ -9,6 +9,22 @@ use crate::app::bar_buttons::PLACED;
 const SPLIT_MIN: f32 = 240.0;
 
 impl App {
+    /// 查找条避开差异标题栏和合并视图的段头。
+    pub(in crate::app) fn offset_diff_find_bar(&mut self) {
+        if self.layout.search.h == 0.0 {
+            return;
+        }
+        let doc = self.editor.active().map(|d| d.id);
+        let top = if self.combined_tab().is_some_and(|t| Some(t.doc) == doc) {
+            Some(crate::app::diff::DIFF_HEADER + crate::app::git::combined::SECTION_ROW)
+        } else {
+            let diff = self.editor.active().and_then(|d| d.diff.as_deref());
+            diff.map(crate::app::diff::diff_top)
+        };
+        if let Some(top) = top {
+            self.layout.search.y += top;
+        }
+    }
     /// 重新计算各区域的矩形。
     ///
     /// 窗口尺寸、面板宽度、标签或预览状态变化后调用；面板跟着焦点关闭也在这一步完成。

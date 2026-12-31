@@ -44,6 +44,7 @@ pub(crate) use diff::{DIFF_TEXT_PAD, DiffParts, DiffTarget, HunkKind, diff_parts
 pub use editor::PromptKind;
 pub use editor::conflict::{ConflictAction, OverwriteChoice};
 pub use editor::editing::BraceKey;
+pub use editor::find::SearchHistorySource;
 pub use editor::folding::FoldMotion;
 pub(crate) use editor::folding::fold_column;
 pub use editor::format::{FormatState, ToolAnswer};
@@ -58,7 +59,7 @@ pub(crate) use git::commit::{
     ActionStrip, COMMIT_ROW, CardState, CommitDrawer, CommitGroup, CommitLabels, CommitName,
     CommitOverflow, CommitParts, CommitRow, CommitRows, CommitScope, CommitSort, CommitTarget,
     DRAWER_TOP, HistoryLine, HistoryTarget, MESSAGE_LINE, MESSAGE_PAD, OtherGroup, OtherRow,
-    OtherRows, PeekView, StashLine, SyncState, WorktreeLine,
+    OtherRows, PUSH_GAP, PeekView, StashLine, SyncState, WorktreeLine,
 };
 pub use hover::Hover;
 #[cfg(test)]
@@ -92,7 +93,9 @@ pub(crate) use plugins::rulers;
 pub(crate) use scroll::ScrollTarget;
 pub(crate) use settings::about::UpdateAction;
 pub(crate) use settings::shortcuts::KeyEdit;
-pub(crate) use settings::{CommunityInlineReadme, exclude_text, rulers_text};
+pub(crate) use settings::{
+    CommunityInlineReadme, exclude_text, fallback_encodings_text, rulers_text,
+};
 pub use settings::{DialogCache, SettingsState};
 pub(crate) use status::install_extension_languages;
 pub(crate) use status::language_picker::LanguageRow;
@@ -153,7 +156,7 @@ use crate::view;
 use winc_layout::{
     Layout, PanelButton, RowAction, Scrollbar, SearchButton, Setting, SettingControl,
     SettingsLayout, SettingsPage, SettingsPart, SidebarView, THEME_CHOICES, TreeTool,
-    editor_content_height, scroll_to_show,
+    scroll_content_height, scroll_to_show,
 };
 use winc_theme::*;
 
@@ -184,10 +187,10 @@ pub enum UserEvent {
     BrowserOpened(std::io::Result<()>, bool),
     /// 后台检查远端终端链接是否为目录的结果。
     TerminalLinkResolved(PathBuf, bool),
-    /// 后台准备远端项目配置文件（`.winc/config.json`）的结果：成功时指示是否为新建，失败时为原因。
-    ProjectConfigReady(PathBuf, Result<bool, String>),
     /// 全局搜索产生了新结果，或已搜索完成。
     Searched,
+    /// 要复制或在编辑器中打开的搜索结果已读完原文。
+    SearchExported,
     /// 快速打开的文件索引已建好。
     Indexed,
     /// macOS 上按下 ⌘Q（或程序坞中的「退出」）。
@@ -198,9 +201,12 @@ pub enum UserEvent {
     /// 菜单栏的「设置…」（或 ⌘,）被触发；设置已打开时关闭设置。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     OpenSettings,
-    /// macOS 内容视图在按键以外收到的文本提交。
+    /// macOS 输入法未通过键盘事件派发的文本。
     #[cfg(target_os = "macos")]
     NativeText(String),
+    /// `AppKit` 直接触屏接触点，位置为内容视图内的物理像素。
+    #[cfg(target_os = "macos")]
+    DirectTouch(winit::event::Touch),
     /// macOS 上在指针处查询释义（三指轻点）。
     #[cfg(target_os = "macos")]
     LookUp,
@@ -219,11 +225,11 @@ pub enum UserEvent {
     RepositionTrafficLights,
     /// 询问是否将应用移到「应用程序」文件夹（见 `crate::macos::install`）；在窗口显示后处理，
     /// 提示框依附于窗口。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    OfferMoveToApplications,
-    /// 「移到「应用程序」文件夹」提示框中的选择：是否移动，以及是否勾选「不再询问」。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    MoveToApplications(bool, bool),
+    #[cfg(target_os = "macos")]
+    OfferMoveToApplications(crate::macos::install::Location),
+    /// 提示框确认的来源、是否移动，以及是否勾选「不再询问」。
+    #[cfg(target_os = "macos")]
+    MoveToApplications(crate::macos::install::Location, bool, bool),
     /// 选择面板无法打开：参数为对应的选择与原因（没有桌面门户时原因为 `None`）。
     ///
     /// 仅出现在通过桌面门户选择文件的平台上。
@@ -383,7 +389,7 @@ pub enum UserEvent {
     /// 已打开目录中有文件被外部修改。
     FilesChanged,
     /// 后台读到一段标准输入（`winc -`）。
-    StdinRead,
+    StdinRead(DocumentId),
     /// 新启动的 `winc` 进程交来要打开的目录、文件及其激活令牌（见 [`crate::instance`]）。
     ///
     /// 由应用层决定切换到哪个窗口或新建窗口，并经通道答复是否接收；该事件不会分发到窗口。
@@ -460,6 +466,10 @@ pub enum UserEvent {
     GitSwitchBranch(winc_editor::git::Branch, bool),
     /// 确认框中确认强制推送当前分支。
     GitForcePush,
+    /// 推送被拒绝后选择了拉取方式，`true` 为变基。拉取后重试这次推送。
+    GitPullAndPush(Arc<winc_editor::git::RejectedPush>, bool),
+    /// 取消拉取，显示原来的推送错误。
+    GitPushCanceled(String),
     /// 确认框中确认推送对话框的强制推送。
     GitForcePushDialog,
     /// 新增 TODO 的确认框：仍然提交（`true`）或取消。
@@ -468,18 +478,16 @@ pub enum UserEvent {
     GitCommitStageAll(bool, bool),
     /// 没有冲突标记的冲突文件的确认框：按工作区里的版本提交这些文件，或取消（`None`）。
     GitCommitUnmarked(Option<Vec<PathBuf>>),
-    /// 提示框中确认发布、推送或同步当前分支；为 `true` 时勾选了「不再询问」。
-    GitPushConfirmed(crate::app::git::commit::PushIntent, bool),
+    /// 确认同步当前分支，参数表示是否勾选「不再询问」。
+    GitSyncConfirmed(bool),
     /// 推送的确认框里选了「查看提交」：打开 Git 日志。
     GitShowLog,
     /// Git 输出有了新的内容：开着的输出标签继续显示。
     GitOutput,
     /// 正在进行的克隆报告了新的进度。
     GitProgress,
-    /// 提示框中确认提交已勾选的文件并推送；为 `true` 时提示框说明过要暂存全部更改。
-    GitCommitAndPush(bool),
-    /// 「提交并同步」的提示框确认了；参数同上。
-    GitCommitAndSync(bool),
+    /// 对已列出目标的「提交并推送」或「提交并同步」作出选择。
+    GitCommitPushConfirmed(bool),
     /// 提示框中确认撤销上一次提交。
     GitUndoCommit,
     /// 后台已取得某个文件在 `HEAD` 中的内容（行号栏改动标记的基准）。
@@ -546,7 +554,7 @@ pub enum UserEvent {
     /// 确认框中确认把文字粘贴到指定的终端标签（多行文字，且程序未开启括号粘贴）。
     TerminalPaste(u16, String),
     /// 要粘贴到远端终端标签的图片或文件已在后台传到那台主机：标签，那里的路径或失败的原因。
-    TerminalUploaded(u16, Result<Vec<String>, String>),
+    TerminalUploaded(Result<terminal::upload::Uploaded, String>),
     /// 要粘贴到本机终端标签的图片已在后台存为文件：标签，文件的路径或失败的原因。
     TerminalImageSaved(u16, Result<PathBuf, String>),
     /// 确认框中确认日志中对一个提交的操作（签出该提交、硬重置）。
@@ -564,6 +572,9 @@ pub enum UserEvent {
     ClearRecent,
     /// 启动时在后台查出了已不存在的最近目录和文件。
     RecentChecked(RecentChange),
+    /// 供程序坞显示的路径已经在后台检查过，带有最近列表的版本号。
+    #[cfg(target_os = "macos")]
+    DockChecked(u64, Vec<PathBuf>, Vec<PathBuf>),
     /// 后台已计算完一个文档的逐行追溯。
     GitBlame,
     /// 后台已编译完一个 LaTeX 文档。
@@ -604,6 +615,14 @@ pub enum UserEvent {
     BackedUp,
     /// 跨文件替换已在后台写回全部未打开的文件。
     Replaced,
+    /// 文件内全部替换的候选文本已准备好。
+    FindReplaced,
+    /// 用户已核对本次文件内全部替换的累计写入量。
+    FindReplaceConfirmed(Arc<winc_editor::ReplaceConfirmation>),
+    /// 用户确认了当前文档的 JSON 排版输出量。
+    JsonConfirmed(Arc<editor::editing::JsonConfirmation>),
+    /// Markdown 源码的字间距已在后台算好。
+    MarkdownSpaced,
     /// 大文件的后台断行已完成。
     Wrapped,
     /// 当前文档与剪贴板、已保存的版本的比较已在后台完成。
@@ -612,8 +631,10 @@ pub enum UserEvent {
     FilesCompared,
     /// 后台已找出与当前文件相关的下一个文件。
     RelatedFound,
-    /// 确认框上确认了全部替换；参数为弹出确认框时结果列表中的匹配总数。
-    ReplaceAllConfirmed(usize),
+    /// 确认框上确认了全部替换；参数为弹出确认框时的结果版本号和替换文字。
+    ReplaceAllConfirmed(u64, String),
+    /// 确认清空书签列表时，核对发起列出的文档和弹出确认框时的书签摘要。
+    ClearListedBookmarks(DocumentId, u64),
 }
 
 /// 正在进行的鼠标拖动。
@@ -630,12 +651,9 @@ enum Drag {
     SettingsCard {
         grab: (f32, f32),
     },
-    /// 拖动在文件中查找的对话框的标题行；`grab` 是按下处相对对话框左上角的位置。
-    SearchDialog {
-        grab: (f32, f32),
-    },
-    /// 拖动在文件中查找的对话框的边缘：拖动的边、按下的位置和按下时对话框的位置。
-    SearchDialogEdge {
+    /// 拖动浮窗。(0, 0) 移动标题栏，其他值指定边或角。位置和尺寸均以按下时为准。
+    Floating {
+        panel: workspace::floating::Panel,
         edge: (i8, i8),
         from: (f32, f32),
         rect: Rect,
@@ -656,6 +674,8 @@ enum Drag {
         origin: usize,
         units: (usize, usize),
         columns: bool,
+        /// 触控板可能延迟抬起。切入列选择前等待指针确实离开按修饰键时的位置。
+        pending: Option<(f32, f32)>,
     },
     /// 拖选整行：三击或点击行号栏后，按整行扩大选区；`line` 是按下的那一行。
     SelectLine {
@@ -665,11 +685,11 @@ enum Drag {
     Columns {
         anchor: (usize, usize),
     },
-    /// `⇧⌥` 单击已框出列，或 IDEA 方案中 `⌥` 单击已添加光标，若继续拖动则转为从按下处 `anchor`
-    /// 开始框选一列。
-    ColumnClick {
+    /// 等待区分多光标单击和拖选。按下时保留原选区，避免快捷键作用到尚未确认的光标。
+    AltClick {
         origin: (f32, f32),
-        anchor: (usize, usize),
+        pos: usize,
+        shift: bool,
     },
     /// `⌥` 拖动：添加一个选区，按 `unit` 扩展，`origin` 是按下时选中的范围（字符偏移）。
     AddSelect {
@@ -715,8 +735,12 @@ enum Drag {
         rect: Rect,
         high: bool,
     },
-    /// 在表格中拖选单元格（`App::drag_table`）。
-    TableCells,
+    /// 在按下时的窗格与工作表中拖选。卡片内起拖时不扩展到其他单元格。
+    Table {
+        pane: winc_editor::panes::PaneId,
+        sheet: preview::tables::SheetKey,
+        card: bool,
+    },
     /// 拖动图片预览中的图片（`App::drag_picture`）；`at` 是上一次的鼠标位置（窗口坐标）。
     Picture {
         at: (f32, f32),
@@ -753,6 +777,11 @@ enum Drag {
     },
     /// 拖动大纲标题行的上沿：按下时的纵坐标、符号列表当时的高度（逻辑像素）。
     OutlineDivider {
+        start: f32,
+        size: f32,
+    },
+    /// 拖动「已打开」标题行的上沿：按下时的纵坐标、列表当时的高度（逻辑像素）。
+    OpenEditorsDivider {
         start: f32,
         size: f32,
     },
@@ -803,6 +832,11 @@ enum Drag {
         start_x: f32,
         start_width: f32,
     },
+    /// 拖动日志详情栏中「提交信息」抽屉上沿的分隔线：按下时的纵坐标、抽屉当时的高度。
+    LogCommitInfoDivider {
+        start_y: f32,
+        start_height: f32,
+    },
     /// 拖动日志标签中分支面板的右边缘：按下时的横坐标、面板当时的宽度。
     LogBranches {
         start_x: f32,
@@ -817,6 +851,10 @@ enum Drag {
     DiffSplit {
         start_x: f32,
         start_left: f32,
+    },
+    /// 拖动调用树与预览之间的分隔线，保留按下点相对分隔线的横向偏移。
+    CallDivider {
+        grab: f32,
     },
     /// 拖动日志列表里作者一列的左边缘：按下时的横坐标、作者一列当时的宽度。
     LogColumn {
@@ -855,7 +893,7 @@ enum Drag {
     DiffColumns {
         anchor: (usize, usize),
     },
-    /// 同 [`Drag::ColumnClick`]，在差异右侧按下，继续拖动时转为 [`Drag::DiffColumns`]。
+    /// 在差异右侧按下，继续拖动时转为 [`Drag::DiffColumns`]。
     DiffColumnClick {
         origin: (f32, f32),
         anchor: (usize, usize),
@@ -870,6 +908,18 @@ enum Drag {
 }
 
 impl Drag {
+    /// 等待后续位移确认的多光标或列选择，键盘操作优先于尚未结束的点击。
+    fn pending_selection(self) -> bool {
+        matches!(
+            self,
+            Self::AltClick { .. }
+                | Self::SelectSwitch {
+                    pending: Some(_),
+                    ..
+                }
+        )
+    }
+
     /// 是否为编辑区中的文本拖动：拖选、按行或列选择、添加选区、拖动文字。
     fn on_text(self) -> bool {
         matches!(
@@ -878,7 +928,7 @@ impl Drag {
                 | Drag::SelectSwitch { .. }
                 | Drag::SelectLine { .. }
                 | Drag::Columns { .. }
-                | Drag::ColumnClick { .. }
+                | Drag::AltClick { .. }
                 | Drag::AddSelect { .. }
                 | Drag::MoveText { .. }
         )
@@ -1099,6 +1149,15 @@ pub struct App {
 }
 
 impl App {
+    /// 窗口共用连接和工作线程，按提交任务时的窗口排队；后台不查询当前焦点。
+    fn window_job<F: FnOnce()>(&self, job: F) -> impl FnOnce() + use<F> {
+        let window = self
+            .link
+            .key
+            .or_else(|| self.link.proxy.as_ref()?.window_key());
+        move || winc_backend::remote::with_read_window(window.map(|key| key.number()), job)
+    }
+
     /// 请求在下一帧重绘本窗口。
     ///
     /// 文件树的可见行变化后都会请求重绘：其中尚未读取的目录在此交给后台（[`App::fetch_tree`]）。
@@ -1118,6 +1177,7 @@ impl App {
         if self.editor.root().is_some_and(winc_backend::is_remote) {
             return self.spawn_blocking_then(done, job);
         }
+        let job = self.window_job(job);
         match self.link.proxy.clone() {
             Some(proxy) => winc_editor::background::spawn(move || {
                 job();
@@ -1137,6 +1197,7 @@ impl App {
     ///
     /// 测试中没有事件循环：在当前线程上执行 `job`，之后直接调用 [`App::finished`] 处理结果。
     fn spawn_blocking_then(&mut self, done: UserEvent, job: impl FnOnce() + Send + 'static) {
+        let job = self.window_job(job);
         match self.link.proxy.clone() {
             Some(proxy) => winc_editor::background::spawn_blocking(move || {
                 job();
@@ -1155,6 +1216,7 @@ impl App {
     /// 这个线程按提交的顺序逐个执行：保存与改名、移动、删除不会交错，先发起的保存一定在随后
     /// 的改名之前写完。线程在第一次使用时创建，窗口关闭时结束。
     fn spawn_ordered_then(&mut self, done: UserEvent, job: impl FnOnce() + Send + 'static) {
+        let job = self.window_job(job);
         let Some(proxy) = self.link.proxy.clone() else {
             winc_backend::remote::allow_blocking(job);
             self.finished(done);
@@ -1233,6 +1295,9 @@ impl App {
             UserEvent::Counted => self.poll_words(),
             UserEvent::BackedUp => self.collect_backups(false),
             UserEvent::Replaced => self.poll_replace_all(),
+            UserEvent::FindReplaced => self.poll_find_replace(),
+            UserEvent::SearchExported => self.poll_search_export(),
+            UserEvent::MarkdownSpaced => self.poll_markdown_spacing(),
             UserEvent::Wrapped => self.poll_wraps(),
             UserEvent::Compared => self.poll_compares(),
             UserEvent::FilesCompared => self.poll_file_compares(),
@@ -1373,6 +1438,7 @@ impl App {
     /// 在每帧绘制之前推进搜索：继续搜索一个时间片（上一帧之后按键时查过的这一帧不再续查）；
     /// 等待中的跳转已有结果时执行跳转，并按搜索结果过滤行。
     pub(in crate::app) fn advance_search(&mut self) {
+        self.sync_document_find();
         self.bars.search.begin_frame();
         self.preview.table_search.begin_frame();
         self.search_frame();
@@ -1407,6 +1473,15 @@ impl App {
             self.editor.active()
         };
         match doc {
+            // 只读开头不是全文。保留本标签最后一次请求，完整文档换入后再推进搜索。
+            Some(doc) if doc.is_pending() => {
+                self.bars.find.pending_jump = self
+                    .bars
+                    .find
+                    .pending_jump
+                    .filter(|(id, _, _)| *id == doc.id);
+                return;
+            }
             Some(doc) if searching => {
                 self.bars.search.update(doc);
 

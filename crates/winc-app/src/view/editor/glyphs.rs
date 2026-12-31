@@ -21,10 +21,32 @@ pub(super) fn draw_deleted_mark(
     }
 }
 
-/// 返回代码中 `kind` 类文字的等宽字体，按设置为注释使用斜体。
-pub(in crate::view) fn token_font(kind: TokenKind, size: f32, italic_comments: bool) -> Font {
+/// 解析记号 `kind` 的最终字体样式，注释斜体继续由 `italic_comments` 控制。
+pub(crate) fn resolved_token_style(
+    palette: &winc_theme::Palette,
+    kind: TokenKind,
+    italic_comments: bool,
+) -> winc_theme::TokenStyle {
+    let mut style = palette.token_style(kind);
+    if kind == TokenKind::Comment {
+        style.italic = italic_comments;
+    }
+    style
+}
+
+/// 返回代码中 `kind` 类文字的等宽字体，结合主题字体样式；注释斜体继续由 `italic_comments` 控制。
+pub(in crate::view) fn token_font(
+    palette: &winc_theme::Palette,
+    kind: TokenKind,
+    size: f32,
+    italic_comments: bool,
+) -> Font {
+    let style = resolved_token_style(palette, kind, italic_comments);
     let mut font = Font::mono(size);
-    font.italic = italic_comments && kind == TokenKind::Comment;
+    if style.bold {
+        font = font.bold();
+    }
+    font.italic = style.italic;
     font
 }
 
@@ -282,6 +304,64 @@ pub(in crate::view) fn draw_faded_glyphs(
     );
 }
 
+/// 右向左的词一次整形绘制。过宽的词缩至断行时预留的宽度，较窄的词按实际字宽排布。
+fn rtl_face(app: &App, frame: &mut Frame<'_>, word: &str, room: f32) -> Font {
+    let mut face = Font::mono(app.fonts.code);
+    let measured = frame.measure_line(face, word, cpui_render::Direction::Rtl);
+    if measured > room && room > 0.0 {
+        face.size *= room / measured;
+    }
+    face
+}
+
+/// 选区与正文按同一段落层级和字形边界布局。
+pub(super) fn bidi_layout(
+    app: &App,
+    frame: &mut Frame<'_>,
+    para: &text::BidiParagraph,
+    chars: &[char],
+    breaks: &winc_core::wrap::Breaks,
+    part: usize,
+    rule: text::CellRule,
+) -> text::RowX {
+    let range = breaks.range(part, chars.len());
+    let mut layout = para.row(chars, range.clone(), breaks.indent_units(part), rule);
+    if let text::RowX::Visual(visual) = &mut layout {
+        shape_bidi(app, frame, &chars[range], visual);
+    }
+    layout
+}
+
+/// 将字形簇的实际边界写回显示行，供选区、光标、绘制和点击共同使用。
+fn shape_bidi(app: &App, frame: &mut Frame<'_>, chars: &[char], visual: &mut text::BidiRow) {
+    let px = app.metrics.cell / text::SUB as f32;
+    let mut word = String::new();
+    visual.shape_rtl(chars, |chars, widths| {
+        word.clear();
+        word.extend(chars);
+        let face = rtl_face(app, frame, &word, widths.iter().sum::<usize>() as f32 * px);
+        let mut at = 0;
+        frame.clusters(face, &word, cpui_render::Direction::Rtl, |cluster| {
+            let count = word[cluster.range].chars().count();
+            let cells = &mut widths[at..at + count];
+            at += count;
+            // 一个连字可以覆盖多个源字符。组合符号不独立占宽，保留字素的边界。
+            if let Some(total) = std::num::NonZeroUsize::new(cells.iter().sum()) {
+                let units = |x: f32| (x / px).round() as usize;
+                let width = units(cluster.x + cluster.width) - units(cluster.x);
+                let mut used = 0;
+                let mut assigned = 0;
+                for cell in cells {
+                    used += *cell;
+                    let end = width * used / total;
+                    *cell = end - assigned;
+                    assigned = end;
+                }
+            }
+        });
+    });
+}
+
 /// 按段内的字符边界绘制文字，连字和整形均限于本段。
 pub(in crate::view) fn draw_glyph_run(
     app: &App,
@@ -309,16 +389,36 @@ pub(in crate::view) fn draw_glyph_run(
     let start = range.start;
     let mut token = tokens.partition_point(|t| t.end <= start);
     let mut joined = start;
+    let mut shaped_until = start;
     let mut gap = text::GapCursor::new(gaps, start);
+    let mut run_limit = start;
     for col in range {
-        let c = chars[col];
-        let x = axis.x(row.x_of(col - start) + gap.at(col) * text::SUB);
-        let width = axis.x(row.x_of(col + 1 - start)) - x;
-        if x > clip.right() {
-            break;
+        if col < joined {
+            continue;
         }
-
-        if c == ' ' || c == '\t' || col < joined {
+        // 同一行可能在左右方向之间切换。只对双向行限制连字与整形的区间。
+        let (x, width, rtl) = if let text::RowX::Visual(visual) = row {
+            if col >= run_limit {
+                run_limit = start + visual.run_end(col - start);
+            }
+            let bounds = visual.bounds(col - start);
+            let left = axis.x(bounds.start);
+            (
+                left,
+                axis.x(bounds.end) - left,
+                visual.rtl(col - start).then_some(visual),
+            )
+        } else {
+            let x = axis.x(row.x_of(col - start) + gap.units_at(col));
+            if x > clip.right() {
+                break;
+            }
+            run_limit = chars.len();
+            (x, axis.x(row.x_of(col + 1 - start)) - x, None)
+        };
+        let chars = &chars[..run_limit];
+        let c = chars[col];
+        if c == ' ' || c == '\t' {
             continue;
         }
         // 序列和字素簇的首字符在裁剪框左侧时仍需绘制：合成的图形可能延伸到裁剪框内。
@@ -343,7 +443,7 @@ pub(in crate::view) fn draw_glyph_run(
         let current = tokens.get(token).filter(|t| t.start <= col);
         let kind = current.map_or(TokenKind::Text, |t| t.kind);
         let font = (
-            token_font(kind, app.fonts.code, italic_comments),
+            token_font(p, kind, app.fonts.code, italic_comments),
             cell,
             width,
         );
@@ -351,7 +451,10 @@ pub(in crate::view) fn draw_glyph_run(
         let color = if dim {
             p.text_dim
         } else {
-            bracket_color.unwrap_or_else(|| p.token(kind))
+            // 语言服务器标为注释的未启用代码中，括号与其余文字同色。
+            bracket_color
+                .filter(|_| kind != TokenKind::Comment)
+                .unwrap_or_else(|| p.token(kind))
         };
         let at = (x, baseline);
         // 连字只在同一种颜色之内：到所在记号的末尾，或到下一个记号的开头，也不跨过变淡的边界
@@ -361,9 +464,29 @@ pub(in crate::view) fn draw_glyph_run(
             None => tokens.get(token).map_or(chars.len(), |t| t.start),
         }
         .min(fade_end)
-        .min(next_gap(gaps, col));
+        .min(next_gap(gaps, col))
+        .min(chars.len());
+        if let Some(visual) = rtl {
+            // 连接处不能从中间切开。字形簇和光标使用相同的词界。
+            let end = start + visual.word_end(&chars[start..], col - start);
+            let left = axis.x(visual.bounds(end - start - 1).start);
+            if left < clip.right() && x + width > clip.x {
+                let word: String = chars[col..end].iter().collect();
+                let face = rtl_face(app, frame, &word, x + width - left);
+                frame.text_line(
+                    face,
+                    (left, baseline),
+                    &word,
+                    cpui_render::Direction::Rtl,
+                    color,
+                    clip,
+                );
+            }
+            joined = end;
+            continue;
+        }
         let run_end = ligatures
-            .then(|| ligature_at(chars, col, (limit, bracket_end)))
+            .then(|| ligature_at(chars, col, (limit, bracket_end), &mut shaped_until))
             .flatten();
         if let Some(end) = run_end {
             let run: String = chars[col..end].iter().collect();
@@ -433,10 +556,10 @@ fn ascii_run_end(
     end
 }
 
-/// 返回第 `col` 列之后第一处虚拟宽度所在的列；没有时为 `usize::MAX`。
+/// ASCII 批绘和连字遇到汉字就会停止，只需在整列提示处另行截断。
 fn next_gap(gaps: text::Gaps<'_>, col: usize) -> usize {
-    let after = gaps.0.partition_point(|&(at, _)| at <= col);
-    gaps.0.get(after).map_or(usize::MAX, |&(at, _)| at)
+    let after = gaps.cells.partition_point(|&(at, _)| at <= col);
+    gaps.cells.get(after).map_or(usize::MAX, |&(at, _)| at)
 }
 
 /// 一段连字最多的字符数（字符）：更长的连续符号（如分隔线）分段整形，缓存的键不至过长。
@@ -453,8 +576,16 @@ pub(in crate::view) fn ligature_at(
     chars: &[char],
     col: usize,
     (limit, symbol_limit): (usize, usize),
+    shaped_until: &mut usize,
 ) -> Option<usize> {
-    ligature_tag(chars, col, limit).or_else(|| ligature_run(chars, col, limit.min(symbol_limit)))
+    // 整段未形成连字也不能再单独尝试它的后缀，否则会丢失字体用来禁止连字的前文。
+    if col < *shaped_until {
+        return None;
+    }
+    let end = ligature_tag(chars, col, limit)
+        .or_else(|| ligature_run(chars, col, limit.min(symbol_limit)))?;
+    *shaped_until = end;
+    Some(end)
 }
 
 /// 返回从 `col` 起、在 `limit` 之前的一段相邻符号的末尾（不含）；不足两个字符时返回 `None`。

@@ -106,7 +106,7 @@ pub(crate) fn distinct_start(parent: &str, others: &[&str]) -> usize {
 ///
 /// 目录名命中的排在上级目录命中的前面；命中位置相同时，连续出现的排在分散出现的前面（见
 /// [`rate`]）。
-fn folder_rank(needle: &[char], name: &str, parent: &str) -> Option<u8> {
+pub(in crate::app) fn folder_rank(needle: &[char], name: &str, parent: &str) -> Option<u8> {
     let tier = |score: u32| u8::from(score >= 1000);
     rate(needle, name)
         .map(tier)
@@ -301,6 +301,9 @@ impl App {
         let Some(path) = &doc.path else {
             return;
         };
+        if self.ignores_recent_remote(path) {
+            return;
+        }
         // 与 VS Code 一致：已打开目录（含附加目录）内浏览的文件只留在当前窗口的快速打开历史
         // （`self.history.files`），不写入全局最近文件列表，避免挤占欢迎页上的最近目录。
         let in_workspace = self

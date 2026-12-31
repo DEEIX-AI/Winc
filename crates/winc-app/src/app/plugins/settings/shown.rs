@@ -17,6 +17,7 @@ fn button_kind(bar: ButtonLocation) -> &'static str {
         ButtonLocation::StatusBar => t!("settings-plugin-shown-status-bar"),
         ButtonLocation::Sidebar => t!("settings-plugin-shown-sidebar"),
         ButtonLocation::RightBar => t!("settings-plugin-shown-right-bar"),
+        ButtonLocation::GitCommit => t!("settings-plugin-shown-git-commit"),
     }
 }
 

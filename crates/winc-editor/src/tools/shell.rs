@@ -13,6 +13,7 @@ pub(crate) mod environment;
 mod lsp;
 pub(crate) mod process;
 
+pub use environment::{clean_windows_path, local as local_environment, split_windows_path};
 pub(super) use lsp::project_provides;
 pub use lsp::{
     LspCheck, LspPlace, VersionCheck, lsp_local_path, lsp_native_path, lsp_path, lsp_real_path,
@@ -143,7 +144,7 @@ impl Shell {
     ///
     /// 要读取系统记录的环境，应在后台线程调用。
     pub fn refresh_path(&self) -> bool {
-        let now = winc_backend::local::environment();
+        let now = environment::local();
         let changed =
             self.0.fixed.is_none() && path_value(&now, cfg!(windows)) != self.path_now().as_deref();
         if changed {
@@ -246,12 +247,17 @@ fn names_a_path(name: &str, windows: bool) -> bool {
 ///
 /// Windows 上环境变量名不区分大小写，系统默认写作 `Path`；`ignore_case` 为真时按此比较。
 fn path_value(vars: &Vars, ignore_case: bool) -> Option<&OsStr> {
+    value_of(vars, "PATH", ignore_case)
+}
+
+/// 返回环境 `vars` 中变量 `name` 的值，`ignore_case` 为真时名字不区分大小写。
+fn value_of<'a>(vars: &'a Vars, name: &str, ignore_case: bool) -> Option<&'a OsStr> {
     vars.iter()
-        .find(|(name, _)| {
+        .find(|(key, _)| {
             if ignore_case {
-                name.eq_ignore_ascii_case("PATH")
+                key.eq_ignore_ascii_case(name)
             } else {
-                name == "PATH"
+                key == name
             }
         })
         .map(|(_, value)| value.as_os_str())

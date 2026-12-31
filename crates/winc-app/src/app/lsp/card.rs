@@ -42,7 +42,7 @@ pub(crate) struct CardEntry {
 
 impl CardEntry {
     /// 由一条诊断生成卡片中的一条。
-    fn new(diagnostic: &Diagnostic) -> Self {
+    pub(super) fn new(diagnostic: &Diagnostic) -> Self {
         let message = diagnostic.message.trim_end();
         let detail = match (&diagnostic.source, &diagnostic.code) {
             (Some(source), Some(code)) => Some(format!("{source}({code})")),
@@ -244,6 +244,7 @@ impl App {
             .is_none_or(|(cached, _)| *cached != key)
         {
             let card = DiagnosticCard::collect(doc, key.line, key.span.clone())?;
+            self.lsp_note_pointer_card(None);
             *cache.borrow_mut() = Some((key, card));
         }
         Ref::filter_map(cache.borrow(), |cached| {
@@ -252,29 +253,21 @@ impl App {
         .ok()
     }
 
-    /// 返回诊断命中对应的文档：普通编辑区为当前文档，未暂存差异中为工作区一侧对应的源文档。
+    /// 返回诊断命中对应的文档：普通编辑区为当前文档，差异中为与显示版本一致的可编辑侧源文档。
     fn lsp_diagnostic_doc(&self, id: DocumentId) -> Option<&winc_editor::Document> {
-        let active = self.editor.active()?;
-        if active.id == id {
-            return Some(active);
-        }
-        let candidate = self.editor.document(id).filter(|doc| doc.diff.is_none())?;
-        let path = candidate.path.as_deref()?;
-        if active.diff.as_deref().and_then(|v| v.new.path.as_deref()) == Some(path) {
-            return Some(candidate);
-        }
-        self.combined_tab().and_then(|tab| {
-            tab.sections
-                .iter()
-                .any(|s| s.path.as_path() == path)
-                .then_some(candidate)
-        })
+        self.tab_displayed_document(self.editor.active()?.id, id)
     }
 
     /// 指针是否在上一帧绘制的指针卡片上，包括卡片与诊断之间的空隙。
     pub(super) fn lsp_in_pointer_card(&self) -> bool {
         let (x, y) = self.mouse();
-        (self.lsp.card.zone.get()).is_some_and(|zone| zone.contains(x, y))
+        self.lsp_pointer_zone()
+            .is_some_and(|zone| zone.contains(x, y))
+    }
+
+    /// 上一帧同一条诊断的卡片范围。说明或快速修复稍后到达时沿用卡片所在的一侧。
+    pub(crate) fn lsp_pointer_zone(&self) -> Option<Rect> {
+        self.lsp.card.zone.get()
     }
 
     /// 复制第 `slot` 张诊断卡片中各条诊断的说明、来源与编号。

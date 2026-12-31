@@ -16,9 +16,9 @@ fn index_rejects_ambiguous_identity_and_unsafe_downloads() {
             "{old}"
         );
     }
-    // 第三方的代码插件不列出。
+    // 第三方的代码插件同样列出。
     let index = parse_index(SAMPLE.replacen("declarative", "code", 1).as_bytes()).unwrap();
-    assert!(index.entry("acme.zig").is_none() && index.entry("nord.nord").is_some());
+    assert!(index.entry("acme.zig").is_some_and(|entry| entry.code));
 }
 
 #[test]

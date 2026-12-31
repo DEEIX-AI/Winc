@@ -6,7 +6,8 @@ use cpui_render::{Font, Frame, Rect};
 use winc_i18n::t;
 
 use super::*;
-use crate::app::{Focus, OutlineTarget, ResultRow, SyncState};
+use crate::app::{Focus, OutlineTarget, PickerPart, ResultRow, SearchHistorySource, SyncState};
+use crate::view::find_bar::{draw_expand_button, draw_history_button, draw_replace_button};
 use winc_layout::{
     PANEL_CHEVRON, PANEL_LEFT, PANEL_TEXT, PanelButton, PanelParts, PanelTool, RowAction,
     SearchButton, SidebarView, row_actions,
@@ -159,7 +160,6 @@ pub(super) fn draw_panel(app: &mut App, frame: &mut Frame<'_>) -> Option<Rect> {
     // 绘制时继续使用折好的行。
     let wraps = {
         let parts = app.panel_parts();
-        let width = parts.query_text_area().w;
         let (query_focused, replace_focused) = (
             app.focus == Focus::GlobalQuery,
             app.focus == Focus::GlobalReplace,
@@ -167,8 +167,20 @@ pub(super) fn draw_panel(app: &mut App, frame: &mut Frame<'_>) -> Option<Rect> {
         let mut query = std::mem::take(&mut app.panels.global.query);
         let mut replace = std::mem::take(&mut app.panels.global.replace);
         let wraps = (
-            wrap_ui_area(app, frame, width, &mut query, query_focused),
-            wrap_ui_area(app, frame, width, &mut replace, replace_focused),
+            wrap_ui_area(
+                app,
+                frame,
+                parts.query_text_area().w,
+                &mut query,
+                query_focused,
+            ),
+            wrap_ui_area(
+                app,
+                frame,
+                parts.replace_text_area().w,
+                &mut replace,
+                replace_focused,
+            ),
         );
         app.panels.global.query = query;
         app.panels.global.replace = replace;
@@ -203,20 +215,17 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
     let p = &*app.palette;
     let header = parts.header;
 
-    let has_results = !app.panels.global.engine.results.is_empty();
-
     for (rect, tool) in parts.tools {
-        // 没有结果时「清除」「全部折叠」置灰；显示方式随时可以切换，下次搜索沿用。对话框只搜
-        // 目录，没有打开目录时置灰。
-        let enabled = match tool {
-            PanelTool::Refresh | PanelTool::Layout => true,
-            PanelTool::OpenDialog => app.editor.workspace.is_some(),
-            PanelTool::Clear | PanelTool::OpenInEditor | PanelTool::CollapseAll => has_results,
-        };
+        if rect.w == 0.0 {
+            continue;
+        }
+        let enabled = app.panel_tool_enabled(tool);
+        let open = tool == PanelTool::More
+            && app.overlays.menu_button == Some(crate::app::MenuButton::SearchMore);
         let hovered = enabled && app.pointer.hover == Hover::Panel(PanelButton::Tool(tool));
-        draw_button(frame, p, rect, header, hovered, false);
+        draw_button(frame, p, rect, header, hovered, open);
 
-        let color = match (enabled, hovered) {
+        let color = match (enabled, hovered || open) {
             (false, _) => p.text_dim,
             (true, true) => p.text,
             (true, false) => p.text_muted,
@@ -224,6 +233,7 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
         let c = center(rect);
 
         match tool {
+            PanelTool::More => icons::more(frame, c, color, header),
             PanelTool::Refresh => icons::refresh(frame, c, color, header),
             PanelTool::Clear => icons::clear_results(frame, c, color, header),
             PanelTool::OpenInEditor => icons::open_file(frame, c, color, header),
@@ -231,10 +241,9 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
             // 图标是点击后换成的显示方式，同日志里文件列表的开关。
             PanelTool::Layout if app.search_tree() => icons::list_view(frame, c, color, header),
             PanelTool::Layout => icons::tree_view(frame, c, color, header),
-            PanelTool::CollapseAll if app.panels.global.all_collapsed() => {
-                icons::expand_all(frame, c, color, header);
+            PanelTool::CollapseAll => {
+                icons::fold_all(frame, c, app.panels.global.all_collapsed(), color, header);
             }
-            PanelTool::CollapseAll => icons::collapse_all(frame, c, color, header),
         }
     }
 }
@@ -261,33 +270,22 @@ fn draw_panel_inputs(
     let focused = app.focus == Focus::GlobalQuery;
     draw_field_box(app, frame, parts.query, focused, error);
 
-    // 输入框左端是展开替换的箭头。
-    draw_button(
+    draw_expand_button(
         frame,
         p,
         parts.expand,
         panel,
+        g.replace_share(),
+        true,
         hovered(PanelButton::Expand),
-        false,
     );
-    // 箭头按替换行展开的比例从朝右旋转到朝下。
-    let turned = g.replace_share() * FRAC_PI_2;
-    icons::chevron_turned(
-        frame,
-        center(parts.expand),
-        6.5,
-        turned,
-        p.text_muted,
-        panel,
-    );
-
-    crate::view::find_bar::draw_history_button(
+    draw_history_button(
         app,
         frame,
         parts.history,
         panel,
         hovered(PanelButton::History),
-        true,
+        SearchHistorySource::Panel,
     );
 
     // 过渡途中文字按过渡结束后的高度排版，只绘制在当前的框内。
@@ -345,10 +343,7 @@ fn draw_panel_inputs(
             frame.with_opacity(g.replace_share(), |frame| {
                 let focused = app.focus == Focus::GlobalReplace;
                 draw_field_box(app, frame, parts.replace, focused, false);
-                let area = lines(
-                    PanelParts::text_area(parts.replace, parts.replace_all.x),
-                    replace_h,
-                );
+                let area = lines(parts.replace_text_area(), replace_h);
                 let c = frame.within(parts.replace, |frame| {
                     draw_ui_area(
                         app,
@@ -361,21 +356,15 @@ fn draw_panel_inputs(
                     )
                 });
 
-                // 全部替换：图标按钮，与上一行的正则开关在水平方向上对齐；没有结果时置灰。
-                let button = parts.replace_all;
-                let enabled = g.engine.total() > 0;
-
-                draw_button(
+                draw_replace_button(
                     frame,
                     p,
-                    button,
+                    parts.replace_all,
                     panel,
-                    enabled && hovered(PanelButton::ReplaceAll),
-                    false,
+                    SearchButton::ReplaceAll,
+                    g.engine.total() > 0,
+                    hovered(PanelButton::ReplaceAll),
                 );
-
-                let color = if enabled { p.text_muted } else { p.text_dim };
-                icons::replace_all(frame, center(button), color, panel);
                 c
             })
         });
@@ -484,26 +473,12 @@ fn draw_summary(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
     } else if searching && total == 0 {
         (t!("workspace-search-searching").to_owned(), p.text_dim)
     } else {
-        // 截断了、有行因正则回溯过多而放弃查找，或远端没能搜完：计数是下限。
-        let more = if engine.is_truncated() || engine.gave_up() || engine.remote_failed() {
-            "+"
+        let text = crate::app::GlobalSearch::summary(engine, files, total, searching);
+        // 没有语义引用能力时按名字搜索，结果中也可能包含同名的其他符号。
+        let text = if g.saved_options.is_some() {
+            t!("workspace-search-text-matches", summary = text.as_str())
         } else {
-            ""
-        };
-        let text = if searching {
-            t!(
-                "workspace-search-summary-searching",
-                files = files,
-                total = total,
-                more = more
-            )
-        } else {
-            t!(
-                "workspace-search-summary",
-                files = files,
-                total = total,
-                more = more
-            )
+            text
         };
         (text, p.text_muted)
     };
@@ -533,6 +508,16 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
             (area, sidebar_span(app)),
             t!("workspace-search-remote-failed"),
             Some(t!("workspace-search-remote-failed-hint")),
+        );
+        return;
+    }
+    if app.no_search_results() && app.panels.global.engine.skipped_files() {
+        draw_empty_state(
+            app,
+            frame,
+            (area, sidebar_span(app)),
+            t!("workspace-search-skipped-files"),
+            None,
         );
         return;
     }
@@ -832,23 +817,27 @@ fn draw_match_row(
         app.panels
             .global
             .cached_preview()
-            .map(|r| r.apply(preview, highlight.clone()))
+            .and_then(|r| r.apply(preview, highlight.clone()))
     } else {
         None
     };
 
     let x0 = row.x + PANEL_TEXT;
-    let (before, matched, after) = (
+    // 在原文中展开分组后再处理制表符，不改变高亮的字节位置。
+    let [before, matched, after] = [
         &preview[..highlight.start],
         &preview[highlight.clone()],
         &preview[highlight.end..],
-    );
+    ]
+    .map(winc_search::display_preview);
+    let (before, matched, after) = (before.as_ref(), matched.as_ref(), after.as_ref());
 
     // 匹配位置离行首太远、整段放不下时，匹配之前的文本从左侧截去并换成「…」，使匹配的文本完整露出。
     let room = right - x0;
     let before_w = frame.measure(Font::ui(app.fonts.ui), before);
     let matched_w = frame.measure(Font::ui(app.fonts.ui), matched);
     // 展开替换时，替换后的文本也要露出来，因此计入宽度。
+    let replaced = replaced.as_deref().map(winc_search::display_preview);
     let replaced_w = replaced
         .as_deref()
         .map_or(0.0, |r| frame.measure(Font::ui(app.fonts.ui), r) + 3.0);
@@ -916,6 +905,22 @@ pub(in crate::view) fn over(bg: Color, fg: Color) -> Color {
     }
 }
 
+/// 同时列出多个仓库时写明实际的提交目标；只提交其他仓库时不列当前分支。
+fn commit_target(app: &App, status: &winc_editor::git::Status) -> String {
+    use winc_editor::git::Head;
+
+    let mut names = app.other_commit_names();
+    if names.is_empty() || app.git.commit.current_commit_count(status) > 0 {
+        let current = app.git_current_repository_name();
+        let target = match &status.head {
+            Some(Head::Branch(branch)) => format!("{current} ({branch})"),
+            _ => current,
+        };
+        names.insert(0, target);
+    }
+    names.join(t!("common-list-separator"))
+}
+
 /// 返回面板内按钮的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
 pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::app::{CommitTarget, DiffTarget};
@@ -978,11 +983,18 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             Some((rect, crate::view::status::update_tooltip(app)?))
         }
-        Hover::PickerPart(part @ crate::app::PickerPart::ConfigureShortcut(_)) => {
+        Hover::PickerPart(
+            part @ (PickerPart::ConfigureShortcut(_) | PickerPart::RemoveBookmarks(_)),
+        ) => {
             let rect = app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0;
-            Some((rect, t!("settings-keys-edit").to_owned()))
+            let tip = match part {
+                PickerPart::RemoveBookmarks(None) => t!("cmd-clear-bookmarks"),
+                PickerPart::RemoveBookmarks(Some(_)) => t!("menu-remove-bookmark"),
+                _ => t!("settings-keys-edit"),
+            };
+            Some((rect, tip.to_owned()))
         }
-        Hover::PickerPart(part @ crate::app::PickerPart::StarRow(row)) => {
+        Hover::PickerPart(part @ PickerPart::StarRow(row)) => {
             let rect = app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0;
             let branch = app.git.branches.get(app.picker_branch_at(row)?)?;
             let tip = if app.is_favorite_branch(branch) {
@@ -993,11 +1005,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             Some((rect, tip.to_owned()))
         }
         // 分支选择器的拉取、推送、获取：写明会做什么（和谁差几个提交、推到哪里）；不能用时写原因。
-        Hover::PickerPart(
-            part @ (crate::app::PickerPart::Pull
-            | crate::app::PickerPart::Push
-            | crate::app::PickerPart::Fetch),
-        ) => {
+        Hover::PickerPart(part @ (PickerPart::Pull | PickerPart::Push | PickerPart::Fetch)) => {
             let rect = app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0;
             let command = app.picker_action_command(part);
             let label = app.menu_label(command);
@@ -1023,6 +1031,14 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 (Some(Operation::Rebase), _) => t!("workspace-tip-continue-rebase").to_owned(),
                 (Some(op), _) => t!("workspace-tip-finish-operation", operation = op.label()),
                 (None, _) if app.git.commit.amend => t!("workspace-tip-amend").to_owned(),
+                (None, _) if app.commit_shows_others() => {
+                    let targets = commit_target(app, status);
+                    if app.commit_pushes() {
+                        t!("workspace-tip-commit-push-to", branch = targets)
+                    } else {
+                        t!("workspace-tip-commit-to", branch = targets)
+                    }
+                }
                 (None, Some(Head::Branch(b))) if app.commit_pushes() => {
                     t!("workspace-tip-commit-push-to", branch = b.as_str())
                 }
@@ -1077,6 +1093,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         ) => {
             let rect = app.hits.commit.iter().find(|(_, t)| *t == target)?.0;
             let label = match target {
+                _ if !app.git.commit.staging() => t!("menu-git-add"),
                 CommitTarget::GroupStage(crate::app::CommitGroup::Staged)
                 | CommitTarget::OtherGroupStage(_, false) => t!("git-commit-unstage-group"),
                 CommitTarget::GroupStage(_) | CommitTarget::OtherGroupStage(_, true) => {
@@ -1382,22 +1399,8 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::Panel(PanelButton::Tool(tool)) => {
             let parts = app.panel_parts();
             let rect = parts.tools.iter().find(|(_, t)| *t == tool)?.0;
-            let label = match tool {
-                PanelTool::Refresh => t!("workspace-search-tool-refresh"),
-                PanelTool::Clear => t!("workspace-search-tool-clear"),
-                PanelTool::OpenInEditor => t!("workspace-search-tool-open-in-editor"),
-                PanelTool::OpenDialog => {
-                    let name = t!("workspace-search-tool-open-dialog");
-                    return Some((rect, with_key(name, Some(Action::OpenSearchDialog))));
-                }
-                PanelTool::Layout if app.search_tree() => t!("workspace-tip-show-as-list"),
-                PanelTool::Layout => t!("workspace-tip-show-as-tree"),
-                PanelTool::CollapseAll if app.panels.global.all_collapsed() => {
-                    t!("workspace-search-tool-expand-all")
-                }
-                PanelTool::CollapseAll => t!("workspace-search-tool-collapse-all"),
-            };
-            Some((rect, label.to_owned()))
+            let action = (tool == PanelTool::OpenDialog).then_some(Action::OpenSearchDialog);
+            Some((rect, with_key(app.panel_tool_label(tool), action)))
         }
         Hover::Panel(
             button @ (PanelButton::Expand

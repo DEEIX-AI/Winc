@@ -428,7 +428,7 @@ impl CatalogAssets {
         self.snippets = CatalogSnippets::load(folder, plugin);
         self.icons = interface::load_icons(folder, plugin);
         self.page_icons = interface::load_page_icons(folder, plugin);
-        self.file_icons = interface::load_file_icons(folder, plugin);
+        (self.file_icons, self.directory_icons) = interface::load_file_icons(folder, plugin);
     }
 }
 
@@ -494,7 +494,7 @@ impl Contributions {
             let outputs = (plugin.commands.iter())
                 .chain(plugin.picker_commands())
                 .filter_map(|command| match &command.output {
-                    plugin::CommandOutput::NewDocument { language } => language.as_ref(),
+                    plugin::CommandOutput::NewDocument { language, .. } => language.as_ref(),
                     _ => None,
                 });
             for id in conditions.chain(outputs) {
@@ -596,6 +596,10 @@ impl Contributions {
                                 .take(room)
                                 .map(|(i, _)| (plugin.id.clone(), i)),
                         );
+                        (out.interface.project_files).extend(
+                            (code.pages.iter())
+                                .flat_map(|page| page.project_files.iter().flatten().cloned()),
+                        );
                         if code.formatting.is_some() {
                             out.code_formatters.push(plugin.id.clone());
                         }
@@ -684,8 +688,12 @@ impl Contributions {
                     problems.push(report("languages", name));
                 }
             }
-            out.file_icons
-                .add(plugin, &installed.assets.file_icons, problems);
+            out.file_icons.add(
+                plugin,
+                &installed.assets.file_icons,
+                &installed.assets.directory_icons,
+                problems,
+            );
             super::editor_defaults::add(
                 &mut out.editor,
                 plugin,
@@ -1309,8 +1317,8 @@ pub(super) fn load_plugin_localization(
 
 mod debuggers;
 mod tools;
-pub(super) use tools::plugin_bins;
 use tools::*;
+pub(super) use tools::{permits_tool, plugin_bins};
 
 #[cfg(test)]
 mod tests;

@@ -13,6 +13,9 @@ terminal-tab-remote = { $name } ({ $host })
 terminal-new = 新建终端
 terminal-more = 更多操作
 terminal-switch = 切换终端
+terminal-keep-running = 关闭窗口后保持运行
+terminal-stop-keeping = 关闭窗口后不再保持运行
+terminal-keep-failed = 无法让此终端在关闭窗口后保持运行
 terminal-module-disabled = 终端模块未启用
 
 ## 终端组件
@@ -39,6 +42,11 @@ terminal-quoted-command = 「{ $command }」
 terminal-command-failed = { $name }失败，退出码 { $code }（{ $duration }）
 terminal-command-finished = { $name }已完成（{ $duration }）
 terminal-command-copied = 已复制命令
+terminal-recent-dirs-placeholder = 筛选最近使用的目录…
+terminal-recent-dirs-count = { $count } 个目录
+terminal-recent-dirs-empty = 当前终端没有其他最近使用的目录
+terminal-recent-dirs-busy = 终端中正有程序运行，无法切换目录
+terminal-recent-dirs-unavailable = 没有可用的终端会话
 terminal-output-restored = 以上是上次的输出
 terminal-no-failed-commands = 无失败的命令
 terminal-run-failed-diagnostic = 命令运行失败：{ $command }
@@ -84,8 +92,9 @@ terminal-close-confirm = 要结束「{ $name }」吗？
 terminal-close-confirm-detail = 关闭此终端标签页将结束其中正在运行的程序。
 terminal-paste-confirm = 要将 { $count } 行文字粘贴到终端吗？
 terminal-paste-confirm-detail = 终端中的程序未开启括号粘贴，每一行将作为单独的命令立即执行。
-terminal-upload-started = 正在把剪贴板中的内容传到 { $host }…
-terminal-upload-failed = 无法把剪贴板中的内容传到远端主机：{ $error }
+terminal-upload-started = 正在把文件传到 { $host }…
+terminal-upload-failed = 无法把文件传到远端主机：{ $error }
+terminal-upload-other-host = 无法将其他主机上的文件传到此终端
 terminal-upload-folder = 不能把文件夹粘贴到远端终端：{ $name }
 terminal-upload-too-large = { $size } 太大，没有传到远端主机（每次最多 { $limit }）
 terminal-upload-no-image = 剪贴板中的图片无法读取
@@ -97,6 +106,8 @@ terminal-image-saved-elsewhere = 剪贴板中的图片已存为：{ $path }
 ## 运行配置。
 
 terminal-shell-select = 选择 Shell
+terminal-run-menu = 运行
+terminal-run-init = 初始化运行配置
 terminal-run-select = 选择运行配置
 terminal-run-again = 重新运行
 terminal-run-confirm = 要运行「{ $name }」吗？
@@ -105,6 +116,13 @@ terminal-run-confirm-detected = 此命令由 Winc 根据项目文件生成，将
 terminal-run-confirm-command = 命令：{ $command }
 terminal-run-confirm-cwd = 工作目录：{ $cwd }
 terminal-run-confirm-env = 环境变量：{ $variable }
+terminal-run-confirm-env-file = 环境文件：{ $path }
+terminal-run-env-file-remote = 当前远程连接无法安全传递环境文件「{ $path }」中的变量
+terminal-run-env-file-outside = 环境文件「{ $path }」必须在项目目录内
+terminal-run-env-file-read = 无法读取环境文件「{ $path }」：{ $error }
+terminal-run-env-file-encoding = 请将环境文件「{ $path }」保存为 UTF-8
+terminal-run-env-file-invalid = 环境文件「{ $path }」第 { $line } 行格式有误，请使用 KEY=VALUE
+terminal-run-config-gone = 找不到运行配置「{ $name }」
 terminal-run-confirm-action = 运行
 terminal-python-confirm = 要为终端加载此项目的 Python 环境吗？
 terminal-python-confirm-detail = 环境位于 { $path }。加载后，其中的程序会先于系统中的同名命令运行。请仅在信任此项目时加载。

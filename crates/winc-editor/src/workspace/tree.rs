@@ -94,47 +94,6 @@ impl std::fmt::Debug for Entry {
     }
 }
 
-/// 目录里的一项，由 [`list_dir`] 读出。
-#[derive(Debug, Clone)]
-pub struct DirEntry {
-    /// 绝对路径。
-    pub path: PathBuf,
-    /// 文件名（不含路径）。
-    pub name: String,
-    /// 这一项的类别：目录或文件。
-    pub kind: EntryKind,
-    /// 是否为符号链接；类别按它指向的对象给出。
-    pub symlink: bool,
-    /// 修改时间；读取时不要求详情（见 [`Listing::details`]）或文件系统无法提供时为 `None`。
-    pub modified: Option<winc_backend::fs::Stamp>,
-    /// 文件的大小（字节）；目录、读取时不要求详情或读不到时为 `None`。
-    pub size: Option<u64>,
-}
-
-/// 读目录的方式：排序方式，以及是否读出各项的修改时间和大小。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Listing {
-    /// 排序方式。
-    pub order: TreeSortOrder,
-    /// 是否读出各项的修改时间和大小：文件树显示其中一项时为真。
-    pub details: bool,
-}
-
-impl Listing {
-    /// 是否查询各项的元数据：显示详情或按修改时间排序时要用。
-    pub fn metadata(self) -> bool {
-        self.details || self.order == TreeSortOrder::Modified
-    }
-
-    /// 在界面线程上先列出时用的方式：只按名称排列、不查询元数据，元数据由后台补齐。
-    fn quick(self) -> Self {
-        match self.metadata() {
-            true => Self::default(),
-            false => self,
-        }
-    }
-}
-
 /// 一个打开的工作区：目录树、展开状态和目录缓存。
 ///
 /// 目录内容按需读取并缓存在 `children` 里，展开和折叠只重新拍平可见行，不再访问磁盘。
@@ -154,6 +113,8 @@ pub struct Workspace {
     unavailable: Vec<(usize, PathBuf)>,
     /// 附加的文件夹（写法同 [`Self::root`]），按添加的顺序；见 [`Workspace::add_folder`]。
     extra: Vec<PathBuf>,
+    /// 由用户亲自添加的附加文件夹，见 [`Workspace::choose_folders`]。
+    chosen: Vec<PathBuf>,
     /// 写法与真实路径不同的文件夹。
     links: FolderLinks,
     /// 选中行在 [`Self::rows`] 中的下标（从 0 起）。
@@ -171,6 +132,8 @@ pub struct Workspace {
     segment: Option<PathBuf>,
     /// 是否把连续的单子目录合并显示为一行。
     compact: bool,
+    /// 是否隐藏文件树中以 `.` 开头的条目（仅影响视图展示，不改 `files.exclude`）。
+    hide_hidden: bool,
     /// 读目录的方式：排序方式和是否读出详情。
     listing: Listing,
     /// 已展开的目录（绝对路径）。
@@ -271,12 +234,14 @@ impl Workspace {
             project: None,
             unavailable: Vec::new(),
             extra: Vec::new(),
+            chosen: Vec::new(),
             links: FolderLinks(Vec::from_iter(real.map(|real| (real, root.clone())))),
             selected: None,
             marked: HashSet::new(),
             anchor: None,
             segment: None,
             compact: true,
+            hide_hidden: false,
             listing: Listing::default(),
             expanded: HashSet::from([root]),
             children: HashMap::new(),
@@ -345,6 +310,14 @@ impl Workspace {
     pub fn set_compact(&mut self, compact: bool) {
         if self.compact != compact {
             self.compact = compact;
+            self.rebuild();
+        }
+    }
+
+    /// 设置是否隐藏以 `.` 开头的隐藏文件与目录（仅影响文件树显示，不影响 `files.exclude`）。
+    pub fn set_hide_hidden(&mut self, hide: bool) {
+        if self.hide_hidden != hide {
+            self.hide_hidden = hide;
             self.rebuild();
         }
     }
@@ -488,10 +461,10 @@ impl Workspace {
             if !self.children.contains_key(&path) {
                 self.missing.chains.insert(path.clone());
             }
-            let Some(only) = sole_folder(&children) else {
+            let Some(only) = sole_folder(&children, self.hide_hidden) else {
                 break;
             };
-            let next = only.path.clone();
+            let next = children[only].path.clone();
             self.expanded.insert(path);
             path = next;
         }
@@ -559,8 +532,43 @@ impl Workspace {
         self.apply_scan(listing)
     }
 
+    /// 可见目录是否都已收起。隐藏的根目录、合并行的上级目录不参与判断。
+    pub fn all_collapsed(&self) -> bool {
+        let mut any = false;
+        // 同级目录排在文件之前。遇到首个文件时，要么只有顶层目录，要么已遇到展开的上级。
+        for row in self
+            .rows
+            .iter()
+            .take_while(|row| row.kind == EntryKind::Dir)
+        {
+            if row.expanded {
+                return false;
+            }
+            any |= !row.symlink;
+        }
+        any
+    }
+
+    /// 一次展开后台找出的各级目录。过滤期间的操作只改当前结果，不写入普通目录的展开状态。
+    pub fn expand_all(&mut self, dirs: Vec<PathBuf>) {
+        if self.filter.is_empty() {
+            self.expanded.extend(dirs);
+        } else {
+            for open in self.filter_folds.values_mut() {
+                *open = true;
+            }
+            for row in &self.rows {
+                if row.kind == EntryKind::Dir && !row.symlink {
+                    self.filter_folds.insert(row.path.clone(), true);
+                }
+            }
+        }
+        self.rebuild();
+    }
+
     /// 折叠全部目录；单目录工作区保留根目录展开，多目录工作区连同顶层目录一并折叠。
     pub fn collapse_all(&mut self) {
+        self.missing.reveal = None;
         if !self.filter.is_empty() {
             self.collapse_filtered(0..self.rows.len());
         } else if self.extra.is_empty() {
@@ -876,8 +884,8 @@ impl Workspace {
         let selected = self.current_path().map(Path::to_path_buf);
         let mut rows = Vec::with_capacity(self.rows.len());
         // 有附加的文件夹时最上一层是各个文件夹，否则直接是根目录的内容。
-        let top = match self.folder_rows() {
-            Some(folders) => (folders, false),
+        let (top_children, top_merge, skip_hidden_top) = match self.folder_rows() {
+            Some(folders) => (folders, false, false),
             None => {
                 let children = cached_children(
                     &mut self.children,
@@ -885,7 +893,7 @@ impl Workspace {
                     &self.root,
                     self.listing,
                 );
-                (children, self.compact)
+                (children, self.compact, self.hide_hidden)
             }
         };
         // 索引已确认这些目录下有匹配项，收起时可以跳过整棵子树。
@@ -902,8 +910,9 @@ impl Workspace {
             &mut self.missing,
             &expanded,
             self.listing,
-            (self.compact, top.1),
-            top.0,
+            (self.compact, top_merge),
+            (self.hide_hidden, skip_hidden_top),
+            top_children,
             None,
             &mut rows,
         );
@@ -1011,22 +1020,27 @@ fn cached_children(
     children
 }
 
-/// 返回可以和所在目录合并显示的子目录：目录的内容 `children` 只有一项，且是目录。
+/// 返回可以和所在目录合并显示的子目录在 `children` 中的下标：可见内容只有一项，且是目录。
 ///
 /// 指向目录的符号链接不合并，避免链接成环时无限展开。
-fn sole_folder(children: &[DirEntry]) -> Option<&DirEntry> {
-    match children {
-        [only] if only.kind == EntryKind::Dir && !only.symlink => Some(only),
-        _ => None,
+fn sole_folder(children: &[DirEntry], hide_hidden: bool) -> Option<usize> {
+    let mut visible = children
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !hide_hidden || !e.name.starts_with('.'));
+    let (index, only) = visible.next()?;
+    if visible.next().is_some() {
+        return None;
     }
+    (only.kind == EntryKind::Dir && !only.symlink).then_some(index)
 }
 
 /// 把同一目录中的各项 `children` 和其中已展开的部分按显示顺序追加到 `rows`；未缓存的目录先读取
 /// 并写入 `cache`。
 ///
 /// `compact` 的第一项为真时，已展开的目录中唯一的一项也是目录时与它合并为一行；第二项是这一层
-/// 是否合并（各个文件夹自己的行不与其内容合并）。收起的目录不读取内容，因此不会访问磁盘去
-/// 判断能否合并。
+/// 是否合并（各个文件夹自己的行不与其内容合并）。`hidden` 的第一项为真时隐藏子目录中以 `.`
+/// 开头的条目；第二项控制当前这一层是否隐藏（多根工作区的顶层文件夹名本身不隐藏）。
 #[allow(clippy::too_many_arguments)]
 fn flatten(
     cache: &mut HashMap<PathBuf, Rc<[DirEntry]>>,
@@ -1034,6 +1048,7 @@ fn flatten(
     expanded: &impl Fn(&Path) -> bool,
     listing: Listing,
     (compact, merge): (bool, bool),
+    (hide_hidden, skip_hidden_here): (bool, bool),
     children: Rc<[DirEntry]>,
     parent: Option<usize>,
     rows: &mut Vec<Entry>,
@@ -1041,15 +1056,18 @@ fn flatten(
     let depth = parent.map_or(0, |p| rows[p].depth + 1);
 
     for index in 0..children.len() {
+        if skip_hidden_here && children[index].name.starts_with('.') {
+            continue;
+        }
         let (mut siblings, mut at) = (Rc::clone(&children), index);
         let mut chain = vec![];
         while merge && siblings[at].kind == EntryKind::Dir && expanded(&siblings[at].path) {
             let inner = cached_children(cache, missing, &siblings[at].path, listing);
-            if sole_folder(&inner).is_none() {
+            let Some(next) = sole_folder(&inner, hide_hidden) else {
                 break;
-            }
+            };
             chain.push(siblings[at].path.clone());
-            (siblings, at) = (inner, 0);
+            (siblings, at) = (inner, next);
         }
         let tail = siblings[at].path.clone();
         let kind = siblings[at].kind;
@@ -1078,6 +1096,7 @@ fn flatten(
                 expanded,
                 listing,
                 compact,
+                (hide_hidden, hide_hidden),
                 inner,
                 Some(row),
                 rows,
@@ -1087,21 +1106,12 @@ fn flatten(
     }
 }
 
-/// 在工作区 `root` 里的目录 `dir` 中新建文件（内容为 `contents`）或目录 `name`，返回其路径；规则见
-/// [`Workspace::create`]。
-///
-/// 只访问磁盘、不改文件树，可以在后台线程上调用；完成后把路径交给 [`Workspace::created`]。
+/// 校验文件树中输入的相对名称，返回目录内的新条目路径。
 ///
 /// # Errors
 ///
-/// 同 [`Workspace::create`]。
-pub fn create_at(
-    root: &Path,
-    dir: &Path,
-    name: &str,
-    kind: EntryKind,
-    contents: &[u8],
-) -> io::Result<PathBuf> {
+/// 名字无效或路径超出指定目录时返回错误。
+pub fn new_entry_path(root: &Path, dir: &Path, name: &str) -> io::Result<PathBuf> {
     let name = name.trim().trim_matches('/');
     let invalid = name.is_empty()
         || name
@@ -1124,6 +1134,25 @@ pub fn create_at(
         ));
     }
 
+    Ok(path)
+}
+
+/// 在工作区 `root` 里的目录 `dir` 中新建文件（内容为 `contents`）或目录 `name`，返回其路径；规则见
+/// [`Workspace::create`]。
+///
+/// 只访问磁盘、不改文件树，可以在后台线程上调用；完成后把路径交给 [`Workspace::created`]。
+///
+/// # Errors
+///
+/// 同 [`Workspace::create`]。
+pub fn create_at(
+    root: &Path,
+    dir: &Path,
+    name: &str,
+    kind: EntryKind,
+    contents: &[u8],
+) -> io::Result<PathBuf> {
+    let path = new_entry_path(root, dir, name)?;
     if winc_backend::fs::exists(&path) {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
@@ -1223,12 +1252,7 @@ pub fn rename_at(
         ));
     }
 
-    let resolve = crate::document::lsp::followed_under(path);
-    if case_only {
-        rename_case(path, target, resolve)
-    } else {
-        Destination::rename(path, target, resolve)
-    }
+    move_entry(path, target, case_only)
 }
 
 /// 把 `path` 移动到工作区 `root` 里的目录 `dir` 中，名字不变，返回新路径；规则见
@@ -1262,13 +1286,25 @@ pub fn move_at(root: &Path, path: &Path, dir: &Path) -> io::Result<winc_backend:
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, message));
     }
 
-    let resolve = crate::document::lsp::followed_under(path);
-    winc_backend::fs::Destination::rename(path, target, resolve).map_err(|error| {
+    move_entry(path, target, false).map_err(|error| {
         if error.kind() == io::ErrorKind::CrossesDevices {
             return io::Error::new(error.kind(), t!("workspace-tree-move-across-disks"));
         }
         error
     })
+}
+
+fn move_entry(
+    path: &Path,
+    target: PathBuf,
+    case_only: bool,
+) -> io::Result<winc_backend::fs::Destination> {
+    let resolve = winc_backend::is_remote(path) && crate::document::lsp::followed_under(path);
+    if case_only {
+        rename_case(path, target, resolve)
+    } else {
+        winc_backend::fs::Destination::rename(path, target, resolve)
+    }
 }
 
 /// 只改大小写的改名：先改成同一目录下的临时名字，再改成 `target`。
@@ -1286,7 +1322,7 @@ fn rename_case(
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
     let temp = path.with_file_name(format!(".{name}.{}.rename", std::process::id()));
-    winc_backend::fs::rename(path, &temp)?;
+    let first = winc_backend::fs::Destination::rename(path, temp.clone(), false)?;
     let renamed = if occupied(&target) {
         Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
@@ -1295,10 +1331,20 @@ fn rename_case(
     } else {
         winc_backend::fs::Destination::rename(&temp, target, resolve)
     };
-    if renamed.is_err() {
+    let mut moved = renamed.inspect_err(|_| {
         let _ = winc_backend::fs::rename(&temp, path);
-    }
-    renamed
+    })?;
+    // 两次操作之间发生的改写不能被当成改名本身引起的时间变化。
+    moved.previous_change = first.previous_change.filter(|_| {
+        first.resolved.is_some_and(|(_, middle)| {
+            middle.changed == moved.previous_change
+                && moved
+                    .resolved
+                    .as_ref()
+                    .is_some_and(|(_, after)| middle.identity == after.identity)
+        })
+    });
+    Ok(moved)
 }
 
 /// 是否 `path` 上已有任何条目。
@@ -1366,146 +1412,17 @@ pub(super) fn free_name(dir: &Path, name: &Path) -> PathBuf {
 /// 是否两个路径指向磁盘上的同一项：不区分大小写的文件系统上，`a` 和 `A` 就是同一项。
 ///
 /// 区分大小写的文件系统上它们是两个文件，把其中一个改成另一个的名字会覆盖对方。没有
-/// 设备号和文件号可比时只比较名字，只有大小写不同就返回 `true`，由 [`rename_case`] 再确认。
+/// 文件标识可比时只比较名字，只有大小写不同就返回 `true`，由 [`rename_case`] 再确认。
 fn same_entry(a: &Path, b: &Path) -> bool {
     let metadata = winc_backend::fs::symlink_metadata;
     let (Ok(x), Ok(y)) = (metadata(a), metadata(b)) else {
         return false;
     };
-    if let (Some(x), Some(y)) = (x.unix, y.unix) {
-        return (x.dev, x.ino) == (y.dev, y.ino);
+    if let (Some(x), Some(y)) = (x.identity, y.identity) {
+        return x == y;
     }
     let lower = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
     a.parent() == b.parent() && lower(a) == lower(b)
-}
-
-/// 按 `order` 对同一目录中的各项排序：目录始终在前。
-///
-/// - [`TreeSortOrder::Name`]：同类按名称自然排序（[`natural_cmp`]）。
-/// - [`TreeSortOrder::Modified`]：同类按修改时间倒序（最近修改的在前），缺少修改时间的排在后面，
-///   时间相同时按名称自然排序。
-/// - [`TreeSortOrder::Type`]：目录按名称自然排序，文件按扩展名（不区分大小写）分组，没有扩展名的
-///   一组排在最前，同组按名称自然排序。
-pub fn sort_entries(entries: &mut [DirEntry], order: TreeSortOrder) {
-    entries.sort_by(|a, b| {
-        (a.kind != EntryKind::Dir)
-            .cmp(&(b.kind != EntryKind::Dir))
-            .then_with(|| match order {
-                TreeSortOrder::Name => natural_cmp(&a.name, &b.name),
-                TreeSortOrder::Modified => b
-                    .modified
-                    .cmp(&a.modified)
-                    .then_with(|| natural_cmp(&a.name, &b.name)),
-                TreeSortOrder::Type if a.kind == EntryKind::Dir => natural_cmp(&a.name, &b.name),
-                TreeSortOrder::Type => extension_cmp(extension(&a.name), extension(&b.name))
-                    .then_with(|| natural_cmp(&a.name, &b.name)),
-            })
-    });
-}
-
-/// 返回文件名 `name` 的扩展名：最后一个 `.` 之后的部分。没有 `.`，或以 `.` 开头且没有其他
-/// `.` 的名字（如 `.gitignore`）没有扩展名，返回空串。
-fn extension(name: &str) -> &str {
-    match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() => ext,
-        _ => "",
-    }
-}
-
-/// 比较两个扩展名：按自然顺序（空扩展名排在最前），只有大小写不同时视为相同，由文件名决定顺序。
-fn extension_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    if a.chars()
-        .flat_map(char::to_lowercase)
-        .eq(b.chars().flat_map(char::to_lowercase))
-    {
-        std::cmp::Ordering::Equal
-    } else {
-        natural_cmp(a, b)
-    }
-}
-
-/// 读取目录的直接子项：跳过排除的条目（[`winc_search::rules_for`]），目录在前，同类按名字
-/// 自然排序（见
-/// [`natural_cmp`]）。
-///
-/// # Errors
-///
-/// 目录不存在或没有读权限时返回对应的 `std::io::Error`。
-pub fn list_dir(dir: &Path) -> io::Result<Vec<DirEntry>> {
-    list_dir_with(dir, Listing::default())
-}
-
-/// 按 `listing` 读取目录的直接子项：跳过排除的条目，目录始终在前。
-///
-/// 符号链接指向的是否为目录，以及要用元数据时（[`Listing::metadata`]）各项的修改时间和文件的
-/// 大小一次批量查询，远端的目录只需一次往返。读不到元数据的项仍保留，按修改时间排序时排在有
-/// 修改时间的同类项之后。
-///
-/// # Errors
-///
-/// 目录不存在或没有读权限时返回对应的 `std::io::Error`。
-pub fn list_dir_with(dir: &Path, listing: Listing) -> io::Result<Vec<DirEntry>> {
-    let (_, rules) = winc_search::rules_for(dir);
-    let mut children: Vec<DirEntry> = winc_backend::fs::read_dir(dir)?
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let path = entry.path();
-            // 远端的名字在虚拟路径中经过转义（见 `winc_backend::join`）：显示、排序和排除规则都按
-            // 远端的写法。
-            let name = (crate::file_name(&path)).map_or_else(
-                || entry.name.to_string_lossy().into_owned(),
-                Cow::into_owned,
-            );
-            let kind = match entry.kind.is_dir() {
-                true => EntryKind::Dir,
-                false => EntryKind::File,
-            };
-            // 符号链接指向的是否为目录在下面查询，之后再按规则排除。
-            let symlink = entry.kind.is_symlink();
-            if !symlink && rules.excludes_child(dir, &name, kind == EntryKind::Dir) {
-                return None;
-            }
-            Some(DirEntry {
-                path,
-                name,
-                kind,
-                symlink,
-                modified: None,
-                size: None,
-            })
-        })
-        .collect();
-
-    // 不要元数据时只查询符号链接。
-    let queried = |entry: &DirEntry| entry.symlink || listing.metadata();
-    let paths: Vec<&Path> = (children.iter())
-        .filter(|entry| queried(entry))
-        .map(|entry| entry.path.as_path())
-        .collect();
-    let mut metadata = winc_backend::fs::metadata_many(&paths).into_iter();
-    children.retain_mut(|entry| {
-        if !queried(entry) {
-            return true;
-        }
-        let meta = metadata.next().and_then(Result::ok);
-        if entry.symlink {
-            let is_dir = meta.as_ref().is_some_and(|meta| meta.is_dir());
-            if rules.excludes_child(dir, &entry.name, is_dir) {
-                return false;
-            }
-            if is_dir {
-                entry.kind = EntryKind::Dir;
-            }
-        }
-        if let Some(meta) = meta.filter(|_| listing.metadata()) {
-            entry.modified = meta.modified;
-            entry.size = (entry.kind == EntryKind::File).then_some(meta.len);
-        }
-        true
-    });
-
-    sort_entries(&mut children, listing.order);
-    Ok(children)
 }
 
 mod folders;
@@ -1516,6 +1433,8 @@ pub use winc_search::natural_cmp;
 pub(crate) use winc_search::{is_listed_file, walker};
 mod fetch;
 pub use fetch::{DirFetch, DirFetched, Expansion};
+mod listing;
+pub use listing::{DirEntry, Listing, list_dir, list_dir_with, sort_entries};
 mod scan;
 pub use scan::{DirListing, DirScan};
 

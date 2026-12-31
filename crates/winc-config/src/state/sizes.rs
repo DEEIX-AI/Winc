@@ -1,4 +1,4 @@
-//! 大纲和终端面板的大小在状态文件中的读写。
+//! 面板和位置浮窗的大小在状态文件中的读写。
 
 use std::collections::BTreeMap;
 
@@ -9,12 +9,16 @@ use crate::json::Json;
 pub struct PanelSizes {
     /// 文件树下方的大纲展开时的高度。
     pub outline: f32,
+    /// 文件树下方「已打开」展开时的最大高度；0 表示默认上限（与大纲默认高度相同）。
+    pub open_editors: f32,
     /// 终端面板在编辑区下面时的高度。
     pub terminal_height: f32,
     /// 终端面板在编辑区右边时的宽度。
     pub terminal_width: f32,
     /// 终端标签排在右侧时竖向列表的宽度。
     pub terminal_list: f32,
+    /// 位置浮窗的宽和高；未手动调整时随结果自适应。
+    pub places: (f32, f32),
 }
 
 impl PanelSizes {
@@ -24,9 +28,11 @@ impl PanelSizes {
             let read = |key: &str| size(sizes.get(key)).unwrap_or(0.0);
             return Self {
                 outline: read("outline"),
+                open_editors: read("openEditors"),
                 terminal_height: read("terminalHeight"),
                 terminal_width: read("terminalWidth"),
                 terminal_list: read("terminalList"),
+                places: (read("placesWidth"), read("placesHeight")),
             };
         }
         let sessions = root.get("sessions").and_then(Json::as_array);
@@ -40,9 +46,11 @@ impl PanelSizes {
         let outline = sessions.iter().find_map(|s| size(s.get("outlineHeight")));
         Self {
             outline: outline.unwrap_or(0.0),
+            open_editors: 0.0,
             terminal_height: recent(&["terminal", "aux"], "height"),
             terminal_width: recent(&["terminal", "aux"], "width"),
             terminal_list: recent(&["terminal"], "listWidth"),
+            ..Self::default()
         }
     }
 
@@ -50,9 +58,12 @@ impl PanelSizes {
     pub(super) fn json(&self) -> Option<Json> {
         let sizes = [
             ("outline", self.outline),
+            ("openEditors", self.open_editors),
             ("terminalHeight", self.terminal_height),
             ("terminalWidth", self.terminal_width),
             ("terminalList", self.terminal_list),
+            ("placesWidth", self.places.0),
+            ("placesHeight", self.places.1),
         ];
         let changed = sizes.into_iter().filter(|(_, size)| *size > 0.0);
         let fields: Vec<_> = changed

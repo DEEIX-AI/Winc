@@ -51,20 +51,24 @@ impl App {
     /// 一次空的粘贴。
     pub(in crate::app) fn terminal_paste(&mut self) {
         let text = self.clipboard_text().unwrap_or_default();
-        let Some(tab) = self.terminal.tab().map(|t| (t.id, t.modes, t.cwd.clone())) else {
+        let Some((id, modes)) = self.terminal.tab().map(|t| (t.id, t.modes)) else {
             return;
         };
-        let (id, modes, cwd) = tab;
-        if self.paste_files_or_image(id, &cwd, text.is_empty()) {
+        if self.paste_files_or_image(text.is_empty()) {
             return;
         }
         if input::paste_needs_confirm(&text, modes) {
             let message = t!("terminal-paste-confirm", count = text.lines().count());
             if self.window.handle.is_some() {
-                // 没有弹出时不粘贴，并说明原因。
+                // 换行可能直接执行命令。取消放在首位，回车和空格不能顺带确认粘贴。
+                use crate::app::AlertButton;
+                let buttons = vec![
+                    AlertButton::cancel(t!("common-cancel")),
+                    AlertButton::destructive(t!("cmd-paste")),
+                ];
                 let detail = t!("terminal-paste-confirm-detail");
-                self.show_confirm(&message, detail, t!("cmd-paste"), move |ok| {
-                    ok.then(|| UserEvent::TerminalPaste(id, text.clone()))
+                self.show_alert(&message, detail, buttons, None, move |i, _| {
+                    (i == 1).then(|| UserEvent::TerminalPaste(id, text.clone()))
                 });
                 return;
             }
@@ -260,9 +264,9 @@ impl App {
         if ctrl_v && self.ctrl_v_uploads() {
             return;
         }
-        if let Some(bytes) = self.encode_terminal_key(event, modes, keyboard) {
+        let mods = self.terminal_key_mods(event);
+        if let Some(bytes) = self.encode_terminal_key(event, mods, modes, keyboard) {
             // 输入文字时清除选区，否则 ⌘C 会复制旧内容；方向键和快捷键保留选区。
-            let mods = self.terminal_key_mods(event);
             let typed = event.text.as_deref().is_some_and(|text| {
                 !text.chars().any(char::is_control)
                     && !mods.ctrl
@@ -286,16 +290,17 @@ impl App {
         let Some(tab) = self.terminal.tab() else {
             return false;
         };
-        let (id, cwd, modes) = (tab.id, tab.cwd.clone(), tab.modes);
-        let ready = tab.busy().is_some()
-            && modes.has(Modes::BRACKETED_PASTE)
-            && !modes.has(Modes::ALT_SCREEN)
-            && winc_backend::is_remote(&bytes_path(&cwd));
-        if !ready {
+        if tab.busy().is_none()
+            || !tab.modes.has(Modes::BRACKETED_PASTE)
+            || tab.modes.has(Modes::ALT_SCREEN)
+        {
             return false;
         }
+        let Some(target) = tab.upload_target() else {
+            return false;
+        };
         let empty = self.clipboard_text().is_none_or(|text| text.is_empty());
-        self.paste_files_or_image(id, &cwd, empty)
+        self.upload_paste(target, empty)
     }
 
     /// 返回编码终端按键和鼠标上报时使用的修饰键。
@@ -334,24 +339,41 @@ impl App {
     }
 
     /// 把一次按键编码成写给终端的字节；这个键在终端里没有意义时返回 `None`。
-    fn encode_terminal_key(&self, event: &KeyEvent, modes: Modes, keyboard: u8) -> Option<Vec<u8>> {
+    fn encode_terminal_key(
+        &self,
+        event: &KeyEvent,
+        mods: Mods,
+        modes: Modes,
+        keyboard: u8,
+    ) -> Option<Vec<u8>> {
         let m = self.pointer.modifiers;
-        let option = m.alt_key();
-        let mods = self.terminal_key_mods(event);
-
-        // 文本框的按键约定只用于主屏上的行编辑：⌘← ⌘→ 到行首行尾，⌘⌫ 删到行首，⌥← ⌥→ 按词
-        // 移动。备用屏上的程序和启用了键盘协议的程序自行解释这些键，按修饰键原样编码。
-        let editing = !modes.has(Modes::ALT_SCREEN) && keyboard == 0;
-        // 其余带 ⌘ 的组合不是快捷键就不发。
+        let encode = |key, mods| {
+            let mut bytes = Vec::new();
+            input::encode(key, mods, modes, keyboard, &mut bytes).then_some(bytes)
+        };
+        let alternate = modes.has(Modes::ALT_SCREEN);
+        let editing = !alternate && keyboard == 0;
         if cfg!(target_os = "macos") && m.super_key() {
+            // 主屏按程序请求的键盘协议发送 ⌃A、⌃E。备用屏发送 Home、End，避免在 Vim 等程序中
+            // 触发其他命令（如 ⌃A 会增加光标处的数字）。
+            if !editing && m != winit::keyboard::ModifiersState::SUPER {
+                return None;
+            }
+            let plain = Mods::default();
+            let ctrl = Mods {
+                ctrl: true,
+                ..plain
+            };
             return match &event.logical_key {
-                Key::Named(NamedKey::ArrowLeft) if editing => Some(vec![0x01]),
-                Key::Named(NamedKey::ArrowRight) if editing => Some(vec![0x05]),
-                Key::Named(NamedKey::Backspace) if editing => Some(vec![0x15]),
+                Key::Named(NamedKey::ArrowLeft) if alternate => encode(TermKey::Home, plain),
+                Key::Named(NamedKey::ArrowRight) if alternate => encode(TermKey::End, plain),
+                Key::Named(NamedKey::ArrowLeft) => encode(TermKey::Char('a'), ctrl),
+                Key::Named(NamedKey::ArrowRight) => encode(TermKey::Char('e'), ctrl),
+                Key::Named(NamedKey::Backspace) if editing => encode(TermKey::Char('u'), ctrl),
                 _ => None,
             };
         }
-        if option && !mods.ctrl && editing {
+        if m.alt_key() && !mods.ctrl && editing {
             match &event.logical_key {
                 Key::Named(NamedKey::ArrowLeft) => return Some(b"\x1bb".to_vec()),
                 Key::Named(NamedKey::ArrowRight) => return Some(b"\x1bf".to_vec()),
@@ -412,13 +434,10 @@ impl App {
                 if text.chars().any(char::is_control) {
                     return None;
                 }
-                let mut bytes = Vec::new();
-                input::encode(TermKey::Text(text), mods, modes, keyboard, &mut bytes);
-                return Some(bytes);
+                TermKey::Text(text)
             }
         };
-        let mut bytes = Vec::new();
-        input::encode(key, mods, modes, keyboard, &mut bytes).then_some(bytes)
+        encode(key, mods)
     }
 }
 

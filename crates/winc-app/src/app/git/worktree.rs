@@ -517,8 +517,10 @@ impl App {
     pub(super) fn worktree_done(&mut self, then: Then) {
         match then {
             Then::Nothing
+            | Then::Pushed
             | Then::ConfirmRemove(_)
             | Then::ConfirmForcePush(_)
+            | Then::ChoosePull(_)
             | Then::ConfirmForceDelete(..)
             | Then::RebasePlan(_)
             | Then::History(_)

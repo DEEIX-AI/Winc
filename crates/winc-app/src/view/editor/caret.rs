@@ -8,6 +8,14 @@ pub(in crate::view) fn caret_rect(x: f32, y: f32, line_height: f32) -> Rect {
     Rect::new(x, y, 2.0, line_height)
 }
 
+/// 选区和标记只有跨过相邻字符才覆盖中间的自动间距，内联提示仍按原来的边界绘制。
+pub(super) fn leading_space(gaps: text::Gaps<'_>, col: usize, start: usize) -> usize {
+    if gaps.is_empty() || col <= start || gaps.at(col) != 0 {
+        return 0;
+    }
+    gaps.units_at(col, start)
+}
+
 /// 返回 `y` 处开始、共 `rows` 段的一行中与 `clip` 相交的段（左闭右开）；`lh` 是行高。
 ///
 /// `y` 为 `f64`：长行的第一段可在屏幕之外数亿像素处，`f32` 分辨不出其中的各段。
@@ -128,6 +136,8 @@ fn clamp_lines(range: &Range<usize>, lines: &Range<usize>) -> Range<usize> {
 
 /// 自动换行时一行在屏幕上的各段，同一行上的多个选区共用。
 pub(super) struct WrappedLine {
+    /// 仅为双向文字保存可见段的字形边界，同一行的后续选区无需重新整形。
+    visual: std::cell::OnceCell<Vec<text::RowX>>,
     line: usize,
     /// 该行第一段的顶边。
     y: f64,
@@ -147,47 +157,51 @@ pub(super) struct WrappedLine {
 }
 
 impl WrappedLine {
-    /// 读取第 `line` 行：`y` 是第一段的顶边，`line_start` 是行首位置，`content` 是逐行读取的内容，
-    /// `chars` 是可以复用的缓冲区。
-    fn read(
+    /// 记下逐行读取到的第 `line` 行，同一行共用排版，换行后只复用字符缓冲区。
+    fn read<'a>(
+        held: &'a mut Option<Self>,
         app: &App,
         (line, y): (usize, f64),
         line_start: usize,
         content: &str,
-        mut chars: Vec<char>,
-    ) -> Self {
-        let doc = app.editor.active().expect("调用方保证有当前文档");
-        // 按整行断开的长行可达数千段，只取可见段及上下各一段。
-        let count = doc.rows_of(line);
-        let shown = visible_parts(y, count, app.layout.text, app.fonts.line_height);
-        let parts = shown.start.saturating_sub(1)..(shown.end + 1).min(count);
-        let window = (count > 1 && exceeds_head(content))
-            .then(|| doc.line_window(line, parts.clone()))
-            .flatten();
-        chars.clear();
-        let mut truncated = false;
-        let mut breaks = winc_core::wrap::Breaks::default();
-        if window.is_none() {
-            chars.extend(content.chars().take(MAX_LINE_CHARS + 1));
-            truncated = chars.len() > MAX_LINE_CHARS;
-            chars.truncate(MAX_LINE_CHARS);
-            breaks = fit_breaks(doc.line_breaks(line), chars.len());
-        }
-        let (start, len) = match &window {
-            Some(w) => (line_start + w.col, w.chars.len()),
-            None => (line_start, chars.len()),
-        };
-        Self {
-            line,
-            y,
-            parts,
-            window,
-            chars,
-            breaks,
-            truncated,
-            start,
-            end: line_end(doc.text(), line, start, len, truncated),
-        }
+    ) -> &'a Self {
+        let previous = held.take_if(|h| h.line != line);
+        held.get_or_insert_with(|| {
+            let mut chars = previous.map_or_else(Vec::new, |h| h.chars);
+            let doc = app.editor.active().expect("调用方保证有当前文档");
+            // 按整行断开的长行可达数千段，只取可见段及上下各一段。
+            let count = doc.rows_of(line);
+            let shown = visible_parts(y, count, app.layout.text, app.fonts.line_height);
+            let parts = shown.start.saturating_sub(1)..(shown.end + 1).min(count);
+            let window = (count > 1 && exceeds_head(content))
+                .then(|| doc.line_window(line, parts.clone()))
+                .flatten();
+            chars.clear();
+            let mut truncated = false;
+            let mut breaks = winc_core::wrap::Breaks::default();
+            if window.is_none() {
+                chars.extend(content.chars().take(MAX_LINE_CHARS + 1));
+                truncated = chars.len() > MAX_LINE_CHARS;
+                chars.truncate(MAX_LINE_CHARS);
+                breaks = fit_breaks(doc.line_breaks(line), chars.len());
+            }
+            let (start, len) = match &window {
+                Some(w) => (line_start + w.col, w.chars.len()),
+                None => (line_start, chars.len()),
+            };
+            Self {
+                visual: std::cell::OnceCell::new(),
+                line,
+                y,
+                parts,
+                window,
+                chars,
+                breaks,
+                truncated,
+                start,
+                end: line_end(doc.text(), line, start, len, truncated),
+            }
+        })
     }
 
     /// 确保 `held` 中是第 `line` 行，`y` 是该行第一段的顶边。
@@ -198,15 +212,13 @@ impl WrappedLine {
         y: f64,
     ) -> Option<&'a Self> {
         if held.as_ref().is_none_or(|h| h.line != line) {
-            let mut chars = held.take().map_or_else(Vec::new, |h| h.chars);
             let text = app.editor.active().expect("调用方保证有当前文档").text();
             text.visit_lines(line, MAX_LINE_BYTES, |line, line_start, content| {
-                let chars = std::mem::take(&mut chars);
-                *held = Some(Self::read(app, (line, y), line_start, content, chars));
+                Self::read(held, app, (line, y), line_start, content);
                 ControlFlow::Break(())
             });
         }
-        held.as_ref()
+        held.as_ref().filter(|h| h.line == line)
     }
 
     /// 返回（字符，断点，第一段的段号，是否延伸到行尾）。
@@ -231,10 +243,25 @@ impl WrappedLine {
         self.start + from..to
     }
 
+    /// 折行和不折行的多选区都共用同一行已整形的可见段。
+    fn visual(&self, app: &App, frame: &mut Frame<'_>, rule: text::CellRule) -> &[text::RowX] {
+        self.visual.get_or_init(|| {
+            let Some(para) = text::BidiParagraph::new(&self.chars) else {
+                return Vec::new();
+            };
+            self.parts
+                .clone()
+                .take_while(|&p| p < self.breaks.rows())
+                .map(|p| bidi_layout(app, frame, &para, &self.chars, &self.breaks, p, rule))
+                .collect()
+        })
+    }
+
     /// 把选区 `selection` 涉及的各段及上下各一段加入 `rows`：（y，选中部分的 x 范围）。
     fn spans(
         &self,
         app: &App,
+        frame: &mut Frame<'_>,
         selection: Selection,
         origin_x: f32,
         rows: &mut Vec<(f32, Option<(f32, f32)>)>,
@@ -248,6 +275,12 @@ impl WrappedLine {
             false => text::Gaps::NONE,
         };
         let len = chars.len();
+        let visual =
+            if self.window.is_none() && !self.truncated && !doc.is_large() && gaps.is_empty() {
+                self.visual(app, frame, rule)
+            } else {
+                &[]
+            };
         let part_at = |pos: usize| first_part + breaks.row_of(pos.saturating_sub(self.start));
         let touched = part_at(selection.from()).saturating_sub(1)..part_at(selection.to()) + 2;
         let parts = touched.start.max(self.parts.start)..touched.end.min(self.parts.end);
@@ -261,37 +294,71 @@ impl WrappedLine {
             let last = ends && part + 1 == breaks.rows();
             // 该段的末尾：最后一段为行尾，其他段到下一段的开头（不含）。
             let end = if last { self.end } else { b };
-            let layout = text::RowX::segment(
-                &chars[r.clone()],
-                breaks.indent_units(part),
-                rule,
-                gaps,
-                r.start,
-            );
-            let x_at = |pos: usize| {
-                app.metrics
-                    .text_x(origin_x)
-                    .x(layout.x_of(pos.saturating_sub(a)))
-            };
             // 最后一段按行尾判断；其他段只检查该段内的字符。
             let covered = if last {
                 selection.from() <= end && selection.to() > a
             } else {
                 selection.from() < end && selection.to() > a
             };
+            let y = self.y + whole_part as f64 * f64::from(app.fonts.line_height);
+            if covered
+                && let Some(text::RowX::Visual(visual)) = visual.get(whole_part - self.parts.start)
+            {
+                selection_spans(app, selection, origin_x, a..end, last, visual, |x0, x1| {
+                    rows.push((y as f32, Some((x0, x1))))
+                });
+                continue;
+            }
             let span = covered.then(|| {
-                let x0 = x_at(selection.from().max(a));
-                let mut x1 = x_at(selection.to().min(end));
+                let layout = text::RowX::segment(
+                    &chars[r.clone()],
+                    breaks.indent_units(part),
+                    rule,
+                    gaps,
+                    r.start,
+                );
+                let axis = app.metrics.text_x(origin_x);
+                let from = selection.from().saturating_sub(a);
+                let space = leading_space(gaps, r.start + from, r.start);
+                let x0 = axis.x(layout.x_of(from) + space);
+                let mut x1 = axis.x(layout.x_of(selection.to().min(end) - a));
                 // 选区跨过行尾时多绘制一小截（0.6 个字符宽），表示换行符也被选中。
                 if last && selection.to() > end {
                     x1 += app.metrics.cell * 0.6;
                 }
                 (x0, x1.max(x0 + 1.0))
             });
-            let y = self.y + whole_part as f64 * f64::from(app.fonts.line_height);
             rows.push((y as f32, span));
         }
     }
+}
+
+/// 一个逻辑选区在双向文字中可能占据多个互不相连的视觉区间。
+fn selection_spans(
+    app: &App,
+    selection: Selection,
+    origin_x: f32,
+    row: Range<usize>,
+    last: bool,
+    visual: &text::BidiRow,
+    mut add: impl FnMut(f32, f32),
+) {
+    let axis = app.metrics.text_x(origin_x);
+    let start = selection.from().saturating_sub(row.start);
+    let end = selection.to().min(row.end) - row.start;
+    visual.spans(start..end, |left, right| add(axis.x(left), axis.x(right)));
+    if last && selection.to() > row.end {
+        // 换行符也能单独选中，标记留在行的视觉外侧，避免盖住文字。
+        let x = axis.x(visual.end());
+        add(x, x + app.metrics.cell * 0.6);
+    }
+}
+
+/// 普通选区与当前搜索匹配使用底色，链接使用下划线。
+#[derive(Clone, Copy)]
+pub(super) enum SelectionStyle {
+    Fill(Color),
+    Underline(Color),
 }
 
 /// 绘制自动换行时的选区 `selection`：每一段一块，相邻的块连成一片。
@@ -304,7 +371,7 @@ impl WrappedLine {
 pub(super) fn draw_wrapped_selection(
     app: &App,
     frame: &mut Frame<'_>,
-    (selection, underline): (Selection, Option<Color>),
+    (selection, style): (Selection, SelectionStyle),
     segments: &[Range<usize>],
     origin_x: f32,
     row_y: &dyn Fn(usize) -> f64,
@@ -312,7 +379,6 @@ pub(super) fn draw_wrapped_selection(
 ) {
     let doc = app.editor.active().expect("调用方保证有当前文档");
     let text = doc.text();
-    let (clip, lh) = (app.layout.text, app.fonts.line_height);
     // 屏幕上从上到下的每一段：（y，选中部分的 x 范围）。
     let mut rows: Vec<(f32, Option<(f32, f32)>)> = Vec::new();
     let lines = selection_lines(text, selection);
@@ -320,7 +386,7 @@ pub(super) fn draw_wrapped_selection(
         if range.len() == 1 {
             let y = row_y(range.start);
             if let Some(line) = WrappedLine::hold(held, app, range.start, y) {
-                line.spans(app, selection, origin_x, &mut rows);
+                line.spans(app, frame, selection, origin_x, &mut rows);
             }
             continue;
         }
@@ -331,24 +397,37 @@ pub(super) fn draw_wrapped_selection(
             if line >= range.end {
                 return ControlFlow::Break(());
             }
-            let chars = held.take().map_or_else(Vec::new, |h| h.chars);
-            let read = WrappedLine::read(app, (line, row_y(line)), line_start, content, chars);
-            read.spans(app, selection, origin_x, &mut rows);
-            *held = Some(read);
+            let read = WrappedLine::read(held, app, (line, row_y(line)), line_start, content);
+            read.spans(app, frame, selection, origin_x, &mut rows);
             ControlFlow::Continue(())
         });
     }
 
-    let color = selection_color(app);
+    draw_spans(app, frame, style, &rows, Some);
+}
+
+/// 将相邻的选区连成一片。视口外的行只参与判断圆角，`row_y` 对这些行返回 `None`。
+fn draw_spans<R: Copy>(
+    app: &App,
+    frame: &mut Frame<'_>,
+    style: SelectionStyle,
+    rows: &[(R, Option<(f32, f32)>)],
+    row_y: impl Fn(R) -> Option<f32>,
+) {
+    let (clip, lh) = (app.layout.text, app.fonts.line_height);
     let covers = |other: Option<(f32, f32)>, x: f32| {
         other.is_some_and(|(a, b)| a <= x + 0.5 && b >= x - 0.5)
     };
-    for (i, &(y, span)) in rows.iter().enumerate() {
+    for (i, &(row, span)) in rows.iter().enumerate() {
         let Some((x0, x1)) = span else { continue };
-        if let Some(color) = underline {
-            frame.rect_clipped(underline_rect(x0, x1, y, lh), 0.0, color, clip);
-            continue;
-        }
+        let Some(y) = row_y(row) else { continue };
+        let color = match style {
+            SelectionStyle::Fill(color) => color,
+            SelectionStyle::Underline(color) => {
+                frame.rect_clipped(underline_rect(x0, x1, y, lh), 0.0, color, clip);
+                continue;
+            }
+        };
         let above = i.checked_sub(1).and_then(|j| rows[j].1);
         let below = rows.get(i + 1).and_then(|r| r.1);
         let radius = |covered: bool| if covered { 0.0 } else { RADIUS_SELECTION };
@@ -367,15 +446,6 @@ pub(in crate::view) fn underline_rect(x0: f32, x1: f32, y: f32, line_height: f32
     Rect::new(x0, y + line_height - 2.0, x1 - x0, 1.0)
 }
 
-/// 返回选区的底色；编辑区没有键盘焦点时使用较淡的 `Palette::selection_inactive`。
-fn selection_color(app: &App) -> Color {
-    if app.editor_focused() {
-        app.palette.selection
-    } else {
-        app.palette.selection_inactive
-    }
-}
-
 /// 绘制选区 `selection`：每行一块，跨行时相邻的块相连，只有外露的角绘制为圆角。
 ///
 /// `columns` 是 CSV 按列对齐时各列的位置（调用方每帧取一次）。
@@ -386,21 +456,18 @@ fn selection_color(app: &App) -> Color {
 pub(super) fn draw_selection(
     app: &App,
     frame: &mut Frame<'_>,
-    (selection, underline): (Selection, Option<Color>),
+    (selection, style): (Selection, SelectionStyle),
     segments: &[Range<usize>],
-    columns: Option<&Columns>,
-    origin_x: f32,
+    (columns, origin_x): (Option<&Columns>, f32),
     row_y: &dyn Fn(usize) -> f32,
+    held: &mut Option<WrappedLine>,
 ) {
     let doc = app.editor.active().expect("调用方保证有当前文档");
     let text = doc.text();
     // 选区在文本区右边缘之外的部分不可见，各行只读取到右边缘（见 `line_read_cap`）。
     let span = (origin_x, app.layout.text.right(), app.metrics.cell);
-    let (cell, tab_width, clip) = (
-        app.metrics.cell,
-        doc.tab_width(app.editor.tab_width),
-        app.layout.text,
-    );
+    let cell = app.metrics.cell;
+    let tab_width = doc.tab_width(app.editor.tab_width);
     let (Some(first), Some(last)) = (segments.first(), segments.last()) else {
         return;
     };
@@ -417,7 +484,13 @@ pub(super) fn draw_selection(
     if below < text.line_count() {
         ranges.push(below..below + 1);
     }
-    let cap = line_read_cap(doc, columns.is_some(), &ranges, span, (clip.x, tab_width));
+    let cap = line_read_cap(
+        doc,
+        columns.is_some(),
+        &ranges,
+        span,
+        (app.layout.text.x, tab_width),
+    );
 
     let mut spans: Vec<(usize, Option<(f32, f32)>)> = Vec::new();
     // CSV 按列对齐时各字符的显示列：各行共用一个缓冲区，只计算到选区在本行的终点为止。
@@ -436,7 +509,37 @@ pub(super) fn draw_selection(
             let truncated = shown > MAX_LINE_CHARS || cut_by(content, cap);
             let line_end = line_end(text, line, line_start, shown.min(MAX_LINE_CHARS), truncated);
 
-            let span = (selection.from() <= line_end && selection.to() > line_start).then(|| {
+            let covered = selection.from() <= line_end && selection.to() > line_start;
+            if covered
+                && columns.is_none()
+                && !truncated
+                && !doc.is_large()
+                && !content.is_ascii()
+                && doc.inlay_gaps(line).is_empty()
+            {
+                let read = WrappedLine::read(
+                    held,
+                    app,
+                    (line, f64::from(row_y(line))),
+                    line_start,
+                    content,
+                );
+                if let Some(text::RowX::Visual(visual)) =
+                    read.visual(app, frame, doc.cell_rule(tab_width)).first()
+                {
+                    selection_spans(
+                        app,
+                        selection,
+                        origin_x,
+                        line_start..line_end,
+                        true,
+                        visual,
+                        |x0, x1| spans.push((line, Some((x0, x1)))),
+                    );
+                    return ControlFlow::Continue(());
+                }
+            }
+            let span = covered.then(|| {
                 let slice = RopeSlice::from(content);
                 let rule = doc.cell_rule(tab_width);
                 if let Some(c) = columns {
@@ -463,7 +566,12 @@ pub(super) fn draw_selection(
                             } else {
                                 doc.inlay_gaps(line)
                             };
-                            text::Units { rule, gaps }.col_to_cell(slice, col)
+                            let units = text::Units { rule, gaps }.col_to_cell(slice, col);
+                            if pos == selection.from() {
+                                units + leading_space(gaps, col, 0)
+                            } else {
+                                units
+                            }
                         }
                     };
                     app.metrics.text_x(origin_x).x(units)
@@ -483,36 +591,12 @@ pub(super) fn draw_selection(
         });
     }
 
-    // 某个角被相邻行的选区覆盖时不绘制圆角。
-    let color = selection_color(app);
-    let covers = |other: Option<(f32, f32)>, x: f32| {
-        other.is_some_and(|(a, b)| a <= x + 0.5 && b >= x - 0.5)
-    };
-
-    for (i, &(line, span)) in spans.iter().enumerate() {
-        let Some((x0, x1)) = span else { continue };
-
-        if !segments.iter().any(|r| r.contains(&line)) {
-            continue;
-        }
-        if let Some(color) = underline {
-            let rect = underline_rect(x0, x1, row_y(line), app.fonts.line_height);
-            frame.rect_clipped(rect, 0.0, color, clip);
-            continue;
-        }
-
-        let above = i.checked_sub(1).and_then(|j| spans[j].1);
-        let below = spans.get(i + 1).and_then(|s| s.1);
-        let radius = |covered: bool| if covered { 0.0 } else { RADIUS_SELECTION };
-        let radii = [
-            radius(covers(above, x0 + 1.0)),
-            radius(covers(above, x1 - 1.0)),
-            radius(covers(below, x1 - 1.0)),
-            radius(covers(below, x0 + 1.0)),
-        ];
-        let rect = Rect::new(x0, row_y(line), x1 - x0, app.fonts.line_height);
-        frame.rect_clipped(rect, radii, color, clip);
-    }
+    draw_spans(app, frame, style, &spans, |line| {
+        segments
+            .iter()
+            .any(|r| r.contains(&line))
+            .then(|| row_y(line))
+    });
 }
 
 /// 组字文字的字符和定点宽度，行内占位和绘制共用一次测量。
@@ -652,6 +736,30 @@ pub(in crate::view) fn draw_modal_caret(
         }
     });
     let block = Rect::new(x, y, width.max(1.0), app.fonts.line_height);
+    if modal_block(app, frame, block, shape, clip)
+        && let Some((chars, col)) = under
+    {
+        let c = chars[col];
+        if app.render_control_characters()
+            && let Some(label) = text::control_label(c)
+        {
+            draw_control_label(app, frame, (x, y, width), label, p.editor_bg, clip);
+        } else if !c.is_whitespace() && !c.is_control() {
+            let font = (Font::mono(app.fonts.code), cell, width);
+            draw_grid_cluster(frame, font, (x, baseline), (chars, col), p.editor_bg, clip);
+        }
+    }
+}
+
+/// 在 `block` 处绘制形状为 `shape` 的 Vim 光标，返回是否绘制了实心块：其下的文字须用背景色重绘。
+pub(in crate::view) fn modal_block(
+    app: &App,
+    frame: &mut Frame<'_>,
+    block: Rect,
+    shape: CaretShape,
+    clip: Rect,
+) -> bool {
+    let p = &*app.palette;
     match shape {
         CaretShape::Hollow => {
             for edge in [
@@ -674,21 +782,11 @@ pub(in crate::view) fn draw_modal_caret(
             app.note_blink_rect(block.intersect(clip));
             if app.blink.visible {
                 frame.rect_clipped(block, 1.0, p.caret, clip);
-                if let Some((chars, col)) = under {
-                    let c = chars[col];
-                    if app.render_control_characters()
-                        && let Some(label) = text::control_label(c)
-                    {
-                        draw_control_label(app, frame, (x, y, width), label, p.editor_bg, clip);
-                    } else if !c.is_whitespace() && !c.is_control() {
-                        let font = (Font::mono(app.fonts.code), cell, width);
-                        let at = (x, baseline);
-                        draw_grid_cluster(frame, font, at, (chars, col), p.editor_bg, clip);
-                    }
-                }
             }
+            return app.blink.visible;
         }
     }
+    false
 }
 
 /// 绘制可编辑文字中的主光标，形状取自 [`App::styled_caret`]；返回输入法候选框应对齐的矩形。

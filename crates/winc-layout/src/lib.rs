@@ -96,6 +96,8 @@ pub struct Layout {
     pub minimap: Rect,
     /// 缩略图中一行的高度（逻辑像素）：[`MINIMAP_ROW`] 向下取整到整物理像素，至少两个物理像素。
     pub minimap_row_height: f32,
+    /// 编辑区竖直滚动条的滑块比 [`SCROLLBAR_THUMB`] 宽出的部分（逻辑像素），较窄时为负。
+    pub scrollbar_extra: f32,
     /// 悬浮在编辑区右上角的查找条，展开替换时为两行高；关闭时尺寸为 0。
     pub search: Rect,
     /// 查找条第一行（查找输入框所在的一行）的高度，随查找文字的行数增高，关闭时为 0。
@@ -228,17 +230,7 @@ impl Layout {
             editor.h,
         );
 
-        let search = if search_rows.0 > 0.0 {
-            let w = SEARCH_WIDTH.min(editor.w - 48.0).max(0.0);
-            Rect::new(
-                editor.right() - SCROLLBAR_HIT - 8.0 - w,
-                editor.y + 8.0,
-                w,
-                search_rows.0 + search_rows.1,
-            )
-        } else {
-            Rect::default()
-        };
+        let search = Self::search_rect(editor, search_rows, SCROLLBAR_HIT);
 
         Layout {
             window,
@@ -266,6 +258,7 @@ impl Layout {
             text,
             minimap: Rect::default(),
             minimap_row_height: MINIMAP_ROW,
+            scrollbar_extra: 0.0,
             search,
             search_find_h: search_rows.0,
             picker: Rect::default(),
@@ -279,6 +272,26 @@ impl Layout {
             column: Rect::default(),
             git_panel: Rect::default(),
             git_divider: Rect::default(),
+        }
+    }
+
+    /// 编辑区竖直滚动条可点击、可拖动区域的宽度（逻辑像素），从编辑区右边缘向内计算。
+    pub fn scrollbar_hit(&self) -> f32 {
+        SCROLLBAR_HIT + self.scrollbar_extra
+    }
+
+    /// 按当前窗格的编辑区和该文档的查找、替换行高放置查找条，右侧让出宽 `bar` 的滚动条。
+    pub fn search_rect(editor: Rect, search_rows: (f32, f32), bar: f32) -> Rect {
+        if search_rows.0 > 0.0 {
+            let w = SEARCH_WIDTH.min(editor.w - bar - 16.0).max(0.0);
+            Rect::new(
+                editor.right() - bar - 8.0 - w,
+                editor.y + 8.0,
+                w,
+                search_rows.0 + search_rows.1 + SearchParts::toolbar_height(w),
+            )
+        } else {
+            Rect::default()
         }
     }
 
@@ -398,8 +411,16 @@ pub fn editor_max_scroll(lines: usize, view_height: f32, line_height: f32) -> f6
 
 /// 返回编辑区内容的总高度（逻辑像素），供滚动条使用：最大滚动距离加一屏的高度。
 pub fn editor_content_height(lines: usize, view_height: f32, line_height: f32) -> f32 {
-    (editor_max_scroll(lines, view_height, line_height) * f64::from(line_height)) as f32
-        + view_height
+    scroll_content_height(
+        editor_max_scroll(lines, view_height, line_height),
+        view_height,
+        line_height,
+    )
+}
+
+/// 按纵向滚动上限（显示行）计算滚动条对应的内容高度（逻辑像素）。
+pub fn scroll_content_height(max_scroll: f64, view_height: f32, line_height: f32) -> f32 {
+    (max_scroll * f64::from(line_height)) as f32 + view_height
 }
 
 /// 返回竖直滚动条的滑块位置；内容不超过可视高度时没有滑块，返回 `None`。
@@ -446,18 +467,27 @@ pub struct Ruler {
     right: f32,
     clip: Rect,
     total: usize,
+    extra: f32,
 }
 
 impl Ruler {
-    /// 轨道 `track` 上显示 `total` 个显示行的标尺。
-    pub fn new(track: Rect, total: usize) -> Self {
+    /// 轨道 `track` 上显示 `total` 个显示行的标尺，滑块比 [`SCROLLBAR_THUMB`] 宽 `extra`。
+    pub fn new(track: Rect, total: usize, extra: f32) -> Self {
         Ruler {
             top: track.y + SCROLLBAR_END,
             height: track.h - 2.0 * SCROLLBAR_END,
             right: track.right(),
             clip: track,
             total: total.max(1),
+            extra,
         }
+    }
+
+    /// `lane` 左边缘的横坐标：滑块左侧的列随滑块的左边缘移动，与滑块重叠的列保持居中。
+    fn left(&self, lane: (f32, f32)) -> f32 {
+        let beside = lane.0 - lane.1 >= SCROLLBAR_INSET + SCROLLBAR_THUMB;
+        let shift = if beside { self.extra } else { self.extra / 2.0 };
+        self.right - lane.0 - shift
     }
 
     /// 轨道上 1 逻辑像素对应的显示行数，向上取整，至少为 1。
@@ -481,7 +511,7 @@ impl Ruler {
         let (y0, y1) = (self.y(rows.start), self.y(rows.end));
         let h = (y1 - y0).max(min_h);
         let y = if rows.is_empty() { y0 - h / 2.0 } else { y0 };
-        Rect::new(self.right - lane.0, y.round(), lane.1, h.round())
+        Rect::new(self.left(lane), y.round(), lane.1, h.round())
     }
 
     /// 在 `lane` 上绘制一段直角标记，形状与行号栏的标记相同（几何同 [`Ruler::rect`]）。
@@ -510,10 +540,7 @@ impl Ruler {
     /// 在第 `row` 个显示行的中间绘制横跨两列标记、高 2 逻辑像素的细线，标出光标所在行。
     pub fn line(&self, frame: &mut Frame<'_>, row: usize, color: Color) {
         let y = (self.y(row) + self.y(row + 1)) / 2.0;
-        let (left, right) = (
-            self.right - GIT_LANE.0,
-            self.right - MARK_LANE.0 + MARK_LANE.1,
-        );
+        let (left, right) = (self.left(GIT_LANE), self.left(MARK_LANE) + MARK_LANE.1);
         let rect = Rect::new(left, (y - 1.0).round(), right - left, 2.0);
         frame.rect_clipped(rect, 1.0, color, self.clip);
     }
@@ -531,7 +558,7 @@ impl Ruler {
     ) {
         let mut run: Option<(f32, f32)> = None;
         let flush = |frame: &mut Frame<'_>, (y0, y1): (f32, f32)| {
-            let rect = Rect::new(self.right - lane.0, y0.round(), lane.1, (y1 - y0).round());
+            let rect = Rect::new(self.left(lane), y0.round(), lane.1, (y1 - y0).round());
             frame.rect_clipped(rect, lane.1 / 2.0, color, self.clip);
         };
         for row in rows {
@@ -618,6 +645,8 @@ pub enum Scrollbar {
     Commit,
     /// 文件视图底部大纲符号列表的竖直滚动条。
     Outline,
+    /// 「已打开的编辑器」列表的竖直滚动条。
+    OpenEditors,
     /// 提交视图中提交历史一组的竖直滚动条。
     CommitHistory,
     /// Git 面板中日志提交列表的竖直滚动条。

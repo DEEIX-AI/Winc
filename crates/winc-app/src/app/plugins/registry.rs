@@ -34,7 +34,7 @@ pub struct Entry {
     pub(super) commit: String,
     pub(super) date: String,
     pub(super) official: bool,
-    /// 是否为代码插件，市场中只有官方插件可以是代码插件。
+    /// 是否为代码插件。
     code: bool,
     pub(super) digest: String,
     pub(super) status: RegistryStatus,
@@ -270,6 +270,30 @@ fn archive_url(repository: &str, commit: &str) -> String {
     format!("https://codeload.github.com/{repository}/zip/{commit}")
 }
 
+/// 市场代码插件的预编译程序须来自所注册仓库的 GitHub Release，且路径中不含跳出目录、查询或片段。
+fn release_binary_url(repository: &str, url: &str) -> bool {
+    let prefix = format!("https://github.com/{repository}/releases/download/");
+    let Some(rest) = url
+        .get(..prefix.len())
+        .filter(|head| head.eq_ignore_ascii_case(&prefix))
+        .and_then(|_| url.get(prefix.len()..))
+    else {
+        return false;
+    };
+    if rest.contains(['?', '#', '\\']) {
+        return false;
+    }
+    let mut count = 0;
+    for part in rest.split('/') {
+        let lower = part.to_ascii_lowercase();
+        if matches!(part, "" | "." | "..") || lower.contains("%2e") || lower.contains("%5c") {
+            return false;
+        }
+        count += 1;
+    }
+    count >= 2
+}
+
 fn invalid_index() -> CommunityError {
     CommunityError::Other(Failure::Invalid.message())
 }
@@ -356,9 +380,6 @@ pub(super) fn parse_index(body: &[u8]) -> Result<Index, CommunityError> {
             return Err(invalid_index());
         }
         let entry = Entry::parse(item, false).ok_or_else(invalid_index)?;
-        if entry.code && !entry.official {
-            continue;
-        }
         if positions.insert(entry.id.clone(), entries.len()).is_some() {
             return Err(invalid_index());
         }
@@ -524,7 +545,13 @@ pub(super) fn prepare(
         &[],
         &temp,
     )?;
-    if prepared.id != entry.id || prepared.version != entry.version {
+    if prepared.id != entry.id
+        || prepared.version != entry.version
+        || prepared
+            .binary
+            .as_ref()
+            .is_some_and(|binary| !release_binary_url(&entry.repository, &binary.url))
+    {
         return Err(invalid());
     }
     prepared.archive_sha256 = Some(format!("{:x}", Sha256::digest(bytes)));

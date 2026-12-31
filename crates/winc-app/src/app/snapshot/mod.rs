@@ -27,7 +27,7 @@ mod input;
 mod lsp;
 mod preview;
 #[cfg(unix)]
-mod remote;
+pub(in crate::app) mod remote;
 mod selected;
 mod settings;
 mod table;
@@ -446,10 +446,19 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Close => layout.close,
         SettingsPart::SearchField => layout.search,
         SettingsPart::Page(page) => layout.pages.iter().find(|(p, _)| *p == page).unwrap().1,
-        // 取最近一次绘制登记的位置：滚动以后，之前登记的位置可能尚未清除。
+        SettingsPart::Issue(s) => {
+            app.settings_issues(&layout)
+                .find(|i| i.setting == s)
+                .unwrap()
+                .area
+        }
         SettingsPart::Reset(s) => {
-            let mut links = app.hits.reset_links.iter();
-            links.rfind(|(setting, _)| *setting == s).unwrap().1
+            app.hits
+                .reset_links
+                .iter()
+                .find(|link| link.setting == s)
+                .unwrap()
+                .area
         }
         SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Action(s) => {
             split_action(part).unwrap_or_else(|| {
@@ -590,15 +599,6 @@ fn command_modifiers() -> winit::keyboard::ModifiersState {
     }
 }
 
-/// 测试中的界面文字中回收站的叫法（中文）：macOS 上叫「废纸篓」，其他系统叫「回收站」。
-fn trash_name() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "废纸篓"
-    } else {
-        "回收站"
-    }
-}
-
 /// 在 `at` 处双击：第二次按下紧接着第一次，与两次之间过了多久无关。
 ///
 /// 第一次单击可能在当前线程上运行 `git` 等外部程序（测试中后台任务就地执行），负载高时耗时
@@ -693,22 +693,4 @@ fn crc32(data: &[u8]) -> u32 {
     }
 
     !crc
-}
-
-/// 「提交并推送」进行期间切换了目录：提交完成后不推送（否则会推送到当前打开的仓库），
-/// 只提示提交发生在哪个仓库。
-#[test]
-fn a_commit_finishing_after_a_folder_switch_does_not_push_the_new_repo() {
-    let dir = sample_folder("commit-elsewhere");
-    let mut app = app_with(&dir, false);
-    let elsewhere = dir.join("other-repo");
-    app.git.commit.busy = true;
-    app.committed_in(&elsewhere);
-    assert!(app.git.branch.running.is_none());
-    assert!(app.git.commit.busy, "这边正在提交的不受影响");
-    assert_eq!(
-        app.status.message.as_deref(),
-        Some("已在「other-repo」中提交 abc1234")
-    );
-    std::fs::remove_dir_all(&dir).unwrap();
 }

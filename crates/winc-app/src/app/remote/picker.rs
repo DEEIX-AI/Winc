@@ -25,9 +25,11 @@ use winc_backend::{Target, remote};
 use winc_i18n::t;
 use winit::keyboard::{Key, NamedKey};
 
+use super::path::{child, expand_home, remote_home};
 use super::{After, parse_destination};
 use crate::app::animation::Card;
 use crate::app::workspace::files::{Pick, PickField};
+use crate::app::workspace::picker::PickerMode;
 use crate::app::workspace::project::opens_on_host;
 use crate::app::{App, Focus, UserEvent};
 use crate::field::TextField;
@@ -122,7 +124,7 @@ enum Listing {
 struct Entries {
     /// 子目录名，已排序。
     folders: Vec<String>,
-    /// 文件名，已排序：本机的全部文件，远端只有可以在远端打开的项目文件（见 [`opens_on_host`]）。
+    /// 文件名，已排序。显示时再按面板用途筛选。
     files: Vec<String>,
 }
 
@@ -206,30 +208,11 @@ pub(crate) struct Listings {
     containers: Arc<Mutex<Vec<ListedContainers>>>,
 }
 
-/// 返回目录 `dir` 中名为 `name` 的子目录的路径。
-fn child(dir: &str, name: &str) -> String {
-    match dir {
-        "/" => format!("/{name}"),
-        _ => format!("{dir}/{name}"),
-    }
-}
-
 /// 在输入框中显示目录 `dir` 及其后的筛选文字，主目录 `home` 之下写成 `~/…`（见 [`shorten`]）。
 /// 光标停在末尾，继续键入即可筛选。
 fn show_folder_input(input: &mut TextField, (home, dir): (&str, &str), filter: &str) {
     input.set_text(&child(&shorten(dir, home), filter));
     input.move_to_edge(true, false);
-}
-
-/// 把输入开头的 `~`（单独一个或 `~/…`）换成主目录 `home`；其余输入原样返回。
-fn expand_home(typed: &str, home: &str) -> String {
-    match typed.strip_prefix('~') {
-        Some("") if !home.is_empty() => home.to_owned(),
-        Some(rest) if !home.is_empty() && rest.starts_with('/') => {
-            format!("{}{rest}", home.trim_end_matches('/'))
-        }
-        _ => typed.to_owned(),
-    }
 }
 
 /// 把 Windows 主机上的输入 `typed` 换成以 `/` 分隔的写法：绝对路径（`D:\work`、`D:/work`）换成
@@ -253,17 +236,10 @@ fn parent(dir: &str) -> String {
     }
 }
 
-/// 从目录 `dir` 出发按 `path` 走到的目录：`/` 开头是绝对路径，`~` 开头相对于主目录 `home`，
-/// 其余相对于 `dir`；`.` 忽略，`..` 回到上级。
-fn walk(dir: &str, home: &str, path: &str) -> String {
-    let (mut at, rest) = if path.starts_with('/') {
-        ("/".to_owned(), path)
-    } else if let Some(rest) = path.strip_prefix('~') {
-        (home.to_owned(), rest)
-    } else {
-        (dir.to_owned(), path)
-    };
-    for segment in rest.split('/') {
+/// 从目录 `dir` 出发，按已展开的路径处理各段。路径中间名为 `~` 的目录按原名保留。
+fn walk(dir: &str, path: &str) -> String {
+    let mut at = if path.starts_with('/') { "/" } else { dir }.to_owned();
+    for segment in path.split('/') {
         match segment {
             "" | "." => {}
             ".." => at = parent(&at),
@@ -360,7 +336,7 @@ impl App {
     /// 打开面板的目录阶段（连接主机之后）：浏览 `target` 上的目录；`home` 是主目录。
     ///
     /// 从本次运行中最后浏览的目录开始，没有时从最近列表中这台主机上最近打开的目录开始，都
-    /// 没有时从主目录开始（见 [`App::browse_host`]）。
+    /// 没有时从主目录开始。
     pub(in crate::app) fn open_remote_browser(&mut self, target: Target, home: String) {
         let recent = self.state.recent.iter().find_map(|folder| {
             let at = winc_backend::locate(folder).filter(|at| at.target == target)?;
@@ -372,7 +348,7 @@ impl App {
             })
         });
         let dir = recent.unwrap_or_else(|| home.clone());
-        self.browse_host(target, home, dir, Purpose::Open);
+        self.browse_host(target, Some(home), dir, Purpose::Open);
     }
 
     /// 打开着主机 `target` 上的目录时选文件或项目打开：从 `dir` 开始浏览，选定后交给 `kind` 的流程。
@@ -382,12 +358,7 @@ impl App {
         dir: String,
         kind: Pick,
     ) {
-        let home = self
-            .remote
-            .visited
-            .get(&target)
-            .map(|(known, _)| known.clone())
-            .unwrap_or_default();
+        let home = remote_home(&target);
         let dir = if dir.is_empty() { "/".to_owned() } else { dir };
         self.show_remote_picker(
             Stage::Browse {
@@ -402,7 +373,7 @@ impl App {
     /// 打开着主机 `target` 上的目录时选别的目录打开：从 `dir`（通常是打开着的目录的上级）开始
     /// 浏览，本次运行中浏览过这台主机时从最后浏览的目录开始。
     pub(in crate::app) fn browse_remote_to_open(&mut self, target: Target, dir: String) {
-        self.browse_host(target, String::new(), dir, Purpose::Open);
+        self.browse_host(target, None, dir, Purpose::Open);
     }
 
     /// 打开面板的目录阶段：浏览 `target` 上的目录，从 `dir` 开始；`home` 是主目录。
@@ -419,19 +390,13 @@ impl App {
     /// 从主机 `target` 上的目录 `dir` 开始浏览，选中的目录加入项目；本次运行中浏览过这台主机
     /// 时从最后浏览的目录开始。
     pub(in crate::app) fn browse_remote_to_add(&mut self, target: Target, dir: String) {
-        self.browse_host(target, String::new(), dir, Purpose::Add);
+        self.browse_host(target, None, dir, Purpose::Add);
     }
 
-    /// 浏览主机 `target` 上的目录：本次运行中浏览过这台主机时从最后浏览的目录开始，否则从
-    /// `dir` 开始。`home` 是主目录，未知（为空）时用浏览时记下的。
-    fn browse_host(&mut self, target: Target, home: String, dir: String, purpose: Purpose) {
-        let (home, dir) = match self.remote.visited.get(&target) {
-            Some((known, last)) => (
-                if home.is_empty() { known.clone() } else { home },
-                last.clone(),
-            ),
-            None => (home, dir),
-        };
+    /// 浏览主机时从最后浏览的目录开始，首次使用传入的目录。
+    fn browse_host(&mut self, target: Target, home: Option<String>, dir: String, purpose: Purpose) {
+        let dir = self.remote.visited.get(&target).cloned().unwrap_or(dir);
+        let home = home.unwrap_or_else(|| remote_home(&target));
         let target = Some(target);
         self.show_remote_picker(Stage::Browse { target, home, dir }, purpose);
     }
@@ -443,19 +408,11 @@ impl App {
         dir: String,
         field: usize,
     ) {
-        let dir = if dir.is_empty() { "/".to_owned() } else { dir };
         let pick = Pick::PluginInputFolder {
             field: PickField::Input(field),
             dir: None,
         };
-        self.show_remote_picker(
-            Stage::Browse {
-                target: Some(target),
-                home: String::new(),
-                dir,
-            },
-            Purpose::Pick(pick),
-        );
+        self.browse_remote_to_pick(target, dir, pick);
     }
 
     /// 在面板中选本机的目录或文件，选定后交给面板种类 `kind` 原来的流程（`App::on_picked`），
@@ -473,7 +430,7 @@ impl App {
             _ => &home,
         };
         // 与目录阶段的写法一致：根目录以外不以 `/` 结尾。
-        let dir = walk("/", &home, start);
+        let dir = walk("/", &expand_home(start, &home).unwrap_or_default());
         let target = None;
         if let Some(dialog) = self.overlays.form_dialog.take() {
             self.overlays.parked_dialog = Some(dialog);
@@ -500,7 +457,7 @@ impl App {
             Stage::Hosts | Stage::Containers { .. } => input.set_text(""),
             Stage::Browse { home, dir, .. } => show_folder_input(input, (home, dir), ""),
         }
-        self.overlays.picker.mode = crate::app::workspace::picker::PickerMode::Remote(RemoteList {
+        self.overlays.picker.mode = PickerMode::Remote(RemoteList {
             stage,
             rows: Vec::new(),
             listings,
@@ -516,12 +473,52 @@ impl App {
         self.request_redraw();
     }
 
+    /// 主机重连后重新解析正在输入的路径。目录列表和在途的读取结果都属于原连接。
+    pub(super) fn restore_remote_picker(&mut self) {
+        let picker = &mut self.overlays.picker;
+        if !picker.open {
+            return;
+        }
+        match &mut picker.mode {
+            PickerMode::Remote(list) => {
+                let Stage::Browse {
+                    target: Some(target),
+                    home,
+                    ..
+                } = &mut list.stage
+                else {
+                    return;
+                };
+                let root = self.editor.root().and_then(winc_backend::locate);
+                if root.is_none_or(|at| at.target != *target) {
+                    return;
+                }
+                *home = remote_home(target);
+                list.listings.clear();
+                self.remote.listed.folders = Arc::default();
+            }
+            PickerMode::Text | PickerMode::RecentFiles => {
+                let (path, _) = winc_editor::goto::split_typed(picker.input.text());
+                if !super::path::home_relative(path.trim()) {
+                    return;
+                }
+            }
+            _ => return,
+        }
+        self.refresh_remote_results();
+    }
+
+    /// 目录或候选项改变后，按当前输入重新筛选并调整面板。
+    fn refresh_remote_results(&mut self) {
+        self.picker_refresh();
+        self.relayout();
+        self.request_redraw();
+    }
+
     /// 按当前的输入重新生成各行。
     pub(in crate::app) fn remote_picker_refresh(&mut self) {
         let typed = self.overlays.picker.input.text().to_owned();
-        let crate::app::workspace::picker::PickerMode::Remote(list) =
-            &mut self.overlays.picker.mode
-        else {
+        let PickerMode::Remote(list) = &mut self.overlays.picker.mode else {
             return;
         };
         let purpose = list.purpose.clone();
@@ -535,7 +532,11 @@ impl App {
             Stage::Browse { target, home, dir } => {
                 // 只解析目录前缀之后新输入的路径；替换整个输入框时则从头解析。最后一个 `/` 之前
                 // 是要进入的目录，之后的用来筛选。
-                let expanded = expand_home(&typed, home);
+                let Some(expanded) = expand_home(&typed, home) else {
+                    list.rows.clear();
+                    self.overlays.picker.hits.clear();
+                    return;
+                };
                 let query = expanded
                     .strip_prefix(dir.trim_end_matches('/'))
                     .and_then(|tail| tail.strip_prefix('/'))
@@ -546,7 +547,7 @@ impl App {
                     .map(|_| windows_input(query));
                 let query = windows.as_deref().unwrap_or(query);
                 let filter = if let Some((path, filter)) = query.rsplit_once('/') {
-                    *dir = walk(dir, home, if path.is_empty() { "/" } else { path });
+                    *dir = walk(dir, if path.is_empty() { "/" } else { path });
                     if typed != child(&shorten(dir, home), filter) {
                         let input = &mut self.overlays.picker.input;
                         show_folder_input(input, (home, dir), filter);
@@ -557,13 +558,16 @@ impl App {
                 };
                 let (target, home, dir) = (target.clone(), home.clone(), dir.clone());
                 if let Some(target) = &target {
-                    self.remember_visited(target, &home, &dir);
+                    self.remote.visited.insert(target.clone(), dir.clone());
                 }
                 self.fetch_remote_listing(target.as_ref(), &dir);
                 self.folder_rows(target.as_ref(), (&home, &dir), filter, &purpose)
             }
         };
         self.overlays.picker.hits = (0..rows.len()).collect();
+        self.overlays.picker.selected = usize::from(
+            rows.len() > 1 && matches!(rows.first().map(|r| &r.action), Some(RowAction::Local)),
+        );
         if let Some(list) = self.overlays.picker.remote_mut() {
             list.rows = rows;
         }
@@ -784,23 +788,13 @@ impl App {
         rows
     }
 
-    /// 记下在主机 `target` 上浏览到了目录 `dir`；主目录 `home` 为空时保留已知的。
-    fn remember_visited(&mut self, target: &Target, home: &str, dir: &str) {
-        let place = self.remote.visited.entry(target.clone()).or_default();
-        if !home.is_empty() {
-            place.0 = home.to_owned();
-        }
-        place.1 = dir.to_owned();
-    }
-
-    /// 目录阶段的各行：没有输入时是「打开此目录」、上级目录、各个子目录和项目文件，有输入时是
-    /// 匹配的子目录和项目文件。目录尚未读好或读取失败时只有前两行，原因见
-    /// [`App::remote_picker_message`]。
+    /// 目录阶段的各行：没有输入且浏览远端主机时第一行是「从本机打开…」，其后是「打开此目录」
+    /// （选文件时省略）、上级目录、各个子目录和项目文件；有输入时隐藏本机入口，只列匹配的子目录
+    /// 和项目文件。目录尚未读好或读取失败时只有前面的固定行，原因见 [`App::remote_picker_message`]。
     ///
-    /// 第一行按 `purpose` 写作「打开此目录」「添加此目录」或「选择此目录」，选目录时只有打开
-    /// 远端目录才列出项目文件。打开远端目录且没有输入时，最后一行是「打开本机目录…」。
-    ///
-    /// 选本机的文件时没有第一行，打开文件时列出全部文件，打开项目时只列出项目文件。
+    /// 选目录时按 `purpose` 写作「打开此目录」「添加此目录」或「选择此目录」，只有打开远端目录
+    /// 才列出项目文件。选本机的文件时没有「选择此目录」行，打开文件时列出全部文件，打开项目时只
+    /// 列出项目文件。
     fn folder_rows(
         &self,
         target: Option<&Target>,
@@ -835,7 +829,18 @@ impl App {
             action,
         };
         let picks_file = purpose.picks_file();
+        let opening = matches!(purpose, Purpose::Open);
         let mut rows = Vec::new();
+        // 打开远端目录或文件且未输入筛选条件时，首行提供从本机打开的入口。
+        if (opening || picks_file) && target.is_some() && typed.is_empty() {
+            let title = t!("workspace-picker-remote-local");
+            let icon = if picks_file {
+                RowIcon::File
+            } else {
+                RowIcon::Folder
+            };
+            rows.push(row(title, icon, None, RowAction::Local));
+        }
         if typed.is_empty() {
             // 输入框里就是这个目录，不再重复写出。
             if !picks_file {
@@ -850,7 +855,6 @@ impl App {
         }
         let key = (target.cloned(), dir.to_owned());
         let listing = (self.overlays.picker.remote()).and_then(|list| list.listings.get(&key));
-        let opening = matches!(purpose, Purpose::Open);
         if let Some(Listing::Ready(entries)) = listing {
             let folders = matching(&entries.folders, typed).into_iter();
             let enter = |name: &str| {
@@ -876,16 +880,6 @@ impl App {
                     rows.insert(at, row(name, RowIcon::File, Some(here_hint), action));
                 }
             }
-        }
-        // 打开远端目录或文件时最后一行改从本机选：远端的窗口同样可以打开本机的目录或文件。
-        if (opening || picks_file) && target.is_some() && typed.is_empty() {
-            let title = t!("workspace-picker-remote-local");
-            let icon = if picks_file {
-                RowIcon::File
-            } else {
-                RowIcon::Folder
-            };
-            rows.push(row(title, icon, None, RowAction::Local));
         }
         rows
     }
@@ -1122,16 +1116,13 @@ impl App {
 
     /// 进入目录并在输入框中显示其路径。
     fn remote_picker_go(&mut self, to: String) {
-        if let crate::app::workspace::picker::PickerMode::Remote(list) =
-            &mut self.overlays.picker.mode
+        if let PickerMode::Remote(list) = &mut self.overlays.picker.mode
             && let Stage::Browse { home, dir, .. } = &mut list.stage
         {
             show_folder_input(&mut self.overlays.picker.input, (home, &to), "");
             *dir = to;
         }
-        self.picker_refresh();
-        self.relayout();
-        self.request_redraw();
+        self.refresh_remote_results();
     }
 
     /// 浏览远端目录或容器列表时按 `Esc`：回到上一阶段，返回真；主机阶段和浏览本机时返回假，
@@ -1341,233 +1332,10 @@ impl App {
             list.containers.insert(host, listing);
         }
         if shown {
-            self.picker_refresh();
-            self.relayout();
-            self.request_redraw();
+            self.refresh_remote_results();
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 目录阶段的输入框显示当前目录（主目录之下写成 `~/…`）：其后的文字用来筛选，进入、回到
-    /// 上级、改写路径时随之更新。
-    #[test]
-    fn browse_input_keeps_the_folder_while_filtering_and_navigating() {
-        let mut app = App::for_test(Default::default(), Default::default());
-        let target = Target::new("picker-test").unwrap();
-        app.show_remote_picker(Stage::Hosts, Purpose::Open);
-        let list = app.overlays.picker.remote_mut().unwrap();
-        for (dir, names) in [
-            ("/", vec!["home"]),
-            ("/home", vec!["me"]),
-            ("/home/me", vec!["src"]),
-            ("/home/me/src", vec![]),
-        ] {
-            list.listings.insert(
-                (Some(target.clone()), dir.into()),
-                Listing::Ready(Entries {
-                    folders: names.into_iter().map(String::from).collect(),
-                    files: Vec::new(),
-                }),
-            );
-        }
-        app.open_remote_browser(target, "/home/me".into());
-        assert_eq!(app.overlays.picker.input.text(), "~/");
-        app.edit_field(|field| field.insert("sr"));
-        assert_eq!(app.overlays.picker.input.text(), "~/sr");
-        let rows = &app.overlays.picker.remote().unwrap().rows;
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].title, "src");
-        assert!(app.remote_picker_message().is_none());
-
-        let backspace = Key::Named(NamedKey::Backspace);
-        assert!(!app.remote_picker_key(&backspace));
-        app.remote_picker_accept();
-        assert_eq!(app.overlays.picker.input.text(), "~/src/");
-        // `⌫` 像普通输入框一样删字：删去末尾的 `/` 回到上级，按原目录名筛选。
-        assert!(!app.remote_picker_key(&backspace));
-        app.edit_field(|field| field.delete(crate::field::Unit::Char, false));
-        assert_eq!(app.overlays.picker.input.text(), "~/src");
-        let list = app.overlays.picker.remote().unwrap();
-        assert!(matches!(&list.stage, Stage::Browse { dir, .. } if dir == "/home/me"));
-        assert_eq!(list.rows.len(), 1);
-        assert_eq!(list.rows[0].title, "src");
-
-        // 整段改写成另一个路径：按新路径进入并筛选。
-        app.edit_field(|field| {
-            field.select_all();
-            field.insert("/home/m")
-        });
-        assert_eq!(app.overlays.picker.input.text(), "/home/m");
-        assert!(app.remote_picker_key(&Key::Named(NamedKey::Tab)));
-        assert_eq!(app.overlays.picker.input.text(), "~/");
-        // 删去 `~/` 的 `/`：主目录之上同样回到上级，按主目录的名字筛选。
-        app.edit_field(|field| field.delete(crate::field::Unit::Char, false));
-        assert_eq!(app.overlays.picker.input.text(), "/home/me");
-        app.edit_field(|field| field.insert("/"));
-        assert_eq!(app.overlays.picker.input.text(), "~/");
-        app.edit_field(|field| field.insert("../../"));
-        assert_eq!(app.overlays.picker.input.text(), "/");
-        // 输入为空时 `⌫` 回到上级，根目录没有上级。
-        app.overlays.picker.input.set_text("");
-        assert!(app.remote_picker_key(&backspace));
-        assert_eq!(app.overlays.picker.input.text(), "");
-    }
-
-    #[test]
-    fn folders_are_filtered_by_what_is_typed() {
-        let names: Vec<String> = ["build", "Docs", ".git", "old-docs", "src"]
-            .map(String::from)
-            .into();
-        assert_eq!(matching(&names, ""), ["build", "Docs", "old-docs", "src"]);
-        // 以输入开头的在前，包含它的在后；不区分大小写。
-        assert_eq!(matching(&names, "do"), ["Docs", "old-docs"]);
-        assert_eq!(matching(&names, "D"), ["Docs", "build", "old-docs"]);
-        // 以 `.` 开头的目录在输入 `.` 之后才列出。
-        assert_eq!(matching(&names, "."), [".git"]);
-        assert!(matching(&names, "zzz").is_empty());
-    }
-
-    #[test]
-    fn container_stage_filters_containers_and_navigates_back() {
-        let mut app = App::for_test(
-            winc_editor::Editor::default(),
-            winc_config::Config::default(),
-        );
-        app.show_remote_picker(Stage::Hosts, Purpose::Open);
-        assert!(
-            app.overlays
-                .picker
-                .remote()
-                .unwrap()
-                .rows
-                .iter()
-                .any(|row| row.action == RowAction::Containers(None))
-        );
-
-        // 进入本机容器阶段并注入已读取的容器列表。
-        app.show_remote_picker(Stage::Containers { host: None }, Purpose::Open);
-        let ready = vec![
-            winc_backend::remote::Container {
-                id: "aaa111".to_owned(),
-                name: "rust-dev".to_owned(),
-                image: "rust:1.85".to_owned(),
-                status: "Up 2 hours".to_owned(),
-            },
-            winc_backend::remote::Container {
-                id: "bbb222".to_owned(),
-                name: "pg-db".to_owned(),
-                image: "postgres:16".to_owned(),
-                status: "Up 1 day".to_owned(),
-            },
-        ];
-        app.overlays
-            .picker
-            .remote_mut()
-            .unwrap()
-            .containers
-            .insert(None, ContainerListing::Ready(ready));
-        app.overlays.picker.input.set_text("postgres");
-        app.remote_picker_refresh();
-        let rows = &app.overlays.picker.remote().unwrap().rows;
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].title, "pg-db");
-        assert_eq!(
-            rows[0].action,
-            RowAction::Host(Target::docker("pg-db", None).unwrap())
-        );
-
-        // Esc 从本机容器返回主机阶段。
-        assert!(app.remote_picker_back());
-        assert!(matches!(
-            app.overlays.picker.remote().unwrap().stage,
-            Stage::Hosts
-        ));
-    }
-
-    /// 存在 SSH 主机入口时，缺少 docker、空容器列表（含筛选主机）仍显示消息，并由 `picker_parts`
-    /// 预留独立底行。
-    #[test]
-    fn container_picker_reserves_message_row_alongside_ssh_hosts() {
-        let mut app = App::for_test(
-            Default::default(),
-            winc_config::Config {
-                remote_enabled: Some(true),
-                ..Default::default()
-            },
-        );
-        app.show_remote_picker(Stage::Containers { host: None }, Purpose::Open);
-
-        // 模拟存在 SSH 主机行且本机 docker 命令不存在（NotFound）。
-        let ssh_host = Target::new("devbox").unwrap();
-        let ssh_row = || Row {
-            title: t!("workspace-picker-remote-containers-on", host = "devbox"),
-            detail: String::new(),
-            icon: RowIcon::Host,
-            removable: false,
-            hint: None,
-            action: RowAction::Containers(Some(ssh_host.clone())),
-        };
-        {
-            let mut results = app
-                .remote
-                .listed
-                .containers
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            results.push((
-                None,
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "no docker",
-                )),
-            ));
-        }
-        app.poll_remote_listings();
-        app.overlays.picker.remote_mut().unwrap().rows = vec![ssh_row()];
-        app.overlays.picker.hits = vec![0];
-        assert_eq!(
-            app.remote_picker_message(),
-            Some(t!(
-                "workspace-picker-remote-failed",
-                error = t!("workspace-picker-remote-no-docker")
-            ))
-        );
-
-        let card = cpui_render::Rect::new(0.0, 0.0, 560.0, 120.0);
-        let base = winc_layout::PickerParts::new(card);
-        let with_msg = crate::app::workspace::picker::picker_parts(&app, card);
-        assert_eq!(with_msg.list.h, base.list.h - crate::app::PICKER_ROW);
-
-        // 本机无运行中容器时，即使输入筛选 SSH 主机，仍应提示「无运行中的容器」。
-        app.overlays
-            .picker
-            .remote_mut()
-            .unwrap()
-            .containers
-            .insert(None, ContainerListing::Ready(Vec::new()));
-        app.overlays.picker.input.set_text("devbox");
-        assert_eq!(
-            app.remote_picker_message(),
-            Some(t!("workspace-picker-remote-no-containers").to_owned())
-        );
-
-        // 存在容器但均不匹配当前筛选时，提示「无匹配的容器」。
-        app.overlays.picker.remote_mut().unwrap().containers.insert(
-            None,
-            ContainerListing::Ready(vec![remote::Container {
-                id: "aaa111".to_owned(),
-                name: "web".to_owned(),
-                image: "nginx".to_owned(),
-                status: "Up".to_owned(),
-            }]),
-        );
-        assert_eq!(
-            app.remote_picker_message(),
-            Some(t!("workspace-picker-remote-no-matching-containers").to_owned())
-        );
-    }
-}
+mod tests;

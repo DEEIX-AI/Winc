@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::plugin_page::{CellTokens, FieldLines, FieldPaint};
+use crate::view::editor::{severity_color, underline_rect};
 use winc_syntax::TokenKind;
 
 use crate::app::plugins::pages::{MAX_HIGHLIGHT, MAX_LINES};
@@ -357,6 +358,34 @@ impl FieldPaint {
         let ime_x = (text_x + focus_offset).clamp(area.x, (area.right() - ime_w).max(area.x));
         let ime_y = (box_rect.y + 2.0).clamp(area.y, (area.bottom() - ime_h).max(area.y));
         Some(Rect::new(ime_x, ime_y, ime_w, ime_h))
+    }
+}
+
+/// 在页面 `doc` 的代码框 `input` 中绘制诊断的波浪线，`area` 为文字的显示区域。标为未使用或弃用、
+/// 级别低于警告的诊断不绘制。
+pub(super) fn draw_problems(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (doc, input): (DocumentId, &PageField),
+    area: Rect,
+) {
+    let view = &input.field.view;
+    for (range, diagnostic) in app.code_box_problems(doc, input) {
+        let tags = diagnostic.tags;
+        let severe = !matches!(
+            diagnostic.severity,
+            Some(winc_lsp::Severity::Information | winc_lsp::Severity::Hint)
+        );
+        if !severe && (tags.unnecessary || tags.deprecated) {
+            continue;
+        }
+        let color = severity_color(&app.palette, diagnostic.severity);
+        for (row, a, b) in view.row_spans(range) {
+            let (a, b) = (view.origin + a, view.origin + b.max(a + CURLY_STEP));
+            let top = view.top + row as f32 * view.line_height;
+            let y = underline_rect(a, b, top, view.line_height).y;
+            draw_curly_underline(frame, (a, b), y, color, area);
+        }
     }
 }
 

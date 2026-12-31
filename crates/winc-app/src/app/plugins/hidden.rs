@@ -130,6 +130,10 @@ pub(in crate::app) enum Hidden {
     StatusBarOff,
     /// 侧栏没有显示文件视图。
     SidebarOff,
+    /// 当前窗口没有打开 Git 仓库。
+    NoRepository,
+    /// 侧栏没有显示提交视图。
+    GitCommitOff,
 }
 
 /// 返回插件未开启的原因，插件已开启时为 `None`。
@@ -160,25 +164,17 @@ pub(super) fn blocked(
     if !manifest.compatible {
         return Some(Blocked::Incompatible);
     }
-    let global_set = global.contains_key(&manifest.id);
-    let global = global.get(&manifest.id).copied().unwrap_or(false);
+    let enabled = global.get(&manifest.id) == Some(&true);
     let requested = project.and_then(|project| {
         let active = project.active.get(&manifest.id)?;
         Some((&project.root, *active))
     });
     // 没有任何一处要求开启的插件只是未开启，是否批准过与它不显示无关。
     let loading = project.is_some_and(|project| !project.loaded);
-    if !global && !loading && !matches!(requested, Some((_, true))) {
+    if !enabled && !loading && !matches!(requested, Some((_, true))) {
         return Some(Blocked::Off);
     }
-    // 官方插件自动安装时的批准只用于其工具，不能直接放行项目的启用请求。
-    let tools_only_approval = official::provides(plugin, state) && !global_set;
-    let key = plugin.approval_key(&manifest.id);
-    if tools_only_approval
-        || state
-            .plugin_grants(key, &manifest.version, &manifest.permissions)
-            .is_none()
-    {
+    if !plugin.approved(state, global) {
         return Some(Blocked::NotApproved);
     }
     if loading {
@@ -187,7 +183,7 @@ pub(super) fn blocked(
     match requested {
         Some((root, true)) => {
             let key = project_switch_key(root, &manifest.id);
-            let allowed = global
+            let allowed = enabled
                 || state.command_approved(
                     &key,
                     &project_allowed(
@@ -199,8 +195,8 @@ pub(super) fn blocked(
                 );
             (!allowed).then_some(Blocked::ProjectPending)
         }
-        Some((_, false)) if global => Some(Blocked::ProjectOff),
-        None if global => None,
+        Some((_, false)) if enabled => Some(Blocked::ProjectOff),
+        None if enabled => None,
         _ => Some(Blocked::Off),
     }
 }
@@ -371,6 +367,8 @@ impl App {
             Hidden::OtherPane => t!("settings-plugin-hidden-other-pane").to_owned(),
             Hidden::StatusBarOff => t!("settings-plugin-hidden-status-bar").to_owned(),
             Hidden::SidebarOff => t!("settings-plugin-hidden-sidebar").to_owned(),
+            Hidden::NoRepository => t!("settings-plugin-hidden-no-repository").to_owned(),
+            Hidden::GitCommitOff => t!("settings-plugin-hidden-git-commit").to_owned(),
         }
     }
 }

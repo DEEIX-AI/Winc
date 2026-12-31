@@ -146,7 +146,10 @@ impl App {
         let dir = os_bytes(path.parent()?.as_os_str());
         let shell = self.config.terminal_shell.as_deref();
         let shell = shell.filter(|_| default_shell_applies(&dir, windows));
-        let kind = launch_kind(&launch(shell, dir, windows, Integration::Off), windows);
+        let kind = launch_kind(
+            &launch(shell, dir, windows, Integration::Off, false),
+            windows,
+        );
         Some((kind, root))
     }
 
@@ -159,15 +162,7 @@ impl App {
         let ws = self.editor.workspace.as_ref();
         let folder = ws.and_then(|ws| ws.folder_of(path)).unwrap_or(root);
         let config = script_config(path, folder, kind, (windows, direct))?;
-        Some(RunEntry {
-            folder: folder.to_path_buf(),
-            config,
-            plugin: None,
-            debug: false,
-            code: false,
-            detected: false,
-            install: None,
-        })
+        Some(RunEntry::new(folder.to_path_buf(), config))
     }
 
     /// 文件树中的文件 `path` 是否列出「在终端中运行」。

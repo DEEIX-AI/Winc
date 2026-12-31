@@ -148,13 +148,16 @@ fn auto_save_waits_while_the_close_prompt_is_open() {
     let a = dir.join("a.txt");
     let before = std::fs::read_to_string(&a).unwrap();
     app.config.auto_save = Some(AutoSave::OnFocusChange);
+    app.new_file();
+    app.run(Command::Insert("draft".into()));
     app.open_path(&a);
     app.focus = Focus::Editor;
     app.run(Command::Insert("x".into()));
     let now = Instant::now();
     app.auto_save_tick(now);
+    // 关闭后台的未命名草稿，保存询问使前台文件失去焦点。
     app.close_tab(0);
-    assert!(app.closing_pending());
+    assert!(app.closing.prompt.is_some());
     app.focus = Focus::Terminal;
     app.auto_save_tick(now);
     assert_eq!(std::fs::read_to_string(&a).unwrap(), before);
@@ -243,6 +246,94 @@ fn other_encodings_can_be_reopened_and_saved_from_the_status_bar() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 纵向滚动不应把横向位置拉回行首；折叠或改短最宽行后则应收回多余的滚动范围。
+#[test]
+fn horizontal_scroll_tracks_the_widest_line_beyond_the_viewport() {
+    let mut app = blank_app(false);
+    app.new_file();
+    let long = "rgb(1,2,3) ".repeat(40);
+    app.run(Command::Insert(format!(
+        "top\n{long}\n{}",
+        "short\n".repeat(200)
+    )));
+    app.select(0, 0);
+    app.set_active_scroll(0.0);
+    let doc = app.editor.active_mut().unwrap();
+    let id = doc.id;
+    doc.update_swatches(std::slice::from_ref(&(0..40)), true);
+    let max = app.text_max_scroll_x();
+    assert!(max > 0.0);
+    app.scroll_editor_by_pixels(id, -max, 0.0);
+    app.scroll_editor_by_pixels(id, 0.0, -100.0 * app.fonts.line_height);
+    assert_eq!(app.editor.active().unwrap().scroll_x, max);
+
+    // 滚远后色块被淘汰，不能把横向位置往回拉。
+    let doc = app.editor.active_mut().unwrap();
+    assert!(doc.update_swatches(std::slice::from_ref(&(100..108)), true));
+    assert_eq!(app.text_max_scroll_x(), max);
+    app.editor.active_mut().unwrap().fold_lines(0, 1);
+    assert_eq!(app.text_max_scroll_x(), 0.0);
+    app.editor.active_mut().unwrap().unfold_at(0);
+    app.set_active_scroll(0.0);
+    assert!(app.text_max_scroll_x() > 0.0);
+    app.select(4, 4 + long.len());
+    app.run(Command::Insert("short".into()));
+    assert_eq!(app.text_max_scroll_x(), 0.0);
+}
+
+/// 屏外的词只用于预填，第一次替换先定位。滚出查找条的留白后，点选仍命中正确的字符。
+#[test]
+fn find_does_not_replace_offscreen_or_shift_text_hits() {
+    let mut app = blank_app(false);
+    app.new_file();
+    app.run(Command::Insert("alpha\nbeta\n".repeat(100)));
+    app.select(0, 0);
+    app.set_active_scroll(30.0);
+    app.open_search(true);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.scroll_line, 30.0);
+    let (id, revision) = (doc.id, doc.revision);
+    app.bars.search.replacement = "gamma".into();
+    app.replace_current();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.revision, revision);
+    assert_eq!(doc.selection, Selection::new(0, 5));
+
+    app.scroll_editor_by_pixels(id, 0.0, 500.0);
+    let x = app.layout.text.x + app.text_pad();
+    let y = app.layout.search.bottom() + 1.5 * app.fonts.line_height;
+    assert_eq!(app.pos_at(x, y), Some(6));
+}
+
+/// 查找无结果时收起查找条选中的匹配，保留用户在正文中重新选中的同一段文字。
+#[test]
+fn failed_find_clears_only_the_find_bars_selection() {
+    let mut app = blank_app(false);
+    app.new_file();
+    app.run(Command::Insert(" a a".into()));
+    app.select(0, 0);
+    app.open_find(false, false);
+    app.edit_field(|field| field.insert("a"));
+    app.edit_field(|field| field.insert("x"));
+    assert_eq!(app.editor.active().unwrap().selection, Selection::point(1));
+
+    // 查找条仍开着，在正文中查找下一处，再用方向键收起并重新选中它。
+    app.open_search(false);
+    app.set_focus(Focus::Editor);
+    app.find_again(false);
+    app.run(Command::MoveLeft {
+        word: false,
+        extend: false,
+    });
+    app.run(Command::MoveRight {
+        word: false,
+        extend: true,
+    });
+    app.open_search(false);
+    app.edit_field(|field| field.insert("missing"));
+    assert_eq!(app.editor.active().unwrap().selection, Selection::new(3, 4));
+}
+
 #[test]
 fn zero_width_find_advances_after_replace_and_selects_carets() {
     let dir = sample_folder("zero-width-find");
@@ -268,6 +359,30 @@ fn zero_width_find_advances_after_replace_and_selects_carets() {
     let (points, _) = doc.selections();
     assert_eq!(points, [5, 10, 16].map(winc_core::Selection::point));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn unbound_alt_preserves_the_selection_but_altgr_replaces_it() {
+    use crate::app::input::keyboard::EditorKey;
+    use winit::keyboard::{Key, ModifiersState};
+
+    let mut app = App::for_test(Default::default(), Default::default());
+    app.new_file_with_text("keep".into(), None);
+    app.run(Command::SelectAll);
+    let mut type_char = |modifiers, value: &str| {
+        app.pointer.modifiers = modifiers;
+        let event = EditorKey {
+            key: &Key::Character(value.into()),
+            text: Some(value),
+            repeat: false,
+        };
+        app.on_key_editor(&event, false);
+        text(&app)
+    };
+    assert_eq!(type_char(ModifiersState::ALT, "b"), "keep");
+    let altgr = ModifiersState::CONTROL | ModifiersState::ALT;
+    assert_eq!(type_char(altgr, "@"), "@");
 }
 
 #[test]

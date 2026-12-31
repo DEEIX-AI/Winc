@@ -1,8 +1,10 @@
 //! 在诊断之间跳转，处理符号导航的协议结果。
 
 use std::collections::HashMap;
+use std::io::{BufReader, Read};
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Arc, Weak, mpsc};
+use std::time::{Duration, Instant};
 
 use ropey::Rope;
 use winc_core::Lines;
@@ -10,7 +12,9 @@ use winc_editor::LARGE_FILE;
 use winc_lsp::{NavigationKind, Severity};
 
 use super::*;
-use crate::app::editor::definition::{Place, PlacesKind, ProtocolRange, local_place, merge_lines};
+use crate::app::editor::definition::{
+    NavigationPoint, Place, PlacesKind, ProtocolRange, for_each_file, local_place, merge_lines,
+};
 
 impl App {
     /// 跳到下一处或上一处非提示级诊断，越过文档边界时从另一端继续。
@@ -58,39 +62,161 @@ pub(super) enum Goal {
     DefinitionBeside,
     /// 仅使用服务器返回的目标位置。
     Symbol(NavigationKind),
-    /// 查找引用（`⇧F12`）。
+    /// 直接查找引用，或在定义处查询其他用法。
     References,
-    /// 光标原本就在定义上时转到定义：列出用法，没有用法时提示，不回退到文本查找。
-    Usages,
+    /// 准备光标处的调用层级。
+    Calls,
+}
+
+/// 显示引用查询进度前的等待时间，避免快速返回的查询在状态栏闪现。
+const REFERENCE_DELAY: Duration = Duration::from_millis(300);
+
+/// 当前窗口的引用查询进度。
+#[derive(Default)]
+pub(super) enum ReferenceProgress {
+    #[default]
+    Idle,
+    Waiting(Instant),
+    Shown,
+}
+
+/// 同一文档可以重新查找服务器。只有发起导航时等待的那次查找能继续这条命令。
+pub(super) struct DeferredNavigation {
+    ticket: Arc<()>,
+    pub(super) origin: NavigationPoint,
+    resume: fn(&mut App),
 }
 
 /// 等待后台读取预览行的协议导航结果，读完后列出。
 pub(super) struct PlacePreviews {
+    /// 查询取消或被取代时释放，后台不再请求下一个数据块。
+    ticket: Arc<()>,
     /// 读好预览行的各处位置。
     receiver: mpsc::Receiver<Vec<Place>>,
     /// 列出的内容种类。
     kind: PlacesKind,
     /// 被查找的名字。
     name: String,
-    /// 发起时的文档和光标位置；读完时用户已换了标签或挪了光标就不再列出。
-    origin: Option<(DocumentId, usize)>,
+    /// 读完时只在发起查询的标签和位置列出结果。
+    origin: NavigationPoint,
     /// 选中或直接跳转时是否在旁边窗格打开。
     beside: bool,
 }
 
 impl App {
-    /// 查询光标处的协议定义或引用。
-    pub(in crate::app) fn lsp_navigate(&mut self, references: bool) -> bool {
-        self.lsp_request_places(if references {
-            Goal::References
+    /// 查询光标处的定义，按需在旁边窗格打开。
+    pub(in crate::app) fn lsp_definition(&mut self, beside: bool) -> bool {
+        self.lsp_request_places(if beside {
+            Goal::DefinitionBeside
         } else {
             Goal::Definition
         })
     }
 
-    /// 查询光标处的协议定义并在旁边窗格打开。
-    pub(in crate::app) fn lsp_navigate_beside(&mut self) -> bool {
-        self.lsp_request_places(Goal::DefinitionBeside)
+    /// 只有当前文档没有引用查询能力时，才交由调用方做文本查找。
+    pub(in crate::app) fn lsp_references(&mut self) -> bool {
+        if self.lsp_request_places(Goal::References) {
+            self.lsp.references = ReferenceProgress::Waiting(Instant::now() + REFERENCE_DELAY);
+        } else if let Some(reason) = self.reference_unavailable() {
+            self.hint_at_name(reason);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    pub(in crate::app) fn reference_in_progress(&self) -> Option<&'static str> {
+        matches!(self.lsp.references, ReferenceProgress::Shown)
+            .then(|| t!("editor-references-waiting"))
+    }
+
+    /// 取消尚未发出的导航或进行中的引用查询。文档本身仍需完成服务器查找。
+    pub(in crate::app) fn cancel_pending_navigation(&mut self) -> bool {
+        let deferred = self.lsp.navigation.take().is_some();
+        if matches!(self.lsp.references, ReferenceProgress::Idle) {
+            return deferred;
+        }
+        let pending = self.pending_reference_origin().is_some();
+        if pending {
+            self.cancel_lsp(features::Lane::Navigation);
+        }
+        let preview = self.lsp.previews.take_if(|p| p.kind == PlacesKind::Usages);
+        self.lsp.references = ReferenceProgress::Idle;
+        self.request_redraw();
+        deferred || pending || preview.is_some()
+    }
+
+    fn pending_reference_origin(&self) -> Option<NavigationPoint> {
+        self.lsp.sessions.values().find_map(|session| {
+            session
+                .requests
+                .get(&features::Lane::Navigation)?
+                .reference_origin()
+        })
+    }
+
+    /// 文档可能先等待读取项目配置，再查找服务器。插件安装没有确定的完成时间，不等待。
+    fn navigation_ticket(&self, id: DocumentId) -> Option<&Arc<()>> {
+        if let Some(lookup) = self.lsp.pending.get(&id) {
+            return (!lookup.waiting).then_some(&lookup.ticket);
+        }
+        let path = self.editor.document(id)?.path.as_deref()?;
+        self.lsp.projects.pending_read(path, id)
+    }
+
+    /// 回到原导航入口，让差异视图恢复源文档，并沿用普通标签的文本查找规则。
+    pub(super) fn resume_navigation(&mut self, ticket: &Arc<()>) {
+        if let Some(mut nav) = self
+            .lsp
+            .navigation
+            .take_if(|nav| Arc::ptr_eq(&nav.ticket, ticket))
+            && self.navigation_here() == Some(nav.origin)
+        {
+            // 读取配置后已开始查找服务器，直接改等这次查找，不重复执行导航命令。
+            if let Some(next) = self.navigation_ticket(nav.origin.document) {
+                nav.ticket = Arc::clone(next);
+                self.lsp.navigation = Some(nav);
+                return;
+            }
+            // 同一次引用查询进入下一阶段时，沿用已经开始的等待提示。
+            let progress = std::mem::take(&mut self.lsp.references);
+            (nav.resume)(self);
+            if matches!(self.lsp.references, ReferenceProgress::Waiting(_)) {
+                self.lsp.references = progress;
+            }
+        }
+    }
+
+    /// 离开发起位置后丢弃旧导航。查询引用时，等待提示也覆盖查找服务器和读取预览。
+    pub(super) fn navigation_tick(&mut self, now: Instant) -> Option<Instant> {
+        let waiting = if let Some(nav) = &self.lsp.navigation {
+            self.navigation_here() == Some(nav.origin)
+                && self
+                    .navigation_ticket(nav.origin.document)
+                    .is_some_and(|t| Arc::ptr_eq(t, &nav.ticket))
+        } else if let Some(preview) = &self.lsp.previews {
+            if self.navigation_here() == Some(preview.origin) {
+                preview.kind == PlacesKind::Usages
+            } else {
+                self.lsp.previews = None;
+                false
+            }
+        } else if matches!(self.lsp.references, ReferenceProgress::Idle) {
+            return None;
+        } else {
+            self.pending_reference_origin()
+                .is_some_and(|origin| self.navigation_here() == Some(origin))
+        };
+        if !waiting {
+            self.cancel_pending_navigation();
+        } else if let ReferenceProgress::Waiting(at) = self.lsp.references {
+            if now < at {
+                return Some(at);
+            }
+            self.lsp.references = ReferenceProgress::Shown;
+            self.request_redraw();
+        }
+        None
     }
 
     /// 查询光标处符号的目标位置，没有结果时显示提示。
@@ -112,22 +238,61 @@ impl App {
         self.lsp_any(|caps| kind.supported(caps))
     }
 
-    /// 向服务器查询光标处符号的位置，返回是否已发出请求。
+    /// 查看光标处方法的调用链。
+    pub(in crate::app) fn show_call_hierarchy(&mut self) {
+        if !self.lsp_request_places(Goal::Calls) {
+            self.hint_at_name(t!("editor-call-failed"));
+        }
+    }
+
+    pub(in crate::app) fn call_hierarchy_available(&self) -> bool {
+        self.lsp_any(|caps| caps.interactive.call_hierarchy)
+    }
+
+    /// 向服务器查询光标处符号的位置，返回是否已发出请求或正在等待服务器查找。
     fn lsp_request_places(&mut self, goal: Goal) -> bool {
         use features::Feature;
 
-        if !self.editor.active().is_some_and(Document::lsp_attached) {
+        self.cancel_pending_navigation();
+        self.lsp.previews = None;
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let attached = doc.lsp_attached();
+        if !attached && (!doc.supports_lsp() || !self.lsp_language(doc)) {
             return false;
         }
         let span = self.name_span();
-        let name = span.and_then(|(start, end)| self.editor.active()?.text_range(start, end));
+        let name = span.and_then(|(start, end)| doc.text_range(start, end));
         let name = match (goal, name) {
             (_, Some(name)) => name,
-            // 类型层次结构允许光标停在声明空白或符号上，由服务器在 `prepareTypeHierarchy` 中解析类型名。
-            (Goal::Symbol(NavigationKind::Supertypes), None) => String::new(),
+            // 查询层级时允许光标停在声明空白或符号上，由服务器解析名称。
+            (Goal::Symbol(NavigationKind::Supertypes) | Goal::Calls, None) => String::new(),
             (_, None) => return false,
         };
-        self.request_lsp(Feature::Navigate { goal, name }, move |doc, caps| {
+        let Some(origin) = self.navigation_here() else {
+            return false;
+        };
+        if !attached {
+            // 只在差异中显示的本机文件没有独立标签，首次导航时才需要查找服务器。
+            let resume: fn(&mut App) = match goal {
+                Goal::Definition => Self::go_to_definition,
+                Goal::DefinitionBeside => Self::go_to_definition_beside,
+                Goal::References => Self::find_references,
+                Goal::Symbol(_) | Goal::Calls => return false,
+            };
+            self.lsp_opened(origin.document);
+            if let Some(ticket) = self.navigation_ticket(origin.document) {
+                self.lsp.navigation = Some(DeferredNavigation {
+                    ticket: ticket.clone(),
+                    origin,
+                    resume,
+                });
+                return true;
+            }
+        }
+        let feature = Feature::Navigate { goal, name, origin };
+        self.request_lsp_in(origin.document, feature, move |doc, caps| {
             // 光标紧贴名字末尾（如点击方法名末字符右半边落在 `(` 前）时，向服务器查询名字最后
             // 一个字符的位置，避免服务器将分隔符视作无符号而放弃跳转。
             let head = match span {
@@ -136,14 +301,17 @@ impl App {
             };
             let position = caps.encoding.position(doc.text().rope()?, head)?;
             match goal {
-                Goal::References | Goal::Usages if caps.references => {
-                    Some(winc_lsp::Request::References {
-                        position,
-                        include_declaration: false,
-                    })
-                }
+                Goal::References if caps.references => Some(winc_lsp::Request::References {
+                    position,
+                    include_declaration: false,
+                }),
                 Goal::Definition | Goal::DefinitionBeside if caps.definition => {
                     Some(winc_lsp::Request::Definition(position))
+                }
+                Goal::Calls if caps.interactive.call_hierarchy => {
+                    Some(winc_lsp::Request::Interactive(
+                        winc_lsp::InteractiveRequest::PrepareCallHierarchy(position),
+                    ))
                 }
                 Goal::Symbol(NavigationKind::Supertypes) if caps.interactive.type_hierarchy => {
                     Some(winc_lsp::Request::Interactive(
@@ -161,7 +329,7 @@ impl App {
     /// 处理服务器报告的位置：只有一处时直接跳转，多处时列出供选择。
     ///
     /// 定义只指向光标所在的名字时改为查询用法。
-    /// 查询失败或没有结果时，定义和引用回退到文本查找，其余查询只显示提示。
+    /// 定义查询失败或没有结果时回退到文本查找；引用查询区分失败和无结果。
     pub(super) fn lsp_navigation_result(
         &mut self,
         key: ServerKey,
@@ -173,11 +341,20 @@ impl App {
     ) {
         use winc_lsp::{InteractiveRequest, InteractiveResponse, Request, Response};
 
-        self.lsp.previews = None;
+        if goal == Goal::Calls {
+            return self.start_calls(wake, encoding, result);
+        }
         let mut locations = match result {
+            Err(error) if goal == Goal::References => {
+                return self.hint_at_name(match error {
+                    RequestError::Timeout => t!("editor-references-timeout"),
+                    RequestError::Closed => t!("editor-references-disconnected"),
+                    _ => t!("editor-references-failed"),
+                });
+            }
             Ok(Response::Interactive(InteractiveResponse::TypeHierarchyItems(items))) => {
                 if let Some(item) = items.into_iter().next()
-                    && let Some(id) = self.editor.active().map(|doc| doc.id)
+                    && let Some(origin) = self.navigation_here()
                 {
                     let display = if item.name.is_empty() {
                         name.clone()
@@ -185,11 +362,12 @@ impl App {
                         item.name.clone()
                     };
                     if self.request_lsp_to(
-                        id,
+                        origin.document,
                         key,
                         features::Feature::Navigate {
                             goal,
                             name: display,
+                            origin,
                         },
                         move |_, caps| {
                             caps.interactive.type_hierarchy.then(|| {
@@ -226,7 +404,7 @@ impl App {
         if matches!(goal, Goal::Definition | Goal::DefinitionBeside)
             && self.lsp_points_at_caret(&locations, encoding)
         {
-            if !self.lsp_request_places(Goal::Usages) {
+            if !self.lsp_references() {
                 if goal == Goal::DefinitionBeside {
                     self.text_definition_beside();
                 } else {
@@ -236,13 +414,12 @@ impl App {
             return;
         }
         let source = self.lsp_source(wake);
-        let had_locations = !locations.is_empty();
         let mut items: Vec<_> = locations
             .into_iter()
             .filter_map(|location| self.lsp_place(location, source.clone(), encoding, &name))
             .collect();
         // 查找引用/用法遵循工作区的 `files.exclude`；跳转定义/声明等保留，避免无法跳进外部或生成代码。
-        if matches!(goal, Goal::References | Goal::Usages) {
+        if goal == Goal::References {
             items.retain(|place| {
                 let (root, rules) = winc_editor::rules_for(&place.path);
                 !rules.excludes_any(&root, &place.path)
@@ -252,11 +429,7 @@ impl App {
         match (goal, items.as_slice()) {
             (Goal::Definition, []) => return self.text_definition(),
             (Goal::DefinitionBeside, []) => return self.text_definition_beside(),
-            (Goal::References, []) if had_locations => {
-                return self.hint_at_name(t!("editor-usages-not-found", name = name.as_str()));
-            }
-            (Goal::References, []) => return self.text_references(),
-            (Goal::Usages, []) => {
+            (Goal::References, []) => {
                 return self.hint_at_name(t!("editor-usages-not-found", name = name.as_str()));
             }
             (Goal::Symbol(kind), []) => {
@@ -288,28 +461,37 @@ impl App {
             Goal::Symbol(NavigationKind::Supertypes) => PlacesKind::Supertypes,
             Goal::Symbol(NavigationKind::Declaration) => PlacesKind::Declarations,
             Goal::Symbol(NavigationKind::TypeDefinition) => PlacesKind::TypeDefinitions,
-            Goal::References | Goal::Usages => PlacesKind::Usages,
+            Goal::References => PlacesKind::Usages,
+            Goal::Calls => unreachable!(),
         };
         if items.iter().all(|place| place.col.is_some()) {
             return self.list_lsp_places(kind, name, items, beside);
         }
-        let origin = self.navigation_here();
-        let Some(proxy) = self.link.proxy.clone() else {
-            // 测试中没有事件循环，同步读取。
-            return self.list_lsp_places(kind, name, read_previews(items), beside);
+        let Some(origin) = self.navigation_here() else {
+            return;
         };
         let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = sender.send(read_previews(items));
-            let _ = proxy.send_event(UserEvent::Definitions);
-        });
-        self.lsp.previews = Some(PlacePreviews {
+        let previews = PlacePreviews {
+            ticket: Arc::new(()),
             receiver,
             kind,
             name,
             origin,
             beside,
+        };
+        let ticket = Arc::downgrade(&previews.ticket);
+        let read = move |path: &Path| read_text(path, &ticket);
+        let Some(proxy) = self.link.proxy.clone() else {
+            // 测试中没有事件循环，同步读取。
+            return self.list_lsp_places(kind, previews.name, read_previews(items, read), beside);
+        };
+        winc_editor::background::spawn_blocking(move || {
+            let items = read_previews(items, read);
+            if sender.send(items).is_ok() {
+                let _ = proxy.send_event(UserEvent::Definitions);
+            }
         });
+        self.lsp.previews = Some(previews);
     }
 
     /// 后台读好预览行后列出协议导航的结果。
@@ -325,7 +507,7 @@ impl App {
             }
             Err(mpsc::TryRecvError::Disconnected) => return,
         };
-        if self.navigation_here() == previews.origin {
+        if self.navigation_here() == Some(previews.origin) {
             let (kind, name, beside) = (previews.kind, previews.name, previews.beside);
             if self.diff_navigation_doc().is_some() {
                 let list = |app: &mut App| app.list_lsp_places(kind, name, items, beside);
@@ -597,38 +779,73 @@ fn place_in(path: &Path, relative: &str, text: &Rope, target: ProtocolRange) -> 
     Some(place)
 }
 
-/// 为尚未打开的文档读取预览行，每个文件只读一次。
-///
-/// 超过 [`LARGE_FILE`]、读取失败或不是 UTF-8 的文件仍以名字作预览，大小上限同项目搜索。
-fn read_previews(items: Vec<Place>) -> Vec<Place> {
-    let mut texts: HashMap<PathBuf, Option<Rope>> = HashMap::new();
+/// 远端同时读取预览的文件数上限（个），与远端服务处理只读请求的线程数相同。
+const REMOTE_PREVIEWS: usize = 4;
+
+/// 按文件分组，原位补上预览。各组读完即释放全文，读取顺序不影响列表顺序和跳转目标。
+fn read_previews(mut items: Vec<Place>, read: impl Fn(&Path) -> Option<Rope> + Sync) -> Vec<Place> {
+    let mut files: HashMap<PathBuf, Vec<&mut Place>> = HashMap::new();
+    for place in &mut items {
+        if place.col.is_some() || place.protocol_range.is_none() {
+            continue;
+        }
+        if let Some(group) = files.get_mut(&place.path) {
+            group.push(place);
+        } else {
+            files.insert(place.path.clone(), vec![place]);
+        }
+    }
+    let remote = files.keys().any(|path| winc_backend::is_remote(path));
+    let limit = if remote && winc_backend::remote::may_block() {
+        REMOTE_PREVIEWS
+    } else {
+        1
+    };
+    for_each_file(files.into_iter(), limit, |(path, places)| {
+        let Some(text) = read(&path) else { return };
+        for place in places {
+            if let Some(target) = place.protocol_range.clone()
+                && let Some(found) = place_in(&path, &place.relative, &text, target)
+            {
+                *place = found;
+            }
+        }
+    });
     items
-        .into_iter()
-        .map(|place| {
-            let Some(target) = place
-                .protocol_range
-                .as_ref()
-                .filter(|_| place.col.is_none())
-            else {
-                return place;
-            };
-            let text = texts
-                .entry(place.path.clone())
-                .or_insert_with(|| read_text(&place.path));
-            text.as_ref()
-                .and_then(|text| place_in(&place.path, &place.relative, text, target.clone()))
-                .unwrap_or(place)
-        })
-        .collect()
 }
 
-/// 读取文件 `path` 的文字；超过 [`LARGE_FILE`] 或不是 UTF-8 时返回 `None`。
-fn read_text(path: &Path) -> Option<Rope> {
-    if winc_backend::fs::metadata(path).ok()?.len > LARGE_FILE {
+/// 远端大文件分段取回，取消查询后停止续读，已发出的请求仍等待返回。
+struct PreviewReader<'a> {
+    ticket: &'a Weak<()>,
+    reader: Box<dyn Read + 'a>,
+}
+
+impl Read for PreviewReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.ticket.strong_count() == 0 {
+            return Err(std::io::ErrorKind::ConnectionAborted.into());
+        }
+        self.reader.read(buf)
+    }
+}
+
+/// 远端打开文件时一并取回文件信息和开头的内容，小文件只需一次往返。
+/// 超过 [`LARGE_FILE`]、读取失败或不是 UTF-8 的文件仍以名字作预览。
+fn read_text(path: &Path, ticket: &Weak<()>) -> Option<Rope> {
+    if ticket.strong_count() == 0 {
         return None;
     }
-    let text = winc_backend::fs::read_to_string(path).ok()?;
-    Some(Rope::from_str(&text))
+    let mut file = winc_backend::fs::open(path, 0).ok()?;
+    if file.metadata.len > LARGE_FILE {
+        return None;
+    }
+    // 文件在打开后仍可能增长，实际读取时也限制大小。
+    let reader = PreviewReader {
+        ticket,
+        reader: file.reader().ok()?,
+    };
+    let text = Rope::from_reader(BufReader::new(reader.take(LARGE_FILE + 1))).ok()?;
+    (text.len_bytes() as u64 <= LARGE_FILE).then_some(text)
 }
 
 #[cfg(test)]

@@ -22,9 +22,15 @@ impl App {
     pub(in crate::app) fn run_action(&mut self, action: Action) -> bool {
         use Action::*;
 
+        if matches!(action, Copy | Cut | Paste | SelectAll | Undo | Redo)
+            && self.canvas_edit(action)
+        {
+            return true;
+        }
         if !self.action_available(action) {
             return false;
         }
+        self.vim_commit_insert_prefix();
         // 就地重命名期间，编辑名称的命令由 `run` 限制在名称之内，其余命令先确认重命名。
         if self.lsp_renaming() && !renames_inline(action) {
             self.commit_lsp_rename();
@@ -59,6 +65,12 @@ impl App {
             )
             && self.ink_history(action == Redo)
         {
+            return true;
+        }
+        if self.log_focused() && matches!(action, Copy | Cut | Paste) {
+            if action == Copy {
+                self.copy(false);
+            }
             return true;
         }
         // 「未提交的更改」中编辑的命令（复制、粘贴、撤销等）交给当前段，按差异标签处理。
@@ -140,7 +152,7 @@ impl App {
             Settings => self.open_settings(),
             ExportSettings => self.pick(Pick::ExportSettings),
             OpenConfigFile => self.open_global_config(),
-            OpenProjectConfigFile => self.open_project_config(),
+            OpenProjectConfigFile => self.open_project_config(None),
             ImportSettings => self.pick(Pick::ImportSettings),
             ReleaseNotes => self.open_release_notes(crate::release_notes::Scope::All),
             RecentNotices => self.open_notice_history(),
@@ -261,6 +273,8 @@ impl App {
             }
             CopyKeyPath => self.copy_key_path(),
             CopyReference => self.copy_reference(false),
+            CopyGitWebLink => self.copy_or_open_file_web_link(true),
+            OpenGitWebLink => self.copy_or_open_file_web_link(false),
             CopyAbsoluteReference => self.copy_reference(true),
             OpenInTerminal => {
                 let target = self.shortcut_target();
@@ -405,7 +419,7 @@ impl App {
             }
             DuplicateLineOrSelection => editing(self, Command::Duplicate),
             JoinLines => editing(self, Command::JoinLines),
-            ExpandSelection => editing(self, Command::ExpandSelection),
+            ExpandSelection => self.expand_selection(),
             ShrinkSelection => editing(self, Command::ShrinkSelection),
             SelectLine => editing(self, Command::SelectLine),
             AddCursorAbove => self.add_cursor_vertically(false),
@@ -505,6 +519,7 @@ impl App {
             Fix => self.fix_active(),
             CompareWithClipboard => self.compare_with_clipboard(),
             CompareWithSaved => self.compare_with_saved(),
+            CompareOpenTabs => self.compare_open_tabs(),
 
             // 日志里 `⌘F` 是提交筛选输入框，不进入分支、标签搜索。
             Find if self.log_find_target() => {
@@ -593,25 +608,29 @@ impl App {
                 };
                 self.find_in_folder(&path);
             }
-            RenameFile | DeleteFile | DeleteFilePermanently => {
+            RenameFile => {
                 let Some(path) = self.shortcut_target() else {
                     return false;
                 };
-                match action {
-                    RenameFile => self.start_rename(&path),
-                    // 文件树里删除选中的各项。
-                    _ if self.focus == Focus::Tree => {
-                        let paths = self.tree_targets();
-                        self.ask_delete_all(paths, action == DeleteFilePermanently);
-                    }
-                    _ => self.ask_delete_all(vec![path], action == DeleteFilePermanently),
+                self.start_rename(&path);
+            }
+            DeleteFile | DeleteFilePermanently => {
+                let paths = if self.focus == Focus::Tree {
+                    self.tree_targets()
+                } else {
+                    self.shortcut_target().into_iter().collect()
+                };
+                if paths.is_empty() {
+                    return false;
                 }
+                self.ask_delete_all(paths, action == DeleteFilePermanently);
             }
             OpenSelected => self.open_selected(false),
             PreviewSelected => self.open_selected(true),
 
             ToggleSidebar => self.toggle_sidebar(),
             CollapseAllFolders => self.run_tree_tool(winc_layout::TreeTool::CollapseAll),
+            ToggleHiddenFiles => self.toggle_hidden_files(),
             FocusSidebar => self.focus_sidebar(),
             ShowFiles => self.toggle_files(),
             IncreaseFontSize => self.step_font_size(Some(true)),
@@ -788,6 +807,7 @@ impl App {
             GitRevertChange => self.revert_change_at_caret(),
             ShowCommit => self.show_commit(),
             GitFocusChanges => self.focus_commit_list(),
+            ShowOpenEditors => self.show_open_editors(),
             ShowOutline => self.show_outline(),
             ToggleProblems => self.click_problems_button(),
             OpenInBrowser => self.open_in_browser(),
@@ -811,6 +831,7 @@ impl App {
             ShowDebugPanel => self.show_debug_tab(),
             SendHttpRequest => return self.send_http_request(None),
             ClearTerminal => self.clear_terminal(),
+            TerminalRecentDirs => self.open_terminal_recent_dirs(),
             TerminalCopy => self.terminal_copy(false),
             TerminalPaste => self.terminal_paste(),
             NewTerminal => self.new_default_terminal_tab(),
@@ -956,6 +977,7 @@ impl App {
             | Action::EditProjectSnippets
             | Action::OpenProjectConfigFile
             | Action::CollapseAllFolders
+            | Action::ToggleHiddenFiles
             | Action::NewFileInCurrentFolder
             | Action::NewFileInRoot
                 if self.editor.root().is_none() =>
@@ -1217,11 +1239,7 @@ impl App {
         }
         let path = entry.path.clone();
         self.editor.choose_spelling(&path);
-        if keep_focus && self.preview_on_click() {
-            self.preview_path(&path);
-        } else {
-            self.open_path(&path);
-        }
+        self.open_from_navigation(&path, !keep_focus);
         // 预览后焦点留在文件树；文件树没有显示时（从命令面板执行）焦点留在打开的编辑区。
         if keep_focus
             && self.panels.sidebar.visible

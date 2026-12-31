@@ -138,6 +138,8 @@ struct CatalogAssets {
     page_icons: Vec<Option<interface::Icon>>,
     /// 各文件图标条目的 SVG 图标，顺序同清单中的条目。
     file_icons: Vec<Option<interface::Icon>>,
+    /// 各目录图标条目的 SVG 图标，顺序同清单中的条目。
+    directory_icons: Vec<Option<interface::Icon>>,
 }
 
 /// 一个安装目录及其清单读取结果。
@@ -249,6 +251,20 @@ impl InstalledPlugin {
             id,
             development: self.development.then_some(self.folder.as_path()),
         }
+    }
+
+    /// 当前清单是否已获完整批准。旧版也会给关闭的官方插件补批工具，只有明确开启过才算完整批准。
+    fn approved(&self, state: &State, active: &BTreeMap<String, bool>) -> bool {
+        let Ok(plugin) = &self.manifest else {
+            return false;
+        };
+        let legacy_full = active.get(&plugin.id) == Some(&true) || !official::provides(self, state);
+        state.plugin_approved(
+            self.approval_key(&plugin.id),
+            &plugin.version,
+            &plugin.permissions,
+            legacy_full,
+        )
     }
 
     fn approval(&self) -> Option<PluginApproval> {
@@ -561,7 +577,7 @@ pub(crate) struct Plugins {
     updates: updates::PluginUpdateState,
     docs: docs::DocTabs,
     /// 本窗口打开的插件页面。
-    pages: pages::PluginPages,
+    pub(in crate::app) pages: pages::PluginPages,
     /// 终端停靠栏中的页面标签。
     dock: dock_pages::DockPages,
     previews: preview_pages::Previews,
@@ -574,7 +590,8 @@ pub(crate) struct Plugins {
     /// 本窗口当前的项目开启提示；同一路径的新一轮请求持有不同的实例。
     project_prompts: BTreeMap<PathBuf, Arc<ProjectPluginPrompt>>,
     permission_prompts: BTreeMap<PathBuf, std::sync::Weak<PermissionPrompt>>,
-    deferred_permission_prompts: Vec<(PathBuf, String)>,
+    /// 更新完成后尚未读到新清单的插件，按安装目录记录最新的标识。
+    deferred_permission_prompts: BTreeMap<PathBuf, String>,
     /// 打开着的带 `discover` 的选项菜单及其查找。
     discover: Option<Box<discover::DiscoverMenu>>,
     /// 最近一次查找得到的 WSL 或远端主机上用户的主目录，用于把路径写短。
@@ -702,11 +719,11 @@ impl App {
         }
     }
 
-    /// 取消插件值的输入状态、关闭按插件下标定位的右键菜单，并清理重置链接命中区。
+    /// 取消插件值的输入状态、关闭按插件下标定位的右键菜单，并清理恢复按钮的点击区域。
     pub(super) fn clear_plugin_ui_interaction(&mut self, cancel_editing: bool) {
         self.hits
             .reset_links
-            .retain(|(setting, _)| !matches!(setting, Setting::PluginValue(..)));
+            .retain(|link| !matches!(link.setting, Setting::PluginValue(..)));
         self.pointer.settings_plugin_pressed = None;
         if cancel_editing
             && self
@@ -726,6 +743,8 @@ impl App {
                     | MenuTarget::Snippet(_)
                     | MenuTarget::Language(_)
                     | MenuTarget::AddLanguage(_)
+                    | MenuTarget::AddDebugLanguage
+                    | MenuTarget::DebugLanguage(_)
                     | MenuTarget::SkipOnSave
             )
         }) {
@@ -783,6 +802,7 @@ impl App {
         if self.plugins.is_none() || !self.plugins_enabled() {
             self.resume_page_close();
         }
+        self.migrate_official_approvals();
         self.update_official_plugins();
         self.carry_development_approvals();
         self.notify_deferred_permissions();
@@ -1043,7 +1063,8 @@ impl App {
     fn plugin_details(&self, index: usize) -> Option<(String, String, winc_layout::PluginPageRow)> {
         let plugin = self.plugin_at(index)?;
         let current = *self.plugins.as_ref()?.on.get(index)?;
-        let label = match self.plugin_tools_only(index) {
+        let tools_only = self.plugin_tools_only(index);
+        let label = match tools_only {
             true => t!("settings-plugin-tools-only"),
             false => current.label(),
         };
@@ -1054,7 +1075,7 @@ impl App {
             update,
             name: plugin.name().to_owned(),
             status: label.to_owned(),
-            on: current == PluginStatus::On,
+            on: tools_only || current == PluginStatus::On,
             docs: plugin.docs.kinds(),
             ..Default::default()
         };
@@ -1249,27 +1270,23 @@ impl App {
                 self.notify(NoticeKind::Warning, t!("settings-plugin-blocked"));
                 return;
             }
-        }
-        let Some(plugin) = self.plugin_at(index) else {
-            return;
-        };
-        let Some(approval) = plugin.approval() else {
-            return;
-        };
-        if !on {
-            let id = approval.id.clone();
-            self.after_page_messages(Some(&approval.id), None, move |app| {
-                if app
-                    .plugin_at(index)
-                    .and_then(|p| p.approval())
-                    .is_some_and(|a| a.id == id)
-                {
-                    app.apply_plugin_switch(index, false);
-                }
-            });
+            self.apply_plugin_switch(index, true);
             return;
         }
-        self.apply_plugin_switch(index, true);
+        let Some(approval) = self.plugin_at(index).and_then(InstalledPlugin::approval) else {
+            return;
+        };
+        let id = approval.id.clone();
+        self.after_page_messages(Some(&id), None, move |app| {
+            if app
+                .plugin_at(index)
+                .and_then(InstalledPlugin::approval)
+                .as_ref()
+                == Some(&approval)
+            {
+                app.apply_plugin_switch(index, false);
+            }
+        });
     }
 
     fn apply_plugin_switch(&mut self, index: usize, on: bool) {
@@ -1290,8 +1307,7 @@ impl App {
                 return;
             }
             self.forget_used_plugin(&approval.id);
-            if let Some(key) = &requested {
-                let key = key.clone();
+            if let Some(key) = requested {
                 self.update_state(move |state| state.approve_command_only(&key, "off"));
             }
             self.config.plugins_active.insert(approval.id, false);
@@ -1299,26 +1315,12 @@ impl App {
             self.save_config();
             return;
         }
-        // 官方插件自动安装时的批准只用于其工具，首次开启时仍须确认权限。
-        let approved = !(official::provides(plugin, &self.state)
-            && !self.config.plugins_active.contains_key(&approval.id))
-            && self
-                .state
-                .plugin_grants(approval.key(), &approval.version, &approval.permissions)
-                .is_some();
-        if approved && let Some(key) = requested {
-            self.allow_project_plugin(
-                key,
-                approval.project_allowed(),
-                approval.folder.clone(),
-                false,
-            );
-            return;
-        }
-        if approved {
-            let folder = approval.folder.clone();
-            self.approve_plugin(approval);
-            self.notify_pending_permissions(&folder);
+        if plugin.approved(&self.state, &self.config.plugins_active) {
+            if let Some(key) = requested {
+                self.allow_project_plugin(key, approval.project_allowed(), approval.folder, false);
+            } else {
+                self.enable_plugin(approval.id, &approval.folder);
+            }
             return;
         }
         if plugin.development {
@@ -1381,16 +1383,15 @@ impl App {
             return;
         };
         let change = approval.change.take();
-        let plugin = (catalog.plugins.iter())
-            .find(|plugin| plugin.approval().as_ref() == Some(&approval))
-            .and_then(|plugin| plugin.manifest.as_ref().ok());
-        let Some(plugin) = plugin else {
+        if !catalog
+            .plugins
+            .iter()
+            .any(|plugin| plugin.approval().as_ref() == Some(&approval))
+        {
             return;
-        };
-        let servers = !plugin.language_servers.is_empty();
-        let debuggers = !plugin.debuggers.is_empty();
+        }
         let id = approval.id.clone();
-        let enabling = change.is_none();
+        let enabling = change.is_none().then(|| approval.folder.clone());
         self.update_state(move |state| {
             if let Some((permission, grant)) = &change {
                 state.set_plugin_grant(
@@ -1400,23 +1401,29 @@ impl App {
                     permission,
                     *grant,
                 );
-            } else if state
-                .plugin_grants(approval.key(), &approval.version, &approval.permissions)
-                .is_none()
-            {
+            } else {
                 state.approve_plugin(approval.key(), &approval.version, &approval.permissions);
             }
         });
-        if enabling {
-            self.forget_used_plugin(&id);
-            self.config.plugins_active.insert(id, true);
-            self.save_config();
-            self.allow_tools(servers, debuggers);
-        }
         self.link
             .shared
             .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
+        if let Some(folder) = enabling {
+            self.enable_plugin(id, &folder);
+        } else {
+            self.refresh_plugins();
+            self.request_redraw();
+        }
+    }
+
+    /// 应用已获批准的启用决定，不改写其他窗口可能已经调整的权限。
+    /// 语言服务器和调试在自动模式下随插件生效，保留用户明确设置的禁用。
+    fn enable_plugin(&mut self, id: String, folder: &Path) {
+        self.forget_used_plugin(&id);
+        self.config.plugins_active.insert(id, true);
+        self.save_config();
         self.refresh_plugins();
+        self.notify_pending_permissions(folder);
         self.request_redraw();
     }
 
@@ -1451,86 +1458,4 @@ impl App {
 }
 
 #[cfg(test)]
-#[test]
-fn a_declarative_grant_does_not_activate_a_new_main_process() {
-    use winc_config::plugin::Permission;
-
-    let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("test.activation");
-    std::fs::create_dir(&folder).unwrap();
-    let path = folder.join("plugin.json");
-    let old = r#"{"id":"test.activation","name":"Fixture","version":"1.0.0","winc":">=0.2.0","permissions":[{"kind":"process","command":"fixture-tool"}]}"#;
-    std::fs::write(&path, old).unwrap();
-    let mut app = App::for_test(
-        winc_editor::Editor::default(),
-        winc_config::Config::default(),
-    );
-    app.config.plugins_enabled = Some(true);
-    app.config
-        .plugins_active
-        .insert("test.activation".into(), true);
-    app.state.approve_plugin(
-        "test.activation",
-        "1.0.0",
-        &[Permission::Program("fixture-tool".into())],
-    );
-    let catalog = || Arc::new(PluginCatalog::load(dir.path().to_path_buf(), &[], || true));
-    app.receive_plugins(Some(catalog()));
-    assert!(app.plugin_on(0));
-    let next = format!(
-        r#"{},"main":{{"command":"fixture-tool","documents":["rust"]}}}}"#,
-        old.strip_suffix('}').unwrap()
-    );
-    std::fs::write(path, next).unwrap();
-    let loaded = catalog();
-    app.receive_plugins(Some(loaded.clone()));
-    assert!(app.plugins.as_ref().unwrap().active.code.is_empty());
-
-    let approval = loaded.plugins[0].approval().unwrap();
-    app.state
-        .approve_plugin(approval.key(), &approval.version, &approval.permissions);
-    app.receive_plugins(Some(loaded));
-    assert!(app.plugins.as_ref().unwrap().active.code["test.activation"].follows("rust", None));
-}
-
-#[cfg(test)]
-#[test]
-fn changing_a_file_or_preview_rule_requires_new_activation_consent() {
-    let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("test.activation");
-    std::fs::create_dir(&folder).unwrap();
-    let path = folder.join("plugin.json");
-    let source = r#"{
-      "id":"test.activation","name":"Fixture","version":"1.0.0","winc":">=0.2.0",
-      "permissions":[{"kind":"process","command":"fixture-tool"}],
-      "main":{"command":"fixture-tool"},
-      "contributes":{"pages":[
-        {"id":"file","title":"File","opens":["*.txt"]},
-        {"id":"preview","title":"Preview","where":"preview","preview":{"languages":["rust"]}}
-      ]}
-    }"#;
-    std::fs::write(&path, source).unwrap();
-    let catalog = || Arc::new(PluginCatalog::load(dir.path().to_path_buf(), &[], || true));
-    let mut app = App::for_test(
-        winc_editor::Editor::default(),
-        winc_config::Config::default(),
-    );
-    app.config.plugins_enabled = Some(true);
-    app.config
-        .plugins_active
-        .insert("test.activation".into(), true);
-    let catalog_before = catalog();
-    let approval = catalog_before.plugins[0].approval().unwrap();
-    app.state
-        .approve_plugin(approval.key(), &approval.version, &approval.permissions);
-    app.receive_plugins(Some(catalog_before));
-    assert!(app.file_page_for(&dir.path().join("sample.txt")).is_some());
-    assert_eq!(app.plugins.as_ref().unwrap().active.previews.len(), 1);
-    for (prior, next) in [("*.txt", "*.rs"), ("\"rust\"", "\"python\"")] {
-        std::fs::write(&path, source.replace(prior, next)).unwrap();
-        app.receive_plugins(Some(catalog()));
-        assert!(!app.plugin_on(0));
-        assert!(app.file_page_for(&dir.path().join("sample.rs")).is_none());
-        assert!(app.plugins.as_ref().unwrap().active.previews.is_empty());
-    }
-}
+mod tests;

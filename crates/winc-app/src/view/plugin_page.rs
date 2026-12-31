@@ -702,6 +702,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
                 && !app.page_scrolling(&view)
             {
                 old.remember(
+                    &tree,
                     &mut view,
                     previous_scroll,
                     typing.as_deref().or(focus.as_deref()),
@@ -802,7 +803,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
                         .get(id)
                         .and_then(|cache| cache.reveal_caret(inputs.get_mut(cache.index)?));
                     page.view.anchors.clear();
-                    layout.reveal(page, id, caret, (area.h, pad_top, pad_bottom));
+                    layout.reveal(page, id, caret, (area.h, pad_top, pad_bottom), false);
                 }
             }
             controls = std::mem::take(&mut page.controls);

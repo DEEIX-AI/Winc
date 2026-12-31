@@ -905,11 +905,7 @@ impl App {
                 }
                 Ok(mut view) => {
                     if view.image.is_none() {
-                        arrange(
-                            &mut view,
-                            self.editor.diff_unified,
-                            self.editor.diff_collapse,
-                        );
+                        view.arrange(self.editor.diff_unified, true, self.editor.diff_collapse);
                         self.editor.apply_file_types(&mut view);
                     }
                     if let Body::Ready(old) = &section.body {
@@ -1243,7 +1239,11 @@ impl App {
     }
 
     /// 同 [`Self::combined_section_frame`]，各段的位置 `starts` 已经算好（逐段查找时只算一次）。
-    fn section_frame_in(&self, starts: &[f64], i: usize) -> Option<(Rect, f64, bool)> {
+    pub(in crate::app) fn section_frame_in(
+        &self,
+        starts: &[f64],
+        i: usize,
+    ) -> Option<(Rect, f64, bool)> {
         let section = self.combined_tab()?.sections.get(i)?;
         let (false, Body::Ready(_)) = (section.folded, &section.body) else {
             return None;
@@ -1487,13 +1487,4 @@ impl App {
         }
         self.request_redraw();
     }
-}
-
-/// 排好一段的差异：按设置单栏（`unified`）或并排，并排时两侧按改动对齐（见
-/// `DiffView::aligned`），按设置折叠（`collapse`）未更改的内容。其余与单独打开这个文件的差异
-/// 相同：右侧可以编辑，可以按块、按行暂存。
-fn arrange(view: &mut DiffView, unified: bool, collapse: bool) {
-    view.aligned = true;
-    view.set_unified(unified);
-    view.set_collapse(collapse, 0);
 }

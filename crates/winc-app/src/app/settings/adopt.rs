@@ -9,7 +9,11 @@ impl App {
     /// 字号、Tab 宽度、主题和各开关，效果与在本窗口的设置页中修改相同，只是不再写文件。
     pub(crate) fn adopt_config(&mut self, config: Config) {
         let (lsp, debug) = (self.lsp_enabled(), self.debug_enabled());
+        let watch = self.workspace_watch_enabled();
         let old = std::mem::replace(&mut self.config, config);
+        if old.markdown_default_view != self.config.markdown_default_view {
+            self.apply_preview_state();
+        }
         let lsp_module = self.lsp_enabled() != lsp;
         let debug_module = self.debug_enabled() != debug;
         let new = &self.config;
@@ -32,15 +36,13 @@ impl App {
                 || old.terminal_font_features != new.terminal_font_features);
         let theme = (old.theme != new.theme || old.dark_theme != new.dark_theme)
             || old.light_theme != new.light_theme;
-        let tab_width = (old.tab_width != new.tab_width)
-            .then_some(new.tab_width)
-            .flatten();
         let terminal = old.terminal_minimum_contrast != new.terminal_minimum_contrast
             || old.terminal_bold_is_bright != new.terminal_bold_is_bright;
         let (wrap, sticky) = (
             old.word_wrap != new.word_wrap,
             old.sticky_scroll != new.sticky_scroll,
         );
+        let beyond = old.scroll_beyond_last_line != new.scroll_beyond_last_line;
         let align = (old.align_columns != new.align_columns).then_some(new.align_columns);
         let controls = (old.render_control_characters != new.render_control_characters)
             .then_some(new.render_control_characters);
@@ -51,6 +53,7 @@ impl App {
             || old.format_on_save != new.format_on_save;
         let images = old.markdown_remote_images != new.markdown_remote_images;
         let minimap = old.minimap != new.minimap
+            || old.scrollbar_width != new.scrollbar_width
             || old.line_numbers != new.line_numbers
             || old.status_bar != new.status_bar;
         let compact = old.compact_folders != new.compact_folders;
@@ -58,6 +61,10 @@ impl App {
         let tree_details = old.tree_show_details != new.tree_show_details;
         let exclude = old.files_exclude != new.files_exclude
             || old.git_ignored_repositories != new.git_ignored_repositories;
+        let encoding = old.files_encoding != new.files_encoding
+            || old.files_fallback_encodings != new.files_fallback_encodings;
+        let open_editors = old.open_editors != new.open_editors
+            || old.open_editors_position != new.open_editors_position;
         let diff_layout = old.diff_inline != new.diff_inline
             || old.diff_align_unchanged != new.diff_align_unchanged;
         let diff_collapse = old.diff_collapse_unchanged != new.diff_collapse_unchanged;
@@ -72,6 +79,7 @@ impl App {
         }
         let git = old.git_enabled != new.git_enabled;
         let git_program = old.git_path != new.git_path;
+        let latex_program = old.latex_path != new.latex_path;
         let scan_depth = old.repository_scan_depth != new.repository_scan_depth;
         let trust_all = old.git_trust_all_repositories != new.git_trust_all_repositories;
         let forget_credentials = old.git_remember_credentials != Some(false)
@@ -129,8 +137,8 @@ impl App {
         if terminal_theme {
             self.terminal_theme_changed();
         }
-        if let Some(width) = tab_width {
-            self.editor.tab_width = width;
+        if old.tab_width != self.config.tab_width {
+            self.editor.tab_width = self.config.tab_width.unwrap_or(Editor::DEFAULT_TAB_WIDTH);
             self.ensure_caret_visible();
         }
         if old.tab_width != self.config.tab_width || old.insert_spaces != self.config.insert_spaces
@@ -145,6 +153,9 @@ impl App {
         }
         if sticky {
             self.caches.sticky_cache.clear();
+        }
+        if beyond {
+            self.clamp_text_scroll();
         }
         if extension_languages {
             self.extension_languages_changed();
@@ -178,6 +189,19 @@ impl App {
         }
         if exclude {
             self.refresh_exclude();
+        } else if encoding {
+            self.apply_encoding_settings();
+        }
+        if open_editors {
+            self.panels.open_editors.motion = None;
+            if self.config.open_editors.is_none() {
+                self.panels.open_editors.visible = false;
+            }
+            if !self.open_editors_docked() {
+                self.panels.open_editors.in_panel = false;
+            }
+            self.collapse_empty_docks(false);
+            self.relayout();
         }
         if diff_collapse {
             self.apply_diff_collapse();
@@ -205,6 +229,13 @@ impl App {
         if old.git_log_placement != self.config.git_log_placement {
             self.apply_log_placement(false);
         }
+        if self.settings.open
+            && (old.debug_languages != self.config.debug_languages
+                || old.debug_adapters != self.config.debug_adapters)
+        {
+            self.refresh_debug_rows();
+            self.settle_settings_selection();
+        }
         if old.ai_headers != self.config.ai_headers {
             self.refresh_ai_header_rows();
         }
@@ -212,7 +243,7 @@ impl App {
             self.sync_ai_commit_visibility();
         }
         if old.remote_hosts != self.config.remote_hosts {
-            self.update_workspace_watch(&old);
+            self.update_workspace_watch(watch);
             self.refresh_host_rows();
         }
         if old.system_proxy != self.config.system_proxy
@@ -227,6 +258,9 @@ impl App {
         }
         if images {
             self.preview.markdown.forget_images();
+        }
+        if latex_program {
+            self.preview.latex.forget_tool();
         }
         if git {
             self.git_folder_changed();
@@ -314,6 +348,7 @@ impl App {
     /// 界面语言改变后更新设置浮层中预先写好的文字：格式化页和语言服务器页的各行、出错提示，
     /// 以及含有旧文字的快照。
     pub(in crate::app) fn settings_locale_changed(&mut self) {
+        self.measure_fonts();
         self.sync_terminal_labels();
         #[cfg(target_os = "macos")]
         if self.window.handle.is_some() {

@@ -539,6 +539,76 @@ fn saving_a_server_preserves_comments_and_other_entries_without_a_backup() {
     assert_eq!(result, changed.replace("remote --stdio", "changed"));
 }
 
+/// 调试适配器只能在用户设置选择。停用与跟随插件必须在写回、重置后仍有区别。
+#[test]
+fn debug_languages_are_user_only_and_round_trip_disabled_entries() {
+    let text = r#"{"debug":{
+        "adapters":{"gdb":"gdb -i=dap"},
+        "languages":{"C":" gdb ","C++":false,"go":true,"rust":"  ","python":"bad\u0000name"}
+    }}"#;
+    let (mut config, problems) = Config::parse(text);
+    assert_eq!(problems.len(), 3, "{problems:?}");
+    assert_eq!(config.debug_languages["c"], "gdb");
+    assert_eq!(config.debug_languages["cpp"], NO_TOOL);
+    assert_eq!(
+        Config::parse(&config.to_json()).0.debug_languages,
+        config.debug_languages
+    );
+    config.unset("debug.languages");
+    assert!(config.debug_languages.is_empty());
+    assert_eq!(config.debug_adapters["gdb"], "gdb -i=dap");
+    let (project, problems) = Config::parse_at(Path::new(".winc/config.json"), text, true);
+    let project = project.unwrap();
+    assert!(project.debug_languages.is_empty() && project.debug_adapters.is_empty());
+    assert!(!problems.is_empty());
+}
+
+/// 同时选择适配器、修改命令时保留其他语言的手工修改，移除时不能让旧别名重新生效。
+#[test]
+fn debug_edits_merge_other_languages_and_protect_concurrent_commands() {
+    let dir = std::env::temp_dir().join(format!("winc-debug-save-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    let base = Config::parse(r#"{"debug":{"languages":{"c":"lldb","rust":"lldb"}}}"#).0;
+    let mut modified = base.clone();
+    modified.debug_languages.insert("c".into(), "gdb".into());
+    modified
+        .debug_adapters
+        .insert("gdb".into(), "gdb -i=dap".into());
+    // C 仍为 lldb，手工输入的无效别名 c 不得在写回时被覆盖。
+    let unfinished = r#"{"debug":{"languages":{"C":"lldb","c":42}}}"#;
+    std::fs::write(&path, unfinished).unwrap();
+    assert!(modified.save_to(&path, &base).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), unfinished);
+
+    let text = r#"{"debug":{"languages":{"C":"other","c":"lldb",/* 保留 */"rust":false,"go":42}}}"#;
+    std::fs::write(&path, text).unwrap();
+    let saved = modified.save_to(&path, &base).unwrap();
+    assert_eq!(saved.config.debug_languages["c"], "gdb");
+    assert_eq!(saved.config.debug_languages["rust"], NO_TOOL);
+    assert_eq!(saved.config.debug_adapters["gdb"], "gdb -i=dap");
+    let mut modified = saved.config.clone();
+    modified.debug_languages.remove("c");
+    let mut base = modified.save_to(&path, &saved.config).unwrap().config;
+    assert!(!base.debug_languages.contains_key("c"));
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(r#"/* 保留 */"rust":false,"go":42"#));
+
+    let disk = text.replace("gdb -i=dap", "newer");
+    std::fs::write(&path, &disk).unwrap();
+    modified.debug_adapters.remove("gdb");
+    modified.debug_enabled = Some(true);
+    let err = modified.save_to(&path, &base).unwrap_err();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), disk);
+    CommandConflict::of(&err)
+        .unwrap()
+        .discard(&mut modified, &mut base);
+    assert_eq!(base.debug_adapters["gdb"], "newer");
+    assert_eq!(modified.debug_adapters, base.debug_adapters);
+    assert_eq!(modified.debug_enabled, Some(true));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn saving_lsp_commands_updates_environment_and_removes_language_aliases() {
     let dir = std::env::temp_dir().join(format!("winc-lsp-alias-write-{}", std::process::id()));
@@ -717,12 +787,16 @@ fn command_writes_do_not_replace_unreadable_raw_entries() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 全局远端 `remote.serverDir` 与 `remote.env` 正常解析与写回，非法环境变量名被忽略并报告。
+/// 远端默认值与各主机的压缩选择分别写回，非法环境变量名被忽略并报告。
 #[test]
 fn remote_default_server_dir_and_env_round_trip() {
     let text = r#"{
         "remote": {
             "serverDir": "  ~/.local/share/winc-server  ",
+            "hosts": {
+                "build": {"compression": true},
+                "prod": {"compression": false}
+            },
             "env": {
                 "HTTP_PROXY": "http://127.0.0.1:7890",
                 "BAD=NAME": "ignored"
@@ -739,10 +813,105 @@ fn remote_default_server_dir_and_env_round_trip() {
         Some("http://127.0.0.1:7890")
     );
     assert!(!config.remote_env.contains_key("BAD=NAME"));
+    assert_eq!(config.remote_hosts["build"].compression, Some(true));
+    assert_eq!(config.remote_hosts["prod"].compression, Some(false));
     assert_eq!(problems.len(), 1);
 
     let (reparsed, reparsed_problems) = Config::parse(&config.to_json());
     assert!(reparsed_problems.is_empty());
     assert_eq!(reparsed.remote_server_dir, config.remote_server_dir);
     assert_eq!(reparsed.remote_env, config.remote_env);
+    assert_eq!(reparsed.remote_hosts, config.remote_hosts);
+}
+
+#[test]
+fn open_editors_config_round_trip() {
+    let text = r#"{
+        "editor": {
+            "openEditors": true,
+            "openEditorsPosition": "right"
+        }
+    }"#;
+    let (config, problems) = Config::parse(text);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(config.open_editors, Some(true));
+    assert_eq!(config.open_editors_position, Some(OutlinePosition::Right));
+
+    let (reparsed, reparsed_problems) = Config::parse(&config.to_json());
+    assert!(reparsed_problems.is_empty(), "{reparsed_problems:?}");
+    assert_eq!(reparsed.open_editors, config.open_editors);
+    assert_eq!(reparsed.open_editors_position, config.open_editors_position);
+}
+
+#[test]
+fn files_encoding_and_fallbacks_round_trip() {
+    let text = r#"{
+        "files": {
+            "encoding": "gb2312",
+            "fallbackEncodings": ["gb18030", "shift-jis", "utf-8", "bogus"]
+        }
+    }"#;
+    let (config, problems) = Config::parse(text);
+    assert_eq!(config.files_encoding.as_deref(), Some("GBK"));
+    assert_eq!(
+        config.files_fallback_encodings,
+        Some(vec!["gb18030".to_owned(), "Shift_JIS".to_owned()])
+    );
+    assert_eq!(problems.len(), 2, "{problems:?}");
+
+    let (reparsed, reparsed_problems) = Config::parse(&config.to_json());
+    assert!(reparsed_problems.is_empty(), "{reparsed_problems:?}");
+    assert_eq!(reparsed.files_encoding, config.files_encoding);
+    assert_eq!(
+        reparsed.files_fallback_encodings,
+        config.files_fallback_encodings
+    );
+}
+
+#[test]
+fn code_actions_on_save_resolve_and_round_trip() {
+    let user_text = r#"{
+        "format": {
+            "codeActionsOnSave": {
+                "source.fixAll": "explicit",
+                "JavaScript": {
+                    "source.removeUnusedImports.ts": "always",
+                    "source.fixAll": "never"
+                }
+            }
+        }
+    }"#;
+    let (user, problems) = Config::parse(user_text);
+    assert!(problems.is_empty(), "{problems:?}");
+
+    let project_text = r#"{
+        "format": {
+            "codeActionsOnSave": {
+                "rust": { "source.fixAll": "never" }
+            }
+        }
+    }"#;
+    let (project, p_problems) = Config::parse(project_text);
+    assert!(p_problems.is_empty(), "{p_problems:?}");
+
+    let js = CodeActionsOnSave::resolve(
+        &user.code_actions_on_save,
+        Some(&project.code_actions_on_save),
+        "javascript",
+    );
+    assert_eq!(js.get("source.fixAll"), Some(&CodeActionOnSave::Never));
+    assert_eq!(
+        js.get("source.removeUnusedImports.ts"),
+        Some(&CodeActionOnSave::Always)
+    );
+    let rs = CodeActionsOnSave::resolve(
+        &user.code_actions_on_save,
+        Some(&project.code_actions_on_save),
+        "rust",
+    );
+    assert_eq!(rs.get("source.fixAll"), Some(&CodeActionOnSave::Never));
+
+    let (reparsed, reparsed_problems) = Config::parse(&user.to_json());
+    assert!(reparsed_problems.is_empty(), "{reparsed_problems:?}");
+    assert_eq!(reparsed.code_actions_on_save, user.code_actions_on_save);
 }

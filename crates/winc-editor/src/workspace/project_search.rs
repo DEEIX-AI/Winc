@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, atomic::Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use ropey::Rope;
+use winc_backend::{Target, remote::Session};
 use winc_search::{Budget, Filter, Matcher, Searcher};
 pub use winc_search::{LineMatch, MAX_THREADS, Query};
 
@@ -29,7 +30,7 @@ use crate::document::{Document, DocumentId};
 use crate::editing::search::Search;
 use crate::workspace::tree::natural_cmp;
 
-/// 最多记录的匹配数（处）；达到后停止搜索，并提示结果不全。
+/// 最多记录的匹配数（处），确认还有更多匹配后停止搜索，并提示结果不全。
 ///
 /// 取自调参：每处匹配只保存行号、列和一段有长度上限的预览（按实际长度分配），该上限使结果
 /// 占用的内存保持在数 MB 以内。
@@ -137,15 +138,22 @@ struct Refresh {
 impl Drop for Job {
     fn drop(&mut self) {
         // 查询变化或关闭搜索时，让后台线程和远端的搜索尽快停止。
-        self.run.stop();
+        self.run.budget.stop();
     }
 }
 
 /// 全局搜索的状态：条件、结果和后台任务。
 #[derive(Default)]
 pub struct ProjectSearch {
+    /// 结果所属的连接。刷新单个文件和替换时都不能切换到同名的新主机。
+    sessions: SearchSessions,
+    /// 有改动的索引大文件不能退回磁盘旧内容。只在遍历实际遇到它时标记结果不全。
+    unsaved_large: HashSet<PathBuf>,
     /// 按路径排序；搜索过程中陆续插入新文件的结果。
     pub results: Vec<FileResult>,
+    /// 文件树生成的绝对掩码所属的根。和输入框一样保留到下次搜索，
+    /// 即使该根已移除，也不能把掩码解释为另一个根下的相对路径。
+    pub mask_root: Option<PathBuf>,
     /// 当前结果对应的条件和工作区根目录。
     query: Option<Query>,
     root: PathBuf,
@@ -153,12 +161,16 @@ pub struct ProjectSearch {
     extra: Vec<PathBuf>,
     /// 各个附加目录在相对路径中的前缀和目录，每次 [`Self::start`] 时确定。
     labelled: Arc<[(String, PathBuf)]>,
+    /// 多根目录中指定了一个文件夹时，相对于选中根目录的掩码和重搜文件时的过滤条件。
+    folder: Option<(String, Filter)>,
     /// 按 `query` 编译好的匹配器，重新搜索个别文件时复用；查询为空或无法编译时为 `None`。
     matcher: Option<Matcher>,
     /// [`Self::start`] 收到的唤醒回调，后台重新搜索一批文件时同样使用；与 `matcher` 同时设置。
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
     total: usize,
     truncated: bool,
+    /// 见 [`Self::skipped_files`]。
+    skipped_files: bool,
     /// 见 [`Self::remote_failed`]。
     remote_failed: bool,
     error: Option<SearchError>,
@@ -167,7 +179,64 @@ pub struct ProjectSearch {
     version: u64,
 }
 
+/// 搜索开始时每台远端主机的连接，后台替换与原搜索使用同一份。
+#[derive(Clone, Default)]
+pub struct SearchSessions(HashMap<Target, Session>);
+
 impl ProjectSearch {
+    /// 记录不能按磁盘内容搜索的索引大文件。与普通文档一样，按发起搜索时的编辑状态判断。
+    pub fn set_unsaved_large(&mut self, docs: &[Document]) {
+        self.unsaved_large.clear();
+        self.unsaved_large.extend(
+            docs.iter()
+                .filter(|doc| doc.is_large() && doc.is_dirty())
+                .filter_map(|doc| doc.path.clone()),
+        );
+    }
+
+    /// 交给后台替换使用，清空搜索结果后仍指向原来的连接。
+    pub fn sessions(&self) -> &SearchSessions {
+        &self.sessions
+    }
+
+    /// 只考虑参与本次搜索的主机。
+    pub fn sessions_current(&self) -> bool {
+        self.sessions.0.values().all(Session::current)
+    }
+
+    /// 把目录路径写成「包含」掩码，路径里的 glob 特殊字符按字面匹配。
+    pub fn folder_mask(dir: &Path) -> String {
+        let path = winc_backend::display(dir).unwrap_or_else(|| dir.to_string_lossy().into_owned());
+        let mut pattern = String::with_capacity(path.len());
+        for c in path.chars() {
+            match c {
+                '\\' if cfg!(windows) => pattern.push('/'),
+                '*' | '?' | '[' | ']' | '{' | '}' | ',' | '\\' => {
+                    pattern.extend(['[', c, ']']);
+                }
+                _ => pattern.push(c),
+            }
+        }
+        // glob 会去掉两端的空白。用目录分隔符保留名称末尾的空白。
+        if pattern.ends_with(char::is_whitespace) {
+            pattern.push('/');
+        }
+        pattern
+    }
+
+    /// 只剥离文件树指定的根。手写的普通 glob 仍按工作区规则解释。
+    pub fn scoped_mask(&self, include: &str) -> Option<(&Path, String)> {
+        let root = self.mask_root.as_deref().filter(|_| !include.is_empty())?;
+        let prefix = Self::folder_mask(root);
+        let rest = include.strip_prefix(prefix.trim_end_matches('/'))?;
+        let relative = match rest {
+            "" | "/" => String::new(),
+            _ if rest.starts_with('/') => format!(".{rest}"),
+            _ => return None,
+        };
+        Some((root, relative))
+    }
+
     /// 设置与工作区根目录一并搜索的附加目录，下一次 [`Self::start`] 起生效。
     ///
     /// 其中的文件的相对路径以该目录的前缀开头（与快速打开的文件表相同）。包含、排除的通配相对于
@@ -234,10 +303,6 @@ impl ProjectSearch {
     ) {
         self.clear();
         self.query = Some(query.clone());
-        self.root = root.to_path_buf();
-        let labels = crate::workspace::tree::folder_prefixes(root, &self.extra);
-        self.labelled = labels.into_iter().zip(self.extra.iter().cloned()).collect();
-
         if query.text.is_empty() {
             return;
         }
@@ -251,7 +316,26 @@ impl ProjectSearch {
                 return;
             }
         };
-        let filter = match Filter::new(root, &query.include, &query.exclude) {
+        let scoped = match mode {
+            Mode::Dependencies => None,
+            _ => self.scoped_mask(&query.include),
+        };
+        let relative = if let Some((folder, relative)) = scoped {
+            // 使用原始路径检查成员资格，不按可能有损的显示名称重新选择根。
+            if folder != root && !self.extra.iter().any(|extra| extra == folder) {
+                return;
+            }
+            self.root = folder.to_path_buf();
+            self.labelled = Arc::default();
+            Some(relative)
+        } else {
+            self.root = root.to_path_buf();
+            let labels = crate::workspace::tree::folder_prefixes(root, &self.extra);
+            self.labelled = labels.into_iter().zip(self.extra.iter().cloned()).collect();
+            None
+        };
+        let include = relative.as_deref().unwrap_or(&query.include);
+        let filter = match Filter::new(&self.root, include, &query.exclude) {
             Ok(filter) => filter,
             Err(error) => {
                 let message = error.message;
@@ -263,20 +347,42 @@ impl ProjectSearch {
             }
         };
 
+        self.folder = relative.map(|relative| (relative, filter.clone()));
         self.matcher = Some(matcher);
         self.wake = Some(wake);
         let source = match mode {
             Mode::Dependencies => Source::Dependencies,
             Mode::Tree => Source::Tree(filter, query.include_ignored),
             Mode::Open(files, mut untitled) => {
-                let files = files.into_iter().filter(|path| filter.admits(path));
+                let files = files
+                    .into_iter()
+                    .filter(|path| self.admits(path, Some(&filter)));
                 if !query.include.trim().is_empty() {
                     untitled.clear();
                 }
                 Source::Open(files.collect(), untitled)
             }
         };
-        self.launch(source, Arc::new(dirty.into_iter().collect()), None);
+        let mut capture = |path: &Path| {
+            if let Some(at) = winc_backend::locate(path)
+                && let std::collections::hash_map::Entry::Vacant(entry) =
+                    self.sessions.0.entry(at.target)
+                && let Some(session) = Session::capture(entry.key())
+            {
+                entry.insert(session);
+            }
+        };
+        if let Source::Open(files, _) = &source {
+            for file in files {
+                capture(file);
+            }
+        } else {
+            capture(&self.root);
+            for (_, extra) in self.labelled.iter() {
+                capture(extra);
+            }
+        }
+        self.launch(source, dirty, None);
     }
 
     /// 清空结果并作废正在进行的搜索：版本号递增，之后到达的旧结果会被丢弃。
@@ -286,11 +392,14 @@ impl ProjectSearch {
         self.version += 1;
         self.job = None;
         self.results = Vec::new();
+        self.sessions.0.clear();
         self.query = None;
+        self.folder = None;
         self.matcher = None;
         self.wake = None;
         self.total = 0;
         self.truncated = false;
+        self.skipped_files = false;
         self.remote_failed = false;
         self.error = None;
     }
@@ -351,6 +460,7 @@ impl ProjectSearch {
                 queued,
             } = job.refresh.take().expect("刚刚检查过");
             self.truncated |= job.run.budget.truncated();
+            self.skipped_files |= job.run.budget.skipped();
             self.remote_failed |= job.run.remote_failed.load(Relaxed);
             self.job = None;
             // 已单独重搜或已排入下一批的文件不在 `files` 中，丢弃本批读到的旧结果。
@@ -366,12 +476,13 @@ impl ProjectSearch {
 
         let mut changed = !batch.is_empty();
         if changed {
-            merge_sorted(&mut self.results, &mut self.total, batch);
+            self.truncated |= merge_sorted(&mut self.results, &mut self.total, batch);
             self.version += 1;
         }
 
         if done && let Some(job) = self.job.take() {
             self.truncated |= job.run.budget.truncated();
+            self.skipped_files |= job.run.budget.skipped();
             self.remote_failed = job.run.remote_failed.load(Relaxed);
             self.version += 1;
             changed = true;
@@ -397,7 +508,7 @@ impl ProjectSearch {
                 refresh.queued.clear();
             }
             job.run.budget.mark_truncated();
-            job.run.stop();
+            job.run.budget.stop();
         }
     }
 
@@ -416,14 +527,24 @@ impl ProjectSearch {
         self.total
     }
 
-    /// 是否因结果达到 [`MAX_RESULTS`] 或调用了 [`Self::stop`] 而停止搜索，即结果不全。
+    /// 是否因结果超过 [`MAX_RESULTS`] 或调用了 [`Self::stop`] 而停止搜索，即结果不全。
     pub fn is_truncated(&self) -> bool {
         self.truncated
     }
 
+    /// 是否因文件太大而跳过了部分文件。局部重搜无法证明其他文件都搜过，整体重搜才清除标记。
+    pub fn skipped_files(&self) -> bool {
+        self.skipped_files
+    }
+
+    /// 搜索是否已有遗漏。判断能否全部替换时还要确认搜索已经结束。
+    pub fn is_incomplete(&self) -> bool {
+        self.truncated || self.skipped_files || self.remote_failed() || self.gave_up()
+    }
+
     /// 是否有远端主机上的搜索没能完成（连接中断、远端出错），其中的文件没有全部搜索到。
     pub fn remote_failed(&self) -> bool {
-        self.remote_failed
+        self.remote_failed || !self.sessions_current()
     }
 
     /// 是否有行因正则回溯过多而放弃查找，此时结果可能不全。
@@ -520,6 +641,14 @@ impl ProjectSearch {
         }
     }
 
+    /// 打开的文件需应用普通掩码；重搜已有结果时，只需防止把其他目录的文件带回结果。
+    fn admits(&self, path: &Path, unscoped: Option<&Filter>) -> bool {
+        match &self.folder {
+            Some((_, filter)) => path.starts_with(&self.root) && filter.admits(path),
+            None => unscoped.is_none_or(|filter| filter.admits(path)),
+        }
+    }
+
     /// 按当前条件立即重新搜索一个文件，并用新结果替换该文件原有的结果。
     ///
     /// 替换了其中几处之后调用，无需从头搜索。`rope` 是文档已打开且有未保存修改时的内容；
@@ -534,12 +663,20 @@ impl ProjectSearch {
             self.refresh_files([(path.to_path_buf(), None)]);
             return;
         }
+        if !self.admits(path, None) {
+            return;
+        }
         let budget = Budget::new(MAX_RESULTS);
         let mut searcher = Searcher::new(matcher, &budget);
         let mut found = match rope {
             Some(rope) => searcher.text(rope).map(|matches| (matches, false)),
+            None if self.unsaved_large.contains(path) => {
+                budget.mark_skipped();
+                None
+            }
             None => searcher.file(path),
         };
+        self.skipped_files |= budget.skipped();
         if let Some((matches, _)) = &mut found {
             self.truncated |= budget.take(matches).is_break();
         }
@@ -571,12 +708,15 @@ impl ProjectSearch {
     ///
     /// 切换分支等情况下可能一次有上千个文件变化，因此在后台搜索，结果由 [`Self::poll`] 收取。整体
     /// 搜索进行中时不处理。上一批还没搜完时把变化合并到下一批，等上一批搜完再开始。
-    /// 每批文件合计最多收 [`MAX_RESULTS`] 处。返回是否已安排搜索。
+    /// 每批文件与保留的结果合计最多收 [`MAX_RESULTS`] 处。返回是否已安排搜索。
     pub fn refresh_files(
         &mut self,
         files: impl IntoIterator<Item = (PathBuf, Option<Rope>)>,
     ) -> bool {
-        let files: Vec<_> = files.into_iter().collect();
+        let files: Vec<_> = files
+            .into_iter()
+            .filter(|(path, _)| self.admits(path, None))
+            .collect();
         if self.matcher.is_none() || files.is_empty() {
             return false;
         }
@@ -606,7 +746,7 @@ impl ProjectSearch {
             queued: HashMap::new(),
             found: Vec::new(),
         };
-        self.launch(source, Arc::new(dirty), Some(refresh));
+        self.launch(source, dirty, Some(refresh));
         true
     }
 
@@ -623,7 +763,7 @@ impl ProjectSearch {
         });
 
         if self.results.len() != before || !fresh.is_empty() {
-            merge_sorted(&mut self.results, &mut self.total, fresh);
+            self.truncated |= merge_sorted(&mut self.results, &mut self.total, fresh);
             self.version += 1;
         }
     }
@@ -634,13 +774,34 @@ fn is_under(path: &Path, paths: &HashSet<&Path>) -> bool {
     path.ancestors().any(|path| paths.contains(path))
 }
 
-/// 把一批文件的结果按路径合并进 `results`；与已有结果路径相同时，新结果排在前面。
+/// 把一批文件的结果按路径合并进 `results`，返回是否截去了超过总上限的匹配。
 ///
 /// 逐个插入时每次都要移动后面的元素，总的移动次数与文件数的平方成正比，一次搜出上万个文件时
 /// 会占用界面线程。归并只遍历一遍。
-fn merge_sorted(results: &mut Vec<FileResult>, total: &mut usize, mut batch: Vec<FileResult>) {
+fn merge_sorted(
+    results: &mut Vec<FileResult>,
+    total: &mut usize,
+    mut batch: Vec<FileResult>,
+) -> bool {
     batch.sort_by(|a, b| path_cmp(&a.relative, &b.relative));
-    *total += batch.iter().map(|f| f.matches.len()).sum::<usize>();
+    // 每批重搜有自己的预算，合并时还要扣除没有重搜的文件占用的名额。
+    let mut truncated = false;
+    batch.retain_mut(|file| {
+        let left = MAX_RESULTS.saturating_sub(*total);
+        if file.matches.len() > left {
+            truncated = true;
+            if left == 0 {
+                return false;
+            }
+            file.matches.truncate(left);
+            file.matches.shrink_to_fit();
+        }
+        *total += file.matches.len();
+        true
+    });
+    if batch.is_empty() {
+        return truncated;
+    }
     let capacity = results.len() + batch.len();
     let mut old = std::mem::replace(results, Vec::with_capacity(capacity))
         .into_iter()
@@ -654,6 +815,7 @@ fn merge_sorted(results: &mut Vec<FileResult>, total: &mut usize, mut batch: Vec
         results.push(file);
     }
     results.extend(old);
+    truncated
 }
 
 /// 按路径排序：逐级比较，每一级用自然排序。

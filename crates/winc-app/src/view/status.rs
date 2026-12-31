@@ -627,7 +627,12 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             0 | 1 => t!("hex-status-offset", offset = offset),
             n => t!("hex-status-selected", offset = offset, count = n),
         };
-        let hex = t!("editor-encoding-hex").to_owned();
+        let hex = if view.paged() {
+            t!("hex-page-label")
+        } else {
+            t!("editor-encoding-hex")
+        }
+        .to_owned();
         doc_items = vec![
             (StatusKey::Position, position, Some(StatusItem::Position)),
             (StatusKey::Encoding, hex, Some(StatusItem::Encoding)),
@@ -839,6 +844,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let left = Rect::new(bar.x, bar.y, (right - 16.0 - bar.x).max(0.0), bar.h);
     let mut x = bar.x + 14.0;
     let mut hits = std::mem::take(&mut app.hits.crumbs);
+    let mut crumb_key = None;
     hits.clear();
 
     // 远程连接（SSH / WSL / Docker）时在状态栏最左侧以胶囊完整展示主机名/IP，
@@ -898,20 +904,18 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     if doc.is_some() {
         let crumbs = app.crumbs();
         let budget = (left.right() - x - 24.0 - reserved).max(0.0);
-        // 工作区以外的文件只有一段完整路径，最多占左侧的一半。
-        let max = if crumbs.len() == 1 {
-            budget.min(half)
-        } else {
-            budget
+        // 保留工作区外路径原有的宽度限制，避免很深的依赖目录占满状态栏。
+        let root = crumbs.first().and_then(|crumb| crumb.path);
+        let max = match root {
+            Some(path) if app.editor.folder_of(path) == Some(path) => budget,
+            _ => budget.min(half),
         };
-        let names: Vec<&str> = crumbs.iter().map(|crumb| crumb.name.as_str()).collect();
-        let path = crumbs.first().is_some_and(|crumb| crumb.path.is_some());
-        let shown = crumbs::fit(frame, &names, path, size, max);
-        let used = crumbs::width(frame, &shown, size);
+        let shown = crumbs::fit(frame, &crumbs, root.is_some(), size, max);
+        crumb_key = app.crumb_key(&crumbs);
+        let start = x;
 
         for (at, part) in shown.iter().enumerate() {
             let (i, name) = (part.index, &part.name);
-            let crumb = i.map(|i| &crumbs[i]);
             if at > 0 {
                 let arrow = (
                     x + CRUMB_GAP / 2.0,
@@ -922,7 +926,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             }
 
             // 有路径的段可点击：悬停时铺按钮底色，其目录菜单打开时显示为按下状态。
-            if let Some(i) = i.filter(|_| crumb.is_some_and(|crumb| crumb.path.is_some())) {
+            if let Some(i) = i.filter(|_| crumb_key.is_some()) {
                 let w = frame.measure(Font::ui(app.fonts.ui_small), name);
                 let pill = Rect::new(x - CRUMB_PAD, bar.y + 4.0, w + 2.0 * CRUMB_PAD, bar.h - 8.0);
                 let hovered = app.pointer.hover == Hover::Crumb(i);
@@ -950,7 +954,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
         // 配置文件中光标所在的键路径：接在文件名之后，颜色较淡，放不下时从中间截短，余下的
         // 宽度不超过 `MIN_TEXT` 时不显示。
-        let room = budget - used - CRUMB_GAP;
+        let room = budget - (x - start) - CRUMB_GAP;
         if let Some(path) = app.key_path().filter(|_| room > MIN_TEXT) {
             let arrow = (
                 x + CRUMB_GAP / 2.0,
@@ -984,6 +988,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     app.status.motion = motion;
+    app.hits.crumb_key = crumb_key;
     app.hits.crumbs = hits;
     app.hits.status = status_hits;
     app.hits.status_buttons = button_hits;
@@ -994,7 +999,8 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 在状态栏所在的一行绘制 Vim 模式的命令行或查找：开头是 `:`、`/` 或 `?`，其后是输入框。
+/// 在状态栏所在的一行绘制 Vim 模式的命令行或查找：开头是 `:`、`/`、`?` 或命令的名称，
+/// 其后是输入框。
 fn draw_command_line(app: &mut App, frame: &mut Frame<'_>) {
     let Some(mut field) = app.bars.goto_input.take() else {
         return;
@@ -1004,6 +1010,12 @@ fn draw_command_line(app: &mut App, frame: &mut Frame<'_>) {
     let title = match app.bars.prompt_kind {
         crate::app::PromptKind::VimSearch { forward: true } => "/",
         crate::app::PromptKind::VimSearch { forward: false } => "?",
+        crate::app::PromptKind::VimFilter(filter) => match filter {
+            winc_vim::Filter::Select => t!("workspace-status-vim-filter-select"),
+            winc_vim::Filter::Split => t!("workspace-status-vim-filter-split"),
+            winc_vim::Filter::Keep => t!("workspace-status-vim-filter-keep"),
+            winc_vim::Filter::Remove => t!("workspace-status-vim-filter-remove"),
+        },
         _ => ":",
     };
     let start = super::ui_text(frame, app, bar.x + 14.0, bar, title, p.text, bar) + 2.0;
@@ -1026,15 +1038,11 @@ fn draw_command_line(app: &mut App, frame: &mut Frame<'_>) {
 /// `↑M`。
 fn branch_label(status: &winc_editor::git::Status) -> Option<String> {
     use winc_editor::git::Head;
-    let mut label = match status.head.as_ref()? {
+    let label = match status.head.as_ref()? {
         Head::Branch(name) => name.clone(),
         Head::Detached(oid) => format!("({oid})"),
     };
-    for count in git::track::counts(status.ahead, status.behind) {
-        label.push(' ');
-        label.push_str(&count.text);
-    }
-    Some(label)
+    Some(git::track::with_counts(label, status.ahead, status.behind))
 }
 
 /// 把 [`branch_label`] 写出的文字（其后可以接着 ` · ` 和正在做的事）拆成分支名、提交数和其余

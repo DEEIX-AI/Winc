@@ -227,3 +227,90 @@ impl Wayland {
         Some(exported)
     }
 }
+
+/// GNOME 和 Cutefish 的 `XWayland` 桥接会请求 arboard 无法应答的 UTF-8 别名。
+/// 纯文本由系统的 wl-copy 直接提供。Cutefish 上带源码高亮的复制也优先保证文本可读。
+#[cfg(all(target_os = "linux", not(test)))]
+pub(crate) fn copy_text(text: &str, highlighted: bool) -> bool {
+    enum Desktop {
+        Gnome,
+        Cutefish,
+    }
+    static DESKTOP: OnceLock<Option<Desktop>> = OnceLock::new();
+    let desktop = DESKTOP.get_or_init(|| {
+        std::env::var_os("WAYLAND_DISPLAY").filter(|s| !s.is_empty())?;
+        for key in ["XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP"] {
+            let Ok(value) = std::env::var(key) else {
+                continue;
+            };
+            for name in value.split(':') {
+                if name.eq_ignore_ascii_case("gnome") {
+                    return Some(Desktop::Gnome);
+                }
+                if name.eq_ignore_ascii_case("cutefish") {
+                    return Some(Desktop::Cutefish);
+                }
+            }
+        }
+        None
+    });
+    match desktop {
+        Some(Desktop::Cutefish) => wl_copy(text),
+        Some(Desktop::Gnome) if !highlighted => wl_copy(text),
+        _ => false,
+    }
+}
+
+/// 等待 wl-copy 接收完整文本并成功退出后，调用方才能删除剪切的选区。
+#[cfg(all(target_os = "linux", not(test)))]
+fn wl_copy(text: &str) -> bool {
+    use std::io::{ErrorKind, Write};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    // wl-copy 通过 cat 转存标准输入，两个程序都从系统目录加载。它会自动提供小写的
+    // utf-8 类型，另行指定大写的 UTF-8，使两种请求都能读取文本。
+    let Ok((mut writer, input)) = UnixStream::pair() else {
+        return false;
+    };
+    let Ok(mut child) = Command::new("/usr/bin/wl-copy")
+        .env("PATH", "/usr/bin:/bin")
+        .args(["--type", "text/plain;charset=UTF-8"])
+        .stdin(OwnedFd::from(input))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    // 写入和退出共用半秒上限。由内核等待缓冲区可写，避免大段文本按固定间隔分批发送。
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let mut remaining = text.as_bytes();
+    while !remaining.is_empty() {
+        let timeout = deadline.saturating_duration_since(Instant::now());
+        if timeout.is_zero() || writer.set_write_timeout(Some(timeout)).is_err() {
+            break;
+        }
+        match writer.write(remaining) {
+            Ok(0) => break,
+            Ok(n) => remaining = &remaining[n..],
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    if remaining.is_empty() {
+        drop(writer);
+        while Instant::now() < deadline {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) => std::thread::sleep(Duration::from_millis(2)),
+                Err(_) => break,
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
+}

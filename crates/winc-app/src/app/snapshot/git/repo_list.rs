@@ -80,6 +80,63 @@ fn nested_repositories_join_the_list_and_are_not_the_parent_s_changes() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 同名分支的筛选与签出都必须落在点击的仓库；仅筛选时不能更改当前仓库。
+#[test]
+fn merged_log_checks_out_the_branch_in_its_own_repository() {
+    use crate::app::git::log::LogTarget;
+
+    let dir = search_folder("git-log-nested-branches");
+    let Some(outer) = repo_at(&dir) else {
+        return;
+    };
+    let Some(inner) = repo_at(&dir.join("inner")) else {
+        return;
+    };
+    for repo in [&outer, &inner] {
+        git_in(repo, &["branch", "topic"]);
+    }
+    let Some(mut app) = open_shallow(&outer) else {
+        return;
+    };
+    app.run_action(Action::GitShowLog);
+    app.set_log_repositories(vec![outer.clone(), inner.clone()]);
+    let topic = |app: &App, root: &Path| {
+        app.log_branch_rows().iter().position(|line| {
+            line.root() == Some(root)
+                && app
+                    .log_branch(line)
+                    .is_some_and(|branch| branch.name == "topic")
+        })
+    };
+    git_wait(&mut app, |app| {
+        topic(app, &outer).is_some() && topic(app, &inner).is_some()
+    });
+    let row = topic(&app, &inner).unwrap();
+    app.press_log(LogTarget::BranchRow(row));
+    assert_eq!(app.git.root.as_ref(), Some(&outer));
+    assert_eq!(
+        app.log_view().unwrap().query.repository_branches,
+        [(inner.clone(), "refs/heads/topic".to_owned())]
+    );
+
+    app.checkout_log_branch_row(row);
+    git_wait(&mut app, |app| {
+        app.git
+            .branches
+            .iter()
+            .any(|b| b.current && b.name == "topic")
+    });
+    assert_eq!(app.git.root.as_ref(), Some(&inner));
+    assert!(
+        app.log_view()
+            .is_some_and(|view| view.repositories.len() == 2)
+    );
+    let head = |repo: &Path| std::fs::read_to_string(repo.join(".git/HEAD")).unwrap();
+    assert_eq!(head(&inner).trim(), "ref: refs/heads/topic");
+    assert_ne!(head(&outer), head(&inner));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn nested_repo_supports_tree_git_submenu_pull_and_log_switching() {
     use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
@@ -250,7 +307,7 @@ fn renaming_a_repository_invalidates_stale_menu_caches_and_log_follow() {
         branches: Vec::new(),
         stashes: Vec::new(),
         tags: Vec::new(),
-        recent: Vec::new(),
+        paths: Vec::new(),
         popup: None,
     });
     app.git_file_history(&repo_a.join("src/main.rs"));
@@ -372,4 +429,95 @@ fn multi_repo_push_only_pushes_checked_repositories() {
     );
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 多仓库 Git 日志中，按住 Cmd（macOS）或 Ctrl（其他平台）点击仓库下拉项或分支面板的仓库行，
+/// 直接仅选中该仓库；普通点击下拉项仍保留多选切换行为。
+#[test]
+fn cmd_click_isolates_single_log_repository() {
+    use crate::app::git::log::{LogBranchRow, LogChoice, LogPill, LogTarget};
+    use winit::keyboard::ModifiersState;
+
+    let dir = search_folder("git-log-cmd-click-repo");
+    let Some(outer) = repo_at(&dir) else {
+        return;
+    };
+    let Some(inner) = repo_at(&outer.join("inner")) else {
+        return;
+    };
+    let Some(mut app) = open_shallow(&outer) else {
+        return;
+    };
+    settle(&mut app, |app| {
+        app.git.repositories.contains(&inner) && app.git.summaries_version() > 0
+    });
+
+    app.git_show_log();
+    app.set_log_repositories(vec![outer.clone(), inner.clone()]);
+    paint(&mut app);
+
+    let cmd = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+
+    let checked = |app: &App| -> Vec<PathBuf> {
+        app.overlays
+            .picker
+            .log_choices
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                LogChoice::Repository {
+                    root,
+                    checked: true,
+                    ..
+                } => Some(root.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // 下拉框中普通点击切换勾选，不清除另一仓库。
+    app.press_log(LogTarget::Filter(LogPill::Repo));
+    let inner_row = {
+        let list = app.overlays.picker.log_choices.as_ref().unwrap();
+        list.items
+            .iter()
+            .position(|item| matches!(item, LogChoice::Repository { root, .. } if root == &inner))
+            .unwrap()
+    };
+    app.overlays.picker.selected = inner_row;
+    app.pointer.modifiers = ModifiersState::empty();
+    app.toggle_log_choice();
+    assert_eq!(checked(&app), vec![outer.clone()]);
+
+    // 按住 Cmd/Ctrl 点击下拉框中的 inner：直接只勾选 inner 并可应用。
+    app.pointer.modifiers = cmd;
+    app.toggle_log_choice();
+    assert_eq!(checked(&app), vec![inner.clone()]);
+    app.apply_log_choices();
+    assert_eq!(app.active_log_root(), Some(inner.as_path()));
+    assert!(app.log_view().unwrap().repositories.is_empty());
+
+    // 左侧分支面板中按住 Cmd/Ctrl 点击仓库行：立即仅查看该仓库。
+    app.set_log_repositories(vec![outer.clone(), inner.clone()]);
+    paint(&mut app);
+    let branch_row = app
+        .log_branch_rows()
+        .iter()
+        .position(
+            |row| matches!(row, LogBranchRow::Repository { root, .. } if root.as_ref() == &inner),
+        )
+        .expect("expected inner repository row in branches panel");
+    app.pointer.modifiers = cmd;
+    app.press_log(LogTarget::BranchRow(branch_row));
+    assert_eq!(app.active_log_root(), Some(inner.as_path()));
+    assert!(app.log_view().unwrap().repositories.is_empty());
+
+    app.pointer.modifiers = ModifiersState::empty();
+    let _ = std::fs::remove_dir_all(&dir);
 }

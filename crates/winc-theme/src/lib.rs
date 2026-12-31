@@ -27,8 +27,41 @@ use winc_core::text;
 use winc_syntax::TokenKind;
 
 /// 语法色总数和十个基础色之外可单独指定的槽位数。
-const SYNTAX_COUNT: usize = 20;
+const SYNTAX_COUNT: usize = 21;
 const EXTRA_SYNTAX_COUNT: usize = SYNTAX_COUNT - 10;
+
+/// 语法记号的字体样式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TokenStyle {
+    /// 是否使用斜体。
+    pub italic: bool,
+    /// 是否使用粗体。
+    pub bold: bool,
+}
+
+impl TokenStyle {
+    /// 既不加粗也不斜体的默认样式。
+    pub const PLAIN: Self = Self {
+        italic: false,
+        bold: false,
+    };
+
+    /// 解析以空白分隔的 `italic` / `bold` 修饰词，返回样式以及是否包含不支持的修饰词。
+    pub(crate) fn parse_flags(text: &str) -> (Self, bool) {
+        let mut style = Self::PLAIN;
+        let mut unknown = false;
+        for part in text.split_ascii_whitespace() {
+            if part.eq_ignore_ascii_case("italic") {
+                style.italic = true;
+            } else if part.eq_ignore_ascii_case("bold") {
+                style.bold = true;
+            } else {
+                unknown = true;
+            }
+        }
+        (style, unknown)
+    }
+}
 
 /// 一套界面配色，通过 `dark` 区分深色和浅色。
 ///
@@ -149,10 +182,14 @@ pub struct Palette {
     pub match_brace: Color,
     /// 光标所在的词在其他位置的出现；比选区淡得多，并与括号匹配的灰色区分开。
     pub occurrence: Color,
+    /// 语言服务器标记为写入访问的引用高亮底色。
+    pub occurrence_write: Color,
     /// 滚动条滑块的颜色，半透明，叠在卡片上。
     pub scrollbar: Color,
     /// 滚动条上标出光标所在词的其他出现所在行的颜色：不带色相的灰，和 Git 改动的蓝、绿分开。
     pub ruler_occurrence: Color,
+    /// 滚动条上标出写入访问引用所在行的颜色。
+    pub ruler_occurrence_write: Color,
     /// 滚动条上标出光标所在行的颜色。
     pub ruler_caret: Color,
     /// 鼠标悬停在滚动条上或正在拖动滚动条时，滑块的颜色。
@@ -211,8 +248,10 @@ pub struct Palette {
     pub syntax_variable: Color,
     /// 函数参数。
     pub syntax_parameter: Color,
-    /// 常量与枚举成员。
+    /// 常量、只读变量与只读属性。
     pub syntax_constant: Color,
+    /// 枚举成员。未指定时沿用常量色。
+    pub syntax_variant: Color,
     /// 命名空间、模块与包名。
     pub syntax_namespace: Color,
     /// 运算符。
@@ -223,6 +262,8 @@ pub struct Palette {
     pub syntax_attribute: Color,
     /// 字符串转义序列与字符实体。
     pub syntax_escape: Color,
+    /// 各语法槽位对应的字体样式（下标与主题文件 `syntaxStyles` 顺序一致）。
+    syntax_styles: [TokenStyle; SYNTAX_COUNT],
 
     /// 终端默认文字颜色。
     pub terminal_fg: Color,
@@ -283,7 +324,14 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 ///
 /// `min` 不大于 1，或 `fg` 与 `bg` 相同时原样返回，终端程序用相同的字色与底色隐去文字。
 pub fn readable(fg: Color, bg: Color, min: f32) -> Color {
-    if min <= 1.0 || fg == bg || contrast(fg, bg) >= min {
+    if fg == bg {
+        return fg;
+    }
+    ensure_contrast(fg, bg, min)
+}
+
+fn ensure_contrast(fg: Color, bg: Color, min: f32) -> Color {
+    if min <= 1.0 || contrast(fg, bg) >= min {
         return fg;
     }
     let lighter = luminance(fg) > luminance(bg);
@@ -400,8 +448,8 @@ struct Tokens {
     /// 浅色主题的语法色按色相压暗：在卡片底色上对比度至少 6:1，注释至少 4.5:1，否则细笔画
     /// 的彩色字在白底上显得发虚。
     syntax: [Color; 10],
-    /// 扩展语法色：变量、参数、常量、命名空间、内建、运算符、标签、属性、转义、宏；为 `None` 时
-    /// 沿用对应的基础语法色。
+    /// 扩展语法色：变量、参数、常量、命名空间、内建、运算符、标签、属性、转义、宏、枚举成员。
+    /// 未指定的颜色由 [`Tokens::resolved_syntax`] 按类别继承。
     syntax_extra: [Option<Color>; EXTRA_SYNTAX_COUNT],
     /// 终端的 16 色（黑、红、绿、黄、蓝、品红、青、白，再是各自的亮色），与所在主题的语法色
     /// 同一色系。
@@ -484,6 +532,7 @@ impl Tokens {
         let escape = pick(self.syntax_extra[8], self.syntax[4]);
         // 宏默认使用装饰器与预处理指令的颜色，和普通函数区分。
         let macro_name = pick(self.syntax_extra[9], self.syntax[7]);
+        let variant = pick(self.syntax_extra[10], constant);
         [
             self.syntax[0],
             self.syntax[1],
@@ -505,11 +554,18 @@ impl Tokens {
             attribute,
             escape,
             macro_name,
+            variant,
         ]
     }
 }
 
 impl Palette {
+    /// 危险操作的实色底，悬停时加深，确保白色文字的对比度不低于 4.5。
+    pub fn danger_fill(&self, hovered: bool) -> Color {
+        let base = ensure_contrast(opaque(self.error, self.popup_bg), self.text_on_accent, 4.5);
+        if hovered { mix(BLACK, base, 0.1) } else { base }
+    }
+
     /// 提交图车道与仓库标记共用的颜色顺序，首色为蓝色。
     pub fn git_lane(&self, color: u8) -> Color {
         const ORDER: [usize; 10] = [6, 3, 0, 7, 4, 1, 8, 5, 2, 9];
@@ -609,8 +665,10 @@ impl Palette {
             },
             match_brace: ink.alpha(if dark { 0.12 } else { 0.1 }),
             occurrence: t.accent.alpha(if dark { 0.14 } else { 0.1 }),
+            occurrence_write: t.accent.alpha(if dark { 0.28 } else { 0.22 }),
             scrollbar: ink.alpha(if dark { 0.16 } else { 0.18 }),
             ruler_occurrence: ink.alpha(if dark { 0.34 } else { 0.24 }),
+            ruler_occurrence_write: t.accent.alpha(if dark { 0.55 } else { 0.45 }),
             ruler_caret: ink.alpha(if dark { 0.55 } else { 0.45 }),
             scrollbar_active: ink.alpha(if dark { 0.32 } else { 0.36 }),
             drop_target: t.accent.alpha(if dark { 0.14 } else { 0.1 }),
@@ -670,6 +728,8 @@ impl Palette {
             syntax_attribute: syn[17],
             syntax_escape: syn[18],
             syntax_macro: syn[19],
+            syntax_variant: syn[20],
+            syntax_styles: [TokenStyle::PLAIN; SYNTAX_COUNT],
             terminal_fg: syn[0],
             terminal_preedit: t.text,
             terminal_bg: t.card,
@@ -757,6 +817,7 @@ impl Palette {
             TokenKind::Variable => self.syntax_variable,
             TokenKind::Parameter => self.syntax_parameter,
             TokenKind::Constant => self.syntax_constant,
+            TokenKind::Variant => self.syntax_variant,
             TokenKind::Namespace => self.syntax_namespace,
             TokenKind::Operator => self.syntax_operator,
             TokenKind::Interpolation => self.syntax_interpolation,
@@ -772,6 +833,42 @@ impl Palette {
             TokenKind::Warning => self.warning,
             TokenKind::Separator => self.text_dim,
         }
+    }
+
+    /// 返回语法标记 `kind` 对应的字体样式；未配置的槽位为 [`TokenStyle::PLAIN`]。
+    pub fn token_style(&self, kind: TokenKind) -> TokenStyle {
+        let index = match kind {
+            TokenKind::Text => 0,
+            TokenKind::Keyword => 1,
+            TokenKind::Type => 2,
+            TokenKind::String => 3,
+            TokenKind::Number => 4,
+            TokenKind::Comment => 5,
+            TokenKind::Function => 6,
+            TokenKind::Decorator => 7,
+            TokenKind::Property => 8,
+            TokenKind::Interpolation => 9,
+            TokenKind::Variable => 10,
+            TokenKind::Parameter => 11,
+            TokenKind::Constant => 12,
+            TokenKind::Namespace => 13,
+            TokenKind::Builtin => 14,
+            TokenKind::Operator => 15,
+            TokenKind::Tag => 16,
+            TokenKind::Attribute => 17,
+            TokenKind::Escape => 18,
+            TokenKind::Macro => 19,
+            TokenKind::Variant => 20,
+            TokenKind::Heading
+            | TokenKind::Emphasis
+            | TokenKind::Strong
+            | TokenKind::Link
+            | TokenKind::Inserted
+            | TokenKind::Deleted
+            | TokenKind::Warning
+            | TokenKind::Separator => return TokenStyle::PLAIN,
+        };
+        self.syntax_styles[index]
     }
 
     /// 返回文件类型图标：纸面上的记号表示大类，颜色表示语言；浅色配色使用较深的颜色。
@@ -932,7 +1029,7 @@ pub const TAB_INSET: f32 = (TOP_BAR - TAB_HEIGHT) / 2.0;
 pub const TAB_WIDTH_MAX: f32 = 180.0;
 /// 标签的最小宽度：文件名很短时也不窄于该宽度，留出足够的点击范围。
 pub const TAB_WIDTH_MIN: f32 = 80.0;
-/// 查找条、跳转条（单行）的高度。
+/// 跳转条和快速打开面板输入行的高度。
 pub const BAR_HEIGHT: f32 = 36.0;
 
 // 按钮尺寸：只有 `BUTTON`、`BUTTON_SMALL` 和 `TOGGLE_W`（宽度）三种，圆角均为 `RADIUS_ROW`。

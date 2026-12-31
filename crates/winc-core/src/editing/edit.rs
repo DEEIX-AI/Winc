@@ -49,6 +49,11 @@ pub enum EditKind {
     /// 连续删除（退格、向后删除，无选区）：删除的文字首尾相接、不跨行时可以和上一次合并成一个
     /// 撤销单元。
     Deleting,
+    /// 复制整行，重做时按同一方向复制行内的折叠块。
+    CopyLines {
+        /// 副本是否放在原行下方。
+        down: bool,
+    },
     /// 其他编辑，各自是独立的撤销单元。
     Other,
     /// 整体换成了另一份文本：事务不记录修改的文字，撤销、重做时由调用方换回自己保存的文本（见
@@ -63,6 +68,8 @@ pub struct Transaction {
     pub changes: Vec<Change>,
     /// 操作前的选区。
     pub before: Selection,
+    /// 撤销时是否保留零宽选区。文本对象内部为空时，端点相同的选区不代表普通光标。
+    keep_empty_before: bool,
     /// 操作后的选区。
     pub after: Selection,
     /// 多光标编辑时，操作前主选区以外的其余选区（按位置排序）；单光标时为空。
@@ -90,6 +97,7 @@ impl Transaction {
             changes,
             before,
             after,
+            keep_empty_before: false,
             extra_before: Vec::new(),
             extra_after: Vec::new(),
             kind,
@@ -109,7 +117,7 @@ impl Transaction {
     }
 
     /// 是整体替换（[`EditKind::Replaced`]）时返回版本号。
-    fn replaced_version(&self) -> Option<u64> {
+    pub fn replaced_version(&self) -> Option<u64> {
         (self.kind == EditKind::Replaced).then_some(self.version)
     }
 
@@ -1224,55 +1232,68 @@ pub fn insert_lines_above(text: &impl Lines, selection: Selection, lines: &str) 
     )
 }
 
+/// 块内的端点随正文平移。越过最后一行正文的端点表示选到了下一行行首，
+/// 要落在新的换行符之后（或文件末尾），不能沿用原来的 LF / CRLF 长度。
+fn relocate_lines(selection: Selection, end: usize, shift: isize, boundary: usize) -> Selection {
+    let map = |pos: usize| {
+        if pos > end {
+            boundary
+        } else {
+            pos.saturating_add_signed(shift)
+        }
+    };
+    Selection::new(map(selection.anchor), map(selection.head))
+}
+
 /// 返回把当前行（或选区覆盖的行）与上一行（`down` 为真时与下一行）对调的事务，选区随之移动。
 ///
 /// 行与行之间原有的换行符原样保留，不会把 CRLF 改成 LF。已在首行（向上）或末行（向下）时
 /// 返回 `None`。
 pub fn move_lines(text: &impl Lines, selection: Selection, down: bool) -> Option<Transaction> {
-    let (first, last) = selected_lines(text, selection);
+    move_line_block(text, selection, selected_lines(text, selection), down)
+}
 
-    // `neighbor` 是被对调的相邻行（上一行或下一行），`start..end` 是两段合起来的位置范围。
-    let (start, end, inserted, shift) = if down {
-        if last + 1 >= text.line_count() {
-            return None;
-        }
-        let block = text.substring(text.line_start(first), text.line_end(last));
-        let separator = text.substring(text.line_end(last), text.line_start(last + 1));
-        let neighbor = text.substring(text.line_start(last + 1), text.line_end(last + 1));
-        let shift = neighbor.chars().count() + separator.chars().count();
+/// 移动指定的行块（含首末行）。多光标分组可能包含末尾的空行，仅凭合并后的选区无法区分
+/// 该行有光标和上一行的选区止于该行行首这两种情况。
+pub fn move_line_block(
+    text: &impl Lines,
+    selection: Selection,
+    (first, last): (usize, usize),
+    down: bool,
+) -> Option<Transaction> {
+    if (down && last + 1 >= text.line_count()) || (!down && first == 0) {
+        return None;
+    }
+
+    // 交换两段正文，原地保留中间的换行符。boundary 是移动后的下一行行首。
+    let start = text.line_start(first);
+    let end = text.line_end(last);
+    let (left, right, shift, boundary) = if down {
+        let next = text.line_span(last + 1);
+        let next_end = text.line_end(last + 1);
         (
-            text.line_start(first),
-            text.line_end(last + 1),
-            format!("{neighbor}{separator}{block}"),
-            shift as isize,
+            start..end,
+            next.start..next_end,
+            (next_end - end) as isize,
+            next.end,
         )
     } else {
-        if first == 0 {
-            return None;
-        }
-        let neighbor = text.substring(text.line_start(first - 1), text.line_end(first - 1));
-        let separator = text.substring(text.line_end(first - 1), text.line_start(first));
-        let block = text.substring(text.line_start(first), text.line_end(last));
-        let shift = neighbor.chars().count() + separator.chars().count();
-        (
-            text.line_start(first - 1),
-            text.line_end(last),
-            format!("{block}{separator}{neighbor}"),
-            -(shift as isize),
-        )
+        let prev = text.line_start(first - 1)..text.line_end(first - 1);
+        let shift = -((start - prev.start) as isize);
+        let boundary = end - prev.len();
+        (prev, start..end, shift, boundary)
     };
-
-    // 选区停在下一行行首（向下移动、下一行是最后一行）时，平移后会越过文本末尾一个换行符的
-    // 长度。文本总长度不变，限制在末尾之内。
-    let moved = |pos: usize| pos.saturating_add_signed(shift).min(text.end_pos());
+    let mut inserted = text.substring(right.start, right.end);
+    inserted.push_str(&text.substring(left.end, right.start));
+    inserted.push_str(&text.substring(left.start, left.end));
     Some(Transaction::new(
         vec![Change {
-            start,
-            removed: text.substring(start, end),
+            start: left.start,
+            removed: text.substring(left.start, right.end),
             inserted,
         }],
         selection,
-        Selection::new(moved(selection.anchor), moved(selection.head)),
+        relocate_lines(selection, end, shift, boundary),
         EditKind::Other,
     ))
 }
@@ -1285,19 +1306,41 @@ pub fn copy_lines(
     down: bool,
     options: &EditOptions<'_>,
 ) -> Transaction {
-    let (first, last) = selected_lines(text, selection);
-    let block = text.substring(text.line_start(first), text.line_end(last));
+    copy_line_block(
+        text,
+        selection,
+        selected_lines(text, selection),
+        down,
+        options.line_ending,
+    )
+}
+
+/// 复制指定的行块（含首末行），行范围与选区分开传入的原因见 [`move_line_block`]。
+pub fn copy_line_block(
+    text: &impl Lines,
+    selection: Selection,
+    (first, last): (usize, usize),
+    down: bool,
+    line_ending: &str,
+) -> Transaction {
+    let end = text.line_end(last);
+    let block = text.substring(text.line_start(first), end);
 
     let (start, inserted, after) = if down {
         // 插在块末尾：插入「换行 + 块」，选区后移到副本上。
-        let inserted = format!("{}{block}", options.line_ending);
+        let inserted = format!("{line_ending}{block}");
         let offset = inserted.chars().count();
         let after = Selection::new(selection.anchor + offset, selection.head + offset);
-        (text.line_end(last), inserted, after)
+        (end, inserted, after)
     } else {
-        // 插在块之前：插入「块 + 换行」，原行下移；选区位置不变，因此落在上方的副本上。
-        let inserted = format!("{block}{}", options.line_ending);
-        (text.line_start(first), inserted, selection)
+        // 插在块之前：插入「块 + 换行」，选区落在上方的副本上。
+        let inserted = format!("{block}{line_ending}");
+        let boundary = end + line_ending.chars().count();
+        (
+            text.line_start(first),
+            inserted,
+            relocate_lines(selection, end, 0, boundary),
+        )
     };
 
     Transaction::new(
@@ -1308,7 +1351,7 @@ pub fn copy_lines(
         }],
         selection,
         after,
-        EditKind::Other,
+        EditKind::CopyLines { down },
     )
 }
 

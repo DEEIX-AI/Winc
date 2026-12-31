@@ -133,6 +133,42 @@ fn line_commands_run_once_per_group_of_lines() {
     run(&mut d, Command::MoveLines { down: true });
     assert_eq!(text(&d), "y\r\nx\r\n");
     assert_eq!(heads(&d), [3, 6]);
+    // 末尾空行上的独立光标也属于这一组，不能再向下移；向上移动应恢复原状。
+    run(&mut d, Command::MoveLines { down: true });
+    assert_eq!(text(&d), "y\r\nx\r\n");
+    run(&mut d, Command::MoveLines { down: false });
+    assert_eq!(text(&d), "x\r\n\r\ny");
+    assert_eq!(heads(&d), [0, 3]);
+
+    let mut d = doc("x\n", &[0, 2]);
+    run(&mut d, Command::CopyLines { down: true });
+    assert_eq!(text(&d), "x\n\nx\n");
+    assert_eq!(heads(&d), [3, 5]);
+}
+
+#[test]
+fn copying_folded_lines_keeps_each_block_through_undo_and_redo() {
+    for down in [false, true] {
+        let mut d = doc("a:\n    x\nend\n\nb:\n    y\nend", &[0]);
+        d.fold_lines(0, 1);
+        d.fold_lines(4, 5);
+        // 第一组选到块后的可见行行尾，第二组选到可见行行首，复制的最后一行仍被折叠。
+        let a = Selection::new(0, d.text.line_end(2));
+        let b = Selection::new(d.text.line_start(4), d.text.line_start(6));
+        d.set_selections(vec![a, b], 0);
+
+        run(&mut d, Command::CopyLines { down });
+        let folded = [(0, 1), (3, 4), (7, 8), (9, 10)];
+        assert_eq!(d.folded(), folded);
+        assert_eq!(
+            d.row_of(d.text.line_of(d.selection.head)),
+            if down { 3 } else { 1 }
+        );
+        run(&mut d, Command::Undo);
+        assert_eq!(d.folded(), [(0, 1), (4, 5)]);
+        run(&mut d, Command::Redo);
+        assert_eq!(d.folded(), folded);
+    }
 }
 
 #[test]
@@ -238,4 +274,18 @@ fn vertical_motion_and_rectangles_follow_wide_character_boundaries() {
         d.selections().0,
         [Selection::new(1, 2), Selection::new(4, 5)]
     );
+}
+
+#[test]
+fn grouped_line_move_preserves_the_trailing_line_boundary() {
+    let mut d = doc("a\nb\r\nc\nd", &[0]);
+    let before = vec![Selection::point(0), Selection::new(5, 2)];
+    d.set_selections(before.clone(), 1);
+    run(&mut d, Command::MoveLines { down: true });
+    // 覆盖反向整行选区时应保留下一行首字符 d。
+    run(&mut d, Command::Insert("X".into()));
+    assert_eq!(text(&d), "c\r\nXa\nXd");
+    run(&mut d, Command::Undo);
+    run(&mut d, Command::Undo);
+    assert_eq!(d.selections().0, before);
 }

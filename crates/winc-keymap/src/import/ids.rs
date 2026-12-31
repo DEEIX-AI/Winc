@@ -670,6 +670,11 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["workbench.action.terminal.clear"],
     ),
     (
+        TerminalRecentDirs,
+        &[],
+        &["workbench.action.terminal.goToRecentDirectory"],
+    ),
+    (
         TerminalCopy,
         &["Terminal.CopySelectedText"],
         &[
@@ -946,6 +951,11 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["editor.action.toggleRenderWhitespace"],
     ),
     (ShowOutline, &[], &["outline.focus"]),
+    (
+        ShowOpenEditors,
+        &[],
+        &["workbench.files.action.focusOpenEditorsView"],
+    ),
     (ShowPreviewSplit, &[], &["markdown.showPreviewToSide"]),
     // 终端与 Git
     (TerminalPaste, &["Terminal.Paste"], &[]),

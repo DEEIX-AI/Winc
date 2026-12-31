@@ -40,7 +40,7 @@ pub(super) struct Problem {
 
 impl App {
     /// 语言服务器模块开启，并且插件或配置提供了该语言的服务器，或官方插件仍在安装。
-    fn lsp_language(&self, doc: &Document) -> bool {
+    pub(super) fn lsp_language(&self, doc: &Document) -> bool {
         let language = doc.highlighter.language().id;
         self.lsp_enabled()
             && !self.lsp_off(language)
@@ -203,6 +203,38 @@ impl App {
             state => state,
         };
         Some((shown, total - 1))
+    }
+
+    /// 引用请求未发出时说明原因。没有配置服务器或服务器不提供引用查询时允许文本查找。
+    pub(super) fn reference_unavailable(&self) -> Option<String> {
+        if self.lsp_any(|caps| caps.references) {
+            return Some(
+                if self.name_span().is_none() {
+                    t!("editor-definition-no-name")
+                } else {
+                    t!("editor-references-failed")
+                }
+                .to_owned(),
+            );
+        }
+        let doc = self.editor.active()?;
+        if self.lsp.pending.contains_key(&doc.id) {
+            return Some(state_text(&LspState::Searching));
+        }
+        // 状态栏只显示一个服务器。必须确认其余服务器也不支持引用，才能改用文本搜索。
+        let mut keys = self.lsp.keys(doc.id).peekable();
+        let state = if keys.peek().is_some() {
+            keys.filter(|key| self.lsp_server_caps(key).is_none_or(|caps| caps.references))
+                .map(|key| self.server_state(doc, key))
+                .min_by_key(LspState::urgency)?
+        } else {
+            self.lsp_state()?.0
+        };
+        match state {
+            LspState::Unavailable | LspState::Missing | LspState::NotInstalled => None,
+            LspState::Ready(..) => Some(t!("editor-references-failed").to_owned()),
+            _ => Some(state_text(&state)),
+        }
     }
 
     /// 返回文档 `doc` 与服务器 `key` 之间的状态。
@@ -510,6 +542,10 @@ impl App {
                     .find(|(_, sent)| sent.uri == diagnostics.uri)
                     .and_then(|(&id, _)| self.editor.document(id))
                     .filter(|doc| doc.lsp_attached());
+                // 代码框拼成的文档没有对应的文件，诊断显示在代码框中。
+                if open.is_some_and(|doc| self.editor.index_of(doc.id).is_none()) {
+                    continue;
+                }
                 if let Some((doc, path)) = open.and_then(|doc| Some((doc, doc.path.clone()?))) {
                     // 文档的诊断已合并各服务器的结果，使用多个服务器的文档只列一次。
                     if !listed.insert(doc.id) {

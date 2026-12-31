@@ -34,7 +34,7 @@ impl App {
     /// 是否明确位于 shell 提示符；没有集成标记或程序请求交互模式时按未知处理。
     ///
     /// 只读当前标签的快照，不查询前台进程或访问磁盘。
-    pub(in crate::app) fn terminal_at_prompt(&self) -> bool {
+    fn terminal_at_prompt(&self) -> bool {
         self.config.terminal_shell_integration != Some(false)
             && self.terminal.tab().is_some_and(|tab| {
                 tab.is_plain_shell()
@@ -45,9 +45,15 @@ impl App {
             })
     }
 
+    /// macOS 的 ⌘ 组合键始终属于窗口，其他组合键在程序接管终端输入后失效。
+    pub(in crate::app) fn terminal_allows_chord(&self, first: Stroke) -> bool {
+        mac_command(first)
+            || self.config.terminal_application_priority != Some(true) && self.terminal_at_prompt()
+    }
+
     /// 查找当前窗口中的按键，被终端输入策略排除的命令也不占用组合键第一段。
     ///
-    /// macOS 上带 ⌘ 的组合和连按两下修饰键不会发送给程序，让出后按键只会失效，因此不参与让出。
+    /// macOS 上带 ⌘ 的快捷键和连按两下修饰键的快捷键始终由 Winc 优先处理。
     pub(in crate::app) fn lookup_shortcut(
         &self,
         stroke: Stroke,
@@ -86,9 +92,7 @@ impl App {
                 {
                     return false;
                 }
-                if binding.double_tap()
-                    || cfg!(target_os = "macos") && binding.first.mods.has(Mods::META)
-                {
+                if binding.double_tap() || mac_command(binding.first) {
                     return true;
                 }
                 // 单按 Ctrl 的开关面板键（Ctrl+J）在程序里是换行：终端应用优先时交给程序。
@@ -103,6 +107,7 @@ impl App {
                     && (!matches!(
                         action,
                         Action::ClearTerminal
+                            | Action::TerminalRecentDirs
                             | Action::ScrollTerminalTop
                             | Action::ScrollTerminalBottom
                     ) || !alternate)
@@ -150,6 +155,10 @@ impl App {
     pub(in crate::app) fn terminal_scroll_keys(&self) -> bool {
         self.config.terminal_application_priority != Some(true) && !self.terminal_alternate_screen()
     }
+}
+
+fn mac_command(stroke: Stroke) -> bool {
+    cfg!(target_os = "macos") && stroke.mods.has(Mods::META)
 }
 
 /// 是否为单按 Ctrl 加字母：终端里是发给程序的控制字符。

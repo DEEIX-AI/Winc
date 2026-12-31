@@ -119,6 +119,21 @@ fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.hits.markdown_links = links;
 }
 
+/// 把原文的字符位置换算为预览中的光标区域，供选区工具栏和插件浮窗定位。
+pub(in crate::view) fn caret_rect(app: &App, pos: usize) -> Option<Rect> {
+    let md = &app.preview.markdown;
+    let laid = md.layout.as_ref()?;
+    let rope = app.editor.active()?.text().rope()?;
+    let source = rope.char_to_byte(pos.min(rope.len_chars()));
+    let (x, y, h) = laid.caret_point(source)?;
+    Some(Rect::new(
+        laid.left + x,
+        md.area.y - md.scroll() + y,
+        1.0,
+        h,
+    ))
+}
+
 /// 在 `area`（窗口坐标，逻辑像素）里画当前文档的 Markdown 预览。
 ///
 /// 排版结果和光标位置写回 `app.preview.markdown`，可点击范围记入 `app.hits`；
@@ -271,10 +286,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     laid.left = left;
     laid.pad = pad;
     laid.set_upstream(app.live_upstream());
-    app.preview.markdown.height = laid.height + pad * 2.0;
+    app.preview.markdown.height = laid.height();
     // 可编辑的预览与编辑区相同：内容高于一屏时，最后一行下方可以滚出一段空白。
     if app.markdown_live() && app.preview.markdown.height > area.h {
-        app.preview.markdown.height += area.h * winc_layout::OVERSCROLL;
+        app.preview.markdown.height += match app.config.scroll_beyond_last_line {
+            // 排版高度已含底部留白，滚到底时仍需露出一行正文。
+            Some(true) => (area.h - pad - base * 1.5).max(0.0),
+            _ => area.h * winc_layout::OVERSCROLL,
+        };
     }
     keep_caret_still(app, still, &laid);
     app.preview.markdown.layout = Some(laid);
@@ -1015,7 +1034,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let content = app.preview.markdown.height;
     if let Some(rows) = app.markdown_find_marks() {
         use winc_layout::{MARK_LANE, Ruler};
-        let ruler = Ruler::new(area, content.round() as usize);
+        let ruler = Ruler::new(area, content.round() as usize, 0.0);
         ruler.runs(frame, MARK_LANE, rows.iter().copied(), p.search_ruler);
     }
     crate::view::draw_scrollbar(

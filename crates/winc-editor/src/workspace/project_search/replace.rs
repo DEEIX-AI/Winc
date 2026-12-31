@@ -1,9 +1,10 @@
 //! 跨文件替换：替换文档或磁盘上的文件，预览替换后的行。
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use winc_core::Lines;
-use winc_search::{Pattern, Replacement};
+use winc_search::Replacement;
 
 use super::*;
 
@@ -42,49 +43,64 @@ pub fn replace_in_document(
     in_file_search(query, replacement).replace_ranges(doc, &ranges)
 }
 
-/// 替换未打开文件中 `matches` 列出的匹配：读入内容、替换，再原子写回（先写临时文件，再改名），
-/// 返回替换的处数。
-///
-/// 一处都没有替换时不写盘。编码、BOM 和换行符保持原样；含无法解码的字节（文档只读）的文件不修改。
-///
-/// # Errors
-///
-/// 无法打开（不存在、没有权限、是二进制文件或超过大小上限）、含无法解码的字节或写入失败时返回原因。
-pub fn replace_in_file(
-    path: &Path,
-    query: &Query,
-    replacement: &str,
-    matches: &[LineMatch],
-) -> Result<usize, String> {
-    let mut doc = Document::open(DocumentId(u64::MAX), path.to_path_buf())
-        .map_err(|e| Into::<crate::Unsupported>::into(e).to_string())?;
-    let count =
-        replace_in_document(&mut doc, query, replacement, matches).map_err(str::to_owned)?;
+impl SearchSessions {
+    /// 替换未打开文件中 `matches` 列出的匹配：读入内容、替换，再原子写回（先写临时文件，再改名），
+    /// 返回替换的处数。
+    ///
+    /// 一处都没有替换时不写盘。编码、BOM 和换行符保持原样；含无法解码的字节（文档只读）的文件不修改。
+    ///
+    /// # Errors
+    ///
+    /// 无法打开（不存在、没有权限、是二进制文件或超过大小上限）、含无法解码的字节或写入失败时返回原因。
+    pub(super) fn replace_in_file(
+        &self,
+        path: &Path,
+        query: &Query,
+        replacement: &str,
+        matches: &[LineMatch],
+    ) -> Result<usize, String> {
+        let session = match winc_backend::locate(path) {
+            Some(at) => Some(
+                self.0
+                    .get(&at.target)
+                    .filter(|s| s.current())
+                    .ok_or_else(|| winc_i18n::t!("workspace-replace-all-changed").to_owned())?
+                    .clone(),
+            ),
+            None => None,
+        };
+        let mut doc = Document::open(DocumentId(u64::MAX), path.to_path_buf())
+            .map_err(|e| Into::<crate::Unsupported>::into(e).to_string())?;
+        let count =
+            replace_in_document(&mut doc, query, replacement, matches).map_err(str::to_owned)?;
 
-    if count > 0 {
-        doc.save().map_err(|e| e.to_string())?;
+        if count > 0 {
+            doc.save_current(false, session)
+                .map_err(|e| e.to_string())?;
+        }
+
+        Ok(count)
     }
 
-    Ok(count)
-}
+    /// 同时替换的远端文件数（个）。请求只是各自等待应答，取值限制的是同时留在内存中的文件内容。
+    const REPLACE_TOGETHER: usize = 4;
 
-/// 同时替换的远端文件数（个）。请求只是各自等待应答，取值限制的是同时留在内存中的文件内容。
-const REPLACE_TOGETHER: usize = 4;
-
-/// 依次用 `replace_in_file` 替换 `targets` 中的各个文件，返回各自的结果，顺序相同。
-///
-/// 其中有远端的文件时同时替换几个：每个文件的读取和保存各要等一次往返。在后台线程上调用。
-pub fn replace_in_files(
-    targets: &[ReplaceTarget],
-    query: &Query,
-    replacement: &str,
-) -> Vec<Result<usize, String>> {
-    let remote = (targets.iter()).any(|target| winc_backend::is_remote(&target.paths[0]));
-    let limit = if remote { REPLACE_TOGETHER } else { 1 };
-    crate::background::together(targets.len(), limit, |index| {
-        let ReplaceTarget { paths, matches } = &targets[index];
-        replace_in_file(&paths[0], query, replacement, matches)
-    })
+    /// 依次用 `replace_in_file` 替换 `targets` 中的各个文件，返回各自的结果，顺序相同。
+    ///
+    /// 其中有远端的文件时同时替换几个：每个文件的读取和保存各要等一次往返。在后台线程上调用。
+    pub fn replace_in_files(
+        &self,
+        targets: &[ReplaceTarget],
+        query: &Query,
+        replacement: &str,
+    ) -> Vec<Result<usize, String>> {
+        let remote = (targets.iter()).any(|target| winc_backend::is_remote(&target.paths[0]));
+        let limit = if remote { Self::REPLACE_TOGETHER } else { 1 };
+        crate::background::together(targets.len(), limit, |index| {
+            let ReplaceTarget { paths, matches } = &targets[index];
+            self.replace_in_file(&paths[0], query, replacement, matches)
+        })
+    }
 }
 
 /// 替换的一个目标：一个真实文件或一份已打开的文档，以及指向它的各个结果。
@@ -117,9 +133,9 @@ impl ReplaceTarget {
 /// 真实文件的标识，经符号链接或硬链接指向同一个文件的路径得到相同的值。
 #[derive(PartialEq, Eq, Hash)]
 enum RealFile {
-    /// 设备和 inode 编号。
-    Inode(u64, u64),
-    /// 没有 inode 编号时使用规范化后的路径。
+    /// 设备或卷的编号与文件编号。
+    Identity(Option<Target>, (u64, u64)),
+    /// 没有文件标识时使用规范化后的路径。
     Path(PathBuf),
 }
 
@@ -127,8 +143,8 @@ enum RealFile {
 fn real_files(paths: &[&Path]) -> Vec<RealFile> {
     let found = winc_backend::fs::metadata_many(paths);
     (paths.iter().zip(found))
-        .map(|(path, found)| match found.ok().and_then(|m| m.unix) {
-            Some(unix) => RealFile::Inode(unix.dev, unix.ino),
+        .map(|(path, found)| match found.ok().and_then(|m| m.identity) {
+            Some(id) => RealFile::Identity(winc_backend::locate(path).map(|at| at.target), id),
             None => RealFile::Path(crate::canonical_path(path)),
         })
         .collect()
@@ -167,7 +183,7 @@ impl ReplacedFiles {
 /// 指向它们的结果不再写盘。因 `earlier` 中的替换而过时的结果不替换，其处数随返回值给出。
 ///
 /// 在后台线程上调用，等待 `earlier` 中的替换结束。须在写入其中任何文件之前调用：保存可能更换
-/// 文件的 inode。
+/// 文件的标识。
 pub fn replace_targets(
     files: Vec<(PathBuf, Vec<LineMatch>)>,
     open: &[PathBuf],
@@ -218,48 +234,37 @@ pub fn outdated_paths(replaced: &[Arc<ReplacedFiles>], mut others: Vec<PathBuf>)
     others
 }
 
-/// 结果列表中显示的「替换后」文本：正则模式下展开分组引用。
-///
-/// 仅用于显示：在预览文本内原地展开（环视可以看到前后的字符）；展开失败时只按匹配到的那一段展开。
-/// 结果与真正替换时（按整行匹配）几乎总是相同。
-pub struct ReplacePreview {
-    template: PreviewTemplate,
+/// 结果列表中显示的替换文字。只有需要分组引用时才保留编译好的匹配器。
+pub enum ReplacePreview {
+    /// 纯文本或已处理转义的固定文字。
+    Literal(String),
+    /// 需要按结果所在位置展开分组。
+    Regex(Box<Matcher>, Replacement),
 }
 
-/// 预览用的替换模板。
-enum PreviewTemplate {
-    /// 纯文本模式：按字面替换。
-    Literal(String),
-    /// 正则模式：已编译的查询和替换模板。
-    Regex(Pattern, Replacement),
+impl ProjectSearch {
+    /// 沿用本次搜索的匹配规则。修改替换串无需重新编译查询。
+    pub fn replace_preview(&self, replacement: &str) -> Option<ReplacePreview> {
+        let matcher = self.matcher.as_ref()?;
+        let Some(regex) = matcher.template_regex() else {
+            return Some(ReplacePreview::Literal(replacement.to_owned()));
+        };
+        let template = Replacement::new(replacement, "\n", regex);
+        Some(match template.literal() {
+            Some(text) => ReplacePreview::Literal(text.to_owned()),
+            None => ReplacePreview::Regex(Box::new(matcher.clone()), template),
+        })
+    }
 }
 
 impl ReplacePreview {
-    /// 按查询条件准备替换预览：正则查询会先编译表达式并展开替换串里的转义。
-    pub fn new(query: &Query, replacement: &str) -> Self {
-        let regex = query
-            .regex
-            .then(|| Pattern::new(&query.text, !query.case_sensitive, false).ok())
-            .flatten();
-        let template = match regex {
-            Some(regex) => {
-                let template = Replacement::new(replacement, "\n", &regex);
-                PreviewTemplate::Regex(regex, template)
-            }
-            None => PreviewTemplate::Literal(replacement.to_owned()),
-        };
-
-        Self { template }
-    }
-
-    /// 返回 `line` 中字节范围 `range` 处的匹配替换之后的文本。
-    pub fn apply(&self, line: &str, range: Range<usize>) -> String {
-        match &self.template {
-            PreviewTemplate::Literal(text) => text.clone(),
-            PreviewTemplate::Regex(regex, template) => regex
-                .expand_at(line, (range.start, range.end), template)
-                .or_else(|| regex.expand_first(line.get(range)?, template))
-                .unwrap_or_else(|| template.as_str().to_owned()),
+    /// 按预览中的原文展开捕获。上下文不足时不推测匹配分支。
+    pub fn apply(&self, line: &str, range: Range<usize>) -> Option<Cow<'_, str>> {
+        match self {
+            Self::Literal(text) => Some(Cow::Borrowed(text)),
+            Self::Regex(matcher, template) => matcher
+                .expand_preview(line, (range.start, range.end), template)
+                .map(Cow::Owned),
         }
     }
 }

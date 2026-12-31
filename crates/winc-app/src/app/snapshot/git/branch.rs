@@ -96,11 +96,9 @@ fn a_failed_switch_with_nothing_to_stash_keeps_old_stashes() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 异步推送预览稍后打开对话框时仍带上选定的本地源分支，不会退回当前分支 / `HEAD`。
-/// 分支菜单里推送其他分支：确认框以该分支为源、目标是它的上游，确认后推的是它，不是 `HEAD`；
-/// 没有上游的分支发布到同名的分支并设为上游，即使没有新的提交。
+/// 推送按预览中的源和目标写入。发布新分支时设置上游，评审提交不能改写远端分支。
 #[test]
-fn pushing_another_branch_pushes_that_branch() {
+fn push_uses_the_confirmed_source_and_target() {
     use crate::app::git::branch::BranchOp;
     use crate::app::git::commit::PushIntent;
     use crate::app::git::form::{Direction, FormKind, PushSource};
@@ -157,7 +155,7 @@ fn pushing_another_branch_pushes_that_branch() {
     };
     assert_eq!(form.source, PushSource::Branch("feature".into()));
     assert_eq!(form.branch, "feature");
-    let target = (form.remote.as_str(), form.target.as_str());
+    let target = (form.remote.as_str(), dialog.name.text());
     assert_eq!(target, ("origin", "feature"));
     assert_eq!(form.commits.as_ref().unwrap().subjects, ["feature tip"]);
     // 与推送当前分支相同，可以勾选「不再询问」。
@@ -177,10 +175,30 @@ fn pushing_another_branch_pushes_that_branch() {
     };
     let publish = Direction::Push(PushIntent::Publish("origin".into()));
     assert_eq!(form.direction, publish);
-    assert_eq!(form.target, "fresh");
+    assert_eq!(dialog.name.text(), "fresh");
     press_alert(&mut app, 0);
     assert_eq!(rev(&remote, "refs/heads/fresh"), rev(&root, "fresh"));
     assert_eq!(rev(&root, "fresh@{upstream}"), rev(&root, "fresh"));
+
+    // 确认前更改配置也不能把评审提交写进远端主分支。
+    let base = rev(&remote, "refs/heads/main");
+    git_in(
+        &root,
+        &["config", "remote.origin.push", "HEAD:refs/for/main"],
+    );
+    app.git_refresh();
+    app.push_to();
+    git_in(&root, &["config", "--unset", "remote.origin.push"]);
+    press_alert(&mut app, 0);
+    assert_eq!(rev(&remote, "refs/for/main"), rev(&root, "main"));
+    assert_eq!(rev(&remote, "refs/heads/main"), base);
+
+    // 对话框打开后切换分支，不能把新分支的提交推到原目标。
+    app.git_refresh();
+    app.push_to();
+    git_in(&root, &["switch", "-q", "feature"]);
+    press_alert(&mut app, 0);
+    assert_eq!(rev(&remote, "refs/heads/main"), base);
     let _ = std::fs::remove_dir_all(&remote);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -363,6 +381,72 @@ fn push_dialog_branch_suggestions_respect_visibility_and_selection() {
     assert_eq!(app.branch_suggestions().unwrap().selected, None);
     assert!(!app.branch_suggestion_key(&Key::Named(NamedKey::Escape)));
     assert!(!app.branch_suggestion_key(&Key::Named(NamedKey::Enter)));
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&remote);
+}
+
+/// 推送对话框的主按钮只在按下并于同一按钮上松开时才触发推送；移出按钮再松开保留对话框且不推送。
+#[test]
+fn push_dialog_confirms_on_release_and_cancels_outside() {
+    use crate::app::git::branch::BranchOp;
+    use crate::app::input::context_menu::MenuCommand;
+    use winit::event::MouseButton;
+
+    let Some((mut app, root)) = git_app("git-push-release-confirm", false) else {
+        return;
+    };
+    let remote = root.with_extension("remote.git");
+    let _ = std::fs::remove_dir_all(&remote);
+    git_in(
+        root.parent().unwrap(),
+        &["init", "-q", "--bare", remote.to_str().unwrap()],
+    );
+    git_in(&root, &["add", "."]);
+    git_in(&root, &["commit", "-q", "-m", "initial"]);
+    git_in(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git_in(&root, &["push", "-q", "-u", "origin", "main"]);
+    std::fs::write(root.join("README.md"), "ahead\n").unwrap();
+    git_in(&root, &["add", "."]);
+    git_in(&root, &["commit", "-q", "-m", "ahead"]);
+    app.git_refresh();
+
+    let main = app
+        .git
+        .branches
+        .iter()
+        .position(|b| b.name == "main" && !b.remote)
+        .unwrap();
+    choose_in_branch_menu(&mut app, MenuCommand::GitBranch(BranchOp::Push, main));
+    paint(&mut app);
+
+    let layout = app.dialog_layout();
+    let confirm = (layout.confirm.x + 6.0, layout.confirm.y + 6.0);
+    let outside = (layout.card.x - 20.0, layout.card.y - 20.0);
+
+    // 按下时不立即推送。
+    app.pointer.mouse = confirm;
+    app.on_mouse_down(MouseButton::Left);
+    assert!(app.overlays.form_dialog.is_some());
+    assert!(app.overlays.form_dialog.as_ref().unwrap().running.is_none());
+
+    // 移出按钮与卡片再松开：对话框保留，不触发推送也不关闭。
+    app.pointer.mouse = outside;
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.overlays.form_dialog.is_some());
+    assert!(app.overlays.form_dialog.as_ref().unwrap().running.is_none());
+
+    // 同一按钮上按下并松开：开始推送。
+    app.pointer.mouse = confirm;
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(
+        app.overlays.form_dialog.is_none()
+            || app.overlays.form_dialog.as_ref().unwrap().running.is_some()
+    );
 
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&remote);

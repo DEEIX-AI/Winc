@@ -29,10 +29,13 @@ impl App {
             Setting::DragAndDrop => self.config.drag_and_drop != Some(false),
             Setting::AutoPair(pair) => self.config.auto_pairs.enabled(pair),
             Setting::StickyScroll => self.config.sticky_scroll != Some(false),
+            Setting::ScrollBeyondLastLine => self.config.scroll_beyond_last_line == Some(true),
             Setting::VimMode => self.config.vim_enabled == Some(true),
+            Setting::VimHelix => self.config.vim_helix == Some(true),
             Setting::VimFindBar => self.config.vim_find_bar == Some(true),
+            Setting::VimIgnoreCase => self.config.vim_ignore_case == Some(true),
+            Setting::VimSmartCase => self.config.vim_smart_case == Some(true),
             Setting::VimRelativeNumber => self.config.vim_relative_number == Some(true),
-            Setting::VimYankHighlight => self.config.vim_yank_highlight != Some(0),
             Setting::InsertSpaces => self.config.insert_spaces != Some(false),
             Setting::WordWrap => self.config.word_wrap == Some(true),
             Setting::AlignColumns => self.config.align_columns != Some(false),
@@ -52,8 +55,9 @@ impl App {
             Setting::ItalicComments => self.italic_comments(),
             Setting::WheelZoom => self.config.wheel_zoom != Some(false),
             Setting::HttpResponseBeside => self.config.http_split_response == Some(true),
-            Setting::OpenPlacesBeside => self.config.open_places_beside != Some(false),
+            Setting::OpenPlacesBeside => self.places_open_beside_on_click(),
             Setting::Outline => self.config.outline != Some(false),
+            Setting::OpenEditors => self.open_editors_enabled(),
             Setting::LineNumbers => self.line_numbers_shown(),
             Setting::DiffInline => self.config.diff_inline == Some(true),
             Setting::DiffAlign => self.config.diff_align_unchanged == Some(true),
@@ -72,14 +76,17 @@ impl App {
             Setting::SmoothScrolling => self.smooth_scrolling(),
             Setting::CompactFolders => self.config.compact_folders != Some(false),
             Setting::TreeDetails => self.tree_details(),
+            Setting::TreeGitStatus => self.config.tree_show_git_status != Some(false),
             Setting::TreeStickyScroll => self.config.tree_sticky_scroll != Some(false),
             Setting::TreeIndentGuides => self.config.tree_show_indent_guides != Some(false),
             Setting::ExpandLongNames => !self.long_names_in_tooltip(),
             Setting::AutoReveal => self.auto_reveal(),
             Setting::ConfirmDragAndDrop => self.config.confirm_drag_and_drop != Some(false),
+            Setting::ConfirmDelete => self.config.confirm_delete != Some(false),
             Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::MarkdownFitTables => self.config.markdown_fit_tables == Some(true),
+            Setting::MarkdownAutoSpacing => self.config.markdown_auto_spacing == Some(true),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers != Some(false),
             Setting::MarkdownStrictBreaks => self.config.markdown_strict_breaks == Some(true),
             Setting::MarkdownFrontVertical => self.config.markdown_front_vertical == Some(true),
@@ -121,7 +128,9 @@ impl App {
             Setting::RemoteModule => self.remote_enabled(),
             Setting::PluginsModule => self.plugins_enabled(),
             Setting::PluginCheckUpdates => self.config.plugins_check_updates != Some(false),
-            Setting::Plugin(index) | Setting::PluginHeader(index) => self.plugin_on(index),
+            Setting::Plugin(index) | Setting::PluginHeader(index) => {
+                self.plugin_on(index) || self.plugin_tools_only(index)
+            }
             Setting::PluginOwnSettings(plugin) => self.plugin_settings_own(plugin),
             Setting::PluginFilePage(_, row) => (self.settings.listed.plugin_file_page(row))
                 .is_some_and(|line| self.state.file_page_on(&line.plugin, &line.page)),
@@ -135,6 +144,7 @@ impl App {
             Setting::ExplorerMenu => self.settings.integration.menu,
             Setting::FileAssociations => self.settings.integration.types,
             Setting::TerminalCursorBlinking => self.terminal_cursor_blinks(),
+            Setting::TerminalBoldIsBright => self.config.terminal_bold_is_bright == Some(true),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select == Some(true),
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close != Some(false),
             Setting::TerminalRestoreSession => self.config.terminal_restore_session != Some(false),
@@ -165,14 +175,14 @@ impl App {
         self.settings_set_switch(Setting::Outline, !self.switch_on(Setting::Outline));
     }
 
-    pub(super) fn settings_set_switch(&mut self, setting: Setting, on: bool) {
+    pub(in crate::app) fn settings_set_switch(&mut self, setting: Setting, on: bool) {
         if !on && matches!(setting, Setting::PluginsModule) {
             self.after_page_messages(None, None, |app| {
                 app.apply_switch(Setting::PluginsModule, false)
             });
             return;
         }
-        self.apply_switch(setting, on);
+        self.with_settings_fold(setting, |app| app.apply_switch(setting, on));
     }
 
     fn apply_switch(&mut self, setting: Setting, on: bool) {
@@ -180,6 +190,9 @@ impl App {
             return;
         }
         self.vim_forget_option(setting);
+        let open_editors_was_shown =
+            setting == Setting::OpenEditors && !on && self.open_editors_tab_shown();
+        let outline_was_shown = setting == Setting::Outline && !on && self.outline_tab_shown();
         match setting {
             Setting::TrimTrailingWhitespace => {
                 self.config.files_trim_trailing_whitespace = Some(on)
@@ -214,14 +227,28 @@ impl App {
             Setting::DragAndDrop => self.config.drag_and_drop = Some(on),
             Setting::AutoPair(pair) => self.config.auto_pairs.set(pair, Some(on)),
             Setting::StickyScroll => self.config.sticky_scroll = Some(on),
+            Setting::ScrollBeyondLastLine => {
+                self.config.scroll_beyond_last_line = Some(on);
+                self.clamp_text_scroll();
+            }
             Setting::VimMode => {
                 self.config.vim_enabled = Some(on);
                 self.vim_apply_config();
             }
+            Setting::VimHelix => {
+                self.config.vim_helix = Some(on);
+                self.vim_apply_config();
+            }
             Setting::VimFindBar => self.config.vim_find_bar = Some(on),
+            Setting::VimIgnoreCase => {
+                self.config.vim_ignore_case = Some(on);
+                self.vim_apply_config();
+            }
+            Setting::VimSmartCase => {
+                self.config.vim_smart_case = Some(on);
+                self.vim_apply_config();
+            }
             Setting::VimRelativeNumber => self.config.vim_relative_number = Some(on),
-            // 关闭记为 0 毫秒，打开恢复默认的时长。
-            Setting::VimYankHighlight => self.config.vim_yank_highlight = (!on).then_some(0),
             Setting::InsertSpaces => self.config.insert_spaces = Some(on),
             Setting::WordWrap => self.config.word_wrap = Some(on),
             Setting::AlignColumns => {
@@ -255,6 +282,14 @@ impl App {
             Setting::HttpResponseBeside => self.config.http_split_response = Some(on),
             Setting::OpenPlacesBeside => self.config.open_places_beside = Some(on),
             Setting::Outline => self.config.outline = Some(on),
+            Setting::OpenEditors => {
+                self.config.open_editors = Some(on);
+                self.panels.open_editors.visible = on;
+                self.panels.open_editors.motion = None;
+                if on {
+                    self.panels.open_editors.collapsed = false;
+                }
+            }
             Setting::LineNumbers => self.config.line_numbers = Some(on),
             Setting::DiffInline => self.config.diff_inline = Some(on),
             Setting::DiffAlign => self.config.diff_align_unchanged = Some(on),
@@ -273,13 +308,16 @@ impl App {
             Setting::SmoothScrolling => self.config.smooth_scrolling = Some(on),
             Setting::CompactFolders => self.config.compact_folders = Some(on),
             Setting::TreeDetails => self.config.tree_show_details = Some(on),
+            Setting::TreeGitStatus => self.config.tree_show_git_status = Some(on),
             Setting::TreeStickyScroll => self.config.tree_sticky_scroll = Some(on),
             Setting::TreeIndentGuides => self.config.tree_show_indent_guides = Some(on),
             Setting::AutoReveal => self.config.tree_auto_reveal = Some(on),
             Setting::ConfirmDragAndDrop => self.config.confirm_drag_and_drop = Some(on),
+            Setting::ConfirmDelete => self.config.confirm_delete = Some(on),
             Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
             Setting::RemoteImages => self.config.markdown_remote_images = Some(on),
             Setting::MarkdownFitTables => self.config.markdown_fit_tables = Some(on),
+            Setting::MarkdownAutoSpacing => self.config.markdown_auto_spacing = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
             Setting::MarkdownStrictBreaks => self.config.markdown_strict_breaks = Some(on),
             Setting::MarkdownFrontVertical => self.config.markdown_front_vertical = Some(on),
@@ -370,6 +408,10 @@ impl App {
                 self.settings.integration = crate::shell_integration::read();
             }
             Setting::TerminalCursorBlinking => self.config.terminal_cursor_blinking = Some(on),
+            Setting::TerminalBoldIsBright => {
+                self.config.terminal_bold_is_bright = Some(on);
+                self.terminal_theme_changed();
+            }
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select = Some(on),
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close = Some(on),
             Setting::TerminalRestoreSession => self.config.terminal_restore_session = Some(on),
@@ -409,19 +451,46 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::Minimap | Setting::LineNumbers | Setting::StatusBar | Setting::Outline
+            Setting::Minimap
+                | Setting::MarkdownAutoSpacing
+                | Setting::LineNumbers
+                | Setting::StatusBar
+                | Setting::Outline
+                | Setting::OpenEditors
         ) {
             self.relayout();
         }
-        // 关掉大纲时焦点在大纲上的，交给文件树（大纲在辅助栏中时交给编辑区）。
-        if setting == Setting::Outline && !on && self.focus == Focus::Outline {
-            let docked = self.config.outline_position.unwrap_or_default();
-            let focus = if docked == winc_config::OutlinePosition::Sidebar {
-                Focus::Tree
-            } else {
-                Focus::Editor
-            };
-            self.set_focus(focus);
+        if setting == Setting::OpenEditors {
+            if on && self.open_editors_docked() {
+                self.show_open_editors_tab();
+            } else if !on {
+                self.panels.open_editors.in_panel = false;
+                if open_editors_was_shown {
+                    let dock = self.aux_tab_dock(crate::app::AuxTab::OpenEditors);
+                    self.after_aux_tab_closed(dock);
+                }
+            }
+        }
+        // 关掉大纲时清理辅助栏标签并把焦点移出大纲。
+        if setting == Setting::Outline {
+            if on && self.outline_docked() {
+                self.show_outline_tab();
+            } else if !on {
+                self.panels.outline.in_panel = false;
+                if outline_was_shown {
+                    let dock = self.aux_tab_dock(crate::app::AuxTab::Outline);
+                    self.after_aux_tab_closed(dock);
+                }
+                if self.focus == Focus::Outline {
+                    let docked = self.config.outline_position.unwrap_or_default();
+                    let focus = if docked == winc_config::OutlinePosition::Sidebar {
+                        Focus::Tree
+                    } else {
+                        Focus::Editor
+                    };
+                    self.set_focus(focus);
+                }
+            }
         }
         if matches!(setting, Setting::DiffInline | Setting::DiffAlign) {
             self.apply_diff_layout();

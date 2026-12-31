@@ -6,7 +6,6 @@
 
 use super::*;
 use crate::app::{StickyRow, place_sticky_rows, sticky_limit};
-use winc_theme::SCROLLBAR_HIT;
 
 use super::super::editor::{draw_pinned_rows, draw_pinned_shadow, pinned_height};
 
@@ -59,7 +58,8 @@ pub(super) fn draw(
         draw_side(app, frame, view, parts, scroll.x, *side, rows);
         let pane = parts.panes[*side].rect;
         // 右侧留出滚动条的拖动区域。
-        let width = (body.right() - SCROLLBAR_HIT - pane.x).clamp(0.0, pane.w.max(0.0));
+        let width =
+            (body.right() - app.layout.scrollbar_hit() - pane.x).clamp(0.0, pane.w.max(0.0));
         pinned.extend(rows.iter().map(|row| {
             let band = Rect::new(pane.x, pane.y + row.y, width, lh).intersect(pane);
             (band, DiffTarget::Sticky(*side, row.line))
@@ -165,9 +165,11 @@ fn draw_side(
 ) {
     let pane = parts.panes[side];
     let source = view.side(side);
+    let source_doc = app.diff_shown_document(view, side);
     let tab_width = app.editor.active_tab_width();
     let origin_x = pane.text.x + DIFF_TEXT_PAD - scroll_x;
-    let (mut chars, mut tokens, mut number) = (Vec::new(), Vec::new(), String::new());
+    let (mut chars, mut tokens, mut merged, mut number) =
+        (Vec::new(), Vec::new(), Vec::new(), String::new());
     let hovered =
         |row: &StickyRow| app.pointer.hover == Hover::Diff(DiffTarget::Sticky(side, row.line));
     draw_pinned_rows(
@@ -185,6 +187,9 @@ fn draw_side(
             draw_line_number(app, frame, &pane, line, baseline, &mut number);
             line_chars(source, line, &mut chars);
             source.highlighter.known_tokens(line, &mut tokens);
+            if let Some(doc) = source_doc {
+                app.overlay_highlight_line(doc, line, 0, chars.len(), &mut tokens, &mut merged);
+            }
             draw_glyphs(
                 app, frame, &chars, &tokens, origin_x, baseline, tab_width, pane.text,
             );

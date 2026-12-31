@@ -17,6 +17,7 @@ pub mod git;
 pub mod hex;
 mod navigation;
 pub mod panes;
+mod paths;
 mod plugin_events;
 pub mod proxy;
 mod tools;
@@ -49,19 +50,26 @@ pub use editing::folding::{FinishWrap, Fold, FoldCommand, Folds, LineWindow, Wra
 pub use editing::long_lines::LineSpan;
 pub use editing::modal::{ModalLine, ModalPattern};
 pub use editing::search::{
-    FIRST_SLICE as FIRST_SEARCH_SLICE, MAX_MATCHES, SLICE as SEARCH_SLICE, Search, TextSearch,
+    FIRST_SLICE as FIRST_SEARCH_SLICE, MAX_MATCHES, PreparedReplacement, ReplaceAll, ReplaceAllJob,
+    ReplaceConfirmation, SLICE as SEARCH_SLICE, Search, TextSearch, literal_query,
 };
 pub use editing::{paste, scopes, snippet};
 pub use navigation::bookmarks::{BookmarkMap, Bookmarks};
 pub use navigation::{bookmarks, definition, goto, keypath, links, symbols, usages};
+pub use paths::{
+    canonical_path, display_name, display_path, file_language, file_name, given_path, rebase,
+    respell, same_folder,
+};
 pub use tools::{ai, format, host, http, latex, remote_env, shell, wsl};
-pub use winc_search::{DEFAULT_EXCLUDE, Filter as PathFilter, Rules, rules_for, set_exclude};
+pub use winc_search::{
+    DEFAULT_EXCLUDE, Filter as PathFilter, Rules, read_lines, rules_for, set_exclude,
+};
 pub use workspace::copying::Copying;
 pub use workspace::picker::{FileIndex, IndexedFile, MAX_RESULTS as PICKER_MAX_RESULTS};
 pub use workspace::project_search::{
     FileResult, LineMatch, MAX_RESULTS, MAX_THREADS as MAX_SEARCH_THREADS, ProjectSearch, Query,
-    ReplacePreview, ReplaceTarget, ReplacedFiles, Untitled, outdated_paths, replace_in_document,
-    replace_in_files, replace_targets, untitled_id, untitled_key,
+    ReplacePreview, ReplaceTarget, ReplacedFiles, SearchSessions, Untitled, outdated_paths,
+    replace_in_document, replace_targets, untitled_id, untitled_key,
 };
 pub use workspace::prompt::{
     MAX_PROMPT_BYTES, MAX_PROMPT_FILES, Prompt, PromptFile, prompt, prompt_folder_paths,
@@ -69,11 +77,10 @@ pub use workspace::prompt::{
 pub use workspace::tree::{
     DirEntry, DirFetch, DirFetched, DirListing, DirScan, EXPAND_DIRS, Entry, EntryKind, Expansion,
     FolderLinks, Listing, Workspace, copy_entry, create_at, list_dir, list_dir_with, move_at,
-    natural_cmp, rename_at, segment_name, sort_entries,
+    natural_cmp, new_entry_path, rename_at, segment_name, sort_entries,
 };
 pub use workspace::watch::{Changes, Watcher, rest_after};
 
-use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 /// 编辑器状态：打开的文档和工作区。
@@ -81,6 +88,8 @@ pub struct Editor {
     /// 已打开的文档：前一段是前台窗格的标签，按标签栏中的顺序排列（见 [`Self::tabs`]）；其后是
     /// 只在其他窗格里打开的文档和仅供差异视图编辑的文档。
     pub documents: Vec<Document>,
+    /// 不显示的文档，由插件页面中的代码框拼成，仅供语言服务器使用，不保存也不列出。
+    pub hidden: Vec<Document>,
     /// 活动标签在 `documents` 中的下标（从 0 起），在前台窗格的标签之内。
     pub active: Option<usize>,
     /// 编辑区的窗格。
@@ -115,7 +124,9 @@ pub struct Editor {
     pub bookmarks: BookmarkMap,
     /// 未打开文件中折叠的块，键为文件的规范路径；打开文件时移入文档，关闭标签时取回。
     pub folds: FoldMap,
-    /// 各类可预览的文件读取完成时采用的显示方式（[`Editor::finish_load`]），按
+    /// 已关闭文件的撤销历史，同一个文件再次打开时交还给文档。
+    closed: document::closed::ClosedHistories,
+    /// 各类文档打开或新建时采用的显示方式（[`Editor::apply_default_preview`]），按
     /// [`PreviewKind::ALL`] 的顺序；默认为源代码。
     pub preview_defaults: [PreviewMode; PreviewKind::ALL.len()],
     plugin_events: Option<Box<plugin_events::Events>>,
@@ -128,12 +139,15 @@ pub struct Editor {
     language_defaults: Option<LanguageDefaults>,
     /// 用户在配置中指定的缩进默认值（`editor.insertSpaces`、`editor.tabWidth`）。
     indent_defaults: (Option<bool>, Option<usize>),
+    /// 新建未命名文件的默认编码（`files.encoding`，默认 UTF-8）。
+    default_encoding: Encoding,
 }
 
 impl Default for Editor {
     fn default() -> Self {
         Self {
             documents: Vec::new(),
+            hidden: Vec::new(),
             active: None,
             panes: panes::Panes::default(),
             workspace: None,
@@ -141,13 +155,14 @@ impl Default for Editor {
             align_columns: true,
             render_controls: true,
             advance: winc_core::text::Advance::GRID,
-            tab_width: 4,
+            tab_width: Self::DEFAULT_TAB_WIDTH,
             diff_unified: false,
             diff_aligned: false,
             diff_collapse: true,
             diff_indent_heuristic: true,
             bookmarks: BookmarkMap::new(),
             folds: FoldMap::new(),
+            closed: Default::default(),
             preview_defaults: [PreviewMode::Source; PreviewKind::ALL.len()],
             plugin_events: None,
             retiring_plugins: None,
@@ -156,11 +171,15 @@ impl Default for Editor {
             file_associations: None,
             language_defaults: None,
             indent_defaults: (None, None),
+            default_encoding: Encoding::Utf8,
         }
     }
 }
 
 impl Editor {
+    /// 未指定缩进宽度时，一个 Tab 字符占用的列数。
+    pub const DEFAULT_TAB_WIDTH: usize = 4;
+
     /// 当前标签对应的文档；没有打开任何标签时返回 `None`。
     pub fn active(&self) -> Option<&Document> {
         self.active.and_then(|i| self.documents.get(i))
@@ -184,14 +203,24 @@ impl Editor {
         self.documents.iter().position(|d| d.id == id)
     }
 
-    /// 按标识查找文档，文档不必是活动标签；没有时返回 `None`。
-    pub fn document(&self, id: DocumentId) -> Option<&Document> {
-        self.documents.iter().find(|d| d.id == id)
+    /// 依次返回全部文档，不显示的文档在最后。
+    pub fn every(&self) -> impl Iterator<Item = &Document> {
+        self.documents.iter().chain(&self.hidden)
     }
 
-    /// 按标识查找文档的可变借用，文档不必是活动标签；没有时返回 `None`。
+    /// 同 [`Self::every`]，返回可变借用。
+    pub fn every_mut(&mut self) -> impl Iterator<Item = &mut Document> {
+        self.documents.iter_mut().chain(&mut self.hidden)
+    }
+
+    /// 按标识查找文档，文档不必是活动标签，也可以不显示，没有时返回 `None`。
+    pub fn document(&self, id: DocumentId) -> Option<&Document> {
+        self.every().find(|d| d.id == id)
+    }
+
+    /// 按标识查找文档的可变借用，文档不必是活动标签，也可以不显示，没有时返回 `None`。
     pub fn document_mut(&mut self, id: DocumentId) -> Option<&mut Document> {
-        self.documents.iter_mut().find(|d| d.id == id)
+        self.every_mut().find(|d| d.id == id)
     }
 
     /// 返回工作区根目录；没有打开目录时返回 `None`。
@@ -235,7 +264,13 @@ impl Editor {
     /// 新开的标签尚未读取（[`Document::pending`]），由调用方在后台读取（[`Editor::begin_load`]）。
     /// 换成文档路径的写法（[`Self::document_path`]）后与已打开文档相同时切换到已有标签。
     pub fn open_tab(&mut self, path: &Path) -> usize {
-        let index = self.open_pending(path);
+        let index = self.open_document_pending(path);
+        self.activate_document(index)
+    }
+
+    /// 新文档或其他窗格的文档须先加入当前标签栏，加入时下标可能改变。
+    fn activate_document(&mut self, index: usize) -> usize {
+        let index = self.bring(index);
         self.active = Some(index);
         index
     }
@@ -281,8 +316,7 @@ impl Editor {
     /// 使用已核对的文档路径打开标签，不再解析符号链接。
     pub fn open_resolved(&mut self, path: &Path) -> usize {
         let index = self.pending_at(path.to_owned(), None);
-        self.active = Some(index);
-        index
+        self.activate_document(index)
     }
 
     fn pending_at(&mut self, canonical: PathBuf, opened_path: Option<PathBuf>) -> usize {
@@ -338,13 +372,16 @@ impl Editor {
     /// 标签已读取或 `index` 越界时返回 `None`。
     pub fn begin_load(&self, index: usize) -> Option<LoadJob> {
         let doc = self.documents.get(index).filter(|d| d.is_pending())?;
+        let path = doc.path.as_ref()?;
         Some(LoadJob {
             id: doc.id,
-            path: doc.path.clone()?,
+            path: path.clone(),
+            closed: self.closed.snapshot(path),
             as_text: doc.reads_as_text(),
             hex: doc.reads_as_hex(),
             encoding: doc.chosen_encoding(),
             new: doc.reads_as_new(),
+            recovery: doc.recovery.clone(),
             progress: ReadProgress::default(),
         })
     }
@@ -361,6 +398,10 @@ impl Editor {
         if !doc.is_pending() || doc.path.as_deref() != Some(loaded.path.as_path()) {
             return None;
         }
+        // 会话中的普通读取可能早于增量备份挂接。不能让旧结果抢先覆盖待恢复标签。
+        if !loaded.matches_recovery(doc) {
+            return None;
+        }
         // 读取发出之后才由命令行给出的标签（见 `open_tab_or_new`）同样按新文件换入。
         let new = (loaded.new || doc.reads_as_new()) && loaded.opened.creatable();
         let mut fresh = match new {
@@ -368,19 +409,36 @@ impl Editor {
             false => Document::from_opened(loaded.id, loaded.path, loaded.opened),
         };
         fresh.keep_chosen(loaded.encoding);
+        let read_encoding = fresh.encoding;
         if let Some(types) = &self.file_associations {
             fresh.update_language(Some(types));
         }
-        // 可预览的文件按该类文件最近一次选择的方式显示。
-        let kind = fresh.preview_kind();
-        let mode = kind.map_or(PreviewMode::Source, |k| self.preview_defaults[k as usize]);
-        if mode != PreviewMode::Source {
-            fresh.set_preview_mode(mode);
-        }
         adopt_bookmarks(&mut self.bookmarks, &mut fresh);
         adopt_folds(&mut self.folds, &mut fresh, self.tab_width);
+        self.closed.restore(&mut fresh, read_encoding);
         replace_document(doc, fresh, self.file_associations.as_deref());
+        if let Some(backup) = loaded.recovery {
+            if loaded.recovered {
+                self.finish_incremental_recovery(index, &backup);
+            } else {
+                doc.recovery = Some(backup);
+            }
+        }
+        // 先还原文件的语言，再按最终识别的文档类型选取视图。
+        self.apply_default_preview(index);
         Some(index)
+    }
+
+    /// 文档初次打开或新建并确定语言后设置视图。切回已有标签时保留该标签自己的选择。
+    pub fn apply_default_preview(&mut self, index: usize) {
+        if let Some(doc) = self.documents.get_mut(index)
+            && let Some(kind) = doc.preview_kind()
+        {
+            let mode = self.preview_defaults[kind as usize];
+            if doc.preview_mode() != mode {
+                doc.set_preview_mode(mode);
+            }
+        }
     }
 
     /// 当前标签尚未读取时读入文件，返回是否已读取；见 [`Editor::load`]。
@@ -410,9 +468,13 @@ impl Editor {
     }
 
     /// 把第 `index` 个标签换成它的文件的十六进制视图（尚未读取，读取见 [`Editor::begin_load`]），
-    /// 返回是否换了；没有对应的文件、已经是十六进制视图时不换。
+    /// 返回是否换了。没有对应文件时不换，已有十六进制视图仅在读取失败后允许重试。
     pub fn show_hex(&mut self, index: usize) -> bool {
-        let Some(doc) = self.documents.get_mut(index).filter(|d| d.hex.is_none()) else {
+        let Some(doc) = self
+            .documents
+            .get_mut(index)
+            .filter(|d| d.hex.as_ref().is_none_or(|v| v.failure().is_some()))
+        else {
             return false;
         };
         let Some(path) = doc
@@ -608,9 +670,7 @@ impl Editor {
         mut view: diff_view::DiffView,
         except: Option<DocumentId>,
     ) -> usize {
-        view.set_unified(self.diff_unified);
-        view.aligned = self.diff_aligned;
-        view.set_collapse(self.diff_collapse, 0);
+        view.arrange(self.diff_unified, self.diff_aligned, self.diff_collapse);
         self.apply_file_types(&mut view);
         let index = slot.filter(|&id| Some(id) != except).and_then(|id| {
             self.documents
@@ -809,7 +869,7 @@ impl Editor {
         self.refresh_languages()
     }
 
-    /// 按用户的扩展名设置和当前窗口的文件类型重新识别语言，返回是否有文档的语言发生变化。
+    /// 按用户和当前窗口的文件类型设置重新识别语言，返回是否有文档的语言发生变化。
     pub fn refresh_languages(&mut self) -> bool {
         let mut changed = false;
         for doc in &mut self.documents {
@@ -875,16 +935,15 @@ impl Editor {
             return;
         };
         let pair = view.file_pair.as_ref().map(|pair| pair.paths[1].as_path());
-        let name = (view.file_path().or(pair))
-            .and_then(file_name)
-            .map(Cow::into_owned);
+        let detected = view.file_path().or(pair).map(|path| {
+            let path = winc_backend::native_lossy(path);
+            (winc_syntax::detect(&path), types.detect(&path, ""))
+        });
         for side in 0..2 {
             let side = view.side_mut(side);
             let current = side.highlighter.language();
-            let language = match &name {
-                Some(name) if std::ptr::eq(current, winc_syntax::detect(name)) => {
-                    types.detect(name, "")
-                }
+            let language = match detected {
+                Some((base, language)) if std::ptr::eq(current, base) => language,
                 _ => current,
             };
             if !std::ptr::eq(language, current) || types.registry(language).is_some() {
@@ -893,7 +952,7 @@ impl Editor {
         }
     }
 
-    /// 按文件名 `name` 和首行重新识别文档 `id` 的语言，返回识别结果；没有这个文档时只按文件名。
+    /// 按路径或文件名 `name` 重新识别文档 `id` 的语言。文档已打开时也检查首行。
     pub fn redetect_document_language(
         &mut self,
         id: DocumentId,
@@ -902,19 +961,21 @@ impl Editor {
         let types = self.file_associations.as_deref();
         match self.documents.iter_mut().find(|doc| doc.id == id) {
             Some(doc) => {
-                doc.reset_detected_language(name, types);
+                doc.reset_detected_language(Some(name), types);
                 doc.highlighter.language()
             }
-            None => self.detect_language(name),
+            None => types
+                .unwrap_or(winc_syntax::FileAssociations::empty())
+                .detect(name, ""),
         }
     }
 
-    /// 在当前窗口中按文件名识别语言。
-    pub fn detect_language(&self, name: &str) -> &'static winc_syntax::Language {
+    /// 在当前窗口中按文件所在主机上的路径识别语言。
+    pub fn detect_language(&self, path: &Path) -> &'static winc_syntax::Language {
         self.file_associations
             .as_deref()
             .unwrap_or(winc_syntax::FileAssociations::empty())
-            .detect(name, "")
+            .detect(&winc_backend::native_lossy(path), "")
     }
 
     /// 将当前文档改用指定的语言，并采用该窗口注册的词法规则。
@@ -929,16 +990,7 @@ impl Editor {
         let Some(doc) = self.active.and_then(|index| self.documents.get_mut(index)) else {
             return false;
         };
-        let Some(name) = doc
-            .path
-            .as_deref()
-            .and_then(file_name)
-            .map(Cow::into_owned)
-            .or_else(|| doc.untitled_name.clone())
-        else {
-            return false;
-        };
-        doc.reset_detected_language(&name, self.file_associations.as_deref())
+        doc.reset_detected_language(None, self.file_associations.as_deref())
     }
 
     /// 重查文件类型。没有窗口级设置时沿用文档当前语言。
@@ -991,10 +1043,28 @@ impl Editor {
 
     /// 新建一个未命名的空文档并插入到当前活动标签右侧，同时切换到该标签，返回标签序号（从 0 起）。
     pub fn new_untitled(&mut self) -> usize {
-        let id = self.allocate_id();
-        let index = self.insert_tab_at(Document::empty(id), self.next_to_active());
+        let doc = self.untitled_document();
+        let index = self.insert_tab_at(doc, self.next_to_active());
         self.active = Some(index);
         index
+    }
+
+    /// 创建采用默认保存编码的未命名文档，供插入标签前填入内容。
+    pub fn untitled_document(&mut self) -> Document {
+        let mut doc = Document::empty(self.allocate_id());
+        if self.default_encoding != Encoding::Utf8 && self.default_encoding.writable() {
+            doc.encoding = self.default_encoding;
+        }
+        doc
+    }
+
+    /// 设置新建未命名文件的默认保存编码（`files.encoding`）。
+    pub fn set_default_encoding(&mut self, encoding: Encoding) {
+        self.default_encoding = if encoding.writable() {
+            encoding
+        } else {
+            Encoding::Utf8
+        };
     }
 
     /// 新建一个带初始内容与标题的可编辑未命名文档并插入到当前活动标签右侧，返回标签序号（从 0 起）。
@@ -1053,6 +1123,11 @@ impl Editor {
         Some(self.forget(index))
     }
 
+    /// 留下已关闭的 `document` 的撤销历史：同一个文件再次打开且内容没有变化时接着使用。
+    pub fn keep_history(&mut self, document: &mut Document) {
+        self.closed.keep(document);
+    }
+
     /// 从 `documents` 去掉第 `index` 个文档，书签存入 [`Self::bookmarks`]，折叠的块存入
     /// [`Self::folds`]。
     fn forget(&mut self, index: usize) -> Document {
@@ -1095,7 +1170,7 @@ impl Editor {
         );
     }
 
-    /// 同步文件树的移动结果，远端文件使用工作线程核实的目标。
+    /// 同步文件树的移动结果，使用工作线程核实的本机文件版本或远端目标。
     pub fn moved_to(&mut self, from: &Path, destination: &winc_backend::fs::Destination) {
         let to = destination.path.as_path();
         // `opened_path` 是文件树中的写法，直接与 `from`、`to` 比较。
@@ -1111,12 +1186,7 @@ impl Editor {
             .map(|(parent, name)| parent.join(name));
         Document::detach_replaced(&mut self.documents, &from, &to);
         for doc in &mut self.documents {
-            doc.moved_under(
-                &from,
-                &to,
-                destination.resolved.as_ref(),
-                source_dir.as_deref(),
-            );
+            doc.moved_under(&from, &to, destination, source_dir.as_deref());
             let opened = doc.opened_path.as_deref();
             if let Some(path) = opened.and_then(|p| rebase(p, tree_from, tree_to)) {
                 doc.opened_path = (doc.path.as_ref() != Some(&path)).then_some(path);
@@ -1141,6 +1211,7 @@ impl Editor {
                 self.folds.insert(new, folds);
             }
         }
+        self.closed.rename(&from, &to);
     }
 
     /// 返回所有文件的书签（键为路径）：未打开文件的书签加上已打开文档的书签。
@@ -1150,14 +1221,11 @@ impl Editor {
     pub fn all_bookmarks(&self) -> BookmarkMap {
         let mut all = self.bookmarks.clone();
         for doc in &self.documents {
-            if let Some(path) = &doc.path
-                && doc.unsupported.is_none()
-                && !doc.is_pending()
-            {
+            if let Some(path) = doc.bookmark_path() {
                 if doc.bookmarks().is_empty() {
                     all.remove(path);
                 } else {
-                    all.insert(path.clone(), doc.bookmarks().clone());
+                    all.insert(path.to_path_buf(), doc.bookmarks().clone());
                 }
             }
         }
@@ -1263,23 +1331,13 @@ fn stash_annotations(bookmarks: &mut BookmarkMap, folds: &mut FoldMap, document:
     }
 }
 
-/// 返回 `from` 改名为 `to` 后路径 `path` 的新路径。
-///
-/// `path` 位于 `from` 之下（或等于 `from`）时返回 `to` 之下的对应路径；否则返回 `None`。
-pub fn rebase(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
-    let rest = path.strip_prefix(from).ok()?;
-    Some(if rest.as_os_str().is_empty() {
-        to.to_path_buf()
-    } else {
-        to.join(rest)
-    })
-}
-
 /// 读取一个尚未读取的标签对应的文件，由 [`Editor::begin_load`] 创建。
 #[derive(Debug)]
 pub struct LoadJob {
     id: DocumentId,
     path: PathBuf,
+    /// 上次关闭时随撤销历史保留的原文，读取后核对。
+    closed: Option<ropey::Rope>,
     /// 是否把图片和二进制文件也按文本读入（「以文本方式打开」）。
     as_text: bool,
     /// 是否打开成十六进制视图。
@@ -1288,6 +1346,7 @@ pub struct LoadJob {
     encoding: Option<Encoding>,
     /// 文件不存在时是否成为新文件（见 [`Editor::open_tab_or_new`]）。
     new: bool,
+    recovery: Option<std::sync::Arc<backup::Backup>>,
     progress: ReadProgress,
 }
 
@@ -1304,7 +1363,7 @@ impl LoadJob {
 
     /// 读取文件；耗时与文件大小成正比，在后台线程上调用。
     pub fn run(self) -> LoadedFile {
-        let opened = if self.hex {
+        let mut opened = if self.hex {
             Document::read_hex(&self.path)
         } else {
             Document::read(
@@ -1314,12 +1373,27 @@ impl LoadJob {
                 Some(&self.progress),
             )
         };
-        self.with_opened(opened)
+        let Some(backup) = &self.recovery else {
+            return self.with_opened(opened);
+        };
+        let recovered = opened.recover_incremental(backup, &self.path, &self.progress);
+        self.loaded(opened, recovered)
     }
 
-    /// 将已读取的文件交给读取任务对应的标签。
-    pub fn with_opened(self, opened: Opened) -> LoadedFile {
+    /// 将已读取的文件交给读取任务对应的标签。需要增量恢复时只能用 [`Self::run`]，
+    /// [`Editor::finish_load`] 不会用缺少恢复结果的预读替换待恢复标签。
+    pub fn with_opened(mut self, mut opened: Opened) -> LoadedFile {
+        if let Some(text) = self.closed.take() {
+            opened.reuse_text(text);
+        }
+        self.recovery = None;
+        self.loaded(opened, false)
+    }
+
+    fn loaded(self, opened: Opened, recovered: bool) -> LoadedFile {
         LoadedFile {
+            recovery: self.recovery,
+            recovered,
             opened,
             id: self.id,
             path: self.path,
@@ -1337,9 +1411,19 @@ pub struct LoadedFile {
     encoding: Option<Encoding>,
     /// 文件不存在时是否成为新文件（见 [`Editor::open_tab_or_new`]）。
     new: bool,
+    recovery: Option<std::sync::Arc<backup::Backup>>,
+    recovered: bool,
 }
 
 impl LoadedFile {
+    fn matches_recovery(&self, doc: &Document) -> bool {
+        match (&self.recovery, &doc.recovery) {
+            (Some(job), Some(current)) => std::sync::Arc::ptr_eq(job, current),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     /// 读到的文件已不存在时返回它的路径：调用方据此清理别处记着的这个文件。
     pub fn missing(&self) -> Option<&Path> {
         self.opened.missing().then_some(self.path.as_path())
@@ -1385,115 +1469,6 @@ fn replace_document(
     fresh.plugin_watch = slot.plugin_watch.take();
     fresh.plugin_changed();
     *slot = fresh;
-}
-
-/// 返回路径的最后一段（文件名或目录名），远端路径按远端的写法；没有最后一段（如根目录）时
-/// 返回 `None`。
-pub fn file_name(path: &Path) -> Option<Cow<'_, str>> {
-    if let Some(remote) = winc_backend::locate(path) {
-        let name = remote.name();
-        return (!name.is_empty()).then(|| String::from_utf8_lossy(name).into_owned().into());
-    }
-    path.file_name().map(|name| name.to_string_lossy())
-}
-
-/// 返回用于显示的名称：路径的最后一段（见 [`file_name`]）；没有最后一段时返回整个路径，
-/// 远端的根目录显示为 `目标:/`。
-pub fn display_name(path: &Path) -> Cow<'_, str> {
-    file_name(path).unwrap_or_else(|| match winc_backend::locate(path) {
-        Some(_) => winc_backend::display(path).unwrap_or_default().into(),
-        None => path.to_string_lossy(),
-    })
-}
-
-/// 返回用于显示的路径。
-///
-/// 位于 `root` 之下时返回相对路径；位于用户主目录（环境变量 `HOME`）之下时返回 `~/…`；
-/// 其余情况返回完整路径。远端主机上的路径不在 `root` 之下时写成 `目标:/路径`。
-pub fn display_path(path: &Path, root: Option<&Path>) -> String {
-    if let Some(relative) = root.and_then(|root| winc_backend::relative_lossy(path, root)) {
-        return relative;
-    }
-    if let Some(remote) = winc_backend::display(path) {
-        return remote;
-    }
-
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from)
-        && let Ok(relative) = path.strip_prefix(&home)
-    {
-        return format!("~/{}", relative.display());
-    }
-
-    path.display().to_string()
-}
-
-/// 返回 `path` 打开时记录的写法：绝对路径，按字面消去 `.` 和 `..`，不解开符号链接。
-///
-/// 相对路径相对于进程的当前目录；远端主机上的路径原样返回。不访问文件系统。
-pub fn given_path(path: &Path) -> PathBuf {
-    if winc_backend::is_remote(path) {
-        return path.to_path_buf();
-    }
-    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => _ = out.pop(),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-/// 把真实路径 `path` 换成目录 `given`（真实路径为 `real`）的写法；换不了时返回 `None`。
-///
-/// `path` 在 `real` 下时直接换前缀。否则取 `given` 与 `real` 末尾相同的各段之前的部分作为链接
-/// 两端（`/var/x` 与 `/private/var/x` 是 `/var` 与 `/private/var`），换前缀后解开符号链接仍是
-/// `path` 才采用：链接也可能只指向 `real` 本身，不涉及它的上级。
-pub fn respell(path: &Path, given: &Path, real: &Path) -> Option<PathBuf> {
-    let join = |base: &Path, rest: &Path| match rest.as_os_str().is_empty() {
-        true => base.to_path_buf(),
-        false => base.join(rest),
-    };
-    if let Ok(rest) = path.strip_prefix(real) {
-        return Some(join(given, rest));
-    }
-    let (mut link, mut target) = (given, real);
-    while link.file_name().is_some() && link.file_name() == target.file_name() {
-        (link, target) = (link.parent()?, target.parent()?);
-    }
-    let candidate = join(link, path.strip_prefix(target).ok()?);
-    let same = winc_config::files::canonicalize(&candidate).is_ok_and(|c| c == path);
-    same.then_some(candidate)
-}
-
-/// `a` 与 `b` 是否为同一个目录：写法相同，或解开符号链接后相同。
-///
-/// 写法不同时访问文件系统；任一路径无法规范化时按不同处理。
-pub fn same_folder(a: &Path, b: &Path) -> bool {
-    a == b
-        || winc_config::files::canonicalize(a)
-            .is_ok_and(|a| winc_config::files::canonicalize(b).is_ok_and(|b| a == b))
-}
-
-/// 返回规范化后的绝对路径，解析符号链接（例如 macOS 上 `/var` 解析为 `/private/var`）。
-///
-/// 文件不存在时，规范化其所在目录并保留原文件名，使占位标签的路径也能与已有路径比较；
-/// 所在目录同样无法规范化时返回原路径，只去掉 Windows 上不必要的 `\\?\` 前缀，与文件建立之后的
-/// 写法一致。
-pub fn canonical_path(path: &Path) -> PathBuf {
-    if let Ok(canonical) = winc_config::files::canonicalize(path) {
-        return canonical;
-    }
-
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => winc_config::files::canonicalize(parent).map_or_else(
-            |_| winc_config::files::simplify_verbatim(path.to_path_buf()),
-            |parent| parent.join(name),
-        ),
-        _ => path.to_path_buf(),
-    }
 }
 
 #[cfg(test)]
