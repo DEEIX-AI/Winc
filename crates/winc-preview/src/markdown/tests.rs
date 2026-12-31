@@ -327,3 +327,53 @@ fn html_table_cells_keep_mermaid_blocks_and_code_runs() {
             .all(|w| w[0].range.end <= w[1].range.start)
     );
 }
+
+#[test]
+fn svg_html_elements_become_images() {
+    let cases = [
+        // 写成一行的紧凑写法，以及根元素单独占一行的写法。
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"><text>Hi</text></svg>",
+        "<svg width=\"8\" height=\"8\">\n  <title>图标</title>\n  <path d=\"M0 0h8v8z\"/>\n</svg>",
+    ];
+    for svg in cases {
+        for text in [format!("{svg}\n"), format!("前\n\n{svg}\n\n后\n")] {
+            let doc = parse(&text);
+            let inline = doc
+                .blocks
+                .iter()
+                .find_map(|block| match block {
+                    Block::Paragraph(inline) if !inline.images.is_empty() => Some(inline),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{text:?} 中没有图片：{:?}", doc.blocks));
+            // 块末尾的换行与 HTML 块中的其他文字一样合并成一个空格。
+            assert_eq!(inline.text.trim_end(), IMAGE_MARK.to_string(), "{text:?}");
+            assert_eq!(inline.images.len(), 1, "{text:?}");
+            let (is_svg, bytes) = crate::image::decode_data_url(&inline.images[0].url)
+                .unwrap_or_else(|| panic!("{text:?} 的地址不是图片"));
+            assert!(is_svg);
+            assert_eq!(std::str::from_utf8(&bytes).unwrap(), svg, "{text:?}");
+            // 元素里的文字不显示成正文。
+            for block in &doc.blocks {
+                if let Block::Paragraph(inline) = block {
+                    assert!(!inline.text.contains("Hi"), "{text:?}");
+                    assert!(!inline.text.contains("图标"), "{text:?}");
+                }
+            }
+            assert!(
+                doc.leaves
+                    .windows(2)
+                    .all(|w| w[0].range.end <= w[1].range.start),
+                "{text:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unfinished_svg_html_keeps_its_text() {
+    // 没有 `</svg>` 的半个元素按普通标签处理，其中的文字照旧显示。
+    let doc = parse("<svg width=\"8\" height=\"8\"><text>Hi</text>\n");
+    assert_eq!(paragraph(&doc.blocks[0]).text, "Hi");
+    assert!(paragraph(&doc.blocks[0]).images.is_empty());
+}

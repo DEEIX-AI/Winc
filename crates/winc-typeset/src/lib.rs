@@ -46,6 +46,7 @@ mod math;
 mod memo;
 mod raw;
 mod slice;
+mod svg;
 mod table;
 mod words;
 
@@ -1117,10 +1118,15 @@ impl Cx<'_, '_> {
             Block::Paragraph(inline) => self.flow(inline, x, y, width, para, &mut out.items),
             Block::Heading(level, inline) => self.heading(*level, inline, x, y, width, env, out),
             Block::Code { lang, text, map } => {
-                let diagram = (lang == "mermaid")
-                    .then(|| self.diagram(text, x, y, width, env, &mut out.items))
-                    .flatten();
-                diagram.unwrap_or_else(|| {
+                // `` ```mermaid `` 图、`` ```svg `` 图按图排版，写错时按代码块显示源码。
+                let picture = if lang == "mermaid" {
+                    self.diagram(text, x, y, width, env, &mut out.items)
+                } else if svg::is_svg(lang) {
+                    self.svg(text, x, y, width, env, &mut out.items)
+                } else {
+                    None
+                };
+                picture.unwrap_or_else(|| {
                     self.code(
                         lang,
                         text,

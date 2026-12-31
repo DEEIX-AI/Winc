@@ -547,6 +547,9 @@ struct Builder<'s> {
     linked: Vec<Range<usize>>,
     /// 上一个块结束时是否有延续到其后的 HTML 状态（见 [`Builder::link_open_html`]）。
     html_open: bool,
+    /// 已经作为一张图片排入的 `<svg>` 元素之后的原文位置：其中的标签和文字不再逐个处理，
+    /// 见 [`Builder::svg`]。
+    svg_skip: Option<usize>,
 }
 
 impl Builder<'_> {
@@ -1222,6 +1225,7 @@ pub mod numbers;
 pub mod paragraph;
 pub mod resize;
 mod sections;
+pub mod svg;
 pub use list::{ListItems, OrderedList, split_list_items};
 pub use parse_options::{Options, SoftBreaks};
 pub use sections::Section;

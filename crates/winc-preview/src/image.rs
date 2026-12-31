@@ -71,6 +71,33 @@ pub fn decode_data_url(url: &str) -> Option<(bool, Vec<u8>)> {
     (bytes.len() <= DATA_URL_MAX && !bytes.is_empty()).then_some((is_svg, bytes))
 }
 
+/// 把内嵌图片 `bytes` 写成 `data:` 地址（标准 base64），与 [`decode_data_url`] 相对。
+///
+/// 用于把文件里内嵌的图片源码（Markdown 预览中的 `` ```svg `` 代码块）交给按地址读图的一方，
+/// 由它照常解码、缓存、按显示大小绘制。
+pub fn encode_data_url(mime: &str, bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let digit = |n: u32, shift: u32| TABLE[(n >> shift & 63) as usize] as char;
+    // 每 3 个字节写成 4 个字符，末尾不足 3 个字节时补 `=`。
+    let mut url = String::with_capacity(12 + mime.len() + bytes.len().div_ceil(3) * 4);
+    url.push_str("data:");
+    url.push_str(mime);
+    url.push_str(";base64,");
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        url.push(digit(n, 18));
+        url.push(digit(n, 12));
+        url.push(if chunk.len() > 1 { digit(n, 6) } else { '=' });
+        url.push(if chunk.len() > 2 { digit(n, 0) } else { '=' });
+    }
+    url
+}
+
 /// 解析 `data:image/...` 的头部与负载，返回 `(是否为 image/svg+xml, 是否 base64, 负载切片)`。
 fn parse_data_url_meta(url: &str) -> Option<(bool, bool, &str)> {
     let rest = url
