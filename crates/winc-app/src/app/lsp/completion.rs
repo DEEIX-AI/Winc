@@ -99,7 +99,7 @@ struct List {
     incomplete: bool,
     /// 是否已包含语言服务器的应答结果。
     has_lsp: bool,
-    /// 触发字符收到完整空应答，或输入后没有匹配的服务器候选，需要补一次普通查询。
+    /// 收到完整空应答，或触发字符后的输入没有匹配的服务器候选，需要补一次普通查询。
     retry_after_trigger: bool,
     /// 候选按服务器给出的顺序字段排列。
     items: Vec<CompletionItem>,
@@ -349,7 +349,9 @@ impl App {
                             .then(|| typed.to_owned())
                     });
                     let quote = after.as_deref() == Some("\"") && self.is_manifest(cursor.doc);
-                    if trigger.is_some() || quote || cursor.head > cursor.start {
+                    let import =
+                        after.as_deref() == Some(" ") && python_import_completion(doc, cursor);
+                    if trigger.is_some() || quote || import || cursor.head > cursor.start {
                         let trigger = if let Some(trigger) = trigger {
                             CompletionTrigger::Character(trigger)
                         } else {
@@ -622,7 +624,7 @@ impl App {
             encoding,
             incomplete,
             has_lsp: true,
-            retry_after_trigger: triggered && empty_reply,
+            retry_after_trigger: !incomplete && empty_reply,
             resolved: vec![false; items.len()],
             items,
             sources,
@@ -1215,6 +1217,39 @@ fn completion_position(doc: &Document) -> Position {
 
 fn identifier_char(ch: char) -> bool {
     ch.is_alphanumeric() || matches!(ch, '_' | '$')
+}
+
+/// 光标位于 Python 的 `from <module> import ` 名称位置时返回 true。
+fn python_import_completion(doc: &Document, cursor: Cursor) -> bool {
+    if doc.highlighter.language().id != "python" {
+        return false;
+    }
+    let Some(rope) = doc.text().rope() else {
+        return false;
+    };
+    let line = rope.char_to_line(cursor.head);
+    if doc.highlighter.known_quoted(line).unwrap_or(false) {
+        return false;
+    }
+    let start = rope.line_to_char(line);
+    let Some(prefix) = rope.get_slice(start..cursor.head) else {
+        return false;
+    };
+    let prefix = prefix.to_string();
+    if !prefix.ends_with([' ', '\t']) {
+        return false;
+    }
+    let words: Vec<&str> = prefix
+        .trim_end_matches([' ', '\t'])
+        .split_whitespace()
+        .collect();
+    words.len() == 3
+        && words[0] == "from"
+        && words[2] == "import"
+        && !words[1].is_empty()
+        && words[1]
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '.'))
 }
 
 /// 返回候选筛选文字在文本中的起点（字符位置）。

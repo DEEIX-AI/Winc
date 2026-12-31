@@ -77,8 +77,8 @@ pub(super) struct PluginState {
 }
 
 impl List {
-    /// 触发字符处的完整列表没有匹配的服务器候选时，补查标识符本身。
-    /// 插件和片段的命中不影响此判断，普通查询的完整应答不再触发补查。
+    /// 完整列表没有匹配当前输入的服务器候选时，补查标识符本身；收到完整空应答后继续输入
+    /// 也会补查。插件和片段的命中不影响此判断，普通查询得到候选后不再触发补查。
     pub(super) fn refresh_after_input(
         &mut self,
         current: Cursor,
@@ -87,14 +87,14 @@ impl List {
         if current.revision == self.cursor.revision {
             return None;
         }
-        if self.trigger_character && self.has_lsp && current.head > current.start {
+        if self.has_lsp && current.head > current.start {
             let from_server = |hit: &Hit| match hit {
                 Hit::LanguageServer(row) => {
                     matches!(self.sources.get(row.index), Some(Source::Server(..)))
                 }
                 _ => false,
             };
-            if !self.incomplete && !hits.iter().any(from_server) {
+            if self.trigger_character && !self.incomplete && !hits.iter().any(from_server) {
                 self.retry_after_trigger = true;
             }
             if self.retry_after_trigger {

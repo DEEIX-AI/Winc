@@ -512,3 +512,88 @@ fn completion_is_applied_at_every_cursor() {
     app.refresh_completion_before_key();
     assert!(app.lsp.completion.list.is_none());
 }
+
+/// Python 的 from ... import 后输入空格时服务器不声明空格触发字符，仍应在导入名称位置请求补全。
+#[test]
+fn python_from_import_space_requests_completion() {
+    use winc_editor::Command;
+
+    let requests_after_space = |line: &str| {
+        let mut app = App::for_test(Default::default(), Default::default());
+        app.new_file();
+        let doc = app.editor.active_mut().unwrap();
+        doc.path = Some(std::env::temp_dir().join("main.py"));
+        doc.set_language("main.py");
+        doc.attach_lsp(1, PositionEncoding::Utf16, winc_lsp::SyncKind::Full)
+            .unwrap();
+        app.focus = crate::app::Focus::Editor;
+        app.run(Command::Insert(line.into()));
+        let cursor = app.completion_cursor().unwrap();
+        app.lsp.completion.seen = Some(cursor.position());
+        app.run(Command::Insert(" ".into()));
+        app.lsp_completion_tick(Instant::now());
+        app.lsp.completion.due.take().map(|(_, trigger)| trigger)
+    };
+    for (line, expected) in [
+        ("from abc import", true),
+        ("    from . import", true),
+        ("from abc import ABC", false),
+        ("import abc", false),
+        ("x = 'from abc import", false),
+        ("# from abc import", false),
+    ] {
+        assert_eq!(
+            requests_after_space(line),
+            expected.then_some(CompletionTrigger::Invoked),
+            "{line}"
+        );
+    }
+}
+
+/// Vue 模板首次补全可能返回完整的空列表；继续输入单词时要再查一次，而不是一直筛选空列表。
+#[test]
+fn empty_completion_reply_is_queried_again_as_the_word_grows() {
+    use winc_editor::Command;
+
+    let mut app = App::for_test(Default::default(), Default::default());
+    app.new_file();
+    let doc = app.editor.active_mut().unwrap();
+    doc.path = Some(std::env::temp_dir().join("App.vue"));
+    doc.set_language("App.vue");
+    doc.attach_lsp(1, PositionEncoding::Utf16, winc_lsp::SyncKind::Full)
+        .unwrap();
+    app.focus = crate::app::Focus::Editor;
+    app.run(Command::Insert("m".into()));
+    let cursor = app.completion_cursor().unwrap();
+    app.lsp.completion.seen = Some(cursor.position());
+    let empty = Completion {
+        incomplete: false,
+        items: Vec::new(),
+    };
+    app.lsp_completion_result(vec![(completion_server(), PositionEncoding::Utf16, empty)]);
+
+    app.run(Command::Insert("a".into()));
+    app.lsp_completion_tick(Instant::now());
+    assert_eq!(
+        app.lsp.completion.due.take().map(|(_, trigger)| trigger),
+        Some(CompletionTrigger::Invoked)
+    );
+
+    let items = Completion {
+        incomplete: false,
+        items: vec![CompletionItem::new("mangoCount".into())],
+    };
+    app.lsp_completion_result(vec![(completion_server(), PositionEncoding::Utf16, items)]);
+    assert!(
+        app.preview
+            .markdown
+            .suggest
+            .hits
+            .iter()
+            .any(|hit| { matches!(hit, Hit::LanguageServer(row) if row.label == "mangoCount") })
+    );
+
+    app.run(Command::Insert("n".into()));
+    app.lsp_completion_tick(Instant::now());
+    assert!(app.lsp.completion.due.is_none());
+}
