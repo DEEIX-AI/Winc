@@ -303,6 +303,9 @@ pub static ENTRIES: &[Entry] = &[
     action("R", Modes::N, Action::Replace),
     action("<C-a>", Modes::N, Action::Increment),
     action("<C-x>", Modes::N, Action::Decrement),
+    // 可视模式的 g 前缀将次数用作相邻两处修改之间的差值。
+    action("g<C-a>", Modes::V, Action::IncrementSequence),
+    action("g<C-x>", Modes::V, Action::DecrementSequence),
     // 滚动。
     scroll("<C-e>", Scrolling::LineDown),
     scroll("<C-y>", Scrolling::LineUp),

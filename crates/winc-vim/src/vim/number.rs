@@ -5,8 +5,10 @@
 
 use winc_core::{Change, Lines};
 
-use super::{Shared, Vim};
+use super::{Extent, Shared, Vim, VisualKind, block, operate};
 use crate::host::Host;
+use crate::motion::Want;
+use crate::operator::{self, Region};
 use crate::parser::Command;
 use crate::text;
 
@@ -204,7 +206,11 @@ pub(super) fn added(text: &impl Lines, pos: usize, by: u64, subtract: bool) -> O
     let line = text::line_of(text, pos);
     let start = text.line_start(line);
     let chars: Vec<char> = text.line_content(line).slice().chars().collect();
-    let found = find(&chars, pos - start)?;
+    add_in(&chars, start, pos - start, by, subtract)
+}
+
+fn add_in(chars: &[char], start: usize, col: usize, by: u64, subtract: bool) -> Option<Change> {
+    let found = find(chars, col)?;
     let old = &chars[found.start..found.end];
     Some(Change {
         start: start + found.start,
@@ -214,6 +220,88 @@ pub(super) fn added(text: &impl Lines, pos: usize, by: u64, subtract: bool) -> O
 }
 
 impl Vim {
+    /// 在字符、整行或块选区内执行 Vim 9 的 `[count]g<C-A>` 或 `[count]g<C-X>`。
+    ///
+    /// 从选区顶部开始，每行只修改选中部分内的第一个数。第一次修改加上或减去 `count`，第二次
+    /// 用 `2 * count`，依此类推。默认次数为一，选中部分没有数字的行不占用序列中的一项。
+    /// 例如对三行 `10` 执行 `2g<C-A>` 得到 `12`、`14`、`16`，执行 `2g<C-X>` 则得到
+    /// `8`、`6`、`4`。数的进制、符号与写法沿用普通模式的数字修改规则。
+    ///
+    /// 按块选择时以显示列取每行的范围，`$` 使每行的选区延伸到各自行尾。命令结束后回到普通
+    /// 模式，光标落在选区起点。一条命令只产生一次撤销，`.` 使用原来的选区范围和步长重做。
+    pub(super) fn add_sequence(
+        &mut self,
+        shared: &mut Shared,
+        host: &mut impl Host,
+        command: Command,
+        subtract: bool,
+    ) {
+        let Some(visual) = self.visual else {
+            return;
+        };
+        if self.blocked(host) {
+            return;
+        }
+
+        let text = host.text();
+        let to_end = self.want == Want::End;
+        let (rows, extent): (Vec<_>, _) = if visual.kind == VisualKind::Block {
+            let block = block::block_of(host, visual, to_end, self.columns.take());
+            let rows = block::rows_of(host, block)
+                .into_iter()
+                .map(|row| (row.from, row.to))
+                .collect();
+            let extent = Extent {
+                kind: VisualKind::Block,
+                lines: block.last - block.first + 1,
+                cells: if to_end {
+                    usize::MAX
+                } else {
+                    block.right - block.left + 1
+                },
+            };
+            (rows, extent)
+        } else {
+            let linewise = visual.kind == VisualKind::Line;
+            let range =
+                operator::visual_region(host, visual.anchor, visual.cursor, linewise, false);
+            let rows = (range.first..=range.last)
+                .map(|line| {
+                    let start = text.line_start(line);
+                    let end = text.line_end(line);
+                    match range.region {
+                        Region::Chars { from, to } => (start.max(from), end.min(to)),
+                        _ => (start, end),
+                    }
+                })
+                .collect();
+            (rows, operate::extent_of(host, visual, linewise, to_end))
+        };
+
+        let at = rows[0].0;
+        let step = command.count.map_or(1, u64::from);
+        let mut amount = step;
+        let mut changes = Vec::new();
+        for (from, to) in rows {
+            // 仅解析选中的字符。块边界切开数字时，也只改边界内的数字片段。
+            let chars: Vec<char> = text.substring(from, to).chars().collect();
+            if let Some(change) = add_in(&chars, from, 0, amount, subtract) {
+                changes.push(change);
+                amount = amount.wrapping_add(step);
+            }
+        }
+
+        self.end_visual(host);
+        let first_line = text::line_of(host.text(), at);
+        // 步长按从上到下计算，再按从后到前的顺序一次提交修改，避免前一行变长后使后续位置偏移。
+        changes.reverse();
+        if self.edit(host, changes, at, first_line) {
+            // 数列命令没有找到数时，也能在别处用 `.` 重复。
+            self.remember(shared, command, Some(extent));
+        }
+        self.settle(host, at);
+    }
+
     /// `Ctrl-A`、`Ctrl-X`：把光标处或其后的数加上或减去次数，光标移到结果的最后一位。
     pub(super) fn add(
         &mut self,

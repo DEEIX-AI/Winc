@@ -37,6 +37,8 @@ fn per_cursor(command: Command) -> bool {
                 | Action::JoinLinesRaw
                 | Action::Increment
                 | Action::Decrement
+                | Action::IncrementSequence
+                | Action::DecrementSequence
                 | Action::Repeat
                 | Action::InsertSelection
                 | Action::AppendSelection

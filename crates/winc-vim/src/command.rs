@@ -392,6 +392,10 @@ pub enum Action {
     Increment,
     /// `Ctrl-X`：光标处或其后的数减去次数。
     Decrement,
+    /// `[count]g<C-A>`：从上到下，依次给每个有数字的选中行加上一次、两次、三次 `count`。
+    IncrementSequence,
+    /// `[count]g<C-X>`：从上到下，依次从每个有数字的选中行减去一次、两次、三次 `count`。
+    DecrementSequence,
     /// `m{标记}`：把光标的位置记为标记。
     SetMark,
     /// `Ctrl-O`：回到跳转历史中的上一个位置。

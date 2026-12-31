@@ -104,6 +104,61 @@ fn errors_are_reported_and_leave_the_text_alone() {
 }
 
 #[test]
+fn visual_number_sequences_only_change_the_first_selected_number_per_row() {
+    for (text, keys, expected, caret) in [
+        (
+            "1 90\nnone\n1 90\n1 90",
+            "VG2g<C-a>",
+            "3 90\nnone\n5 90\n7 90",
+            (0, 0),
+        ),
+        (
+            "a 10 90\nx\na 10 90\na 10 90",
+            "G03l<C-v>3kg<C-x>",
+            "a 1-1 90\nx\na 1-2 90\na 1-3 90",
+            (0, 3),
+        ),
+        (
+            "x123 90\nx123 90\nx123 90",
+            "02lv2jlg<C-a>",
+            "x124 90\nx125 90\nx126 90",
+            (0, 2),
+        ),
+        ("letters\nonly", "VGg<C-x>", "letters\nonly", (0, 0)),
+    ] {
+        let mut s = Session::new(text);
+        s.keys(keys);
+        assert_eq!(s.text(), expected, "{keys}");
+        assert_eq!(s.caret(), caret, "{keys}");
+        assert_eq!(s.vim.mode(), Mode::Normal, "{keys}");
+    }
+}
+
+#[test]
+fn visual_number_sequences_repeat_with_the_original_step_and_undo_as_one_edit() {
+    let mut s = Session::new("0\n0\n0\n0");
+    s.keys("Vj2g<C-a>3.");
+    assert_eq!(s.text(), "4\n8\n0\n0");
+    s.keys("u");
+    assert_eq!(s.text(), "2\n4\n0\n0");
+    s.keys("u");
+    assert_eq!(s.text(), "0\n0\n0\n0");
+
+    let mut s = Session::new("1 1\n1 1");
+    s.keys("G<C-v>kg<C-a>w.");
+    assert_eq!(s.text(), "2 2\n3 3");
+    assert_eq!(s.caret(), (0, 2));
+
+    let mut s = Session::new(" 100\n 1\n \n 100\n 1");
+    s.keys("<C-v>j$g<C-a>3j.");
+    assert_eq!(s.text(), " 101\n 3\n \n 101\n 3");
+
+    let mut s = Session::new("1\n1\nwords\n9\n9");
+    s.keys("Vjg<C-a>2jVg<C-a>j.");
+    assert_eq!(s.text(), "2\n3\nwords\n10\n9");
+}
+
+#[test]
 fn sort_unique_keeps_distinct_lines_with_equal_sort_keys() {
     let mut s = Session::new("2 b\n1 a\n1 b\n1 b");
     s.ex("sort nu");
