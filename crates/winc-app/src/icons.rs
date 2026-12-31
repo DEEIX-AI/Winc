@@ -956,6 +956,95 @@ pub fn code_wrap(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip
     frame.stroke(&strokes, STROKE, color, clip);
 }
 
+/// Draws the outline list icon (~12x12): three lines with indented items and dots.
+pub fn outline_list(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let strokes = [
+        Stroke::Line(cx - 5.0, cy - 4.0, cx + 5.0, cy - 4.0),
+        Stroke::Line(cx - 2.5, cy, cx + 5.0, cy),
+        Stroke::Line(cx - 2.5, cy + 4.0, cx + 5.0, cy + 4.0),
+    ];
+    frame.stroke(&strokes, STROKE, color, clip);
+    frame.rect_clipped(Rect::new(cx - 5.2, cy - 0.7, 1.4, 1.4), 0.7, color, clip);
+    frame.rect_clipped(Rect::new(cx - 5.2, cy + 3.3, 1.4, 1.4), 0.7, color, clip);
+}
+
+/// Draws the fit-width icon (~12x12): vertical side bounds with a horizontal double arrow.
+pub fn fit_width(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let strokes = [
+        Stroke::Line(cx - 5.5, cy - 4.5, cx - 5.5, cy + 4.5),
+        Stroke::Line(cx + 5.5, cy - 4.5, cx + 5.5, cy + 4.5),
+        Stroke::Line(cx - 3.5, cy, cx + 3.5, cy),
+        Stroke::Line(cx - 1.7, cy - 1.8, cx - 3.5, cy),
+        Stroke::Line(cx - 1.7, cy + 1.8, cx - 3.5, cy),
+        Stroke::Line(cx + 1.7, cy - 1.8, cx + 3.5, cy),
+        Stroke::Line(cx + 1.7, cy + 1.8, cx + 3.5, cy),
+    ];
+    frame.stroke(&strokes, STROKE, color, clip);
+}
+
+/// Draws the fit-page icon (~12x12): horizontal bounds with a vertical double arrow.
+pub fn fit_page(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let strokes = [
+        Stroke::Line(cx - 4.5, cy - 5.5, cx + 4.5, cy - 5.5),
+        Stroke::Line(cx - 4.5, cy + 5.5, cx + 4.5, cy + 5.5),
+        Stroke::Line(cx, cy - 3.5, cx, cy + 3.5),
+        Stroke::Line(cx - 1.8, cy - 1.7, cx, cy - 3.5),
+        Stroke::Line(cx + 1.8, cy - 1.7, cx, cy - 3.5),
+        Stroke::Line(cx - 1.8, cy + 1.7, cx, cy + 3.5),
+        Stroke::Line(cx + 1.8, cy + 1.7, cx, cy + 3.5),
+    ];
+    frame.stroke(&strokes, STROKE, color, clip);
+}
+
+/// Draws the two-page spread icon (~12x12), reusing the framed split-view glyph.
+pub fn two_page(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    framed(frame, Icon::SplitView, center, color, clip);
+}
+
+/// Draws the continuous-scroll icon: peeking rounded edges of adjacent pages above and below
+/// two short lines indicating continuous vertical page flow.
+pub fn continuous_view(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = frame_center(center);
+    let (hw, r) = (4.2_f32, 1.4_f32);
+    let (l, right) = (cx - hw, cx + hw);
+    let strokes = [
+        Stroke::Line(l, cy - 5.6, l, cy - 4.0),
+        Stroke::Arc(l + r, cy - 4.0, r, FRAC_PI_2, PI),
+        Stroke::Line(l + r, cy - 2.6, right - r, cy - 2.6),
+        Stroke::Arc(right - r, cy - 4.0, r, 0.0, FRAC_PI_2),
+        Stroke::Line(right, cy - 4.0, right, cy - 5.6),
+        Stroke::Line(l, cy + 5.6, l, cy + 4.0),
+        Stroke::Arc(l + r, cy + 4.0, r, PI, PI + FRAC_PI_2),
+        Stroke::Line(l + r, cy + 2.6, right - r, cy + 2.6),
+        Stroke::Arc(right - r, cy + 4.0, r, -FRAC_PI_2, 0.0),
+        Stroke::Line(right, cy + 4.0, right, cy + 5.6),
+        Stroke::Line(cx - 2.2, cy - 0.8, cx + 2.2, cy - 0.8),
+        Stroke::Line(cx - 2.2, cy + 0.8, cx + 1.0, cy + 0.8),
+    ];
+    frame.stroke(&strokes, STROKE, color, clip);
+}
+
+/// Draws the single-page (paged) view icon: a standalone rounded portrait page matching
+/// [`continuous_view`] width with two centered content lines.
+pub fn paged_view(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = frame_center(center);
+    let (hw, hh, r) = (4.2_f32, 5.2_f32, 1.8_f32);
+    let (l, right, t, b) = (cx - hw, cx + hw, cy - hh, cy + hh);
+    let strokes = [
+        Stroke::Line(l + r, t, right - r, t),
+        Stroke::Line(l + r, b, right - r, b),
+        Stroke::Line(l, t + r, l, b - r),
+        Stroke::Line(right, t + r, right, b - r),
+        Stroke::Arc(l + r, t + r, r, PI, PI + FRAC_PI_2),
+        Stroke::Arc(right - r, t + r, r, -FRAC_PI_2, 0.0),
+        Stroke::Arc(right - r, b - r, r, 0.0, FRAC_PI_2),
+        Stroke::Arc(l + r, b - r, r, FRAC_PI_2, PI),
+        Stroke::Line(cx - 2.0, cy - 1.4, cx + 2.0, cy - 1.4),
+        Stroke::Line(cx - 2.0, cy + 1.2, cx + 0.9, cy + 1.2),
+    ];
+    frame.stroke(&strokes, STROKE, color, clip);
+}
+
 /// 绘制图标集里的一个图标：外形约 12 逻辑像素见方，中心在 `center`。
 pub fn stroke(frame: &mut Frame<'_>, icon: Icon, center: (f32, f32), color: Color, clip: Rect) {
     draw(frame, icon, center, 12.0, STROKE, color, clip);

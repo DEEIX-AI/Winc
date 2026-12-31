@@ -218,12 +218,12 @@ impl App {
             return None;
         }
 
-        let strip = self.preview.pdf.strip;
+        let strip = self.preview.pdf.strip_list();
         if strip.contains(x, y) {
             if x < strip.right() - SCROLLBAR_HIT {
                 return None;
             }
-            let (scroll, content) = (self.preview.pdf.strip_scroll, self.preview.pdf.strip_height);
+            let (scroll, content) = self.preview.pdf.strip_position();
             let thumb = scrollbar_thumb(strip, scroll, content)?;
             return Some((Scrollbar::PdfStrip, grab(y, thumb.y, thumb.h)));
         }

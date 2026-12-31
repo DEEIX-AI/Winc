@@ -295,6 +295,24 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
             ),
             None => return None,
         },
+        Hover::PdfTool(tool) => {
+            use crate::app::preview::pdf::PdfTool;
+            let &(button, _) = app.hits.pdf_tools.iter().find(|(_, t)| *t == tool)?;
+            let label = match tool {
+                PdfTool::Outline if app.state.pdf_thumbnails_hidden => {
+                    t!("preview-pdf-show-navigation")
+                }
+                PdfTool::Outline => t!("preview-pdf-hide-navigation"),
+                PdfTool::Fit if app.state.pdf_fit_page => t!("preview-pdf-fit-width"),
+                PdfTool::Fit => t!("preview-pdf-fit-page"),
+                PdfTool::TwoPage if app.state.pdf_two_page => t!("preview-pdf-single-page"),
+                PdfTool::TwoPage => t!("preview-pdf-two-page"),
+                PdfTool::Paged if app.state.pdf_paged => t!("preview-pdf-continuous"),
+                PdfTool::Paged => t!("preview-pdf-paged"),
+                _ => return None,
+            };
+            (button, label.to_owned())
+        }
         Hover::Preview(mode) => {
             use winc_editor::PreviewMode::*;
             let [source, split, preview] = winc_layout::preview_segments(app.layout.preview);

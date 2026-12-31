@@ -28,3 +28,29 @@ fn a_previewed_pdf_can_be_rewritten_by_other_programs() {
     assert_eq!(count(&app), 5);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 不显示缩略图时也应更新阅读位置，否则切换布局会退回到上次显示缩略图的页。
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn pdf_layout_changes_keep_the_page_without_thumbnails() {
+    let dir = sample_folder("pdf-navigation");
+    let path = dir.join("chapters.pdf");
+    std::fs::write(&path, outlined_pdf(8, &[("Section 5", 0, 4, 792)])).unwrap();
+    let mut app = open_pdf(&path, false);
+    app.set_pdf_outline_tab(true);
+    paint(&mut app);
+    let &(_, _, page, top) = app.hits.pdf_outline_items.first().unwrap();
+    app.scroll_pdf_to_place(page, top);
+    paint(&mut app);
+    assert_eq!(app.preview.pdf.page, Some((4, 8)));
+    app.toggle_pdf_fit_page();
+    paint(&mut app);
+    assert_eq!(app.preview.pdf.page, Some((4, 8)));
+    app.state.pdf_thumbnails_hidden = true;
+    app.scroll_pdf_to_place(6, 0.0);
+    paint(&mut app);
+    app.toggle_pdf_paged();
+    paint(&mut app);
+    assert_eq!(app.preview.pdf.page, Some((6, 8)));
+    let _ = std::fs::remove_dir_all(&dir);
+}

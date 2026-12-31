@@ -176,6 +176,7 @@ impl App {
         self.place_toolbar_capsule();
         self.place_plugin_buttons();
         self.place_preview_button();
+        self.place_pdf_bar_buttons();
         self.place_bar_buttons();
         self.place_split();
         self.place_preview_page();
@@ -228,6 +229,27 @@ impl App {
             BUTTON,
         );
         l.tabs.w -= (full + TAB_GAP) * share;
+    }
+
+    /// 在标签栏右端为 PDF 导航栏、缩放方式、双页和分页按钮留出空间。
+    fn place_pdf_bar_buttons(&mut self) {
+        let is_pdf = self
+            .editor
+            .active()
+            .is_some_and(|doc| doc.unsupported == Some(winc_editor::Unsupported::Pdf));
+        let full = BUTTON * 4.0 + TAB_GAP * 3.0;
+        if !is_pdf || self.layout.preview.w > 0.0 || self.layout.tabs.w < full * 2.0 {
+            self.preview.pdf.top_bar = Rect::default();
+            return;
+        }
+        let tabs = self.layout.tabs;
+        self.preview.pdf.top_bar = Rect::new(
+            tabs.right() - full,
+            tabs.y + (tabs.h - BUTTON) / 2.0,
+            full,
+            BUTTON,
+        );
+        self.layout.tabs.w -= full + TAB_GAP;
     }
 
     /// 在标签栏右端放置标签栏内置按钮（[`PLACED`]），标签栏让出按钮所占的宽度；工具栏内置按钮

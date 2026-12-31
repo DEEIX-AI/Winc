@@ -62,6 +62,12 @@ pub enum Hover {
     GifToggle,
     /// PDF 预览右下角工具栏上的按钮。
     PdfTool(crate::app::preview::pdf::PdfTool),
+    /// PDF 导航栏标签，真表示章节。
+    PdfStripTab(bool),
+    /// PDF 导航栏里的章节序号。
+    PdfOutlineItem(usize),
+    /// PDF 导航栏右侧分隔线。
+    PdfStripDivider,
     /// LaTeX 预览右上角的编译状态（有错误时）。
     LatexStatus,
     /// 行号栏里 LaTeX 编译出错的红点，参数是行（从 0 起）。
@@ -227,6 +233,7 @@ impl Hover {
                 | Hover::Tab(..)
                 | Hover::TabList
                 | Hover::Preview(_)
+                | Hover::PdfTool(_)
                 | Hover::GifToggle
                 | Hover::Problem(_)
                 | Hover::BarButton(_)

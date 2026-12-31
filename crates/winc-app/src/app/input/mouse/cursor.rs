@@ -209,11 +209,12 @@ impl App {
             CursorIcon::Default
         } else if matches!(
             self.pointer.drag,
-            Drag::ImageResize | Drag::MarkdownTocDivider { .. }
+            Drag::ImageResize | Drag::MarkdownTocDivider(..) | Drag::PdfStripDivider(..)
         ) || matches!(
             self.pointer.hover,
             Hover::ImageHandle
                 | Hover::MarkdownToc(crate::app::preview::markdown::TocTarget::Divider)
+                | Hover::PdfStripDivider
         ) {
             CursorIcon::ColResize
         } else if let Some(drag) = self.tree_dragging() {

@@ -324,8 +324,12 @@ pub struct Hits {
     pub(crate) markdown_toc_ellipsized: Vec<usize>,
     /// 上一帧 Markdown 预览左侧行号栏（含与正文的间距）的宽度，拖动把手据此定位。
     pub(crate) markdown_numbers: f32,
-    /// PDF 预览缩略图栏中各页的位置，以及点击后正文滚动到的位置（逻辑像素）。
-    pub(crate) pdf_thumbs: Vec<(Rect, f32)>,
+    /// 缩略图命中区域、页号和连续模式下的滚动位置。
+    pub(crate) pdf_thumbs: Vec<(Rect, usize, f32)>,
+    /// PDF 导航栏标签的命中区域，真表示章节。
+    pub(crate) pdf_strip_tabs: Vec<(Rect, bool)>,
+    /// 章节命中区域、序号、目标页号和页内纵向比例。
+    pub(crate) pdf_outline_items: Vec<(Rect, usize, usize, f32)>,
     /// 图片标签右下角播放与暂停按钮的位置。
     pub(crate) gif_toggle: Rect,
     /// PDF 预览右下角工具栏上各按钮的位置。
@@ -463,6 +467,8 @@ impl Hits {
             selection_card,
             selection_tools,
             pdf_thumbs,
+            pdf_strip_tabs,
+            pdf_outline_items,
             gif_toggle,
             pdf_tools,
             latex_status,
@@ -558,6 +564,8 @@ impl Hits {
         markdown_toc_blocks.clear();
         markdown_toc_ellipsized.clear();
         pdf_thumbs.clear();
+        pdf_strip_tabs.clear();
+        pdf_outline_items.clear();
         *gif_toggle = Rect::default();
         pdf_tools.clear();
         *latex_status = Rect::default();

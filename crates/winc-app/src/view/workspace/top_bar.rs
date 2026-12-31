@@ -611,6 +611,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.tabs = hits;
     crate::view::bar_buttons::draw_toolbar(app, frame);
     draw_preview_button(app, frame);
+    draw_pdf_bar_buttons(app, frame);
     crate::view::bar_buttons::draw_placed_buttons(
         app,
         frame,
@@ -693,6 +694,48 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
             }
         }
     });
+}
+
+/// 在标签栏右端绘制 PDF 阅读模式按钮，沿用 Markdown 预览按钮样式。
+fn draw_pdf_bar_buttons(app: &mut App, frame: &mut Frame<'_>) {
+    use crate::app::preview::pdf::PdfTool;
+    let group = app.preview.pdf.top_bar;
+    if group.w <= 0.0 || group.h <= 0.0 {
+        return;
+    }
+    let p = &*app.palette;
+    let gap = winc_theme::TAB_GAP;
+    let btn_w = (group.w - gap * 3.0) / 4.0;
+    let segments = [0.0, 1.0, 2.0, 3.0]
+        .map(|i| Rect::new(group.x + (btn_w + gap) * i, group.y, btn_w, group.h));
+    let hover = app.pointer.hover;
+    let outline_on = !app.state.pdf_thumbnails_hidden;
+    let fit_on = app.state.pdf_fit_page;
+    let two_page_on = app.state.pdf_two_page;
+    let paged_on = app.state.pdf_paged;
+    let buttons = [
+        (PdfTool::Outline, outline_on),
+        (PdfTool::Fit, fit_on),
+        (PdfTool::TwoPage, two_page_on),
+        (PdfTool::Paged, paged_on),
+    ];
+    for ((tool, on), button) in buttons.into_iter().zip(segments) {
+        let hovered = hover == Hover::PdfTool(tool);
+        draw_button(frame, p, button, app.layout.top_bar, hovered, on);
+        let color = if on || hovered { p.text } else { p.text_muted };
+        let clip = button.intersect(app.layout.top_bar);
+        let c = center(button);
+        match tool {
+            PdfTool::Outline => icons::outline_list(frame, c, color, clip),
+            PdfTool::Fit if fit_on => icons::fit_page(frame, c, color, clip),
+            PdfTool::Fit => icons::fit_width(frame, c, color, clip),
+            PdfTool::TwoPage => icons::two_page(frame, c, color, clip),
+            PdfTool::Paged if paged_on => icons::paged_view(frame, c, color, clip),
+            PdfTool::Paged => icons::continuous_view(frame, c, color, clip),
+            _ => {}
+        }
+        app.hits.pdf_tools.push((button, tool));
+    }
 }
 
 /// 绘制第 `index` 个标签（占据 `tab` 矩形，裁剪到 `view`），返回其命中区域。

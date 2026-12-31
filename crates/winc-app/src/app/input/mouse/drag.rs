@@ -9,7 +9,7 @@ use crate::app::scroll::{ScrollTarget, set_scroll_line};
 impl App {
     /// 记录鼠标所在的 Markdown 预览代码块和图片。
     pub(in crate::app) fn track_code_hover(&mut self, x: f32, y: f32) {
-        if matches!(self.pointer.drag, Drag::MarkdownTocDivider { .. }) {
+        if matches!(self.pointer.drag, Drag::MarkdownTocDivider(..)) {
             if self.preview.markdown.code_hover.take().is_some()
                 | self.preview.markdown.image_hover.take().is_some()
             {
@@ -386,8 +386,11 @@ impl App {
                 self.request_redraw();
             }
             Drag::PluginPanelDivider { start, size } => self.drag_plugin_panel(size - (x - start)),
-            Drag::MarkdownTocDivider { start, size } => {
+            Drag::MarkdownTocDivider(start, size) => {
                 self.drag_markdown_toc(size + (x - start));
+            }
+            Drag::PdfStripDivider(start, size) => {
+                self.drag_pdf_strip(size + (x - start));
             }
             Drag::PaneDivider { index } => self.drag_pane_divider(index, (x, y)),
             Drag::TerminalSplit { index } => self.drag_terminal_split(index, (x, y)),
@@ -647,11 +650,13 @@ impl App {
                 bar: Scrollbar::PdfStrip,
                 grab,
             } => {
-                let (strip, content) = (self.preview.pdf.strip, self.preview.pdf.strip_height);
+                let strip = self.preview.pdf.strip_list();
+                let (_, content) = self.preview.pdf.strip_position();
                 if let Some(thumb) = scrollbar_thumb(strip, 0.0, content) {
                     let max = (content - strip.h).max(0.0);
-                    self.preview.pdf.strip_scroll =
-                        scroll_for_thumb(strip.y, strip.h, thumb.h, y, grab, max);
+                    self.preview.pdf.set_strip_scroll(scroll_for_thumb(
+                        strip.y, strip.h, thumb.h, y, grab, max,
+                    ));
                     self.request_redraw();
                 }
             }

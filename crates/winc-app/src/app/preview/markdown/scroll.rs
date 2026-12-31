@@ -372,10 +372,7 @@ impl App {
 
     /// 当前是否正在拖动钉住 Markdown 目录的右边缘分隔线。
     pub(crate) fn dragging_markdown_toc(&self) -> bool {
-        matches!(
-            self.pointer.drag,
-            crate::app::Drag::MarkdownTocDivider { .. }
-        )
+        matches!(self.pointer.drag, crate::app::Drag::MarkdownTocDivider(..))
     }
 
     /// 指针 `(x, y)` 是否位于或正拖动 Markdown 目录区域（含钉住目录整列、分隔线热区及悬浮卡片）。
