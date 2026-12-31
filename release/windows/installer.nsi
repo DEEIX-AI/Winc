@@ -121,6 +121,8 @@ LangString WincRunning ${LANG_TRADCHINESE} "Winc 正在執行。請關閉所有 
   !insertmacro ${Action} CUE code
   !insertmacro ${Action} CUH c
   !insertmacro ${Action} CXX cpp
+  !insertmacro ${Action} CYP code
+  !insertmacro ${Action} CYPHER code
   !insertmacro ${Action} D code
   !insertmacro ${Action} DART code
   !insertmacro ${Action} DESKTOP config

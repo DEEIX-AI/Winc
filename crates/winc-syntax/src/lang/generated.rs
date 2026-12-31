@@ -91,6 +91,7 @@ pub(super) static LANGUAGES: &[&Language] = &[
     &ANTLR,
     &GRAPHQL,
     &SPARQL,
+    &CYPHER,
     &PRISMA,
     &NIX,
     &CUE,

@@ -2,6 +2,22 @@
 
 use crate::lang::Language;
 
+/// `elm` 的元数据。
+pub(in crate::lang) static ELM: Language = Language {
+    id: "elm",
+    name: "Elm",
+    extensions: &["elm"],
+    limn: Some(limn::lang::elm),
+    capitalized_types: true,
+    line_comments: &["--"],
+    block_comments: &[("{-", "-}")],
+    nested_comments: true,
+    single_quote_string: true,
+    triple_quotes: true,
+    indent_after: &['=', '(', '[', '{'],
+    ..crate::lang::DEFAULT
+};
+
 /// `erlang` 的元数据。
 pub(in crate::lang) static ERLANG: Language = Language {
     id: "erlang",
@@ -469,21 +485,6 @@ pub(in crate::lang) static LATEX: Language = Language {
     limn: Some(limn::lang::tex),
     line_comments: &["%"],
     surround: &['$'],
-    indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `lean` 的元数据。
-pub(in crate::lang) static LEAN: Language = Language {
-    id: "lean",
-    name: "Lean",
-    extensions: &["lean"],
-    limn: Some(limn::lang::lean),
-    capitalized_types: true,
-    line_comments: &["--"],
-    block_comments: &[("/-", "-/")],
-    nested_comments: true,
-    name_chars: &['\'', '!', '?'],
     indent_unit: "  ",
     ..crate::lang::DEFAULT
 };

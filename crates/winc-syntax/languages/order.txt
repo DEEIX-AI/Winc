@@ -75,6 +75,7 @@ thrift
 antlr
 graphql
 sparql
+cypher
 prisma
 nix
 cue

@@ -2,6 +2,21 @@
 
 use crate::lang::Language;
 
+/// `lean` 的元数据。
+pub(in crate::lang) static LEAN: Language = Language {
+    id: "lean",
+    name: "Lean",
+    extensions: &["lean"],
+    limn: Some(limn::lang::lean),
+    capitalized_types: true,
+    line_comments: &["--"],
+    block_comments: &[("/-", "-/")],
+    nested_comments: true,
+    name_chars: &['\'', '!', '?'],
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
 /// `less` 的元数据。
 pub(in crate::lang) static LESS: Language = Language {
     id: "less",
@@ -465,21 +480,5 @@ pub(in crate::lang) static QML: Language = Language {
     backtick_string: true,
     name_chars: &['$'],
     indent_after: &['{', '(', '['],
-    ..crate::lang::DEFAULT
-};
-
-/// `r` 的元数据。
-pub(in crate::lang) static R: Language = Language {
-    id: "r",
-    name: "R",
-    extensions: &["r", "rprofile"],
-    file_names: &[".Rprofile"],
-    interpreters: &["Rscript"],
-    limn: Some(limn::lang::r),
-    line_comments: &["#"],
-    single_quote_string: true,
-    backtick_string: true,
-    indent_after: &['{', '(', '['],
-    indent_unit: "  ",
     ..crate::lang::DEFAULT
 };

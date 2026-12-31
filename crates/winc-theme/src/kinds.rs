@@ -341,7 +341,7 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         "cabal" | "opam" | "nimble" => (Package, PURPLE),
         "css" | "scss" | "less" | "sass" | "styl" | "pcss" | "wxss" => (Code, BLUE),
         "sql" | "psql" | "mysql" | "pgsql" => (Database, YELLOW),
-        "prisma" | "graphql" | "gql" => (Code, PINK),
+        "prisma" | "graphql" | "gql" | "cyp" | "cypher" => (Code, PINK),
         "rb" | "erb" | "rake" | "gemspec" => (Letters("RB"), RED),
         "php" | "phtml" => (Code, [0x8F9BD8, 0x4D5AA0]),
         "lua" | "luau" => (Code, [0x6C8FE0, 0x2A4FB0]),

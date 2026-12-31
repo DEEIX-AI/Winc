@@ -53,6 +53,8 @@ pub(super) const FILE_TYPES: &[&str] = &[
     "CUE",
     "CUH",
     "CXX",
+    "CYP",
+    "CYPHER",
     "D",
     "DART",
     "DESKTOP",

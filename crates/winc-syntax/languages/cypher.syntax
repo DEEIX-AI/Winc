@@ -1,0 +1,12 @@
+language cypher
+name Cypher
+extensions cyp cypher
+comment line "//"
+comment block "/*" "*/"
+name-sigils "$"
+indent-after "{(["
+indent-unit "  "
+editor single-quotes backticks
+
+limn cypher
+role word capitalized -> type

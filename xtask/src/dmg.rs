@@ -805,6 +805,8 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "cue",
     "cuh",
     "cxx",
+    "cyp",
+    "cypher",
     "d",
     "dart",
     "desktop",

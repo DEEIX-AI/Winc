@@ -323,6 +323,23 @@ pub(in crate::lang) static CUE: Language = Language {
     ..crate::lang::DEFAULT
 };
 
+/// `cypher` 的元数据。
+pub(in crate::lang) static CYPHER: Language = Language {
+    id: "cypher",
+    name: "Cypher",
+    extensions: &["cyp", "cypher"],
+    limn: Some(limn::lang::cypher),
+    capitalized_types: true,
+    line_comments: &["//"],
+    block_comments: &[("/*", "*/")],
+    single_quote_string: true,
+    backtick_string: true,
+    name_sigils: &['$'],
+    indent_after: &['{', '(', '['],
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
 /// `d` 的元数据。
 pub(in crate::lang) static D: Language = Language {
     id: "d",
@@ -421,21 +438,5 @@ pub(in crate::lang) static ELIXIR: Language = Language {
     triple_quotes: true,
     name_suffixes: &['?', '!'],
     indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `elm` 的元数据。
-pub(in crate::lang) static ELM: Language = Language {
-    id: "elm",
-    name: "Elm",
-    extensions: &["elm"],
-    limn: Some(limn::lang::elm),
-    capitalized_types: true,
-    line_comments: &["--"],
-    block_comments: &[("{-", "-}")],
-    nested_comments: true,
-    single_quote_string: true,
-    triple_quotes: true,
-    indent_after: &['=', '(', '[', '{'],
     ..crate::lang::DEFAULT
 };

@@ -1,0 +1,97 @@
+  1 | // Find movies featuring a person.
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ comment
+  2 | MATCH (person:Person {name: $name})-[:ACTED_IN]->(movie:Movie)
+    | ^^^^^ keyword
+    |              ^^^^^^^ type
+    |                             ^^^^^ variable
+    |                                    ^ operator
+    |                                      ^^^^^^^^^ type
+    |                                                ^^ operator
+    |                                                        ^^^^^^ type
+  3 | /* Keep only releases from this century,
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ comment
+  4 |    and at least one review. */
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ comment
+  5 | WHERE movie.released >= 2000 AND movie.reviewCount > 0
+    | ^^^^^ keyword
+    |             ^^^^^^^^ property
+    |                      ^^ operator
+    |                         ^^^^ number
+    |                              ^^^ keyword
+    |                                        ^^^^^^^^^^^ property
+    |                                                    ^ operator
+    |                                                      ^ number
+  6 | RETURN person.name AS actor, movie.title AS title, movie.released
+    | ^^^^^^ keyword
+    |               ^^^^ property
+    |                    ^^ keyword
+    |                                    ^^^^^ property
+    |                                          ^^ keyword
+    |                                                          ^^^^^^^^ property
+  7 | ORDER BY movie.released DESC
+    | ^^^^^ keyword
+    |       ^^ keyword
+    |                ^^^^^^^^ property
+    |                         ^^^^ keyword
+  8 | LIMIT 10;
+    | ^^^^^ keyword
+    |       ^^ number
+  9 | 
+ 10 | CREATE (p:Person {name: 'Ada', `nick name`: "Countess"})-[:KNOWS {since: 1842}]->(q:Person)
+    | ^^^^^^ keyword
+    |          ^^^^^^^ type
+    |                         ^^^^^ string
+    |                                             ^^^^^^^^^^ string
+    |                                                         ^ operator
+    |                                                           ^^^^^^ type
+    |                                                                          ^^^^ number
+    |                                                                                ^^ operator
+    |                                                                                    ^^^^^^^ type
+ 11 | SET p.score = 1.5e2, q.active = true, q.tags = ['math', "engine"]
+    | ^^^ keyword
+    |       ^^^^^ property
+    |             ^ operator
+    |               ^^^^^ number
+    |                        ^^^^^^ property
+    |                               ^ operator
+    |                                 ^^^^ builtin
+    |                                         ^^^^ property
+    |                                              ^ operator
+    |                                                 ^^^^^^ string
+    |                                                         ^^^^^^^^ string
+ 12 | merge (p)-[:WORKS_WITH]->(q)
+    | ^^^^^ keyword
+    |          ^ operator
+    |            ^^^^^^^^^^^ type
+    |                        ^^ operator
+ 13 | with p, count(*) AS total where total > 3
+    | ^^^^ keyword
+    |         ^^^^^ keyword
+    |               ^ operator
+    |                  ^^ keyword
+    |                           ^^^^^ keyword
+    |                                       ^ operator
+    |                                         ^ number
+ 14 | UNWIND [1, 2, 3] AS n
+    | ^^^^^^ keyword
+    |         ^ number
+    |            ^ number
+    |               ^ number
+    |                  ^^ keyword
+ 15 | CALL db.labels() YIELD label
+    | ^^^^ keyword
+    |         ^^^^^^ function
+    |                  ^^^^^ keyword
+ 16 | RETURN label, toUpper($name), p.name;
+    | ^^^^^^ keyword
+    |               ^^^^^^^ function
+    |                       ^^^^^ variable
+    |                                 ^^^^ property
+ 17 | match (other:Person) where other.name = 'Ada' return other
+    | ^^^^^ keyword
+    |             ^^^^^^^ type
+    |                      ^^^^^ keyword
+    |                                  ^^^^ property
+    |                                       ^ operator
+    |                                         ^^^^^ string
+    |                                               ^^^^^^ keyword

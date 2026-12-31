@@ -2,6 +2,22 @@
 
 use crate::lang::Language;
 
+/// `r` 的元数据。
+pub(in crate::lang) static R: Language = Language {
+    id: "r",
+    name: "R",
+    extensions: &["r", "rprofile"],
+    file_names: &[".Rprofile"],
+    interpreters: &["Rscript"],
+    limn: Some(limn::lang::r),
+    line_comments: &["#"],
+    single_quote_string: true,
+    backtick_string: true,
+    indent_after: &['{', '(', '['],
+    indent_unit: "  ",
+    ..crate::lang::DEFAULT
+};
+
 /// `restructuredtext` 的元数据。
 pub(in crate::lang) static RESTRUCTUREDTEXT: Language = Language {
     id: "restructuredtext",
@@ -493,22 +509,6 @@ pub(in crate::lang) static WXS: Language = Language {
     backtick_string: true,
     name_chars: &['$'],
     indent_after: &['{', '(', '['],
-    indent_unit: "  ",
-    ..crate::lang::DEFAULT
-};
-
-/// `wxss` 的元数据。
-pub(in crate::lang) static WXSS: Language = Language {
-    id: "wxss",
-    name: "WXSS",
-    extensions: &["wxss"],
-    limn: Some(limn::lang::css),
-    block_comments: &[("/*", "*/")],
-    single_quote_string: true,
-    names_in_strings: true,
-    name_chars: &['-'],
-    name_sigils: &['-'],
-    indent_after: &['{'],
     indent_unit: "  ",
     ..crate::lang::DEFAULT
 };
