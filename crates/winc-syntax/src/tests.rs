@@ -225,3 +225,35 @@ fn angular_component_html_uses_angular_grammar_without_affecting_html() {
     assert!(has_if_keyword(detect("app.component.html")));
     assert!(!has_if_keyword(detect("index.html")));
 }
+
+#[test]
+fn vue_directive_values_are_code_without_changing_highlighting() {
+    let source = "<template>\n  <button :title=\"label\" @click=\"onPress\" title=\"static\" v-if=\"ok\">x</button>\n  <div :class=\"{ active: isActive }\"></div>\n</template>\n";
+    let language = detect("App.vue");
+    let text = Rope::from_str(source);
+    let mut highlighter = Highlighter::new(language);
+    let kind_at = |tokens: &[Token], line: &str, word: &str| {
+        let start = line[..line.find(word).unwrap()].chars().count();
+        tokens
+            .iter()
+            .find(|t| t.start <= start && start < t.end)
+            .map(|t| t.kind)
+    };
+
+    let mut color = Vec::new();
+    highlighter.tokens(&text, 1, &mut color);
+    let line = source.lines().nth(1).unwrap();
+    assert_eq!(kind_at(&color, line, "label"), Some(TokenKind::String));
+    assert_eq!(kind_at(&color, line, "static"), Some(TokenKind::String));
+
+    let mut code = Vec::new();
+    highlighter.code_tokens(&text, 1, &mut code);
+    assert_eq!(kind_at(&code, line, "label"), None);
+    assert_eq!(kind_at(&code, line, "onPress"), None);
+    assert_eq!(kind_at(&code, line, "ok"), None);
+    assert_eq!(kind_at(&code, line, "static"), Some(TokenKind::String));
+
+    let line = source.lines().nth(2).unwrap();
+    highlighter.code_tokens(&text, 2, &mut code);
+    assert_eq!(kind_at(&code, line, "isActive"), None);
+}

@@ -15,6 +15,8 @@ pub(crate) mod markup;
 pub(crate) const REGEX: u8 = 1;
 /// 该范围的括号不参与代码配对。
 pub(crate) const NO_BRACKETS: u8 = 2;
+/// 显示为其他类别，但在定义、用法等检查中按代码处理的范围（Vue 指令值）。
+pub(crate) const CODE: u8 = 4;
 
 /// 范围转换跨行保留的状态，与 limn 的续扫状态一起保存在行首。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -170,24 +172,25 @@ fn convert(
         }
         let mut state = state.borrow_mut();
         let kind = state.doc_comment(&source[span.clone()], kind);
-        let tint = if kind != L::Comment
+        let (tint, code) = if kind != L::Comment
             && language.id == "arkts"
             && source[span.clone()] == *"constructor"
         {
-            Some(TokenKind::Keyword)
+            (Some(TokenKind::Keyword), 0)
         } else if kind == L::Variable {
             let prefix = &source[..span.start];
             if jsx && state.jsx.in_tag() && (prefix.ends_with('<') || prefix.ends_with("</")) {
-                Some(TokenKind::Variable)
+                (Some(TokenKind::Variable), 0)
             } else {
-                variable(language, source, &span)
+                (variable(language, source, &span), 0)
             }
         } else if jsx && kind == L::Property && state.jsx.in_tag() {
-            Some(TokenKind::Attribute)
+            (Some(TokenKind::Attribute), 0)
         } else if markup {
-            state.markup.color(language, source, &span, kind)
+            let (tint, expression) = state.markup.color(language, source, &span, kind);
+            (tint, if expression { CODE } else { 0 })
         } else {
-            language_color(language, &source[span.clone()], kind)
+            (language_color(language, &source[span.clone()], kind), 0)
         };
         let mut jsx = jsx.then_some(&mut state.jsx);
         if span.start == flags_start && kind == L::Keyword {
@@ -264,7 +267,11 @@ fn convert(
                 return capitalized(source, span, tint, &mut emit);
             }
         }
-        emit(span, tint, if tint.is_some() { NO_BRACKETS } else { 0 })
+        emit(
+            span,
+            tint,
+            if tint.is_some() { NO_BRACKETS } else { 0 } | code,
+        )
     });
 }
 

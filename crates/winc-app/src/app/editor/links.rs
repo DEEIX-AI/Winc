@@ -342,3 +342,31 @@ fn navigable_name_range(
     }
     Some(range)
 }
+
+#[cfg(test)]
+mod tests {
+    use ropey::Rope;
+    use winc_syntax::{Highlighter, detect};
+
+    use super::navigable_name_range;
+
+    #[test]
+    fn vue_directive_values_are_navigable_names() {
+        let source = "<template>\n  <button :title=\"label\" @click=\"onPress\" title=\"static\" v-if=\"ok\">x</button>\n</template>\n";
+        let line = source.lines().nth(1).unwrap();
+        let chars: Vec<char> = line.chars().collect();
+        let language = detect("App.vue");
+        let text = Rope::from_str(source);
+        let mut highlighter = Highlighter::new(language);
+        assert!(highlighter.prepare(&text, 1));
+        let range = |word: &str| {
+            let col = line[..line.find(word).unwrap()].chars().count();
+            navigable_name_range(language, &highlighter, 1, &chars, col)
+                .map(|range| chars[range].iter().collect::<String>())
+        };
+        assert_eq!(range("label").as_deref(), Some("label"));
+        assert_eq!(range("onPress").as_deref(), Some("onPress"));
+        assert_eq!(range("ok").as_deref(), Some("ok"));
+        assert_eq!(range("static"), None);
+    }
+}

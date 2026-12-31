@@ -1090,6 +1090,7 @@ impl Cache {
         out.extend(row.iter().filter_map(|span| {
             let kind = match read {
                 Read::Code if span.flags & limn_tokens::REGEX != 0 => TokenKind::String,
+                Read::Code if span.flags & limn_tokens::CODE != 0 => return None,
                 Read::Color | Read::Code if span.kind != TokenKind::Text => span.kind,
                 Read::Brackets if span.flags & limn_tokens::NO_BRACKETS != 0 => TokenKind::String,
                 _ => return None,

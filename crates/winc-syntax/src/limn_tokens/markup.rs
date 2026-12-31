@@ -21,6 +21,7 @@ enum Embedded {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct State {
     tag: bool,
+    directive: bool,
     pending: Option<Embedded>,
     embedded: Option<Embedded>,
     fence: Option<(u8, usize, Option<&'static str>)>,
@@ -47,7 +48,7 @@ impl State {
         source: &str,
         span: &Range<usize>,
         raw: L,
-    ) -> Option<TokenKind> {
+    ) -> (Option<TokenKind>, bool) {
         let token = &source[span.clone()];
         let prefix = &source[..span.start];
         if matches!(language.id, "liquid" | "nunjucks" | "jinja")
@@ -57,7 +58,7 @@ impl State {
                 "{{" | "}}" | "{%" | "%}" | "{{-" | "-}}" | "{%-" | "-%}"
             )
         {
-            return Some(TokenKind::Decorator);
+            return (Some(TokenKind::Decorator), false);
         }
         // Handlebars 的定界符可以是三个、四个花括号，或带有空白控制符 `~`：`{{{`、`{{~`、`~}}`。
         if language.id == "handlebars"
@@ -65,11 +66,11 @@ impl State {
             && (token.starts_with("{{") || token.ends_with("}}"))
             && token.bytes().all(|b| b"{}~".contains(&b))
         {
-            return Some(TokenKind::Decorator);
+            return (Some(TokenKind::Decorator), false);
         }
         let language = if language.id == "markdown" {
             if let Some(kind) = self.markdown(source, span, raw) {
-                return Some(kind);
+                return (Some(kind), false);
             }
             self.comment_language(language)
         } else {
@@ -89,12 +90,13 @@ impl State {
             let closes = prefix.ends_with("</");
             if self.embedded.is_none() || (closes && kind == self.embedded) {
                 self.tag = true;
+                self.directive = false;
                 if closes {
                     self.embedded = None;
                 } else {
                     self.pending = kind;
                 }
-                return Some(TokenKind::Tag);
+                return (Some(TokenKind::Tag), false);
             }
         }
         if self.tag
@@ -102,6 +104,7 @@ impl State {
             && let Some(end) = token.find('>')
         {
             self.tag = false;
+            self.directive = false;
             if let Some(kind) = self.pending.take()
                 && source.as_bytes().get((span.start + end).wrapping_sub(1)) != Some(&b'/')
             {
@@ -109,9 +112,11 @@ impl State {
             }
         }
         if self.tag && matches!(raw, L::Property | L::Keyword) {
-            return Some(TokenKind::Attribute);
+            self.directive = language.id == "vue" && is_vue_directive(token);
+            return (Some(TokenKind::Attribute), false);
         }
-        super::color(raw)
+        let expression = language.id == "vue" && self.tag && self.directive && raw == L::String;
+        (super::color(raw), expression)
     }
 
     /// 根据围栏范围保存代码块的语言，并区分 Markdown 的行内类别。
@@ -156,6 +161,11 @@ impl State {
             _ => None,
         }
     }
+}
+
+/// 是否是 Vue 的指令属性名（`v-`、`:`、`@`、`#` 开头）。
+fn is_vue_directive(token: &str) -> bool {
+    token.starts_with("v-") || token.starts_with([':', '@', '#'])
 }
 
 /// 该语言的文档是否含有按其他语言注释的嵌入代码。
@@ -235,7 +245,7 @@ pub(crate) fn language_at(
             return false;
         }
         if let Some(span) = crate::limn_cache::clip_to_chars(&source, start, end.min(target)) {
-            state.color(language, &source, &span, token.kind);
+            let _ = state.color(language, &source, &span, token.kind);
         }
         true
     });
