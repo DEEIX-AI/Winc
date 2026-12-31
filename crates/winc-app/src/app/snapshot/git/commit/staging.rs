@@ -212,6 +212,39 @@ fn only_the_staged_lines_are_committed() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 从「暂存的更改」取消暂存一段改动，只改写暂存区，保留另一段和编辑器中的未保存内容。
+#[test]
+fn unstaging_a_hunk_keeps_the_worktree_draft_unsaved() {
+    use crate::app::git::DiffKind;
+
+    let Some((mut app, root)) = git_app("git-unstage-draft", true) else {
+        return;
+    };
+    app.git.commit.set_staging(true);
+    let file = root.join("src/main.rs");
+    git_in(&root, &["add", "src/main.rs"]);
+    app.git_refresh();
+    let disk = std::fs::read_to_string(&file).unwrap();
+    app.open_path(&file);
+    app.run(winc_editor::Command::Insert("// draft\n".into()));
+    let id = app.editor.active().unwrap().id;
+    assert!(app.editor.document(id).unwrap().is_dirty());
+
+    app.fetch_diff(&file, Target::Open, DiffKind::Staged);
+    app.press_diff(DiffTarget::Include(0));
+
+    let index = git_output(&root, &["show", ":src/main.rs"]);
+    assert_eq!(
+        index,
+        disk.replace("value_5 = 500", "value_5 = 5").trim_end()
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), disk);
+    let draft = app.editor.document(id).unwrap();
+    assert!(draft.is_dirty());
+    assert_eq!(draft.text_range(0, 8).as_deref(), Some("// draft"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// 暂存区视图中回滚「更改」只放弃未暂存的更改，未跟踪的文件移到废纸篓；「暂存的更改」没有回滚
 /// 按钮。
 #[test]

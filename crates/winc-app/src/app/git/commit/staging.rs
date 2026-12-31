@@ -749,8 +749,13 @@ fn write_part(
         index = git.index_content(root, from, &cancel)?;
         unstaged_from = index.is_some().then(|| from.to_path_buf());
     }
-    let disk = winc_backend::fs::read(path)
-        .map_err(|e| t!("git-read-file-failed", name = &name, error = e.to_string()))?;
+    // 「暂存的更改」两侧都是 Git 中的版本，工作区文件即使不是 UTF-8 也不影响取消暂存。
+    let disk = if kind == DiffKind::Staged {
+        Vec::new()
+    } else {
+        winc_backend::fs::read(path)
+            .map_err(|e| t!("git-read-file-failed", name = &name, error = e.to_string()))?
+    };
     let fresh = head.is_none();
     let text = |bytes: Vec<u8>| {
         String::from_utf8(bytes).map_err(|_| t!("git-stage-partial-not-utf8", name = &name))

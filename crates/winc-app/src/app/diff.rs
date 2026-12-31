@@ -539,8 +539,8 @@ impl App {
 
     /// 暂存或取消暂存当前差异标签中的第 `hunk` 处改动；`line` 不为 `None` 时只操作其中这一行。
     ///
-    /// 暂存区按磁盘上的内容写入：右侧的文档有未保存的修改时先保存。保存改动了文档（保存时
-    /// 格式化）时各处改动已经不同，不再继续。
+    /// 「暂存的更改」只比较上次提交和暂存区。仅当右侧是工作区时才先保存文档，
+    /// 保存时格式化改动了该段则不再继续。
     fn toggle_diff_part(&mut self, hunk: usize, line: Option<StageLine>) {
         let Some(doc) = self.editor.active() else {
             return;
@@ -556,7 +556,9 @@ impl App {
             return;
         }
         let (target, source) = (target.clone(), view.source);
-        if !self.save_dirty_documents(std::slice::from_ref(&entry.path)) {
+        let kind = self.active_diff_kind();
+        if kind != DiffKind::Staged && !self.save_dirty_documents(std::slice::from_ref(&entry.path))
+        {
             return;
         }
         let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
@@ -566,7 +568,6 @@ impl App {
             self.request_redraw();
             return;
         }
-        let kind = self.active_diff_kind();
         if kind != DiffKind::Whole {
             self.toggle_split_part(&entry, (target, line), kind);
             return;
