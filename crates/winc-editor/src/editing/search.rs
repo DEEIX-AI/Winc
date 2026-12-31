@@ -311,15 +311,22 @@ impl Search {
         self.resume.is_none()
     }
 
-    /// 返回已搜索范围的行数上界：行号（从 0 起）小于该值的行都已搜索过。
+    /// 返回已搜索范围的行数上界：行号（从 0 起）小于该值的行都已搜索过；完成时返回
+    /// `usize::MAX`。
     ///
-    /// 前 `MAX_MATCHES` 处匹配已经找到时，以上限处匹配的末行为界。
-    /// 否则以搜索断点为界，搜索完成时为 `usize::MAX`。
+    /// 与保存了前 `MAX_MATCHES` 处匹配的 [`Self::lines`] 无关：计数按时间片覆盖整篇文档，
+    /// 「只显示匹配的行」据此把筛选推进到文件末尾。
     pub fn searched_lines(&self) -> usize {
-        if self.total >= MAX_MATCHES {
-            return self.lines.last().map_or(0, |&line| line + 1);
-        }
         self.resume.map_or(usize::MAX, |resume| resume.line)
+    }
+
+    /// 返回匹配窗口已覆盖到的行数上界，供文档改动后从检查点续查（见 [`Self::restart_from`]）。
+    fn window_line_bound(&self) -> usize {
+        if self.total >= MAX_MATCHES {
+            self.lines.last().copied().unwrap_or(0)
+        } else {
+            self.searched_lines()
+        }
     }
 
     /// 是否由 `doc` 的当前内容搜索得到：文档标识与 `revision` 都相同，且不是差异快照的结果。
@@ -395,11 +402,7 @@ impl Search {
             self.restart();
             return;
         }
-        let limit = if self.total >= MAX_MATCHES {
-            self.lines.last().copied().unwrap_or(0)
-        } else {
-            self.searched_lines()
-        };
+        let limit = self.window_line_bound();
         let line = kept.min(limit);
         let text = doc.text();
         if line == 0 || line >= text.line_count() {
