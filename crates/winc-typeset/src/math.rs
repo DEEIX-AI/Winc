@@ -83,6 +83,52 @@ struct Env {
     color: Color,
 }
 
+/// 网格在一个方向上的各格起点、分隔线中心和总长度。
+struct GridAxis {
+    starts: Vec<f32>,
+    lines: Vec<f32>,
+    extent: f32,
+}
+
+/// 线放在相邻两格的间距中间，首尾的线放在边距外。同一边界的多条线之间留两个线宽。
+fn grid_axis(
+    sizes: impl ExactSizeIterator<Item = f32>,
+    gap: impl Fn(usize) -> f32,
+    pad: f32,
+    rules: &[usize],
+    t: f32,
+) -> GridAxis {
+    let count = sizes.len();
+    let mut starts = Vec::with_capacity(count);
+    let mut lines = Vec::with_capacity(rules.len());
+    let mut pos = 0.0;
+    for (i, size) in sizes.chain([0.0]).enumerate() {
+        let half = gap(i) / 2.0;
+        if i > 0 {
+            pos += if i == count { pad } else { half };
+        }
+        let mut first = true;
+        while rules.get(lines.len()) == Some(&i) {
+            if !first {
+                pos += 2.0 * t;
+            }
+            lines.push(pos + t / 2.0);
+            pos += t;
+            first = false;
+        }
+        if i < count {
+            pos += if i == 0 { pad } else { half };
+            starts.push(pos);
+            pos += size;
+        }
+    }
+    GridAxis {
+        starts,
+        lines,
+        extent: pos,
+    }
+}
+
 /// 排好的一个节点和它左右两端算作什么类别（定和旁边留多宽）。
 struct Laid {
     /// 排好的项与宽高。
@@ -877,7 +923,12 @@ impl Math<'_, '_, '_> {
                     .collect()
             })
             .collect();
-        let cols = cells.iter().map(Vec::len).max().unwrap_or(0);
+        let cols = cells
+            .iter()
+            .map(Vec::len)
+            .max()
+            .unwrap_or(0)
+            .max(grid.vertical_rules.last().copied().unwrap_or(0));
         let mut widths = vec![0f32; cols];
         for row in &cells {
             for (j, cell) in row.iter().enumerate() {
@@ -885,9 +936,7 @@ impl Math<'_, '_, '_> {
             }
         }
         let gap = |j: usize| {
-            if j == 0 {
-                0.0
-            } else if !aligned {
+            if !aligned {
                 s
             } else if j.is_multiple_of(2) {
                 s * 2.0
@@ -915,30 +964,49 @@ impl Math<'_, '_, '_> {
                 })
             })
             .collect();
-        let total: f32 = heights.iter().map(|(a, d)| a + d).sum::<f32>()
-            + row_gap * heights.len().saturating_sub(1) as f32;
-        let axis = self.axis(level);
-        let mut body = MathBox::default();
-        let mut y = -axis - total / 2.0;
-        for (row, &(a, d)) in cells.into_iter().zip(&heights) {
-            let baseline = y + a;
-            let mut x = 0.0;
+        let t = self.rule(level);
+        let ruled = !grid.vertical_rules.is_empty() || !grid.horizontal_rules.is_empty();
+        let columns = grid_axis(
+            widths.iter().copied(),
+            gap,
+            if ruled { s * 0.5 } else { 0.0 },
+            &grid.vertical_rules,
+            t,
+        );
+        let rows = grid_axis(
+            heights.iter().map(|(a, d)| a + d),
+            |_| row_gap,
+            if ruled { row_gap * 0.5 } else { 0.0 },
+            &grid.horizontal_rules,
+            t,
+        );
+        let total = rows.extent;
+        let top = -self.axis(level) - total / 2.0;
+        let mut body = MathBox {
+            w: columns.extent,
+            asc: -top,
+            desc: top + total,
+            ..MathBox::default()
+        };
+        for (i, row) in cells.into_iter().enumerate() {
+            let baseline = top + rows.starts[i] + heights[i].0;
             for (j, cell) in row.into_iter().enumerate() {
-                x += gap(j);
                 let room = widths[j] - cell.w;
                 let dx = match align(j) {
                     'l' => 0.0,
                     'r' => room,
                     _ => room / 2.0,
                 };
-                body.put(cell, x + dx, baseline);
-                x += widths[j];
+                body.put(cell, columns.starts[j] + dx, baseline);
             }
-            y = baseline + d + row_gap;
         }
-        body.w = (0..cols).map(|j| gap(j) + widths[j]).sum();
-        body.asc = body.asc.max(axis + total / 2.0);
-        body.desc = body.desc.max(total / 2.0 - axis);
+        for x in columns.lines {
+            let line = Stroke::Line(x, top + t / 2.0, x, top + total - t / 2.0);
+            body.items.push(Item::path(vec![line], t, env.color));
+        }
+        for y in rows.lines {
+            body.bar(0.0, top + y, columns.extent, t, env.color);
+        }
         if grid.left.is_empty() && grid.right.is_empty() {
             return body;
         }

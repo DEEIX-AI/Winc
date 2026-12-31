@@ -84,6 +84,25 @@ fn blockquote_math_array_position_text_escapes_and_scripted_mathbb() {
 }
 
 #[test]
+fn array_rules_stay_on_boundaries_without_changing_cells() {
+    let Node::Grid(grid) = parse(
+        r"\begin{array}{|c|cc|}\hline
+            & |0\rangle_B & |1\rangle_B \\ \hline
+            |0\rangle_A & 3 & 1 \\
+            |1\rangle_A & 1 & 3 \\ \hline
+          \end{array}",
+    ) else {
+        panic!("expected array grid");
+    };
+    assert_eq!(grid.align, ['c', 'c', 'c']);
+    assert_eq!(grid.vertical_rules, [0, 1, 3]);
+    assert_eq!(grid.horizontal_rules, [0, 1, 3]);
+    assert_eq!(grid.rows.len(), 3);
+    assert_eq!(grid.rows[0][0], Node::empty());
+    assert_eq!(grid.rows[1][0], parse(r"|0\rangle_A"));
+}
+
+#[test]
 fn repeated_superscripts_and_primes_flatten_rows_on_small_stack() {
     for tex in [
         format!("a{}", "^1".repeat(5_000)),

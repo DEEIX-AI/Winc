@@ -101,6 +101,10 @@ pub struct Grid {
     ///
     /// `aligned` 这类环境按「右左右左」交替。
     pub align: Vec<char>,
+    /// `array` 的竖线，按出现顺序记录每条线左边的列数。同一位置可有多条线。
+    pub vertical_rules: Vec<usize>,
+    /// `array` 的横线，按出现顺序记录每条线上方的行数。
+    pub horizontal_rules: Vec<usize>,
     /// 左边的括号（空字符串时不画）。
     pub left: String,
     /// 右边的括号（空字符串时不画）。
@@ -146,7 +150,7 @@ pub enum Node {
     /// 空白，单位为字号的倍数。
     Space(u16),
     /// 矩阵、`cases`、`aligned` 这类。
-    Grid(Grid),
+    Grid(Box<Grid>),
     /// `\displaystyle`（`true`）、`\textstyle`（`false`）之后的部分。
     Style(bool, Box<Node>),
     /// `\color{red}{…}`：颜色（名字或 `#rrggbb`）。
@@ -173,7 +177,7 @@ impl Node {
 /// 空白只决定命令在哪里结束，不显示（`\text` 里的除外）。不在环境里写的 `\\`、`&` 也分行、
 /// 分列（按行排成一张表），这时整个公式是一个 [`Grid`]。
 pub fn parse(tex: &str) -> Node {
-    formula(Parser::new(tex).rows(None))
+    formula(Parser::new(tex).rows(None).0)
 }
 
 /// 解析图中含首尾 `$$` 的公式标签。正文允许局部显示错误，图中解析失败时保留整段原文。
@@ -183,7 +187,7 @@ pub fn parse_label(text: &str) -> Option<Node> {
         return None;
     }
     let mut parser = Parser::new(tex);
-    let rows = parser.rows(None);
+    let (rows, _) = parser.rows(None);
     (!parser.invalid).then(|| formula(rows))
 }
 
@@ -206,14 +210,16 @@ fn formula(rows: Vec<Vec<Node>>) -> Node {
 
 /// 不在环境里写的多行公式。
 fn grid(rows: Vec<Vec<Node>>, align: Vec<char>) -> Node {
-    Node::Grid(Grid {
+    Node::Grid(Box::new(Grid {
         rows,
         align,
+        vertical_rules: Vec::new(),
+        horizontal_rules: Vec::new(),
         left: String::new(),
         right: String::new(),
         gap: false,
         display: true,
-    })
+    }))
 }
 
 /// 一串节点解析到哪里为止。
@@ -281,10 +287,16 @@ impl Parser {
 
     /// 一格一格、逐行读到 `\end` 或者结尾。
     ///
-    /// 末尾 `\\` 留下的空行不保留。
-    fn rows(&mut self, environment: Option<&str>) -> Vec<Vec<Node>> {
+    /// 返回各行和横线位置。末尾 `\\` 留下的空行不保留。
+    fn rows(&mut self, environment: Option<&str>) -> (Vec<Vec<Node>>, Vec<usize>) {
         let mut rows: Vec<Vec<Node>> = vec![Vec::new()];
+        let mut horizontal_rules = Vec::new();
         loop {
+            if environment == Some("array") && rows.last().is_some_and(Vec::is_empty) {
+                while self.take_hline() {
+                    horizontal_rules.push(rows.len() - 1);
+                }
+            }
             let (cell, end) = self.row(Stop::Cell);
             if let Some(row) = rows.last_mut() {
                 row.push(cell);
@@ -310,7 +322,22 @@ impl Parser {
         {
             rows.pop();
         }
-        rows
+        (rows, horizontal_rules)
+    }
+
+    /// 只在行首读取完整的 `\hline` 命令，其他命令交给单元格解析。
+    fn take_hline(&mut self) -> bool {
+        self.skip_space();
+        if self.peek() != Some('\\') {
+            return false;
+        }
+        let start = self.at;
+        self.at += 1;
+        if self.command() == "hline" {
+            return true;
+        }
+        self.at = start;
+        false
     }
 
     /// 读一个命令名（`\` 已经读过）：一串字母，或者一个别的字。
@@ -778,14 +805,17 @@ impl Parser {
         }
         // `array` 写了列格式 `{lcr}`；`alignat` 写了列数。
         let mut align: Vec<char> = Vec::new();
+        let mut vertical_rules = Vec::new();
         if name == "array" || name == "alignat" || name == "subarray" {
-            let spec = self.group_text();
-            align = spec
-                .chars()
-                .filter(|c| matches!(c, 'l' | 'c' | 'r'))
-                .collect();
+            for c in self.group_text().chars() {
+                match c {
+                    'l' | 'c' | 'r' => align.push(c),
+                    '|' if name == "array" => vertical_rules.push(align.len()),
+                    _ => {}
+                }
+            }
         }
-        let rows = self.rows(Some(&environment));
+        let (rows, horizontal_rules) = self.rows(Some(&environment));
         let (left, right) = match name {
             "pmatrix" => ("(", ")"),
             "bmatrix" => ("[", "]"),
@@ -807,14 +837,16 @@ impl Parser {
                 _ => vec!['c'],
             };
         }
-        Node::Grid(Grid {
+        Node::Grid(Box::new(Grid {
             rows,
             align,
+            vertical_rules,
+            horizontal_rules,
             left: left.into(),
             right: right.into(),
             gap: !aligned,
             display: aligned || matches!(name, "gather" | "gathered" | "equation" | "dcases"),
-        })
+        }))
     }
 }
 
