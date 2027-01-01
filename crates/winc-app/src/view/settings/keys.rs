@@ -444,9 +444,14 @@ fn draw_edit_controls(
     let matched = edit.matches(&winc_keymap::current());
     let conflicts = app.key_edit_conflict_names(&matched.conflicts);
     let (message, color) = match edit.recorded {
-        Some(keys) if edit.takes_typing() => {
+        Some(keys) if edit.warns_about_typing(keys) => {
             let key = keys_label(keys);
-            (t!("settings-keys-takes-typing", key = key), p.warning)
+            let message = if keys.1.is_some() {
+                t!("settings-keys-chord-typing", key = key)
+            } else {
+                t!("settings-keys-takes-typing", key = key)
+            };
+            (message, p.warning)
         }
         Some(keys) if !conflicts.is_empty() => {
             let names: Vec<String> = (conflicts.iter())

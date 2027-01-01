@@ -13,7 +13,7 @@ use super::interface::{Conditions, PluginTarget, add_patterns};
 use super::key_rows::{self, Assigned, KeyRows, Resolved, UserKeys};
 use super::snippets::SnippetBody;
 use super::*;
-use winc_keymap::{Action, Context, KeyCode, Mods, Stroke};
+use winc_keymap::{Action, Context, Mods, Stroke};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum PluginKey {
@@ -252,13 +252,7 @@ impl Shortcuts {
                     }
                     continue;
                 };
-                // 第一段是不带修饰键或只带 Shift 的字符键、小键盘键或空格键时，按下它用于输入文字。
-                if Mods::SHIFT.has(keys.0.mods)
-                    && matches!(
-                        keys.0.key,
-                        KeyCode::Char(_) | KeyCode::Numpad(_) | KeyCode::Space
-                    )
-                {
+                if crate::app::input::types_character(keys.0) {
                     if local {
                         let command = label;
                         problems.push(t!(

@@ -830,6 +830,7 @@ settings-keys-conflict = Saving moves { $key } here from { $names }
 settings-keys-priority = { $key } gives priority to { $names }
 settings-keys-scoped-command = “{ $name }” ({ $scope })
 settings-keys-takes-typing = { $key } without a modifier replaces typing in the editor and input fields
+settings-keys-chord-typing = { $key } doesn’t work while you’re typing text
 settings-keys-modified = Modified
 settings-keys-press = Press keys
 settings-keys-plugin-row = { $plugin }: { $title }
