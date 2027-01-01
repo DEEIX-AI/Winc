@@ -460,3 +460,89 @@ fn math_array_renders_vertical_and_horizontal_rules() {
         "expected horizontal hline fill"
     );
 }
+
+/// SVG 源码按图片排版：围栏块里的 SVG 与正文里直接写的 `<svg>` 都绘制成图片；光标进入围栏块
+/// 编辑时仍显示源码，渲染结果留在下方（与 mermaid 图一致）。
+#[test]
+fn svg_source_lays_out_as_a_picture() {
+    use std::time::{Duration, Instant};
+
+    use winc_typeset::Item;
+
+    const FENCE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="90"><rect width="320" height="90" rx="10" fill="#eef2ff" stroke="#6366f1" stroke-width="2"/><circle cx="45" cy="45" r="22" fill="#6366f1"/><text x="90" y="52" font-size="20" fill="#1e1b4b">SVG 图片</text></svg>"##;
+    const INLINE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" rx="4" fill="#22c55e"/></svg>"##;
+    let text = format!(
+        "# SVG\n\n行内图标：{INLINE} 夹在一段文字中间。\n\n```svg\n{FENCE}\n```\n\n结尾段落。\n"
+    );
+    let (mut app, dir) = live_doc("markdown-svg-picture", &text);
+
+    // 图片在后台读取：等到排版里出现围栏块那张 320×90 的图片。
+    let fence_size = |app: &App| {
+        let laid = app.preview.markdown.layout.as_ref()?;
+        laid.blocks
+            .iter()
+            .flat_map(|block| block.block.items.iter())
+            .find_map(|item| match item {
+                Item::Image { rect, .. } if rect.w > 100.0 => Some((rect.w, rect.h)),
+                _ => None,
+            })
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut size = None;
+    while Instant::now() < deadline {
+        app.poll_markdown();
+        paint(&mut app);
+        size = fence_size(&app);
+        if size.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        size,
+        Some((320.0, 90.0)),
+        "围栏块里的 SVG 应按自身宽高排成图片"
+    );
+
+    // 行内 `<svg>` 按 40×20 排在同一段文字里，段落的文字只留下图片占位。
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let inline = laid
+        .blocks
+        .iter()
+        .find(|block| block.block.text.contains("行内图标"))
+        .expect("含行内图标的段落");
+    let (rect, paragraph) = inline
+        .block
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Image { rect, .. } if rect.w < 100.0 => Some((*rect, inline.block.text.as_ref())),
+            _ => None,
+        })
+        .expect("行内 SVG 应排成图片");
+    assert_eq!((rect.w, rect.h), (40.0, 20.0));
+    assert!(rect.x > 0.0, "图片跟在“行内图标：”之后");
+    assert!(!paragraph.contains("rect"), "SVG 源码不再作为文字显示");
+
+    shoot_if_asked(&mut app, "markdown-svg");
+
+    // 在围栏块里编辑：源码框在上，渲染结果仍在下。
+    app.start_live_editing();
+    put_caret(&mut app, "```svg", true);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let block = laid
+        .blocks
+        .iter()
+        .find(|block| block.block.text.contains("SVG 图片"))
+        .expect("显示源码的围栏块");
+    let pictures = block
+        .block
+        .items
+        .iter()
+        .filter(|item| matches!(item, Item::Image { .. }))
+        .count();
+    assert_eq!(pictures, 1, "显示源码时下方仍应有一张渲染结果");
+    assert!(block.block.height > 90.0, "源码框与渲染结果一起占位");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

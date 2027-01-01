@@ -3,7 +3,7 @@
 
 use pulldown_cmark::TagEnd;
 
-use super::{Align, Block, Builder, Container, Image, Inline, Leaf, Length, SourceMap, Style};
+use super::{Align, Block, Builder, Container, Image, Inline, Leaf, Length, SourceMap, Style, svg};
 
 impl Builder<'_> {
     /// 最里面未结束的容器。它是 Markdown 写的容器时为 `None`，HTML 的结束标签不结束它。
@@ -45,6 +45,11 @@ impl Builder<'_> {
                 rest = after;
                 continue;
             }
+            // 整段 `<svg>` 作为一张图片（见 [`svg`]），其中的标签和文字不再逐个处理。
+            if let Some(end) = self.svg(rest, html) {
+                rest = html.get(end - self.start..).unwrap_or_default();
+                continue;
+            }
             if let Some(after) = rest.strip_prefix('<')
                 && opens_tag(after)
                 && let Some(end) = tag_end(rest, 1)
@@ -71,6 +76,21 @@ impl Builder<'_> {
             }
             rest = &rest[end..];
         }
+    }
+
+    /// 处理 `rest` 开头的 `<svg>` 元素：整段作为一个内嵌图片放进行内文字，返回元素之后的原文
+    /// 位置；`rest` 处不是 `<svg>` 元素或者没有对应的 `</svg>` 时为 `None`，按普通标签处理。
+    ///
+    /// `html` 是整段 HTML（`rest` 是其中还没处理的部分），用来换算元素在原文中的位置。元素写到
+    /// 这一段 HTML 之外（行内写成一行的 SVG）时，其后的标签和文字由 [`Builder::svg_skip`] 跳过。
+    fn svg(&mut self, rest: &str, html: &str) -> Option<usize> {
+        let at = self.start + (html.len() - rest.len());
+        let source = self.source;
+        let range = svg::element(source, at)?;
+        let image = svg::image(source.get(range.clone())?);
+        self.push_image_at(image, at);
+        self.svg_skip = Some(range.end);
+        Some(range.end)
     }
 
     /// 返回当前 HTML 块中下一个 `<img` 在原文中的位置；找不到时为块的开头。

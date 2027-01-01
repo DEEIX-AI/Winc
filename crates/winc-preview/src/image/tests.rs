@@ -205,6 +205,30 @@ fn data_url_decodes_base64_png_svg_and_rejects_non_image_or_invalid() {
 }
 
 #[test]
+fn encoded_data_url_round_trips_through_decode() {
+    // 三种长度：整 3 字节、余 1 字节、余 2 字节；字节取自会写出 `+`、`/` 的值。
+    for bytes in [
+        &b"svg"[..],
+        &b"<svg/>"[..],
+        &b"\xfb\xff\xbf\x00\x10"[..],
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".as_bytes(),
+    ] {
+        let url = encode_data_url("image/svg+xml", bytes);
+        let payload = url
+            .strip_prefix("data:image/svg+xml;base64,")
+            .expect("prefix");
+        assert_eq!(payload.len(), bytes.len().div_ceil(3) * 4);
+        assert!(is_data_url(&url));
+        let (is_svg, decoded) = decode_data_url(&url).expect("round trip");
+        assert!(is_svg);
+        assert_eq!(decoded, bytes);
+    }
+    // 空内容编解码都为空：没有可解码的字节。
+    assert_eq!(encode_data_url("image/png", b""), "data:image/png;base64,");
+    assert!(decode_data_url("data:image/png;base64,").is_none());
+}
+
+#[test]
 fn webp_downsampling_preserves_opaque_and_transparent_pixels() {
     let bytes = include_bytes!("testdata/3000x1.webp");
     let picture = load_bytes(bytes).unwrap();

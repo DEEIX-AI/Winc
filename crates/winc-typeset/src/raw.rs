@@ -157,6 +157,9 @@ impl Cx<'_, '_> {
             Block::Code { lang, text, .. } if lang == "mermaid" => {
                 self.diagram(text, x, below, width, env, &mut out.items)
             }
+            Block::Code { lang, text, .. } if svg::is_svg(lang) => {
+                self.svg(text, x, below, width, env, &mut out.items)
+            }
             _ if html => self.preview(block, x, below, width, env, out),
             _ => None,
         };

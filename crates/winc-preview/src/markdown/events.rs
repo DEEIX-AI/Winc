@@ -6,6 +6,13 @@ use super::*;
 
 impl Builder<'_> {
     pub(super) fn event(&mut self, event: Event<'_>) {
+        // 已经作为一张图片排入的 `<svg>` 中的标签和文字不再处理，见 [`Builder::svg`]。
+        if let Some(end) = self.svg_skip
+            && !matches!(event, Event::End(_))
+            && self.start < end
+        {
+            return;
+        }
         if let Some(elements) = &mut self.elements
             && matches!(
                 &event,
