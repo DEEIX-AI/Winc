@@ -1082,6 +1082,8 @@ impl App {
             .session_path()
             .is_some_and(|path| state.recent_alias(path) != self.state.recent_alias(path));
         let recent_changed = alias_changed || state.recent_display_changed(&self.state);
+        let selected =
+            recent_changed.then(|| self.picker_recent_entry(self.overlays.picker.selected));
         let system_changed = system_recents_changed(&self.state, &state);
         let plugins_changed = self.plugins_wanted() && self.state.plugin_approvals_changed(&state);
         let changelists_changed = self.state.changelists != state.changelists;
@@ -1109,8 +1111,8 @@ impl App {
         if system_changed {
             self.sync_system_recents();
         }
-        if recent_changed {
-            self.refresh_recent_view();
+        if let Some(selected) = selected {
+            self.refresh_recent_view(selected);
         }
         self.request_redraw();
     }
