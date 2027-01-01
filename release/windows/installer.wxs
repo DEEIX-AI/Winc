@@ -54,6 +54,13 @@
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER"/>
     <WixVariable Id="WixUILicenseRtf" Value="$(var.Source)\license.rtf"/>
     <UIRef Id="WixUI_InstallDir"/>
+    <!-- The folder page accepts a drive root. The files then go into a winc folder on that drive, so
+         they never replace or remove the user's own LICENSE or icons there. A silent update stays
+         in the folder it is given. -->
+    <CustomAction Id="LeaveDriveRoot" Directory="INSTALLFOLDER" Value="[INSTALLFOLDER]winc\"/>
+    <InstallExecuteSequence>
+      <Custom Action="LeaveDriveRoot" After="CostFinalize"><![CDATA[NOT Installed AND INSTALLFOLDER >> ":\" AND NOT (WIX_UPGRADE_DETECTED AND UILevel = 2)]]></Custom>
+    </InstallExecuteSequence>
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLFOLDER" Name="winc">
