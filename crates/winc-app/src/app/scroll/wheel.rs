@@ -14,6 +14,9 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 #[cfg(not(any(windows, target_os = "macos")))]
 const WHEEL_NOTCH: f32 = 120.0;
 
+/// 鼠标滚轮每格滚动三行卡片说明，每行 18 逻辑像素。
+const CARD_WHEEL_STEP: f32 = 54.0;
+
 /// macOS 上鼠标滚轮一格滚动的行数，横向滚动时为字符数。
 ///
 /// macOS 没有每格行数的设置，系统已按滚动速度放大报告的格数；取 Windows 的默认设置 3。
@@ -177,7 +180,7 @@ pub struct Wheel {
     pub(in crate::app) pixel_at: Option<Instant>,
     /// 当前触控板手势锁定的方向；手势尚未产生位移时为 `None`。
     pub(crate) axis: Option<Axis>,
-    /// 当前触控板手势是否开始于可以滚动的语言提示卡片上；只有这样的手势滚动卡片。
+    /// 当前触控板手势是否开始于可以滚动的卡片上；只有这样的手势滚动卡片。
     pub(in crate::app) on_tip: bool,
     /// 最近一次触控板或触摸滚动的时刻，见 [`SCROLL_INPUT_HOLD`]。
     pub(in crate::app) input_at: Option<Instant>,
@@ -241,6 +244,23 @@ impl App {
         self.scroll
             .wheel
             .note_gesture(delta, phase, Instant::now(), FRACTIONAL_LINE_IS_TOUCHPAD)
+    }
+
+    /// 悬停卡片的纵向滚动距离（逻辑像素），与卡片下方编辑区或终端的行高无关。
+    pub(in crate::app) fn card_wheel_distance(
+        &self,
+        delta: MouseScrollDelta,
+        continuous: bool,
+    ) -> f32 {
+        match delta {
+            MouseScrollDelta::LineDelta(_, lines) => {
+                lines * CARD_WHEEL_STEP * self.wheel_sensitivity(continuous)
+            }
+            MouseScrollDelta::PixelDelta(p) => {
+                let scale = self.frame.renderer.as_ref().map_or(1.0, |r| r.scale());
+                p.y as f32 / scale
+            }
+        }
     }
 
     /// 处理滚轮事件 `delta`：滚动鼠标所在区域对应的内容，每个事件只按位移较大的方向滚动。
