@@ -19,6 +19,7 @@ impl Cx<'_, '_> {
                 (!inline.map.is_empty() || inline.text.is_empty()).then_some(inline.source)
             }
             Block::Code { map, .. } => map.source(0),
+            Block::Math(_, source) => Some(*source),
             Block::Rule(at) => *at,
             // 光标在 HTML 表格单元格里写的 Markdown 中：整张表显示原文。
             Block::Table(..) if !raw.has_table() => None,
