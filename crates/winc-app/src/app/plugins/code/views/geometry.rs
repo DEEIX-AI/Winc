@@ -2,12 +2,10 @@
 
 use super::mapping::Point;
 use super::*;
-use crate::app::preview::images::ZOOMS;
-use crate::app::preview::pdf::{GAP, MAX_PAGE_WIDTH};
+use crate::app::preview::images;
+use crate::app::preview::pdf::{GAP, MAX_PAGE_WIDTH, ZOOMS};
 
 const PAD: f64 = 32.0;
-/// 文档页面可选的缩放倍数。
-const STEPS: [f32; 7] = [0.5, 0.67, 0.8, 1., 1.25, 1.5, 2.];
 
 #[derive(Clone, Copy)]
 pub(super) struct Page {
@@ -23,6 +21,7 @@ pub(super) struct Book {
     stamps: Vec<Option<Arc<str>>>,
     unique: HashMap<Arc<str>, Option<usize>>,
     width: f64,
+    longest: f64,
     pub text: bool,
     pub links: bool,
     pub history: Option<annotations::History>,
@@ -35,14 +34,36 @@ pub(super) struct Book {
 }
 
 impl Book {
-    /// 从小到大排列的可选缩放倍数。
-    pub(super) fn zooms(&self) -> &'static [f32] {
-        if self.picture { &ZOOMS } else { &STEPS }
+    /// 适应宽度时的逻辑像素比例。
+    fn fit(&self, width: f32) -> f64 {
+        let most = if self.picture {
+            self.width
+        } else {
+            f64::from(MAX_PAGE_WIDTH)
+        };
+        (f64::from(width) - 2. * PAD).clamp(1., most) / self.width
+    }
+
+    fn zoom_limit(&self, port: &Port) -> f64 {
+        f64::from(PIXEL) / (self.longest * self.fit(port.area.w) * f64::from(port.dpr))
+    }
+
+    /// 按最长页边和当前屏幕的物理像素比例限制文档倍数。
+    pub(super) fn zooms(&self, port: &Port) -> &'static [f32] {
+        if self.picture {
+            return &images::ZOOMS;
+        }
+        let limit = self.zoom_limit(port);
+        &ZOOMS[..ZOOMS.partition_point(|&z| f64::from(z) <= limit)]
     }
 
     /// 最小和最大的缩放倍数。
-    pub(super) fn zoom_range(&self) -> (f64, f64) {
-        let zooms = self.zooms();
+    pub(super) fn zoom_range(&self, port: &Port) -> (f64, f64) {
+        let zooms = self.zooms(port);
+        if zooms.is_empty() {
+            let limit = self.zoom_limit(port);
+            return (limit, limit);
+        }
         (zooms[0].into(), zooms[zooms.len() - 1].into())
     }
 
@@ -69,6 +90,7 @@ impl Book {
         let mut unique = HashMap::new();
         let mut before = 0.0;
         let mut width: f64 = 0.0;
+        let mut longest: f64 = 0.;
         for item in list {
             let dimension = |field| {
                 item.get(field)?
@@ -82,6 +104,7 @@ impl Book {
                 background: nodes::color(item.get("background")),
             };
             width = width.max(page.width);
+            longest = longest.max(width).max(page.height);
             before += page.height;
             let stamp = item
                 .get("stamp")
@@ -111,6 +134,7 @@ impl Book {
             stamps,
             unique,
             width,
+            longest,
             text: spec.text && has("text"),
             links: spec.links && has("links"),
             mapped: spec.source_map && has("sourceMap"),
@@ -127,7 +151,7 @@ impl Book {
 
 pub(super) struct Port {
     /// 切换窗格前记录的滚动条位置。
-    pub offset: f32,
+    pub offset: f64,
     /// 按绘制顺序排列的可见页号。
     pub visible: Vec<usize>,
     /// 键盘选中的链接仅在当前窗格生效。
@@ -152,7 +176,7 @@ pub(super) struct Port {
     pub dpr: f32,
     pub x: f64,
     pub y: f64,
-    pub max: f32,
+    pub max: f64,
     pub zoom: f64,
     /// 查找条遮挡时在首页上方增加的留白，使首页顶部能滚动到查找条之下。
     pub head: f64,
@@ -199,6 +223,7 @@ impl Port {
             // 首次绘制前不命中指针，纵向位置仍按视口顶部计算。
             clip: Rect::new(self.area.x, self.area.y, 0., 0.),
             scale: self.scale,
+            dpr: self.dpr,
             x: self.x,
             y: self.y,
             max: self.max,
@@ -215,7 +240,7 @@ impl Port {
 
     /// 源文档首尾对应的滚动位置，末尾对齐窗格底部。
     pub(super) fn ends(&self, book: &Book) -> (f64, f64) {
-        let max = f64::from(self.max);
+        let max = self.max;
         let Some((start, end)) = book.range else {
             return (0., max);
         };
@@ -275,34 +300,38 @@ impl Port {
         let v = (self.y + f64::from(y) - self.top(book, i)) / self.scale;
         let initial = self.area.w == 0.;
         self.area = area;
-        let most = if book.picture {
-            book.width
-        } else {
-            f64::from(MAX_PAGE_WIDTH)
-        };
-        let fit = (f64::from(area.w) - 2. * PAD).clamp(1., most);
-        self.scale = (fit / book.width * self.zoom).min(1e6);
+        let (min, max) = book.zoom_range(self);
+        self.zoom = self.zoom.clamp(min, max);
+        self.scale = book.fit(area.w) * self.zoom;
         let last = book.pages.len() - 1;
         self.max = (self.top(book, last) + book.pages[last].height * self.scale + PAD
             - f64::from(area.h))
-        .max(0.) as f32;
+        .max(0.);
         if !initial {
             self.x = self.content_width(book) / 2. + u * self.scale
                 - f64::from(point.map_or(area.w / 2., |p| p.0));
             self.y = self.top(book, i) + v * self.scale - f64::from(y);
         }
         self.pan(book, 0.);
-        self.y = self.y.clamp(0., f64::from(self.max));
+        self.y = self.y.clamp(0., self.max);
     }
 
     /// 应用外层容器保存的偏移和待处理的跳转。`covered` 为视口上沿被查找条遮挡的高度，`head` 表示
     /// 是否为此在首页上方留白：高度固定的视图随页面滚动，遮挡的高度不断变化，不留白。
-    pub fn sync(&mut self, book: &Book, area: Rect, scroll: f32, (covered, head): (f32, bool)) {
-        if self.y as f32 != scroll {
-            self.down = f64::from(scroll) > self.y;
-            self.y = f64::from(scroll);
+    pub fn sync(
+        &mut self,
+        book: &Book,
+        area: Rect,
+        dpr: f32,
+        scroll: f64,
+        (covered, head): (f32, bool),
+    ) {
+        if self.y != scroll {
+            self.down = scroll > self.y;
+            self.y = scroll;
         }
-        if self.area.w != area.w || self.area.h != area.h {
+        if self.area.w != area.w || self.area.h != area.h || self.dpr != dpr {
+            self.dpr = dpr;
             self.resize(book, area, None);
         }
         self.area = area;
@@ -317,8 +346,7 @@ impl Port {
         if let Some((i, x, y)) = self.jump.take() {
             let p = book.pages[i];
             let margin = (covered + f64::from(GAP)).max(PAD);
-            self.y = (self.top(book, i) + f64::from(y) * self.scale - margin)
-                .clamp(0., f64::from(self.max));
+            self.y = (self.top(book, i) + f64::from(y) * self.scale - margin).clamp(0., self.max);
             self.x = (self.content_width(book) - p.width * self.scale) / 2.
                 + f64::from(x) * self.scale
                 - f64::from(area.w) / 2.;

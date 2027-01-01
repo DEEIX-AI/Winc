@@ -367,9 +367,9 @@ impl App {
         let clip = m.port.clip;
         let y = pos.1.clamp(clip.y, clip.bottom());
         let delta = (pos.1 - y).clamp(-32., 32.);
-        let next = (m.port.y as f32 + delta).clamp(0., m.port.max);
-        let scroll = next != m.port.y as f32;
-        m.port.y = f64::from(next);
+        let next = (m.port.y + f64::from(delta)).clamp(0., m.port.max);
+        let scroll = next != m.port.y;
+        m.port.y = next;
         m.select(&v.layers, (pos.0, y), 1, true);
         let (id, max) = (m.id.clone(), m.port.max);
         if let Some(page) = self.plugin_page_mut(doc) {
@@ -563,8 +563,8 @@ impl App {
         };
         let Some(book) = &m.book else { return true };
         let p = &mut m.port;
-        let mut steps = book.zooms().iter().map(|&z| f64::from(z));
-        let (min, max) = book.zoom_range();
+        let mut steps = book.zooms(p).iter().map(|&z| f64::from(z));
+        let (min, max) = book.zoom_range(p);
         p.zoom = match (pinch, up) {
             (Some(delta), _) if delta.is_finite() => {
                 (p.zoom * (1. + f64::from(delta))).clamp(min, max)
@@ -572,7 +572,7 @@ impl App {
             (Some(_), _) => return true,
             (_, Some(true)) => steps.find(|&z| z > p.zoom).unwrap_or(max),
             (_, Some(false)) => steps.rev().find(|&z| z < p.zoom).unwrap_or(min),
-            _ => 1.,
+            _ => 1_f64.min(max),
         };
         let point = Some(if pinch.is_some() {
             (pos.0 - p.area.x, pos.1 - p.area.y)
@@ -582,7 +582,7 @@ impl App {
         p.resize(book, p.area, point);
         p.settle = Some(Instant::now() + Duration::from_millis(80));
         let percent = annotations::percent(p.zoom);
-        let (doc, id, y, max) = (m.doc, m.id.clone(), p.y as f32, p.max);
+        let (doc, id, y, max) = (m.doc, m.id.clone(), p.y, p.max);
         if let Some(page) = self.plugin_page_mut(doc) {
             page.view.set_offset(&id, y, max, false)
         }
@@ -682,7 +682,7 @@ impl App {
         }
         let Some(book) = &m.book else { return false };
         let p = &mut m.port;
-        let page = (p.area.h - 96.).max(48.);
+        let page = f64::from((p.area.h - 96.).max(48.));
         let dy = match key {
             Key::Named(NamedKey::ArrowUp) => -48.,
             Key::Named(NamedKey::ArrowDown) => 48.,
@@ -711,7 +711,7 @@ impl App {
             }
             _ => return false,
         };
-        let (id, y, max) = (m.id.clone(), (p.y as f32 + dy).clamp(0., p.max), p.max);
+        let (id, y, max) = (m.id.clone(), (p.y + dy).clamp(0., p.max), p.max);
         if let Some(page) = self.plugin_page_mut(doc) {
             page.view.set_offset(&id, y, max, false)
         }

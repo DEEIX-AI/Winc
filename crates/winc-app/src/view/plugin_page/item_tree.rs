@@ -69,7 +69,7 @@ pub(super) fn draw(
         Some(view) if rows.tree.scroll_x => {
             let kept = view.trees.get(id).map(|state| state.widest);
             let widest = kept.filter(|kept| kept.1 == ui).map_or(0.0, |kept| kept.0);
-            (widest, view.offsets.get(id).copied().unwrap_or(0.0))
+            (widest, view.offset(id, f32::MAX, false))
         }
         _ => (0.0, 0.0),
     };

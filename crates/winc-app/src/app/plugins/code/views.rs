@@ -206,7 +206,7 @@ enum Retry {
 
 struct SavedPorts {
     tools: Option<(Arc<[Tool]>, usize)>,
-    offsets: Vec<(PaneId, f32, f64, f64)>,
+    offsets: Vec<(PaneId, f64, f64, f64)>,
 }
 struct Mount {
     plugin: Arc<str>,
@@ -582,7 +582,7 @@ impl App {
             if !here || m.pane == panes.focused {
                 continue;
             }
-            m.port.offset = page.view.offset(&m.id, f32::MAX, false);
+            m.port.offset = page.view.precise_offset(&m.id, f64::MAX, false);
             let next = m
                 .parked
                 .iter()
@@ -625,7 +625,7 @@ impl App {
         spec: &DocumentSpec,
         position: (Rect, Rect, f32),
         mut draw: impl FnMut(Rect, Paint<'_>),
-    ) -> Option<([(f32, f32); 2], Status)> {
+    ) -> Option<([(f64, f64); 2], Status)> {
         let (area, clip, dpr) = position;
         if let Some(v) = self.views()
             && v.mounts.len() >= MOUNTS
@@ -741,10 +741,9 @@ impl App {
                 },
             ));
         };
-        m.port.dpr = dpr;
         m.density = views.density;
         let max = if m.port.area.w == 0. {
-            f32::MAX
+            f64::MAX
         } else {
             m.port.max
         };
@@ -760,13 +759,13 @@ impl App {
         m.port.sync(
             book,
             area,
-            page.view.offset(id, max, false),
+            dpr,
+            page.view.precise_offset(id, max, false),
             (covered, head),
         );
-        let scroll = m.port.y as f32;
-        let max = m.port.max;
-        page.view.sync_offset(id, scroll, max, false);
-        let across = (m.port.x as f32, m.port.max_x(book) as f32);
+        page.view.sync_offset(id, m.port.y, m.port.max, false);
+        let (scroll, max) = (m.port.y, m.port.max);
+        let across = (m.port.x, m.port.max_x(book));
         let picture = book.picture;
         let mut put = |r, p: Option<&winc_preview::image::Pixels>, background| {
             let page = Paint::Page {

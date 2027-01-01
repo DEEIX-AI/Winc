@@ -311,7 +311,7 @@ impl Views {
         self.ink.forget(m.view, m.snapshot);
         if m.releasable(app) && app.plugin_page(m.doc).is_some_and(|page| m.matches(page)) {
             let offset = app.plugin_page(m.doc).map_or(m.port.offset, |page| {
-                page.view.offset(&m.id, f32::MAX, false)
+                page.view.precise_offset(&m.id, f64::MAX, false)
             });
             let mut offsets = vec![(m.pane, offset, m.port.x, m.port.zoom)];
             offsets.extend(m.parked.iter().map(|(id, p)| (*id, p.offset, p.x, p.zoom)));
