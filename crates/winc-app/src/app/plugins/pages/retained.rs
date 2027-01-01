@@ -17,6 +17,7 @@ pub(crate) struct Slot {
     chars: usize,
     multiline: bool,
     min_lines: u8,
+    full: bool,
     kind: InputKind,
     disabled: bool,
     pub(super) language: Option<Arc<str>>,
@@ -29,7 +30,7 @@ impl Slot {
             &self.id,
             self.value.as_ref().expect("初值存在"),
             self.chars,
-            (self.multiline, self.min_lines),
+            (self.multiline, self.min_lines, self.full),
             self.kind,
             self.disabled,
             self.language.as_ref(),
@@ -88,6 +89,7 @@ impl PluginPage {
                 kind,
                 multiline,
                 min_lines,
+                full,
                 language,
                 caption,
                 ..
@@ -96,8 +98,8 @@ impl PluginPage {
             {
                 slot.disabled = caption.disabled;
                 slot.language.clone_from(language);
-                let min_changed = slot.min_lines != *min_lines;
-                slot.min_lines = *min_lines;
+                let resized = (slot.min_lines, slot.full) != (*min_lines, *full);
+                (slot.min_lines, slot.full) = (*min_lines, *full);
                 if slot.multiline != *multiline || slot.kind != *kind {
                     let was_password = slot.kind == InputKind::Password;
                     let clear_password = was_password && *kind != InputKind::Password;
@@ -124,8 +126,8 @@ impl PluginPage {
                 if let Some(input) = slot.state.get_mut() {
                     input.disabled = caption.disabled;
                     input.language.clone_from(language);
-                    if min_changed {
-                        input.min_lines = *min_lines;
+                    if resized {
+                        (input.min_lines, input.full) = (*min_lines, *full);
                         input.edited();
                     }
                 }
@@ -148,6 +150,7 @@ impl PluginPage {
                 value,
                 multiline,
                 min_lines,
+                full,
                 kind,
                 language,
                 caption,
@@ -160,6 +163,7 @@ impl PluginPage {
                     chars: tree.initial_chars(id),
                     multiline: *multiline,
                     min_lines: *min_lines,
+                    full: *full,
                     kind: *kind,
                     disabled: caption.disabled,
                     language: language.clone(),

@@ -334,6 +334,8 @@ pub(crate) struct PageField {
     pub disabled: bool,
     /// 多行输入框默认最少显示的行数。
     pub min_lines: u8,
+    /// 代码框是否显示全部行，不在框内滚动。
+    pub full: bool,
 }
 
 impl PageField {
@@ -365,7 +367,7 @@ impl PageField {
         id: &str,
         value: &Arc<String>,
         chars: usize,
-        (multiline, min_lines): (bool, u8),
+        (multiline, min_lines, full): (bool, u8, bool),
         kind: InputKind,
         disabled: bool,
         language: Option<&Arc<str>>,
@@ -388,6 +390,7 @@ impl PageField {
             kind,
             disabled,
             min_lines: min_lines.clamp(1, 12),
+            full,
             changed: false,
             local: false,
         }

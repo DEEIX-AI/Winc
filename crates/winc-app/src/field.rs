@@ -369,6 +369,10 @@ pub struct FieldView {
     ///
     /// 两者都没变时横向滚动量不跟随光标，光标可以滚出可见区域；任何一个变了，回到跟随光标。
     pub wheeled: Option<(usize, usize)>,
+    /// 显示全部行的代码框在页面中的可见部分：顶部被遮住的高度和页面显示区域的高度（逻辑像素）。
+    ///
+    /// 其他输入框为 `None`，可见部分即 [`Self::area`]。
+    pub(crate) window: Option<(f32, f32)>,
 }
 
 impl FieldView {
@@ -383,6 +387,7 @@ impl FieldView {
             line_height: geometry.line_height,
             follow: geometry.follow,
             wheeled: geometry.wheeled,
+            window: geometry.window,
             ..Self::default()
         }
     }
@@ -395,6 +400,12 @@ impl FieldView {
         let moved = next != self.scroll;
         self.scroll = next;
         moved
+    }
+
+    /// 多行输入框一页的行数：可见的整行数，至少一行。
+    pub(crate) fn page_rows(&self) -> usize {
+        let height = self.window.map_or(self.area.h, |(_, h)| h.min(self.area.h));
+        ((height / self.line_height.max(1.0)) as usize).max(1)
     }
 
     /// 最后一行的序号，未排版时为零。
@@ -640,11 +651,7 @@ impl TextField {
 
     /// 在多行输入框中把光标上移或下移一页：一页的行数为可见的整行数，至少一行。
     pub fn move_page(&mut self, down: bool, extend: bool) -> bool {
-        let visible = if self.view.line_height > 0.0 {
-            (self.view.area.h / self.view.line_height).floor().max(1.0) as i64
-        } else {
-            1
-        };
+        let visible = self.view.page_rows() as i64;
         self.move_rows(if down { visible } else { -visible }, extend)
     }
 

@@ -359,7 +359,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "code",
-                    "id text language editable label disabled tooltip action action.id action.icon action.tooltip document document.path document.skipLines document.ignoreCodes document.python",
+                    "id text language editable label disabled tooltip action action.id action.icon action.tooltip document document.path document.skipLines document.ignoreCodes document.python fullHeight",
                 ),
                 ("link", "id text url"),
                 ("list", "id items ordered"),

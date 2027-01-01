@@ -1046,6 +1046,8 @@ fn draw_row(
                     paint.resident.push(id.clone());
                 }
                 cache.with_view(input, paint.background, |cache, input| {
+                    let hidden = (area.y - rect.y - FIELD_PAD).max(0.0);
+                    input.field.view.window = input.full.then_some((hidden, area.h));
                     if input.field.is_multiline() {
                         cache.measure(
                             app,

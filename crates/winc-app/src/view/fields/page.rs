@@ -223,8 +223,8 @@ impl FieldLines {
         }
     }
 
-    /// 可见区用于命中，光标前后一屏用于上下移动和翻页。
-    pub(in crate::view) fn materialise(&mut self, field: &mut TextField, rows: usize) {
+    /// 可见区用于命中，光标前后一屏用于上下移动和翻页。`limit` 为输入框最多显示的行数。
+    pub(in crate::view) fn materialise(&mut self, field: &mut TextField, limit: usize) {
         let wrap = &self.wrap;
         let caret = field.caret();
         let count = wrap.lines();
@@ -233,7 +233,13 @@ impl FieldLines {
             .partition_point(|p| p <= caret)
             .saturating_sub(1);
         let view = &mut field.view;
-        let top = (view.scroll / AREA_LINE) as usize;
+        let (hidden, room) = view.window.unwrap_or_default();
+        let top = ((view.scroll + hidden) / AREA_LINE) as usize;
+        let rows = if limit == usize::MAX {
+            (room / AREA_LINE) as usize + 1
+        } else {
+            limit
+        };
         let a = (
             top.saturating_sub(1).min(count),
             (top + rows + 2).min(count),

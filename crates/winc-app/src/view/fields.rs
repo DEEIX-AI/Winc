@@ -310,8 +310,9 @@ pub(super) fn draw_area_field(
     }
 
     // 选区：逐行绘制（有选区时没有组字，边界就是输入框里的位置）。边界按行排列，逐行向下计算。
-    let first = (scroll / AREA_LINE).floor() as u32;
-    let last = last_row.min(((scroll + area.h) / AREA_LINE).ceil() as u32);
+    let (hidden, room) = view.window.unwrap_or((0.0, area.h));
+    let first = ((scroll + hidden) / AREA_LINE).floor() as u32;
+    let last = last_row.min(((scroll + hidden + room) / AREA_LINE).ceil() as u32);
     let (from, to) = field.selection();
     let extra = modal.map_or(&[][..], |modal| &modal.ranges);
     for (from, to) in std::iter::once((from, to)).chain(extra.iter().copied()) {

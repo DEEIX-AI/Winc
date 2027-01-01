@@ -287,6 +287,8 @@ pub(crate) enum NodeKind {
         multiline: bool,
         /// 多行输入框默认最少显示的行数（1 到 12）。
         min_lines: u8,
+        /// 代码框是否显示全部行，不受行数上限限制，也不在框内滚动。
+        full: bool,
         /// 多行输入框中回车是否提交，此时 Shift+回车换行。
         enter_submits: bool,
         /// 获得焦点时不执行默认动作、改为通知插件的按键。

@@ -173,7 +173,7 @@ impl App {
         let shown = &input.field.view;
         let line = shown.line_height.max(1.0);
         view.rows = ((shown.area.h / line) as usize).max(1);
-        view.page = view.rows.saturating_sub(1).max(1);
+        view.page = shown.page_rows().saturating_sub(1).max(1);
         view.max_scroll = f64::from(shown.last_row() + 1) - view.rows as f64;
         f64::from(shown.scroll / line)
     }
