@@ -99,6 +99,29 @@ pub fn cache_dir() -> Option<PathBuf> {
     }
 }
 
+/// 清空缓存目录（见 [`cache_dir`]）及其中的全部内容；目录本来不存在时什么也不做。
+///
+/// 缓存都可以随时删除：下载的远端服务程序、风险清单、粘贴的图片、格式化和大型文档的临时存储
+/// 等。最近打开的记录、会话、配置和备份不在其中，不受影响。
+///
+/// # Errors
+///
+/// 删除失败时返回对应的 `std::io::Error`。
+pub fn clear_cache() -> std::io::Result<()> {
+    match cache_dir() {
+        Some(dir) => clear_dir(&dir),
+        None => Ok(()),
+    }
+}
+
+/// 删除 `dir` 及其中全部内容；`dir` 不存在时返回 `Ok(())`。
+fn clear_dir(dir: &Path) -> std::io::Result<()> {
+    match winc_backend::fs::remove_all(dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 /// 环境变量 `var` 指定的 XDG 目录：XDG 规范要求绝对路径，相对路径的设置按未设置处理，否则
 /// 目录会随工作目录变化。
 pub(crate) fn xdg_dir(var: &str) -> Option<PathBuf> {

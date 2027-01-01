@@ -129,3 +129,95 @@ pub(super) unsafe fn url_path(url: &AnyObject) -> Option<PathBuf> {
         (!path.is_null()).then(|| PathBuf::from(OsStr::from_bytes(CStr::from_ptr(path).to_bytes())))
     }
 }
+
+/// 删除系统按应用包标识存放的缓存：`~/Library/Caches/<标识>`（网络请求的响应缓存）和
+/// `/var/folders/.../C/<标识>`（Metal 着色器缓存）。
+///
+/// 只在以 `.app` 应用包运行（`CFBundleIdentifier` 存在）时处理，避免测试或直接运行二进制时
+/// 改动其他目录。主界面的最近记录在状态目录的 `state.json` 中，系统的「最近使用的项目」列表
+/// （`com.apple.sharedfilelist` 中的 `.sfl4`）也不在其中，都不受影响。
+pub fn clear_bundle_caches() {
+    let Some(id) = bundle_identifier() else {
+        return;
+    };
+    let mut roots = Vec::new();
+    if let Some(home) = std::env::var_os("HOME") {
+        roots.push(PathBuf::from(home).join("Library").join("Caches"));
+    }
+    roots.extend(darwin_user_cache_dir());
+    clear_bundle_caches_in(&roots, &id);
+}
+
+/// 删除 `roots` 下以 `id` 为名的目录；`id` 不是单个普通目录名时什么也不做。
+fn clear_bundle_caches_in(roots: &[PathBuf], id: &str) {
+    let plain = !id.is_empty() && id != "." && id != ".." && !id.contains(['/', '\\', '\0']);
+    if !plain {
+        return;
+    }
+    for root in roots {
+        let _ = winc_backend::fs::remove_all(root.join(id));
+    }
+}
+
+/// 主程序包的标识（`CFBundleIdentifier`）；不在应用包中运行时为 `None`。
+fn bundle_identifier() -> Option<String> {
+    // SAFETY: `NSBundle` 的 `mainBundle`、`bundleIdentifier` 是公开 API，可在任意线程调用；
+    // 返回的 NSString 在本块内有效，`rust_string` 立即拷贝。
+    unsafe {
+        let bundle: *mut AnyObject = msg_send![class!(NSBundle), mainBundle];
+        let bundle = bundle.as_ref()?;
+        let id: *mut AnyObject = msg_send![bundle, bundleIdentifier];
+        rust_string(id.as_ref()?)
+    }
+}
+
+/// 当前用户的 Darwin 缓存目录（`/var/folders/.../C/`），用于系统按应用存放的缓存。
+fn darwin_user_cache_dir() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    // SAFETY: 用 `_CS_DARWIN_USER_CACHE_DIR` 查询所需长度时允许传入空指针和长度 0。
+    let len = unsafe { libc::confstr(libc::_CS_DARWIN_USER_CACHE_DIR, std::ptr::null_mut(), 0) };
+    if len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; len];
+    // SAFETY: `buf` 有 `len` 字节，查询长度时已确认足够；`confstr` 最多写入 `len` 字节；
+    // 返回长度含结尾的 NUL，空路径（仅 NUL）按失败处理。
+    let written = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_CACHE_DIR,
+            buf.as_mut_ptr().cast::<c_char>(),
+            len,
+        )
+    };
+    if written <= 1 || written > len {
+        return None;
+    }
+    Some(PathBuf::from(std::ffi::OsString::from_vec(
+        buf[..written - 1].to_vec(),
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundle_caches_are_removed_by_bundle_id() {
+        let root = std::env::temp_dir().join(format!("winc-bundle-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("com.deeix.winc").join("nested")).unwrap();
+        std::fs::write(root.join("com.deeix.winc/nested/cache.db"), "x").unwrap();
+        std::fs::create_dir_all(root.join("other")).unwrap();
+        std::fs::write(root.join("other/keep"), "y").unwrap();
+
+        clear_bundle_caches_in(std::slice::from_ref(&root), "com.deeix.winc");
+        assert!(!root.join("com.deeix.winc").exists());
+        assert!(root.join("other/keep").exists());
+
+        // 不是单个目录名的标识不处理，避免删除根目录之外的内容。
+        clear_bundle_caches_in(std::slice::from_ref(&root), "../other");
+        assert!(root.join("other/keep").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
