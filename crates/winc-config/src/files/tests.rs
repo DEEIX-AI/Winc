@@ -72,6 +72,20 @@ fn concurrent_writes_use_their_own_temporary_files() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 清空缓存删除整个目录及其中的内容，目录不存在时也不报错。
+#[test]
+fn clearing_the_cache_removes_the_directory() {
+    let dir = scratch("clear-cache");
+    std::fs::create_dir_all(dir.join("servers").join("abc")).unwrap();
+    std::fs::write(dir.join("servers").join("abc").join("winc-server"), "x").unwrap();
+    std::fs::write(dir.join("risks.json"), "{}").unwrap();
+
+    clear_dir(&dir).unwrap();
+    assert!(!dir.exists());
+    // 再次清空（目录已不存在）同样成功。
+    clear_dir(&dir).unwrap();
+}
+
 /// Windows 的 `\\?\` 前缀：能不带前缀表示的路径去掉前缀，网络路径换回 `\\服务器\共享`。
 ///
 /// 去掉后含义会变的路径（以点或空格结尾的段、超过 `MAX_PATH`、不是盘符开头）原样保留。

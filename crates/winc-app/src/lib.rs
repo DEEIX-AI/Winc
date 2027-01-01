@@ -569,6 +569,11 @@ pub fn run() {
     // 还在运行，它们的临时文件在这里删除。
     drop(winc);
     winc_preview::pdf::remove_temporary_files();
+    // 关闭时清空缓存：下载的远端服务程序、风险清单、粘贴图片等，以及 macOS 按包标识存放的
+    // 网络缓存和着色器缓存。最近记录、会话、配置和备份在状态目录中，不受影响。
+    if !silent {
+        clear_caches();
+    }
     if failed {
         exit_after_cleanup(1);
     }
@@ -584,6 +589,16 @@ pub fn run() {
     if winc_preview::pdf::windows_pdf_used() {
         exit_after_cleanup(0);
     }
+}
+
+/// 清空可以随时删除的缓存：winc 自己的缓存目录，以及 macOS 上系统按包标识存放的网络缓存和
+/// 着色器缓存。最近打开记录、会话、配置和备份不在缓存目录中，不受影响。
+fn clear_caches() {
+    if let Err(e) = winc_config::files::clear_cache() {
+        eprintln!("winc: 无法清空缓存：{e}");
+    }
+    #[cfg(target_os = "macos")]
+    macos::clear_bundle_caches();
 }
 
 /// 清理完成后以 `code` 结束进程。
