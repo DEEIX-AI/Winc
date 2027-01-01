@@ -892,9 +892,13 @@ impl App {
         let count = self.click_count(x, y);
         // `⌘` 单击打开链接或转到定义，其他平台上为 `Ctrl` 单击。
         let jump = self.command_held();
-        let Some(pos) = self.text_hit(x.max(l.text.x), y, count == 2 || jump) else {
+        let text_x = x.max(l.text.x);
+        let Some(pos) = self.text_hit(text_x, y, count == 2 || jump) else {
             return;
         };
+        let bracket_boundary = (count == 2)
+            .then(|| self.text_hit(text_x, y, false))
+            .flatten();
         // 搜索结果标签页：结果行支持双击或 `⌘`/`Ctrl` 单击跳回原始行列，文件分组标题支持
         // `⌘`/`Ctrl` 单击打开文件（保留标题行双击选词）。
         if !l.gutter.contains(x, y) && (count == 2 || jump) {
@@ -945,7 +949,7 @@ impl App {
         );
         if alt && !l.gutter.contains(x, y) {
             if count > 1 && !shift {
-                self.add_selection_at(pos, SelectUnit::of(count));
+                self.add_selection_at(pos, bracket_boundary, SelectUnit::of(count));
             } else {
                 self.start_text_drag(Drag::AltClick {
                     origin: (x, y),
@@ -978,7 +982,7 @@ impl App {
 
         match count {
             2 => {
-                let (a, b) = Self::double_click_selection(doc, pos);
+                let (a, b) = Self::double_click_selection(doc, pos, bracket_boundary);
                 doc.selection = Selection::new(a, b);
                 self.start_text_drag(Drag::Select {
                     unit: SelectUnit::Word,

@@ -9,17 +9,20 @@ use winc_i18n::t;
 use super::*;
 use crate::app::diff::SelectUnit;
 
-const BRACKET_CONTENTS_SCAN_LIMIT: usize = 20_000;
-
 impl App {
-    /// Returns the range selected by double-clicking at `pos`: the contents of a matched opening
-    /// bracket immediately before `pos`, or the word at `pos`.
+    /// Returns the range selected by double-clicking `under` with the nearest boundary at `boundary`.
+    ///
+    /// Clicking in the right half of an opening bracket selects its matched contents; otherwise the
+    /// word at `under` is selected.
     pub(in crate::app) fn double_click_selection(
         doc: &mut winc_editor::Document,
-        pos: usize,
+        under: usize,
+        boundary: Option<usize>,
     ) -> (usize, usize) {
-        let bracket = doc.matching_bracket_contents(pos, BRACKET_CONTENTS_SCAN_LIMIT);
-        bracket.unwrap_or_else(|| SelectUnit::Word.around(doc.text(), pos))
+        let bracket = boundary
+            .filter(|&boundary| boundary == under.saturating_add(1))
+            .and_then(|_| doc.matching_bracket_contents(under));
+        bracket.unwrap_or_else(|| SelectUnit::Word.around(doc.text(), under))
     }
 
     /// 在最上方光标的上一行添加光标（`⌥⌘↑`）；`down` 为真时在最下方光标的下一行添加（`⌥⌘↓`）。
@@ -172,12 +175,17 @@ impl App {
     }
 
     /// `⌥` 双击、三击：把 `pos`（字符偏移）处的词或整行添加为选区，继续按住拖动时按 `unit` 扩展。
-    pub(in crate::app) fn add_selection_at(&mut self, pos: usize, unit: SelectUnit) {
+    pub(in crate::app) fn add_selection_at(
+        &mut self,
+        pos: usize,
+        boundary: Option<usize>,
+        unit: SelectUnit,
+    ) {
         let Some(doc) = self.text_document() else {
             return;
         };
         let origin = if unit == SelectUnit::Word {
-            Self::double_click_selection(doc, pos)
+            Self::double_click_selection(doc, pos, boundary)
         } else {
             unit.around(doc.text(), pos)
         };

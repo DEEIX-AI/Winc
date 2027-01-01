@@ -55,8 +55,10 @@ fn double_click_at(app: &mut App, at: (f32, f32)) {
     click(app, at);
 }
 
-fn right_of(app: &App, line: usize, col: usize) -> (f32, f32) {
-    before(app, line, col + 1)
+fn right_half(app: &App, line: usize, col: usize) -> (f32, f32) {
+    let (x, y) = over(app, line, col);
+    let (right, _) = before(app, line, col + 1);
+    ((x + right) / 2.0, y)
 }
 
 #[test]
@@ -66,13 +68,14 @@ fn double_click_right_of_an_opening_bracket_selects_its_contents() {
         ("[1, 2, 3]", 0, 0, "1, 2, 3"),
         ("{a: 1}", 0, 0, "a: 1"),
         ("foo(a, (b))", 0, 3, "a, (b)"),
+        ("foo(a, (b))", 0, 7, "b"),
         ("{\n    a: 1,\n    b: 2\n}", 0, 0, "\n    a: 1,\n    b: 2\n"),
     ];
     for (source, line, open, expected) in cases {
         let mut app = blank_app(false);
         app.new_file_with_text(source.to_owned(), None);
         paint(&mut app);
-        let at = right_of(&app, line, open);
+        let at = right_half(&app, line, open);
         double_click_at(&mut app, at);
         let (from, to) = selected(&app);
         let doc = app.editor.active().unwrap();
@@ -82,9 +85,30 @@ fn double_click_right_of_an_opening_bracket_selects_its_contents() {
     let mut app = blank_app(false);
     app.new_file_with_text("foo()".to_owned(), None);
     paint(&mut app);
-    let at = right_of(&app, 0, 3);
+    let at = right_half(&app, 0, 3);
     double_click_at(&mut app, at);
     assert_eq!(selected(&app), (4, 4));
+
+    let source = "let s = \"(bar)\";";
+    let mut app = blank_app(false);
+    app.new_file_with_text(source.to_owned(), Some(winc_syntax::detect("a.rs")));
+    paint(&mut app);
+    let open = source.find('(').unwrap();
+    let at = right_half(&app, 0, open);
+    double_click_at(&mut app, at);
+    let (from, to) = selected(&app);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().substring(from, to), "bar");
+
+    let source = format!("{{\n{}}}", "    let x = 1;\n".repeat(1_500));
+    let mut app = blank_app(false);
+    app.new_file_with_text(source.clone(), None);
+    paint(&mut app);
+    let at = right_half(&app, 0, 0);
+    double_click_at(&mut app, at);
+    let (from, to) = selected(&app);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().substring(from, to), &source[1..source.len() - 1]);
 }
 
 #[test]
@@ -96,28 +120,43 @@ fn double_click_keeps_word_selection_when_no_bracket_pair_applies() {
     double_click_at(&mut app, at);
     assert_eq!(selected(&app), (4, 9));
 
+    let cases = [
+        ("[1, 2, 3]", 1, (1, 2)),
+        ("{a: 1}", 1, (1, 2)),
+        ("foo(bar, baz)", 4, (4, 7)),
+        ("[1, 2, 3]", 4, (4, 5)),
+        ("[1, 2, 3]", 0, (0, 1)),
+    ];
+    for (source, col, expected) in cases {
+        let mut app = blank_app(false);
+        app.new_file_with_text(source.to_owned(), None);
+        paint(&mut app);
+        let at = over(&app, 0, col);
+        double_click_at(&mut app, at);
+        assert_eq!(selected(&app), expected, "{source:?} col {col}");
+    }
+
     let mut app = blank_app(false);
-    app.new_file_with_text("foo(1, 2".to_owned(), None);
+    app.new_file_with_text("foo (1, 2".to_owned(), None);
     paint(&mut app);
-    let at = right_of(&app, 0, 3);
+    let at = right_half(&app, 0, 4);
     double_click_at(&mut app, at);
     assert_eq!(selected(&app), (4, 5));
 
-    let mut app = blank_app(false);
-    app.new_file_with_text("[1, 2, 3]".to_owned(), None);
-    paint(&mut app);
-    let at = right_of(&app, 0, 1);
-    double_click_at(&mut app, at);
-    assert_eq!(selected(&app), (1, 2));
-
-    let source = "let s = \"(a\"; f(0);";
-    let mut app = blank_app(false);
-    app.new_file_with_text(source.to_owned(), Some(winc_syntax::detect("a.rs")));
-    paint(&mut app);
-    let open = source.find('(').unwrap();
-    let at = right_of(&app, 0, open);
-    double_click_at(&mut app, at);
-    assert_eq!(selected(&app), (open + 1, open + 2));
+    for source in [
+        "let s = \"foo (x\"; let t = \")\";",
+        "let x = 1; // (a\nlet t = \")\";",
+    ] {
+        let open = source.find('(').unwrap();
+        let line = source[..open].matches('\n').count();
+        let col = open - source[..open].rfind('\n').map_or(0, |at| at + 1);
+        let mut app = blank_app(false);
+        app.new_file_with_text(source.to_owned(), Some(winc_syntax::detect("a.rs")));
+        paint(&mut app);
+        let at = right_half(&app, line, col);
+        double_click_at(&mut app, at);
+        assert_eq!(selected(&app), (open, open + 1), "{source:?}");
+    }
 }
 
 /// 同一个折行点，反选应排除前一段的空格，双击选词不能命中下一段。

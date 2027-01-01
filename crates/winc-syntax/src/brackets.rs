@@ -951,11 +951,12 @@ fn detect(line: &str, tokens: &[Token], tab_width: usize) -> (Box<[RawBracket]>,
 }
 
 impl Highlighter {
-    /// 返回一个函数，判断第几行第几列的括号是否位于注释或字符串中，所在的行按需分析。
-    pub fn quoted_brackets<'a>(
+    /// Returns a function mapping a bracket position to the line-local character range of the
+    /// comment or string token containing it, or `None` when the bracket is in code.
+    pub fn quoted_bracket_spans<'a>(
         &'a mut self,
         text: &'a impl Lines,
-    ) -> impl FnMut(usize, usize) -> bool + 'a {
+    ) -> impl FnMut(usize, usize) -> Option<(usize, usize)> + 'a {
         let mut tokens = Vec::new();
         let mut read = None;
         move |line, col| {
@@ -964,8 +965,20 @@ impl Highlighter {
                 read = Some(line);
             }
             let at = tokens.partition_point(|token| token.end <= col);
-            (tokens.get(at)).is_some_and(|token| token.start <= col && is_quoted(token.kind))
+            tokens
+                .get(at)
+                .filter(|token| token.start <= col && is_quoted(token.kind))
+                .map(|token| (token.start, token.end))
         }
+    }
+
+    /// 返回一个函数，判断第几行第几列的括号是否位于注释或字符串中，所在的行按需分析。
+    pub fn quoted_brackets<'a>(
+        &'a mut self,
+        text: &'a impl Lines,
+    ) -> impl FnMut(usize, usize) -> bool + 'a {
+        let mut spans = self.quoted_bracket_spans(text);
+        move |line, col| spans(line, col).is_some()
     }
 }
 

@@ -48,28 +48,30 @@ impl Document {
         winc_core::movement::matching_code_bracket(&self.text, self.selection.head, limit, quoted)
     }
 
-    /// Returns the contents range of the opening bracket immediately before `pos`.
+    /// Returns the contents range of the opening bracket at `open`.
     ///
-    /// Returns `None` when `pos` does not immediately follow an opening bracket or when the bracket
-    /// has no matching closing bracket.
-    pub fn matching_bracket_contents(
-        &mut self,
-        pos: usize,
-        limit: usize,
-    ) -> Option<(usize, usize)> {
-        let open = pos.checked_sub(1)?;
+    /// Returns `None` when `open` is not an opening bracket or has no matching closing bracket.
+    pub fn matching_bracket_contents(&mut self, open: usize) -> Option<(usize, usize)> {
+        let (open_line, open_col) = self.text.pos_to_line_col(open);
         let is_open = {
-            let (line, col) = self.text.pos_to_line_col(open);
-            let content = self.text.line_content(line);
+            let content = self.text.line_content(open_line);
             let slice = content.slice();
-            col < slice.len_chars() && matches!(slice.char(col), '(' | '[' | '{')
+            open_col < slice.len_chars() && matches!(slice.char(open_col), '(' | '[' | '{')
         };
         if !is_open {
             return None;
         }
-        let quoted = self.highlighter.quoted_brackets(&self.text);
-        let (paired_open, close) =
-            winc_core::movement::matching_code_bracket(&self.text, pos, limit, quoted)?;
+        let mut spans = self.highlighter.quoted_bracket_spans(&self.text);
+        let open_span = spans(open_line, open_col);
+        let (paired_open, close) = winc_core::movement::matching_code_bracket(
+            &self.text,
+            open + 1,
+            winc_core::transform::BRACKET_SCAN_LIMIT,
+            |line, col| match open_span {
+                Some(span) => line == open_line && spans(line, col) == Some(span),
+                None => spans(line, col).is_none(),
+            },
+        )?;
         (paired_open == open).then_some((open + 1, close))
     }
 
