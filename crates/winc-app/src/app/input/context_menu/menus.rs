@@ -690,23 +690,24 @@ pub fn editor_menu(
     menu
 }
 
-/// 返回终端里的菜单项：右键点在命令块上时（`block`：报了命令行，能不能重新运行）先是复制命令、
-/// 复制输出、重新运行；然后复制（有选区时）、粘贴（程序还在运行时）、全选，查找、清屏，最大化
+/// 右键点在命令块上时，先列出命令操作（`block`：有命令行、可打开输出、可重新运行）。
+/// 然后是复制（有选区时）、粘贴（程序还在运行时）、全选，查找、清屏，最大化
 /// 面板，新建、拆分、移到新分栏（`group`：面板是否在右侧，即移到下方；这一栏是否不止一个
 /// 标签）、关闭终端。
 pub fn terminal_menu(
     selected: bool,
     running: bool,
-    block: Option<(bool, bool)>,
+    block: Option<(bool, bool, bool)>,
     group: (bool, bool),
 ) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
     let mut menu = match block {
-        Some((text, rerun)) => vec![
+        Some((text, open, rerun)) => vec![
             Item(CopyCommand, text),
             Item(CopyOutput, true),
+            Item(OpenOutputInEditor, open),
             Item(Rerun, rerun),
             Separator,
         ],

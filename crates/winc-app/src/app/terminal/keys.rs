@@ -199,6 +199,7 @@ impl App {
         };
         if let Some(client) = &self.terminal.client {
             client.send(&ToHelper::Clear { tab: id });
+            self.terminal.cancel_output_read(id);
         }
         // 输出清掉后，从中得到的报错标记一并清除。
         self.forget_run_problems(id);

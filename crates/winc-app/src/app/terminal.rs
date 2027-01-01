@@ -12,6 +12,7 @@ mod blocks;
 mod cursor;
 mod docks;
 mod editor;
+mod export;
 mod find;
 pub(crate) mod groups;
 mod helper;
@@ -132,6 +133,8 @@ enum Request {
     Errors,
     /// 失败命令的输出，认出的报错位置变成诊断。
     Problems,
+    /// 在新文本标签中打开一个命令块的输出。
+    OpenOutput,
     /// 插件读取终端输出：整个终端的内容，包含回滚缓冲和屏幕上的行。
     Plugin,
 }
@@ -300,6 +303,8 @@ pub(crate) struct TerminalPanel {
     ///
     /// 同时只有几个，用列表。
     requests: Vec<(u32, u16, Request)>,
+    opening_output: Option<Box<export::OutputRead>>,
+    output_number: u32,
     /// 上一次告诉终端里的程序的焦点状态（焦点上报，模式 1004）。
     focus_sent: bool,
     /// 查找条。
@@ -393,10 +398,10 @@ impl TerminalPanel {
                 .any(|tab| tab.panes().any(|pane| pane.id == id))
         };
         match message {
-            // 插件读取的输出不显示。
-            FromHelper::History { id, .. } => {
-                !(self.requests.iter()).any(|&(asked, _, by)| asked == *id && by == Request::Plugin)
-            }
+            // 插件读取和导出不更新终端视图，打开文档时再请求重绘。
+            FromHelper::History { id, .. } => !self.requests.iter().any(|&(asked, _, by)| {
+                asked == *id && matches!(by, Request::Plugin | Request::OpenOutput)
+            }),
             FromHelper::Hello { .. } | FromHelper::Failed { .. } => true,
             FromHelper::Frame { tab, .. } | FromHelper::Blocks { tab, .. } => shows(*tab),
             FromHelper::Event {
@@ -522,7 +527,7 @@ impl TerminalPanel {
             let (start, end) = (from, to);
             client.send(&match purpose {
                 // 命令块先于含输出的一帧到达，屏幕上的行同样向辅助进程要。
-                Request::Problems => ToHelper::Output {
+                Request::Problems | Request::OpenOutput => ToHelper::Output {
                     tab,
                     id,
                     start,
@@ -1089,6 +1094,7 @@ impl App {
     pub(in crate::app::terminal) fn forget_terminal_tab(&mut self, id: u16) {
         self.code_terminal_gone(id);
         let t = &mut self.terminal;
+        t.cancel_output_read(id);
         t.requests.retain(|&(_, tab, _)| tab != id);
         if t.find.as_ref().is_some_and(|f| f.tab == id) {
             t.find = None;

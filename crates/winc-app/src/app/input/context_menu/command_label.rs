@@ -343,6 +343,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::CloseOtherTerminals => t!("cmd-close-other-tabs"),
         MenuCommand::CopyCommand => t!("menu-terminal-copy-command"),
         MenuCommand::CopyOutput => t!("menu-terminal-copy-output"),
+        MenuCommand::OpenOutputInEditor => t!("menu-terminal-open-output"),
         MenuCommand::Rerun => t!("menu-terminal-rerun"),
         MenuCommand::ReplaceResult(true) => t!("cmd-replace-all"),
         MenuCommand::ReplaceResult(false) => t!("cmd-replace"),

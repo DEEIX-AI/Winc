@@ -308,13 +308,12 @@ impl Emulator {
                 if !self.alt {
                     self.cleared = self.history.range().1;
                 }
-                let marks = self.prompt_marks();
+                let marks = self.marks_to_restore();
                 for row in 0..self.rows {
                     self.erase_row(row);
                 }
-                // shell 重画提示符时不再发送 `A`，命令块仍依赖该标记。
-                if let Some(marks) = marks {
-                    self.primary.rows[self.primary.cursor.row].marks = marks;
+                if let Some((row, marks)) = marks {
+                    self.primary.rows[row].marks = marks;
                     self.blocks.dirty = true;
                 }
             }
@@ -367,12 +366,18 @@ impl Emulator {
         (self.primary.rows.iter()).rposition(|row| row.marks.flags & Marks::PROMPT != 0)
     }
 
-    /// 返回擦除整屏后要保留的提示符标记；程序同时清空了回滚缓冲或位于备用屏时为 `None`。
-    fn prompt_marks(&self) -> Option<Marks> {
+    /// 回滚缓冲已接收屏幕内容，返回清屏后仍有效的行号和标记。
+    fn marks_to_restore(&self) -> Option<(usize, Marks)> {
         if self.alt || self.history_erased {
             return None;
         }
-        self.prompt_row().map(|row| self.primary.rows[row].marks)
+        // shell 重画提示符时不再发送 `A`。
+        if let Some(row) = self.prompt_row() {
+            return Some((self.primary.cursor.row, self.primary.rows[row].marks));
+        }
+        // ConPTY 启动时先清屏再归位。运行横幅已滚入历史，空白首行仍是输出起点。
+        let first = &self.primary.rows[0];
+        (first.marks.flags == Marks::OUTPUT && first.is_blank()).then_some((0, first.marks))
     }
 
     /// 擦除行内容（EL）：0 从光标到行尾，1 从行首到光标，2 整行。
