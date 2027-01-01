@@ -275,7 +275,7 @@ pub(super) fn render_slide_svg(input: &mut SlideRenderInput<'_>) -> String {
     let mut svg = String::with_capacity(cx.defs.len() + cx.body.len() + 256);
     let _ = write!(
         svg,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{:.2}\" height=\"{:.2}\" viewBox=\"0 0 {:.2} {:.2}\">",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{:.2}\" height=\"{:.2}\" viewBox=\"0 0 {:.2} {:.2}\" preserveAspectRatio=\"none\">",
         input.slide_w, input.slide_h, input.slide_w, input.slide_h
     );
     if !cx.defs.is_empty() {

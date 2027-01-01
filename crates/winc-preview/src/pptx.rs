@@ -14,7 +14,7 @@ use winc_i18n::t;
 
 use crate::image::Pixels;
 use crate::ooxml::{attr, child, package_target, parse, part, rel_attr, relations};
-use crate::pdf::{MAX_SIDE, OutlineItem, PageSize};
+use crate::pdf::{OutlineItem, PageSize, valid_region};
 use crate::svg::{Drawing, Glyphs};
 use crate::zip::{self, Archive};
 
@@ -236,16 +236,25 @@ impl Deck {
     ///
     /// 页号越界、目标尺寸非法或单页 XML/SVG 解析失败时返回给用户看的原因。
     pub fn render(&self, index: usize, width: u32, height: u32) -> Result<Pixels, String> {
-        if index >= self.pages.len()
-            || width == 0
-            || height == 0
-            || width > MAX_SIDE
-            || height > MAX_SIDE
-        {
+        self.render_region(index, (width, height), [0, 0, width, height])
+    }
+
+    /// 按整页物理像素大小 `size` 渲染第 `index` 张幻灯片的局部位图，页号从零起。
+    /// `region` 依次为相对页左上角的横、纵坐标和宽、高，单位为物理像素。
+    ///
+    /// # Errors
+    ///
+    /// 页号或区域越界、输出尺寸非法或幻灯片解析失败时返回原因。
+    pub fn render_region(
+        &self,
+        index: usize,
+        size: (u32, u32),
+        region: [u32; 4],
+    ) -> Result<Pixels, String> {
+        if index >= self.pages.len() || !valid_region(size, region) {
             return Err(t!("preview-pptx-invalid").to_owned());
         }
-        let drawing = self.slide_drawing(index)?;
-        Ok(drawing.render(width, height))
+        Ok(self.slide_drawing(index)?.render_region(size, region))
     }
 
     /// 获取或生成第 `index` 页的矢量 [`Drawing`]，带 LRU 缓存。
