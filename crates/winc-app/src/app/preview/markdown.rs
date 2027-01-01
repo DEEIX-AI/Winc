@@ -592,6 +592,32 @@ impl MarkdownPreview {
         }
     }
 
+    /// 换上同一文档新的解析结果，折叠块和高图保持原来的开合状态。
+    fn replace_parsed(&mut self, parsed: markdown::Markdown) {
+        let toggles = self.toggles();
+        self.parsed = Some(Arc::new(parsed));
+        self.parse_serial = self.parse_serial.wrapping_add(1);
+        self.carry_toggles(toggles);
+    }
+
+    /// 列出当前内容中的开合状态，都没有点过时为 `None`。
+    fn toggles(&self) -> Option<winc_typeset::Toggles> {
+        let parsed = (self.parsed.as_ref()).filter(|_| !self.toggled.is_empty())?;
+        Some(winc_typeset::list_toggles(
+            &parsed.blocks,
+            &parsed.hashes,
+            &self.toggled,
+        ))
+    }
+
+    /// 内容改变后把原来的开合状态 `toggles` 换到新的内容上。
+    fn carry_toggles(&mut self, toggles: Option<winc_typeset::Toggles>) {
+        if let Some((old, parsed)) = toggles.zip(self.parsed.as_ref()) {
+            let toggled = &mut self.toggled;
+            winc_typeset::carry_toggles(&old, &parsed.blocks, &parsed.hashes, toggled);
+        }
+    }
+
     /// 将预览切换为文档 `doc`（不再显示预览时为 `None`）。
     ///
     /// 释放上一个文档的解析结果、排版和图片，再次显示时重新解析和排版；滚动位置保留。约 1 MB 的
@@ -817,6 +843,7 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
+        let toggles = md.toggles();
         // 只重新解析改动所在的块。绘制之前没有其他地方持有 `parsed`，就地修改不复制。
         if let (Some(parsed), Some(checked), Some(cost)) = (md.parsed.as_mut(), md.checked, md.cost)
             && let Some(edit) = doc.byte_edit_since(checked)
@@ -843,6 +870,7 @@ impl App {
             }
             md.pending = None;
             md.checked = Some(revision);
+            md.carry_toggles(toggles);
             return true;
         }
         if md.cost.is_none_or(|c| c > INLINE_PARSE) {
@@ -854,8 +882,7 @@ impl App {
         md.cost = Some(started.elapsed());
         md.pending = None;
         md.checked = Some(revision);
-        md.parsed = Some(Arc::new(parsed));
-        md.parse_serial = md.parse_serial.wrapping_add(1);
+        md.replace_parsed(parsed);
         true
     }
 
@@ -883,8 +910,7 @@ impl App {
                     md.cost = Some(cost);
                     md.pending = None;
                     md.checked = Some(revision);
-                    md.parsed = Some(Arc::new(parsed));
-                    md.parse_serial = md.parse_serial.wrapping_add(1);
+                    md.replace_parsed(parsed);
                     md.lines = lines.map(Arc::new);
                 }
                 Done::Converted(id, revision, result) => {
@@ -911,8 +937,7 @@ impl App {
                                 })
                                 .collect();
                             md.failed = None;
-                            md.parsed = Some(Arc::new(parsed));
-                            md.parse_serial = md.parse_serial.wrapping_add(1);
+                            md.replace_parsed(parsed);
                         }
                         Err(reason) => {
                             md.failed = Some(reason);

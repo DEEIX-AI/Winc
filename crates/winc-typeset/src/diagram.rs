@@ -173,7 +173,7 @@ pub(crate) struct Label {
 }
 
 /// 返回图的源码哈希，用于开合标识（见 `Cx::toggle_id`）。
-fn tall_id(source: &str) -> u64 {
+pub(crate) fn tall_id(source: &str) -> u64 {
     use std::hash::Hash;
     super::memo::key(|h| ("mermaid-tall", source).hash(h))
 }
