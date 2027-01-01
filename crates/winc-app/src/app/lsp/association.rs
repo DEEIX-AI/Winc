@@ -398,16 +398,17 @@ impl Manager {
         });
     }
 
-    /// 停止时更新长期选择后刷新缓存，显式重启仍保留同一服务器。
+    /// 停止时更新长期选择后刷新缓存，重启时保留导航和上级目录的服务器关联。
     pub(super) fn server_stopped(&mut self, key: &ServerKey, restart: bool) {
-        if !restart {
-            for (&id, origin) in &mut self.origins {
-                if origin.server_stopped(key)
-                    && let Some(probe) = self.probes.get_mut(&id)
-                    && probe.path == origin.path
-                {
-                    probe.refresh_navigation(Some(origin));
-                }
+        if restart {
+            return;
+        }
+        for (&id, origin) in &mut self.origins {
+            if origin.server_stopped(key)
+                && let Some(probe) = self.probes.get_mut(&id)
+                && probe.path == origin.path
+            {
+                probe.refresh_navigation(Some(origin));
             }
         }
         for found in self

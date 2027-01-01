@@ -70,8 +70,8 @@ pub(super) struct Server {
     restart: Option<Owner>,
     /// 启动、传输或退出错误。
     pub(super) error: Option<String>,
-    /// 同一服务器上次显示崩溃提示的时间。
-    last_crash: Option<Instant>,
+    /// 同一服务器就绪后意外停止的时间，重启时保留。
+    crashes: Vec<Instant>,
     /// 就绪前退出时的原因。
     pub(super) failed_start: Option<String>,
     /// 最近的协议日志。
@@ -102,7 +102,7 @@ pub(super) struct Server {
 pub(super) enum Delivery {
     /// 服务器就绪、进度变化或已重新启动：窗口重绘并关联文档。
     Changed(ServerKey),
-    /// 服务器开始关闭或已经退出：窗口解除文档关联，显式重启时保留对进程的选择。
+    /// 服务器开始关闭或已经退出：窗口解除文档关联，重启时保留对进程的选择。
     Detached { key: ServerKey, restart: bool },
     /// 本窗口文档的诊断。
     Diagnostics(ServerKey, Diagnostics),
@@ -184,6 +184,17 @@ impl std::fmt::Debug for Hub {
             .field("running", &self.running)
             .finish_non_exhaustive()
     }
+}
+
+/// 三分钟内第五次意外停止时暂停自动重启，只保留下次判断所需的四次记录。
+fn restart_after_crash(crashes: &mut Vec<Instant>, now: Instant) -> bool {
+    crashes.retain(|&at| now.duration_since(at) < Duration::from_secs(180));
+    crashes.push(now);
+    if crashes.len() == 5 {
+        crashes.remove(0);
+        return false;
+    }
+    true
 }
 
 impl Server {
@@ -372,10 +383,15 @@ impl Hub {
         self.last_wake += 1;
         let wake = self.last_wake;
         let client = spawn(key, wake, &launch);
-        let (users, last_crash) = self
+        let (users, crashes, log) = self
             .servers
             .remove(key)
-            .map(|s| (s.users, s.last_crash))
+            .map(|mut s| {
+                if s.stopping || s.restart.is_none() {
+                    s.log.clear();
+                }
+                (s.users, s.crashes, s.log)
+            })
             .unwrap_or_default();
         let mut server = Server {
             client: None,
@@ -387,8 +403,8 @@ impl Hub {
             restart: None,
             error: None,
             failed_start: None,
-            last_crash,
-            log: Vec::new(),
+            crashes,
+            log,
             users,
             owners: HashMap::new(),
             askers: HashMap::new(),
@@ -1044,7 +1060,7 @@ impl Hub {
                             ready,
                         ));
                     }
-                    if let Some(error) = error {
+                    if let Some(error) = error.or_else(|| server.error.clone()) {
                         server.log.push(error);
                     }
                     if !server.stopping {
@@ -1056,26 +1072,25 @@ impl Hub {
                                 .or_else(|| server.error.as_deref()?.lines().next())
                                 .map(str::to_owned);
                         }
-                        let now = Instant::now();
-                        let due = server
-                            .last_crash
-                            .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(30));
-                        if (!ready || due)
-                            && let Some(&owner) = server
-                                .users
-                                .iter()
-                                .find(|&&o| o == self.focused)
-                                .or_else(|| server.users.first())
+                        if let Some(&owner) = server
+                            .users
+                            .iter()
+                            .find(|&&o| o == self.focused)
+                            .or_else(|| server.users.first())
                         {
-                            if ready {
-                                server.last_crash = Some(now)
+                            if ready && restart_after_crash(&mut server.crashes, Instant::now()) {
+                                server.restart = Some(owner);
+                            } else {
+                                mail.push((owner, Delivery::Failed(server.wake)));
                             }
-                            mail.push((owner, Delivery::Failed(server.wake)));
                         }
                     }
                     if !stderr.is_empty() {
                         server.log.push(stderr);
                     }
+                    server
+                        .log
+                        .drain(..server.log.len().saturating_sub(LOG_LINES));
                     stopped = true;
                 }
                 Event::Response { id, result, .. } if server.bridged.contains_key(&id) => {
@@ -1224,7 +1239,7 @@ impl Hub {
         server.edits.clear();
         server.idle_since = None;
         let bridged: Vec<_> = server.bridged.drain().map(|(_, bridged)| bridged).collect();
-        let restart = server.restart.take();
+        let restart = server.restart;
         let users = &server.users;
         let empty = users.is_empty();
         // 要求重新启动的窗口已不再使用该服务器时，由其余使用者中的一个启动。
@@ -1352,4 +1367,18 @@ fn spawn(key: &ServerKey, wake: u64, launch: &Launch) -> Result<Client, String> 
         },
     )
     .map_err(|error| error.to_string())
+}
+
+#[test]
+fn fifth_crash_in_three_minutes_stops_automatic_restarts() {
+    let start = Instant::now();
+    let mut crashes = Vec::new();
+    let mut restart =
+        |seconds| restart_after_crash(&mut crashes, start + Duration::from_secs(seconds));
+    for seconds in [0, 30, 60, 90] {
+        assert!(restart(seconds));
+    }
+    assert!(!restart(179));
+    assert!(!restart(180));
+    assert!(restart(270));
 }
