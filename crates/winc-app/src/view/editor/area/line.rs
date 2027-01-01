@@ -25,7 +25,7 @@ const OCCURRENCE_MARGIN: usize = 256;
 /// 两侧留出底色的边距。
 const INLAY_SCALE: f32 = 0.86;
 
-/// 内联提示底色的上下内缩（逻辑像素），与折叠行的小块相同。
+/// 内联提示底色的最大上下内缩（逻辑像素）。
 const INLAY_INSET: f32 = 3.0;
 
 /// 颜色色块的边长与行高之比（取自调参）：略小于字母的高度，不超出色块占用的两列。
@@ -693,6 +693,12 @@ impl Screen<'_> {
     fn draw_inlays(&self, frame: &mut Frame<'_>, row: &Row<'_>, hits: &mut Vec<InlayHit>) {
         let (app, p, clip) = (self.app, &*self.app.palette, self.text_rect);
         let font = Font::mono(app.fonts.code * INLAY_SCALE);
+        let metrics = frame.metrics(font);
+        // 按大小写字母的视觉中心对齐，由绘制时的缩放比例决定基线所在的物理像素。
+        let lead = self.lh / 2.0 + (metrics.x_height + metrics.cap_height) / 4.0;
+        let inset = ((self.lh - metrics.ascent - metrics.descent) / 2.0)
+            .floor()
+            .clamp(0.0, INLAY_INSET);
         let mut next: Option<(usize, f32)> = None;
         let inlays = self.doc.inlays(row.line..row.line + 1);
         for (nth, (inlay, (_, col))) in inlays.enumerate() {
@@ -712,9 +718,9 @@ impl Screen<'_> {
             let y = row.y + part as f32 * self.lh;
             let chip = Rect::new(
                 x + left,
-                y + INLAY_INSET,
+                y + inset,
                 width - left - right,
-                self.lh - 2.0 * INLAY_INSET,
+                self.lh - 2.0 * inset,
             );
             if chip.right() < clip.x || chip.x > clip.right() || chip.w <= 0.0 {
                 continue;
@@ -731,7 +737,7 @@ impl Screen<'_> {
             let pads = usize::from(hint.padding_left) + usize::from(hint.padding_right);
             let measured = (inlay.cells - pads) as f32 * self.cell * INLAY_SCALE;
             let mut at = chip.x + ((chip.w - measured) / 2.0).max(0.0);
-            let baseline = row.baseline + part as f32 * self.lh;
+            let baseline = y + lead;
             for (index, label) in hint.label.iter().enumerate() {
                 let end = frame.text(font, (at, baseline), &label.value, color, clip);
                 let rect = match hint.label.len() {
