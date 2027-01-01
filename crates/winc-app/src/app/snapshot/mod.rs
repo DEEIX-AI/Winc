@@ -498,6 +498,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         | SettingsPart::CommunityUrl(_)
         | SettingsPart::MarketDetailTab(_)
         | SettingsPart::InstalledDetailTab(_) => split_action(part).unwrap(),
+        SettingsPart::PluginUrl(_) => app.hits.plugin_url.unwrap().1,
         SettingsPart::PluginBack => layout.plugin_back.unwrap(),
         SettingsPart::PluginDoc(index, kind) => {
             let row = layout.row(Setting::PluginHeader(index)).unwrap();

@@ -214,6 +214,7 @@ impl App {
                 | SettingsPart::CommunityMenu(_)
                 | SettingsPart::CommunitySelect(_)
                 | SettingsPart::CommunityUrl(_)
+                | SettingsPart::PluginUrl(_)
                 | SettingsPart::MarketDetailTab(_)
                 | SettingsPart::InstalledDetailTab(_)
                 | SettingsPart::PluginSearchHit(_)
@@ -383,6 +384,11 @@ impl App {
                 self.ensure_community_inline_readme(index);
             }
             Some(SettingsPart::CommunityUrl(index)) => self.open_community_plugin_url(index),
+            Some(SettingsPart::PluginUrl(index)) => {
+                if let Some(url) = self.installed_plugin_url(index).map(str::to_owned) {
+                    self.open_community_page(&url);
+                }
+            }
             Some(SettingsPart::PluginBack) => {
                 self.close_plugin_settings();
             }

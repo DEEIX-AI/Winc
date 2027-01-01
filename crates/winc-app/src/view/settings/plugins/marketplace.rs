@@ -357,12 +357,7 @@ fn draw_community_detail(app: &mut App, frame: &mut Frame<'_>, split: &PluginSpl
         let text = ellipsize(frame, &repo_label, app.fonts.ui_small, repo.w);
         let end = ui_text_small(frame, app, x, repo, &text, color, repo);
         if hovered {
-            frame.rect_clipped(
-                Rect::new(x, repo.bottom() - 2.0, end - x, 1.0),
-                0.0,
-                p.accent.alpha(0.65),
-                repo,
-            );
+            draw_link_underline(frame, p, x, end, repo, repo);
         }
         let sep = "  ·  ";
         let mx = ui_text_small(
@@ -772,6 +767,8 @@ fn draw_installed_detail(
         .plugin_detail_text
         .get(selected)
         .cloned();
+    let source = app.installed_plugin_url(selected).map(str::to_owned);
+    let source_hovered = app.settings.hover == Some(SettingsPart::PluginUrl(selected));
     let provides = app.settings.listed.plugin_provides.get(selected).cloned();
     let local_md = app.local_plugin_readme(selected).cloned();
 
@@ -781,7 +778,26 @@ fn draw_installed_detail(
             if let Some(text) = detail_text.as_deref().filter(|s| !s.is_empty()) {
                 // 拆分主描述与附加元信息（来源、机密设置等），避免整段用 `·` 拼接成一坨文字。
                 for (i, segment) in text.split(" · ").enumerate() {
-                    if i == 0 && !segment.contains(": ") {
+                    let link = (source.as_deref())
+                        .and_then(|url| Some((segment.strip_suffix(url)?, repository_label(url))));
+                    if let Some((prefix, name)) = link {
+                        let at = Rect::new(x, y, room, SETTINGS_DESC_LINE);
+                        let left =
+                            ui_text_small(frame, app, x, at, prefix, p.text_muted, scroll_area);
+                        let name = ellipsize(frame, &name, app.fonts.ui_small, at.right() - left);
+                        let color = if source_hovered {
+                            p.accent
+                        } else {
+                            p.text_muted
+                        };
+                        let end = ui_text_small(frame, app, left, at, &name, color, scroll_area);
+                        if source_hovered {
+                            draw_link_underline(frame, p, left, end, at, scroll_area);
+                        }
+                        let hit = Rect::new(left, y, end - left, at.h).intersect(scroll_area);
+                        app.hits.plugin_url = Some((selected, hit));
+                        y += SETTINGS_DESC_LINE + 3.0;
+                    } else if i == 0 && !segment.contains(": ") {
                         for line in winc_layout::wrap_text(segment, room, |s| {
                             frame.measure(Font::ui(app.fonts.ui), s)
                         }) {
@@ -1032,6 +1048,27 @@ fn slide_rect(from: Rect, to: Rect, clock: crate::app::animation::Clock) -> Rect
         clock.between(from.w, to.w),
         to.h,
     )
+}
+
+/// 返回仓库地址 `url` 在链接上显示的文字：GitHub 仓库为 `owner/repo ↗`，其他地址保留主机名。
+fn repository_label(url: &str) -> String {
+    let name = url.strip_prefix("https://").unwrap_or(url);
+    let name = name.strip_prefix("github.com/").unwrap_or(name);
+    let name = name.trim_end_matches('/');
+    format!("{} ↗", name.strip_suffix(".git").unwrap_or(name))
+}
+
+/// 在 `line` 一行中从 `x` 到 `end` 的链接文字下方绘制悬停时的下划线。
+fn draw_link_underline(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    x: f32,
+    end: f32,
+    line: Rect,
+    clip: Rect,
+) {
+    let under = Rect::new(x, line.bottom() - 2.0, end - x, 1.0);
+    frame.rect_clipped(under, 0.0, p.accent.alpha(0.65), clip);
 }
 
 /// 更新右侧详情区的最大滚动量、夹紧越界滚动位置并绘制统一风格的细滚动条。

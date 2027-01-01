@@ -336,6 +336,8 @@ pub struct Hits {
     ///
     /// 文字宽度要到绘制时才知道，悬停和点击使用这里记录的位置。
     pub(crate) install_links: Vec<(winc_layout::Setting, Rect)>,
+    /// 当前帧绘制出的已安装插件仓库链接的位置，以及插件在安装列表中的序号。
+    pub(crate) plugin_url: Option<(usize, Rect)>,
     /// 名称旁的校验图标，按截短后的名称宽度定位。
     pub(crate) setting_issues: Vec<(winc_layout::Setting, Rect)>,
     /// 当前帧绘制出的「恢复默认」的位置，以及它所属的设置项；位置随名称的宽度而定。
@@ -467,6 +469,7 @@ impl Hits {
             pdf_tools,
             latex_status,
             install_links,
+            plugin_url,
             setting_issues,
             reset_links,
             keys_parts,
@@ -562,6 +565,7 @@ impl Hits {
         pdf_tools.clear();
         *latex_status = Rect::default();
         install_links.clear();
+        *plugin_url = None;
         setting_issues.clear();
         reset_links.clear();
         keys_parts.clear();
