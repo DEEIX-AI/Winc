@@ -168,7 +168,10 @@ fn kitty(key: Key<'_>, mods: Mods, out: &mut Vec<u8>) -> bool {
         Key::Enter => 13,
         Key::Tab => 9,
         Key::Backspace => 127,
+        // 消除歧义级别下，⌃ 加有传统控制编码的字母键仍按传统编码发送（kitty 规范如此）：
+        // 开启这一级别的程序未必解析 `CSI 码点;修饰 u`，把它当 ⌃C 用就会看到「^[[99;5u」。
         // 协议中用不带 ⇧ 的字符（小写字母），⇧ 记在修饰位里。
+        Key::Char(c) if mods.ctrl && !mods.alt && control_char(c).is_some() => return false,
         Key::Char(c) if mods.ctrl || mods.alt => u32::from(c.to_ascii_lowercase()),
         _ => return false,
     };

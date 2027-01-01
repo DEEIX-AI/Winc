@@ -311,6 +311,15 @@ impl Emulator {
         self.damage.all();
     }
 
+    /// 清掉键盘协议标志（kitty 的标志位栈）和 `modifyOtherKeys` 级别：程序退出时没有自己
+    /// 复位的话，由终端代劳，见 [`Terminal::process_exited`](super::Terminal::process_exited)。
+    pub(super) fn forget_keyboard(&mut self) {
+        for screen in [&mut self.primary, &mut self.alternate] {
+            screen.keyboard.clear();
+            screen.modify_other_keys = 0;
+        }
+    }
+
     /// 复位模式和画笔，屏幕内容不变（DECSTR）。
     pub(super) fn soft_reset(&mut self) {
         self.pen = Style::default();

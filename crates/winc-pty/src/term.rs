@@ -107,6 +107,9 @@ impl Terminal {
     pub fn process_exited(&mut self) {
         self.emu.end_transient_status();
         self.emu.graphics.abort_chunk();
+        // 键盘协议标志一并复位：程序退出时不复位（被杀、忘了关）的话，标志会带进下一个
+        // 提示符，⌃C 等键就被编成 `CSI 27;5;99~` 之类的转义序列，界面把它当文字显示出来。
+        self.emu.forget_keyboard();
     }
 
     /// 取走上次调用以来重复序列（`CSI b`）写入的格数。

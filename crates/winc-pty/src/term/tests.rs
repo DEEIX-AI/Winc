@@ -252,3 +252,14 @@ fn random_input_never_breaks_the_grid() {
         }
     }
 }
+
+/// 进程退出时键盘协议标志一并复位：程序没关协议就退出（被杀、忘记复位）的话，标志会
+/// 带进下一个提示符，⌃C 等键就被编成转义序列，界面把它当文字显示出来。
+#[test]
+fn process_exited_resets_the_keyboard_flags() {
+    let mut t = term(80, 24);
+    feed(&mut t, "\x1b[>4;2m\x1b>1u");
+    assert_ne!(t.emu.keyboard(), 0);
+    t.process_exited();
+    assert_eq!(t.emu.keyboard(), 0);
+}
