@@ -122,6 +122,8 @@ pub(crate) struct History {
     drawn: u64,
     /// 各提交的详情卡片的读取状态，按提交号。
     cards: HashMap<String, CardState>,
+    /// 当前详情卡片中提交说明向上滚过的距离（逻辑像素）。
+    pub(crate) card_scroll: f32,
     /// 详情卡片换到另一个提交时从原来的行滑过去：开始时相对新位置的纵向偏移（逻辑像素）和
     /// 时钟；不在滑动中时为 `None`。
     pub(crate) card_slide: Option<(f32, crate::app::animation::Clock)>,
@@ -139,6 +141,7 @@ impl Default for History {
             version: 0,
             drawn: 0,
             cards: HashMap::new(),
+            card_scroll: 0.0,
             card_slide: None,
         }
     }
@@ -203,7 +206,11 @@ impl App {
             Hover::Commit(CommitTarget::History(HistoryTarget::Commit(i))) => Some(i),
             _ => None,
         };
-        let (Some(from), Some(to)) = (commit(from), commit(to)) else {
+        let Some(from) = commit(from) else {
+            return false;
+        };
+        self.git.commit.history.card_scroll = 0.0;
+        let Some(to) = commit(to) else {
             return false;
         };
         if !self.overlays.tooltip.shown {
@@ -297,6 +304,7 @@ impl App {
                     let listed = |oid: &String| recent.commits.iter().any(|c| &c.oid == oid);
                     history.cards.retain(|oid, _| listed(oid));
                     history.recent = Some(recent).filter(|r| !r.commits.is_empty());
+                    history.card_scroll = 0.0;
                     history.version += 1;
                 }
             }

@@ -55,6 +55,8 @@ pub(crate) struct HistoryCardHit {
     pub(crate) index: usize,
     /// 卡片矩形。
     pub(crate) card: Rect,
+    /// 提交说明超出可视区域的高度（逻辑像素），全部可见时为 0。
+    pub(crate) max_scroll: f32,
     /// 卡片与行之间的空隙；指针经过时卡片保持显示。
     pub(crate) bridge: Rect,
     /// 卡片中可点击的网址链接。

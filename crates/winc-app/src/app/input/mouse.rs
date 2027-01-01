@@ -253,27 +253,46 @@ impl App {
             self.input.taps = Default::default();
         }
         let (x, y) = self.pointer.mouse;
-        // 可以滚动的语言提示卡片在鼠标下：滚动卡片，卡片保持显示。触控板的手势只在开始于卡片上时
-        // 滚动卡片：开始于别处的手势（含惯性滚动）途中，卡片可能出现在指针下。
         let covered = self.covered_by_overlay(x, y);
         let tip = if covered { None } else { self.lsp_tip_at(x, y) };
-        let scrollable = tip.is_some_and(|i| self.hits.lsp_tips[i].max_scroll() > 0.0);
+        let history = self
+            .hits
+            .history_card
+            .as_ref()
+            .filter(|hit| !covered && hit.card.contains(x, y))
+            .map(|hit| hit.max_scroll);
+        // 卡片可能在别处开始的手势（含惯性滚动）途中出现在指针下。只响应从卡片上开始的手势。
+        let scrollable = match tip {
+            Some(i) => self.hits.lsp_tips[i].max_scroll() > 0.0,
+            None => history.is_some_and(|max| max > 0.0),
+        };
         if fresh {
             self.scroll.wheel.on_tip = scrollable;
         }
+        let should_scroll = scrollable && (!continuous || self.scroll.wheel.on_tip);
         if let Some(i) = tip {
-            if scrollable && (!continuous || self.scroll.wheel.on_tip) {
+            if should_scroll {
                 self.lsp_tip_wheel(i, delta, continuous);
             }
             return;
         }
-        // 诊断卡片、追溯卡片和提交历史卡片也接收滚轮，避免滚动下方内容。
+        // 说明全部可见或已滚到边界时也接收滚轮，避免滚动下方内容。
+        if let Some(max) = history {
+            if should_scroll {
+                let dy = self.card_wheel_distance(delta, continuous);
+                let offset = &mut self.git.commit.history.card_scroll;
+                let next = (offset.min(max) - dy).clamp(0.0, max);
+                if next != *offset {
+                    *offset = next;
+                    self.request_redraw();
+                }
+            }
+            return;
+        }
+        // 诊断卡片和追溯卡片也接收滚轮。
         if !covered
             && ((self.hits.lsp_diagnostic_card).is_some_and(|card| card.zone.contains(x, y))
                 || (self.hits.blame_card)
-                    .as_ref()
-                    .is_some_and(|card| card.card.contains(x, y))
-                || (self.hits.history_card)
                     .as_ref()
                     .is_some_and(|card| card.card.contains(x, y)))
         {

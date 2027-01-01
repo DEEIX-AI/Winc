@@ -14,11 +14,6 @@ use winit::event::{MouseButton, MouseScrollDelta};
 use super::*;
 use crate::field::class_of;
 
-/// 滚轮转动一格时卡片滚动的距离（逻辑像素，54）：三行说明，每行 18 逻辑像素（`TIP_LINE`）。
-///
-/// 行数等于编辑区在 macOS 上每格滚动的行数。
-const WHEEL_STEP: f32 = 54.0;
-
 /// 拖动选择越过卡片上下边缘时，每次移动鼠标最多滚动的距离（逻辑像素，18），等于一行说明。
 const DRAG_STEP: f32 = 18.0;
 
@@ -678,15 +673,7 @@ impl App {
         continuous: bool,
     ) {
         let hit = &self.hits.lsp_tips[index];
-        let dy = match delta {
-            MouseScrollDelta::LineDelta(_, lines) => {
-                lines * WHEEL_STEP * self.wheel_sensitivity(continuous)
-            }
-            MouseScrollDelta::PixelDelta(p) => {
-                let scale = (self.frame.renderer.as_ref()).map_or(1.0, |renderer| renderer.scale());
-                p.y as f32 / scale
-            }
-        };
+        let dy = self.card_wheel_distance(delta, continuous);
         let next = (self.tip_scroll_of(hit) - dy).clamp(0.0, hit.max_scroll());
         self.lsp.tips.scrolls[hit.card as usize] = (hit.stamp, next);
         self.request_redraw();

@@ -273,8 +273,7 @@ const CARD_LINE: f32 = 18.0;
 const CARD_GAP: f32 = 6.0;
 /// 详情卡片与侧栏边缘的距离（逻辑像素）。
 const CARD_OFFSET: f32 = 6.0;
-/// 说明最多显示的行数（行），更长时截断；完整的说明在日志中查看。取自调参：常见的说明不截断，
-/// 卡片不超过侧栏高度的一半。
+/// 说明最多同时显示的行数（行）。更长的说明在卡片内滚动，作者和改动统计保持可见。
 const CARD_MESSAGE_LINES: usize = 12;
 
 /// 绘制鼠标停在第 `i` 个提交上时的详情卡片：首行是作者、时间和短提交号，之后是完整的说明，
@@ -335,25 +334,32 @@ pub(in crate::view) fn draw_history_card(
     };
     let stats_w = stats.iter().map(|(text, _)| measure(text)).sum::<f32>()
         + STATS_GAP * stats.len().saturating_sub(1) as f32;
-    let mut content = header_w.max(stats_w);
-    for (paragraph, slice, truncated) in &lines {
-        let width_of = if *truncated {
-            measure(&format!("{}…", &paragraph[slice.clone()]))
-        } else {
-            measure(&paragraph[slice.clone()])
-        };
-        content = content.max(width_of);
-    }
-    let width = content.min(room) + 2.0 * CARD_PAD;
-    let line_h = |(paragraph, _, _): &(&str, std::ops::Range<usize>, bool)| {
+    let line_h = |paragraph: &str| {
         if paragraph.is_empty() {
             CARD_LINE / 2.0
         } else {
             CARD_LINE
         }
     };
-    let message_h: f32 = lines.iter().map(line_h).sum();
-    let height = 2.0 * CARD_PAD + header_h + CARD_LINE + message_h + 3.0 * CARD_GAP + 1.0;
+    // 宽度按全文确定，高度仍取前几行（空行占半行），滚动时卡片大小不变。
+    let mut content = header_w.max(stats_w);
+    let mut content_h = 0.0;
+    let mut message_h = 0.0;
+    for (i, (paragraph, slice)) in lines.iter().enumerate() {
+        if content < room {
+            content = content.max(measure(&paragraph[slice.clone()]));
+        }
+        content_h += line_h(paragraph);
+        if i < CARD_MESSAGE_LINES {
+            message_h = content_h;
+        }
+    }
+    let width = content.min(room) + 2.0 * CARD_PAD;
+    let fixed = 2.0 * CARD_PAD + header_h + CARD_LINE + 3.0 * CARD_GAP + 1.0;
+    let message_h = message_h.min((window.h - 8.0 - fixed).max(0.0));
+    let max_scroll = content_h - message_h;
+    let scroll = app.git.commit.history.card_scroll.min(max_scroll);
+    let height = fixed + message_h;
     let sidebar = app.layout.sidebar;
     let x = match sidebar.right() + CARD_OFFSET + width <= window.right() - 4.0 {
         true => sidebar.right() + CARD_OFFSET,
@@ -418,57 +424,50 @@ pub(in crate::view) fn draw_history_card(
             );
         }
         y += CARD_LINE + CARD_GAP;
+        let view = line(y, message_h);
+        y -= scroll;
         // 首段（说明的标题）用正文色，空行之后的段落用次要色。
         let mut color = p.text;
         let mut cached_urls: Option<(usize, Vec<std::ops::Range<usize>>)> = None;
-        for item in &lines {
-            let (paragraph, slice, truncated) = item;
+        for (paragraph, slice) in lines {
+            if y >= view.bottom() {
+                break;
+            }
+            let h = line_h(paragraph);
+            let row = line(y, h);
+            y += h;
             if paragraph.is_empty() {
                 color = p.text_muted;
+                continue;
             }
-            let h = line_h(item);
-            if *truncated {
-                let text = format!("{}…", &paragraph[slice.clone()]);
-                ui_text_small(frame, app, left, line(y, h), &text, color, rect);
-            } else {
-                let key = paragraph.as_ptr() as usize;
-                let urls = match &cached_urls {
-                    Some((prev, urls)) if *prev == key => urls.as_slice(),
-                    _ => {
-                        cached_urls = Some((key, crate::system::find_http_urls(paragraph)));
-                        cached_urls.as_ref().unwrap().1.as_slice()
-                    }
-                };
-                if urls.is_empty() {
-                    ui_text_small(
-                        frame,
-                        app,
-                        left,
-                        line(y, h),
-                        &paragraph[slice.clone()],
-                        color,
-                        rect,
-                    );
-                } else {
-                    draw_text_with_links(
-                        frame,
-                        app,
-                        size,
-                        left,
-                        line(y, h),
-                        rect,
-                        paragraph,
-                        slice.clone(),
-                        urls,
-                        color,
-                        &mut links,
-                    );
+            if y <= view.y {
+                continue;
+            }
+            let key = paragraph.as_ptr() as usize;
+            let urls = match &cached_urls {
+                Some((prev, urls)) if *prev == key => urls.as_slice(),
+                _ => {
+                    cached_urls = Some((key, crate::system::find_http_urls(paragraph)));
+                    cached_urls.as_ref().unwrap().1.as_slice()
                 }
-            }
-            y += h;
+            };
+            draw_text_with_links(
+                frame, app, size, left, row, view, paragraph, slice, urls, color, &mut links,
+            );
         }
-        crate::view::underline_hovered_link(frame, app, size, rect, &links);
-        y += CARD_GAP;
+        crate::view::underline_hovered_link(frame, app, size, view, &links);
+        if let Some(thumb) = scrollbar_thumb(view, scroll, content_h) {
+            draw_thumb(
+                frame,
+                p,
+                thumb,
+                ThumbLook {
+                    opacity: 1.0,
+                    heat: 0.0,
+                },
+            );
+        }
+        y = view.bottom() + CARD_GAP;
         frame.rect_clipped(Rect::new(left, y, inner, 1.0), 0.0, p.separator, rect);
         y += 1.0 + CARD_GAP;
         let mut x = left;
@@ -482,6 +481,7 @@ pub(in crate::view) fn draw_history_card(
     Some(crate::app::hits::HistoryCardHit {
         index: i,
         card: rect,
+        max_scroll,
         bridge,
         links,
         message: message.to_owned(),
@@ -491,32 +491,21 @@ pub(in crate::view) fn draw_history_card(
 /// 详情卡片中改动统计各项之间的距离（逻辑像素）。
 const STATS_GAP: f32 = 8.0;
 
-/// 把说明 `message` 按宽度 `room`（逻辑像素）折行，保留段落引用与字节范围以支持 URL 链接；
-/// 超过 [`CARD_MESSAGE_LINES`] 行时截断并在末行加省略号。空行保留，分开段落。
+/// 把说明 `message` 按宽度 `room`（逻辑像素）折行，保留段落和字节范围以支持跨行的链接。
 fn card_lines<'a>(
     frame: &mut Frame<'_>,
     size: f32,
     message: &'a str,
     room: f32,
-) -> Vec<(&'a str, std::ops::Range<usize>, bool)> {
-    let mut lines: Vec<(&'a str, std::ops::Range<usize>, bool)> = Vec::new();
+) -> Vec<(&'a str, std::ops::Range<usize>)> {
+    let mut lines = Vec::new();
     for paragraph in message.lines() {
-        let measure = |text: &str| frame.measure(Font::ui(size), text);
-        let wrapped = winc_layout::wrap_text(paragraph, room, measure);
-        if wrapped.is_empty() {
-            lines.push(("", 0..0, false));
-        } else {
-            for piece in wrapped {
-                let start = piece.as_ptr() as usize - paragraph.as_ptr() as usize;
-                lines.push((paragraph, start..start + piece.len(), false));
-            }
-        }
-    }
-    if lines.len() > CARD_MESSAGE_LINES {
-        lines.truncate(CARD_MESSAGE_LINES);
-        if let Some(last) = lines.last_mut() {
-            last.2 = true;
-        }
+        lines.extend(winc_layout::wrap_ranges(
+            paragraph,
+            room,
+            |range| frame.measure(Font::ui(size), &paragraph[range]),
+            |range| (paragraph, range),
+        ));
     }
     lines
 }

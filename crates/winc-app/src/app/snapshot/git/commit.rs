@@ -18,6 +18,56 @@ fn last_message(repo: &Path) -> String {
 }
 
 #[test]
+fn scrolling_history_card_reaches_the_last_link_without_scrolling_the_editor() {
+    use crate::app::{CardState, HistoryTarget};
+    use winit::dpi::PhysicalPosition;
+    use winit::event::{MouseScrollDelta, TouchPhase};
+
+    let dir = search_folder("git-history-card-scroll");
+    if !long_repo(&dir) {
+        return;
+    }
+    let url = "https://example.org/end";
+    let message = format!("Title\n\n{}{url}", "body\n".repeat(20));
+    git_in(&dir, &["commit", "--allow-empty", "-qm", &message]);
+    let Some((mut app, root)) = open_git_app(&dir, false) else {
+        return;
+    };
+    app.open_path(&root.join("src/main.rs"));
+    app.config.git_commit_history = Some(true);
+    assert!(app.run_action(Action::ShowCommit));
+    paint(&mut app);
+    git_wait(&mut app, |app| app.git.commit.history.recent.is_some());
+    paint(&mut app);
+    let target = CommitTarget::History(HistoryTarget::Commit(0));
+    let &(row, _) = app.hits.commit.iter().find(|(_, t)| *t == target).unwrap();
+    app.on_mouse_move(row.x + row.w / 2.0, row.y + row.h / 2.0);
+    app.overlays.tooltip.since = Some(std::time::Instant::now() - app.tooltip_delay());
+    paint(&mut app);
+    git_wait(&mut app, |app| {
+        matches!(app.history_card(0), Some(CardState::Ready(_)))
+    });
+    paint(&mut app);
+    let hit = app.hits.history_card.as_ref().unwrap();
+    assert!(hit.links.is_empty());
+    let card = hit.card;
+    app.on_mouse_move(card.x + card.w / 2.0, card.y + card.h / 2.0);
+    let line = app.editor.active().unwrap().scroll_line;
+    app.on_wheel_event(MouseScrollDelta::LineDelta(0.0, -100.0), TouchPhase::Moved);
+    paint(&mut app);
+    let hit = app.hits.history_card.as_ref().unwrap();
+    assert!(hit.links.iter().any(|(_, link)| link == url));
+    // 到底后继续向下滚动不会传给编辑区，反向滚动后末行链接也不再接收点击。
+    let pixels = |dy| MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, dy));
+    app.on_wheel_event(pixels(-100.0), TouchPhase::Started);
+    assert_eq!(app.editor.active().unwrap().scroll_line, line);
+    app.on_wheel_event(pixels(1000.0), TouchPhase::Moved);
+    paint(&mut app);
+    assert!(app.hits.history_card.as_ref().unwrap().links.is_empty());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn focus_changes_opens_the_list_and_keeps_preview_navigation_there() {
     use winc_keymap::{Custom, KeyCode, Mods, Preset, Stroke, install};
 
