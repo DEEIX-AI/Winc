@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use vte::{Params, Perform};
 
-use super::{Dcs, Emulator, MAX_LINK_BYTES, Pos, Redraw, status};
+use super::{Dcs, Emulator, MAX_LINK_BYTES, Pos, Redraw, ShellKeyboard, status};
 use crate::protocol::{
     Attrs, Color, CommandMark, CursorShape, Event, MAX_OPEN, Marks, Modes, Style, Underline,
     is_remote_fifo_path, is_remote_open_path, is_remote_open_url, is_remote_stdin_path,
@@ -18,7 +18,7 @@ const KEYBOARD_SUPPORTED: u8 = 0b1;
 ///
 /// 超过时丢弃最底下的层。程序嵌套推入数十层没有实际用途，16 层已覆盖实际用法，并限制栈的
 /// 内存占用。
-const KEYBOARD_STACK: usize = 16;
+pub(super) const KEYBOARD_STACK: usize = 16;
 /// DCS 序列记录的字节上限（字节，1 KiB）。
 ///
 /// XTGETTCAP、DECRQSS 的请求都很短，1 KiB 足以覆盖。
@@ -929,6 +929,11 @@ impl Emulator {
                     let rest = params.get(2..).unwrap_or_default();
                     (rest.iter()).any(|p| p.strip_prefix(b"nonce=") == Some(nonce.as_bytes()))
                 });
+                if let Some(saved) = self.shell_keyboard.take_if(|saved| signed || !saved.signed) {
+                    let [primary, alternate] = saved.screens;
+                    (self.primary.keyboard, self.primary.modify_other_keys) = primary;
+                    (self.alternate.keyboard, self.alternate.modify_other_keys) = alternate;
+                }
                 if self.verified && self.signed_end && !signed {
                     return;
                 }
@@ -979,6 +984,17 @@ impl Emulator {
         }
         if flag == Marks::OUTPUT {
             self.verified = text.is_some();
+            let signed = self.verified && self.signed_end;
+            if signed
+                || self
+                    .shell_keyboard
+                    .as_ref()
+                    .is_none_or(|saved| !saved.signed)
+            {
+                let screens = [&self.primary, &self.alternate]
+                    .map(|screen| (screen.keyboard.clone(), screen.modify_other_keys));
+                self.shell_keyboard = Some(ShellKeyboard { signed, screens });
+            }
         }
         self.mark(flag, None, text);
         self.events.push(Event::Command(mark));

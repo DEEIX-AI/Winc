@@ -695,6 +695,14 @@ enum Dcs {
     Setting(Vec<u8>),
 }
 
+/// 命令开始时的键盘状态。
+struct ShellKeyboard {
+    /// 是否只在附带有效随机数的结束标记到达时恢复，命令输出中的标记（如远程 shell）不影响它。
+    signed: bool,
+    /// 主屏和备用屏各自的键盘标志位栈与修饰键报告级别。
+    screens: [(Vec<u8>, u8); 2],
+}
+
 /// 终端的全部状态。
 ///
 /// 实现 `vte::Perform`，各序列的处理逻辑在 `perform` 模块。
@@ -784,6 +792,8 @@ struct Emulator {
     signed_end: bool,
     /// 正在运行的命令是否由附带有效随机数的 `C` 开始。
     verified: bool,
+    /// 命令开始时的键盘状态，命令结束时恢复。
+    shell_keyboard: Option<ShellKeyboard>,
     /// 程序设置的窗口标题。
     title: String,
     /// 程序保存的窗口标题（`CSI 22 t`），供退出时恢复（`CSI 23 t`）。
@@ -839,6 +849,7 @@ impl Emulator {
             msys: None,
             signed_end: false,
             verified: false,
+            shell_keyboard: None,
             title: String::new(),
             titles: Vec::new(),
             status: status::Records::default(),
