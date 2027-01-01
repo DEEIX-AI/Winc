@@ -31,6 +31,7 @@ use std::sync::{
 };
 use tiles::{Cache, Demand, Raster};
 use winc_editor::panes::PaneId;
+use winc_preview::pdf::OutlineItem;
 use wire::{Answer, Lease};
 
 pub(super) const FILE: usize = 256 << 20;
@@ -43,6 +44,9 @@ const LAYER: usize = 524288;
 const TEXT: usize = 262144;
 const CLUSTERS: usize = 65536;
 const LINKS: usize = 4096;
+const OUTLINE_ITEMS: usize = 10_000;
+const OUTLINE_DEPTH: usize = 32;
+const OUTLINE_TITLE: usize = 1000;
 const PARALLEL: u8 = 4;
 const MOUNTS: usize = 32;
 const LAYOUT_SECONDS: u64 = 60;
@@ -88,6 +92,7 @@ pub(super) fn capability() -> Json {
     let features = vec![
         string("text"),
         string("links"),
+        string("outline"),
         string("annotations"),
         string("sourceMap"),
         string("background"),
@@ -124,6 +129,9 @@ pub(super) fn capability() -> Json {
                 ("pageTextBytes", number(TEXT as u64)),
                 ("pageClusters", number(CLUSTERS as u64)),
                 ("pageLinks", number(LINKS as u64)),
+                ("outlineItems", number(OUTLINE_ITEMS as u64)),
+                ("outlineDepth", number(OUTLINE_DEPTH as u64)),
+                ("outlineTitleCharacters", number(OUTLINE_TITLE as u64)),
                 ("pageObjects", number(2048)),
                 ("strokePoints", number(4096)),
                 ("textBoxCharacters", number(10000)),
@@ -176,6 +184,7 @@ pub(super) fn declaration(
         layout_revision,
         text: has("text"),
         links: has("links"),
+        outline: has("outline"),
         source_map: has("sourceMap"),
         vector,
         raster,
@@ -194,6 +203,7 @@ impl DocumentSpec {
             && self.vector == other.vector
             && self.text == other.text
             && self.links == other.links
+            && self.outline == other.outline
             && self.source_map == other.source_map
             && self.tools.is_some() == other.tools.is_some()
     }
@@ -615,6 +625,54 @@ impl App {
     }
     fn views_mut(&mut self) -> Option<&mut Views> {
         self.plugins.as_mut()?.code.views.as_deref_mut()
+    }
+
+    /// 当前窗格中独占页面且排版成功的文档视图。
+    fn outline_mount(&self) -> Option<&Mount> {
+        let plugins = self.plugins.as_ref()?;
+        let views = plugins.code.views.as_ref()?;
+        let tab = self.editor.active()?;
+        let doc = self
+            .preview_page()
+            .or_else(|| page_input::is_page(tab).then_some(tab.id))?;
+        let page = plugins.pages.get(doc)?;
+        let launch = plugins.code.running.get(&page.plugin)?.generation;
+        views.mounts.iter().find(|m| {
+            m.doc == doc
+                && m.pane == self.editor.panes.focused
+                && m.spec.outline
+                && m.spec.height.is_none()
+                && !m.failed
+                && m.launch == launch
+                && m.matches(page)
+                && !m.live.as_ref().is_some_and(|l| l.has_error())
+        })
+    }
+
+    /// 排版快照的编号及其书签，独立于源文档的版本号。
+    pub(in crate::app) fn document_outline(&self) -> Option<(u64, &Arc<[OutlineItem]>)> {
+        let m = self.outline_mount()?;
+        Some((m.snapshot, &m.book.as_ref()?.outline.as_ref()?.items))
+    }
+
+    /// 只在列出书签的快照仍然有效时读取当前位置。
+    pub(in crate::app) fn document_reached(&self, snapshot: u64) -> Option<usize> {
+        let m = self.outline_mount().filter(|m| m.snapshot == snapshot)?;
+        let book = m.book.as_ref()?;
+        book.outline.as_ref()?.current(book, &m.port)
+    }
+
+    /// 按当前排版的页高把书签的页内比例换回页面坐标。
+    pub(in crate::app) fn jump_document_outline(&mut self, snapshot: u64, page: usize, top: f32) {
+        if self.outline_mount().is_some_and(|m| m.snapshot == snapshot)
+            && let Some(m) = self
+                .views_mut()
+                .and_then(|v| v.mounts.iter_mut().find(|m| m.snapshot == snapshot))
+            && let Some(p) = m.book.as_ref().and_then(|book| book.pages.get(page))
+        {
+            m.port.jump = Some((page, 0., top * p.height as f32));
+            self.request_redraw();
+        }
     }
 
     /// 仅在首次可见时挂载，后续绘制只更新视口与可见需求。返回横向和纵向各自的滚动位置与上限。

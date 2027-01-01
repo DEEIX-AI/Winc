@@ -1,5 +1,7 @@
 //! 以原始页高的前缀和定位视口，缩放时保留指针所指的页内位置。
 
+use std::cell::Cell;
+
 use super::mapping::Point;
 use super::*;
 use crate::app::preview::images;
@@ -16,6 +18,78 @@ pub(super) struct Page {
     pub background: Option<SpanColor>,
 }
 
+/// 书签随排版结果更新，阅读位置按视口的缩放比例和纵坐标缓存。
+pub(super) struct Outline {
+    pub items: Arc<[OutlineItem]>,
+    reached: Cell<Option<(f64, f64, Option<usize>)>>,
+}
+
+impl Outline {
+    fn read(value: &Json, pages: &[Page]) -> Option<Self> {
+        let entries = value.as_array()?;
+        let integer = |v: &Json| v.as_number().filter(|n| n.fract() == 0.);
+        let mut items = Vec::with_capacity(entries.len().min(OUTLINE_ITEMS));
+        let mut next = 0;
+        for entry in entries.iter().take(OUTLINE_ITEMS) {
+            let level = integer(entry.get("level")?)?.clamp(0., next as f64) as usize;
+            next = (level + 1).min(OUTLINE_DEPTH);
+            let title = messages::plain(entry.get("title")?.as_str()?, OUTLINE_TITLE, false);
+            let page = match entry.get("page") {
+                None | Some(Json::Null) => None,
+                Some(n) => {
+                    let i = integer(n)?;
+                    (0.0..pages.len() as f64).contains(&i).then_some(i as usize)
+                }
+            };
+            let top = match entry.get("y") {
+                None | Some(Json::Null) => None,
+                Some(y) => {
+                    let y = y.as_number().filter(|n| n.is_finite())?;
+                    page.map(|i| (y / pages[i].height).clamp(0., 1.) as f32)
+                }
+            };
+            items.push(OutlineItem {
+                title,
+                level,
+                page,
+                top,
+            });
+        }
+        Some(Self {
+            items: items.into(),
+            reached: Cell::new(None),
+        })
+    }
+
+    /// 以跳转的上边距判定读到的最后一项，滚到底时计入视口内的全部书签。
+    pub(super) fn current(&self, book: &Book, port: &Port) -> Option<usize> {
+        let probe = port.y - port.head
+            + if port.max > 0. && port.y >= port.max - 1. {
+                f64::from(port.area.h)
+            } else {
+                port.margin + 1.
+            };
+        if let Some((y, scale, index)) = self.reached.get()
+            && (y, scale) == (probe, port.scale)
+        {
+            return index;
+        }
+        let index = self.items.iter().rposition(|item| {
+            let Some(i) = item.page else { return false };
+            let y = f64::from(item.top.unwrap_or_default()) * book.pages[i].height;
+            port.top(book, i) - port.head + y * port.scale <= probe
+        });
+        self.reached.set(Some((probe, port.scale, index)));
+        index
+    }
+
+    pub(super) fn changed(&self, book: &Book, port: &Port) -> bool {
+        self.reached
+            .get()
+            .is_some_and(|(_, _, old)| old != self.current(book, port))
+    }
+}
+
 pub(super) struct Book {
     pub pages: Vec<Page>,
     stamps: Vec<Option<Arc<str>>>,
@@ -24,6 +98,7 @@ pub(super) struct Book {
     longest: f64,
     pub text: bool,
     pub links: bool,
+    pub outline: Option<Outline>,
     pub history: Option<annotations::History>,
     /// 节点和排版结果均支持源位置映射。
     pub mapped: bool,
@@ -130,6 +205,10 @@ impl Book {
             } else {
                 None
             },
+            outline: match value.get("outline") {
+                Some(list) if spec.outline && has("outline") => Some(Outline::read(list, &pages)?),
+                _ => None,
+            },
             pages,
             stamps,
             unique,
@@ -180,6 +259,8 @@ pub(super) struct Port {
     pub zoom: f64,
     /// 查找条遮挡时在首页上方增加的留白，使首页顶部能滚动到查找条之下。
     pub head: f64,
+    /// 跳转时目标与视口上沿的距离。
+    pub margin: f64,
     pub settle: Option<Instant>,
     pub down: bool,
     pub jump: Option<(usize, f32, f32)>,
@@ -207,6 +288,7 @@ impl Default for Port {
             max: 0.,
             zoom: 1.,
             head: 0.,
+            margin: PAD,
             settle: None,
             down: true,
             jump: None,
@@ -229,6 +311,7 @@ impl Port {
             max: self.max,
             zoom: self.zoom,
             head: self.head,
+            margin: self.margin,
             ..Self::default()
         }
     }
@@ -343,10 +426,11 @@ impl Port {
             self.head = head;
             self.resize(book, area, None);
         }
+        self.margin = (covered + f64::from(GAP)).max(PAD);
         if let Some((i, x, y)) = self.jump.take() {
             let p = book.pages[i];
-            let margin = (covered + f64::from(GAP)).max(PAD);
-            self.y = (self.top(book, i) + f64::from(y) * self.scale - margin).clamp(0., self.max);
+            self.y =
+                (self.top(book, i) + f64::from(y) * self.scale - self.margin).clamp(0., self.max);
             self.x = (self.content_width(book) - p.width * self.scale) / 2.
                 + f64::from(x) * self.scale
                 - f64::from(area.w) / 2.;

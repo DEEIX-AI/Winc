@@ -1268,6 +1268,18 @@ impl App {
             for old in released {
                 m.release(&old, &mut views.cache);
             }
+            // 侧栏先于文档绘制，视口同步后读到另一项时补绘高亮。
+            if m.spec.outline
+                && m.spec.height.is_none()
+                && m.port.shown
+                && m.pane == self.editor.panes.focused
+                && self.outline_shown()
+                && let Some(book) = &m.book
+                && let Some(outline) = &book.outline
+                && outline.changed(book, &m.port)
+            {
+                self.request_redraw();
+            }
             if !m.parked.is_empty() {
                 m.visible.sort_unstable();
                 m.visible.dedup();
