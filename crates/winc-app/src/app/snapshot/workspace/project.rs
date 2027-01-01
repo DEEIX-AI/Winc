@@ -177,6 +177,15 @@ fn foreign_project_files_open_read_only() {
     assert_eq!(saved.len(), 3);
     assert_eq!(saved[0].name.as_deref(), Some("App"));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    // 切换到同一根目录的 Sublime 项目时，不应沿用旧的根目录别名。
+    let sublime = file.with_extension("sublime-project");
+    std::fs::write(&sublime, text).unwrap();
+    app.open_from_outside(&sublime);
+    let ws = app.editor.workspace.as_ref().unwrap();
+    assert_eq!(
+        ws.rows()[ws.row_of(&main).unwrap()].label(),
+        "project-vscode-main"
+    );
     for dir in [&main, &docs, &extra] {
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -207,7 +216,8 @@ fn unavailable_folders_stay_in_the_project_file() {
 }
 
 #[test]
-fn a_folder_alias_only_changes_the_project_after_confirmation() {
+fn alias_edits_and_save_as_preserve_project_data() {
+    use winc_editor::Command;
     let main = canonical(sample_folder("alias-main"));
     let docs = canonical(sample_folder("alias-docs"));
     let file = main.join("alias.winc-project");
@@ -215,78 +225,56 @@ fn a_folder_alias_only_changes_the_project_after_confirmation() {
     std::fs::write(&file, text).unwrap();
     let mut app = blank_app(false);
     app.open_from_outside(&file);
-    app.open_context_menu(MenuTarget::Tree(Some(docs.clone())), (20.0, 20.0));
-    app.run_menu_command(MenuCommand::EditFolderAlias);
-    let type_name = |app: &mut App, value: &str| {
-        app.panels
-            .name_input
-            .as_mut()
-            .unwrap()
-            .field
-            .set_text(value);
+    let edit = |app: &mut App, name: &str| {
+        app.open_context_menu(MenuTarget::Tree(Some(docs.clone())), (20.0, 20.0));
+        app.run_menu_command(MenuCommand::EditFolderAlias);
+        let input = app.panels.name_input.as_mut().unwrap();
+        input.field.set_text(name);
     };
-    type_name(&mut app, "取消");
+    edit(&mut app, "取消");
     app.close_prompt();
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
-    for (input, expected) in [(" 订单 ", Some("订单")), (" ", None)] {
-        app.ask_folder_alias(&docs);
-        type_name(&mut app, input);
-        app.submit_prompt();
-        let ws = app.editor.workspace.as_ref().unwrap();
-        assert_eq!(ws.folder_alias(&docs), expected);
-        assert_eq!(
-            winc_config::read_project(&file).unwrap()[1].name.as_deref(),
-            expected
-        );
-        assert!(docs.is_dir());
-    }
-    app.ask_folder_alias(&docs);
-    type_name(&mut app, "取消");
+    edit(&mut app, "离开");
     let tree = app.layout.tree;
     click(&mut app, (tree.x + 40.0, tree.y + 8.0));
     assert!(app.panels.name_input.is_none());
-    assert_eq!(winc_config::read_project(&file).unwrap()[1].name, None);
-    app.save_folder_alias(&file, &docs, None, "资料");
-    app.save_folder_alias(&file, &main, None, "资料");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+
+    // 另一个程序修改主目录别名后，编辑附加目录不能把旧名称带入副本。
+    let external = text.replace(r#""path":".""#, r#""path":".","name":"资料""#);
+    std::fs::write(&file, external).unwrap();
+    edit(&mut app, " 资料 ");
+    app.submit_prompt();
     let ws = app.editor.workspace.as_ref().unwrap();
     let label = |path: &Path| ws.rows()[ws.row_of(path).unwrap()].label();
     assert_ne!(label(&main), label(&docs));
-    // 目标的目录相同但名称不同，另存时只携带原始别名。
-    let file = main.join("copy.winc-project");
-    std::fs::write(&file, text).unwrap();
-    app.save_project_as(file.clone());
-    let saved = winc_config::read_project(&file).unwrap();
+    assert_eq!(ws.folder_alias(&main), Some("资料"));
+    assert!(docs.is_dir());
+
+    let copy = main.join("copy.winc-project");
+    let target = text.replace(r#""path":""#, r#"/*keep*/"custom":42,"path":""#);
+    std::fs::write(&copy, target).unwrap();
+    app.save_project_as(copy.clone());
+    let saved = winc_config::read_project(&copy).unwrap();
     assert_eq!(saved.len(), 2);
     assert!(saved.iter().all(|f| f.name.as_deref() == Some("资料")));
-    // 自动生成的同名提示也可能是另一个目录的自定义名称。
-    let third = canonical(sample_folder("alias-third"));
-    app.add_folder(&third);
-    app.save_folder_alias(&file, &third, None, "资料 (alias-docs)");
+    let contents = std::fs::read_to_string(&copy).unwrap();
+    assert_eq!(contents.matches("/*keep*/").count(), 2);
+    assert_eq!(contents.matches(r#""custom":42"#).count(), 2);
+
+    // 编辑中的配置优先，手动保存后文件树使用刚写入的名称。
+    app.open_path(&copy);
+    app.run(Command::SelectAll);
+    app.run(Command::Insert(text.replace("文档", "手册")));
+    app.reset_folder_alias(&docs);
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), contents);
+    app.save_active();
     let ws = app.editor.workspace.as_ref().unwrap();
-    assert_eq!(
-        ws.rows()[ws.row_of(&third).unwrap()].label(),
-        "资料 (alias-docs)"
-    );
-    assert_ne!(
-        ws.rows()[ws.row_of(&docs).unwrap()].label(),
-        ws.rows()[ws.row_of(&third).unwrap()].label()
-    );
+    assert_eq!(ws.rows()[ws.row_of(&docs).unwrap()].label(), "手册");
     app.open_context_menu(MenuTarget::Tree(Some(docs.clone())), (20.0, 20.0));
     app.run_menu_command(MenuCommand::ResetFolderAlias);
-    assert_eq!(winc_config::read_project(&file).unwrap()[1].name, None);
+    assert_eq!(winc_config::read_project(&copy).unwrap()[1].name, None);
     let ws = app.editor.workspace.as_ref().unwrap();
     assert_eq!(ws.rows()[ws.row_of(&docs).unwrap()].label(), "alias-docs");
-    app.open_path(&file);
-    app.run(winc_editor::Command::Insert(" ".into()));
-    assert!(app.editor.active().unwrap().is_dirty());
-    let saved = std::fs::read_to_string(&file).unwrap();
-    app.save_folder_alias(&file, &docs, None, "草稿");
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
-    assert_eq!(
-        app.editor.workspace.as_ref().unwrap().folder_alias(&docs),
-        None
-    );
     let _ = std::fs::remove_dir_all(&main);
-    let _ = std::fs::remove_dir_all(&third);
     let _ = std::fs::remove_dir_all(&docs);
 }

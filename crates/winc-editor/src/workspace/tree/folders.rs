@@ -280,7 +280,7 @@ impl Workspace {
         self.set_alias(name.as_deref());
         if file.is_none() {
             self.unavailable.clear();
-            self.folder_names.clear();
+            self.set_folder_names(&HashMap::new());
         }
         self.project = file;
     }
@@ -295,21 +295,30 @@ impl Workspace {
         self.folder_names.get(path).map(String::as_str)
     }
 
-    /// 在项目文件写入成功后更新文件树。
-    pub fn set_folder_alias(&mut self, path: &Path, name: &str) {
-        if name.is_empty() {
-            self.folder_names.remove(path);
-        } else {
-            self.folder_names.insert(path.to_owned(), name.to_owned());
-        }
-        self.rebuild();
-    }
-
-    /// 按项目文件中的路径更新顶层目录的显示名。
+    /// 只对未直接命中的本机路径解析链接，根目录和附加目录都沿用打开时的写法。
     pub fn set_folder_names(&mut self, names: &HashMap<PathBuf, String>) {
-        if &self.folder_names != names {
-            self.folder_names.clone_from(names);
-            self.rebuild();
+        if &self.folder_names == names {
+            return;
+        }
+        let mut resolved = names.clone();
+        if !names.is_empty() && !winc_backend::is_remote(&self.root) {
+            let opened: HashSet<_> = self.folders().collect();
+            for path in names.keys() {
+                if !opened.contains(path.as_path()) && !winc_backend::is_remote(path) {
+                    let given = self.links.document_path(path);
+                    if opened.contains(given.as_path())
+                        && let Some(name) = resolved.remove(path)
+                    {
+                        resolved.entry(given).or_insert(name);
+                    }
+                }
+            }
+        }
+        if self.folder_names != resolved {
+            self.folder_names = resolved;
+            if !self.extra.is_empty() {
+                self.rebuild();
+            }
         }
     }
 
@@ -334,17 +343,33 @@ impl Workspace {
             *counts.entry(name.as_ref()).or_insert(0usize) += 1;
         }
         let mut parents = HashMap::new();
-        let mut leaves = HashMap::new();
+        let mut ambiguous = HashSet::new();
         if counts.len() < folders.len() {
             for (path, name) in &folders {
                 let name = name.as_ref();
-                if counts[name] > 1 {
-                    if let Some(parent) = path.parent() {
-                        *parents
-                            .entry((name, segment_name(parent)))
-                            .or_insert(0usize) += 1;
+                if counts[name] > 1
+                    && let Some(parent) = path.parent()
+                {
+                    let count = parents
+                        .entry((name, segment_name(parent)))
+                        .or_insert(0usize);
+                    *count += 1;
+                    if *count == 2 {
+                        ambiguous.insert(name);
                     }
-                    *leaves.entry((name, path.file_name())).or_insert(0usize) += 1;
+                }
+            }
+        }
+        // 仅当父目录也重名时统计路径后缀，避免为每一行扫描所有目录。
+        let mut suffixes = HashMap::new();
+        if !ambiguous.is_empty() {
+            for (path, name) in &folders {
+                if ambiguous.contains(name.as_ref()) {
+                    for base in path.ancestors().skip(1) {
+                        if let Ok(suffix) = path.strip_prefix(base) {
+                            *suffixes.entry((name.as_ref(), suffix)).or_insert(0usize) += 1;
+                        }
+                    }
                 }
             }
         }
@@ -363,12 +388,7 @@ impl Workspace {
                     .ancestors()
                     .skip(1)
                     .filter_map(|base| folder.strip_prefix(base).ok())
-                    .find(|suffix| {
-                        leaves[&(name.as_ref(), folder.file_name())] == 1
-                            || !folders.iter().any(|(path, label)| {
-                                label == name && path != folder && path.ends_with(suffix)
-                            })
-                    })
+                    .find(|suffix| suffixes.get(&(name.as_ref(), *suffix)) == Some(&1))
                     .unwrap_or(folder);
                 format!("{name} ({})", crate::display_path(suffix, None))
             };

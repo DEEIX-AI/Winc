@@ -191,14 +191,30 @@ fn write_folders(
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
-    let listed = old.as_deref().and_then(|text| parse_project(text, dir));
-    if let Some(listed) = &listed
-        && listed.len() == folders.len()
-        && listed.iter().zip(folders).all(|(a, b)| {
-            same_dir(&a.path, b) && names.is_none_or(|map| map.get(b) == a.name.as_ref())
-        })
+    let mut listed = old.as_deref().and_then(|text| parse_project(text, dir));
+    if let (Some(text), Some(current)) = (&old, &mut listed)
+        && current.len() == folders.len()
+        && current
+            .iter()
+            .zip(folders)
+            .all(|(a, b)| same_dir(&a.path, b))
     {
-        return Ok(false);
+        let Some(names) = names else { return Ok(false) };
+        // 目录与顺序相同时只替换名称，保留目标文件中的注释和扩展字段。
+        let changes: Vec<_> = folders
+            .iter()
+            .enumerate()
+            .filter_map(|(i, path)| {
+                let name = names.get(path);
+                (current[i].name.as_ref() != name).then_some((i, name.map(String::as_str)))
+            })
+            .collect();
+        if changes.is_empty() {
+            return Ok(false);
+        }
+        let updated =
+            replace_names(text, dir, current, &changes).ok_or(io::ErrorKind::InvalidData)?;
+        return write_checked(path, text, &updated).map(|()| true);
     }
     let name_of = |folder: &Path| {
         if let Some(names) = names {
@@ -282,13 +298,17 @@ pub fn set_project_folder_name(
     let text = std::fs::read_to_string(file)?;
     let dir = file.parent().ok_or(ErrorKind::InvalidInput)?;
     let updated = edit_folder_name(&text, dir, folder, old, name).ok_or(ErrorKind::InvalidData)?;
-    if updated != text {
-        if std::fs::read_to_string(file)? != text {
-            return Err(ErrorKind::WouldBlock.into());
-        }
-        write_atomic(file, &updated)?;
+    write_checked(file, &text, &updated)
+}
+
+fn write_checked(file: &Path, original: &str, updated: &str) -> io::Result<()> {
+    if updated == original {
+        return Ok(());
     }
-    Ok(())
+    if std::fs::read_to_string(file)? != original {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
+    write_atomic(file, updated)
 }
 
 /// 只改对应成员的字节范围。解析器会略过无效目录，因此必须先核对数组长度。
@@ -299,8 +319,32 @@ fn edit_folder_name(
     old: Option<&str>,
     name: &str,
 ) -> Option<String> {
-    use crate::plugin::authoring::tree;
     let mut folders = parse_project(text, dir)?;
+    let mut matches = folders
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !winc_backend::is_remote(&f.path) && same_dir(&f.path, folder));
+    let (index, entry) = matches.next()?;
+    if matches.next().is_some() || entry.name.as_deref() != old {
+        return None;
+    }
+    let name = name.trim();
+    replace_names(
+        text,
+        dir,
+        &mut folders,
+        &[(index, (!name.is_empty()).then_some(name))],
+    )
+}
+
+/// 按下标逆序改写，避免前面的修改使后面的字节位置失效。写盘前重新解析校验。
+fn replace_names(
+    text: &str,
+    dir: &Path,
+    folders: &mut [ProjectFolder],
+    changes: &[(usize, Option<&str>)],
+) -> Option<String> {
+    use crate::plugin::authoring::tree;
     let root = tree::parse(text)?;
     let entries = root.get("folders")?.items()?;
     if entries.len() != folders.len()
@@ -313,23 +357,26 @@ fn edit_folder_name(
     {
         return None;
     }
-    let mut matches = folders
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| !winc_backend::is_remote(&f.path) && same_dir(&f.path, folder));
-    let (index, entry) = matches.next()?;
-    if matches.next().is_some() || entry.name.as_deref() != old {
-        return None;
+    let mut out = text.to_owned();
+    for &(i, name) in changes.iter().rev() {
+        replace_name(text, &mut out, &entries[i], name.unwrap_or_default())?;
+        folders[i].name = name.map(str::to_owned);
     }
-    let object = &entries[index];
+    (parse_project(&out, dir)? == folders).then_some(out)
+}
+
+fn replace_name(
+    text: &str,
+    out: &mut String,
+    object: &crate::plugin::authoring::tree::Node,
+    name: &str,
+) -> Option<()> {
     let members = object.members()?;
     for key in ["name", "path", "host", "uri"] {
         if members.iter().filter(|m| m.key == key).count() > 1 {
             return None;
         }
     }
-    let name = name.trim();
-    let mut out = text.to_owned();
     let value = Json::String(name.to_owned()).compact();
     if let Some(member) = object.member("name") {
         let node = member.value.as_ref()?;
@@ -366,8 +413,7 @@ fn edit_folder_name(
     } else if !name.is_empty() {
         out.insert_str(members.first()?.key_start, &format!("\"name\": {value}, "));
     }
-    folders[index].name = (!name.is_empty()).then(|| name.to_owned());
-    (parse_project(&out, dir)? == folders).then_some(out)
+    Some(())
 }
 
 /// 写入文件的一个目录：远端主机、路径和显示名。
