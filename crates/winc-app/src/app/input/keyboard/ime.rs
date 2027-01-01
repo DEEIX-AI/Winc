@@ -514,6 +514,8 @@ impl App {
             // 重新启用后再告知一次候选窗的位置。
             self.ime.last_area = None;
         }
+        #[cfg(windows)]
+        self.sync_command_ime(allowed);
         if !allowed {
             return;
         }
@@ -543,6 +545,31 @@ impl App {
             window.set_ime_cursor_area(position, size);
             #[cfg(windows)]
             crate::windows::set_ime_composition_position(window, position);
+        }
+    }
+
+    /// 打开 Vim 的命令行或查找时把输入法切到英文，命令不进入组字。之后回到其他输入位置时恢复
+    /// 原来的中文状态。
+    #[cfg(windows)]
+    fn sync_command_ime(&mut self, allowed: bool) {
+        let Some(window) = self.window.handle.as_ref().filter(|_| self.window.focused) else {
+            return;
+        };
+        let command = allowed
+            && match self.focus {
+                Focus::Prompt => self.vim_prompt_open(),
+                Focus::Search => self.bars.find.vim.is_some(),
+                _ => false,
+            };
+        let opened = !std::mem::replace(&mut self.ime.command, command);
+        if command && opened {
+            let before = crate::windows::set_ime_conversion(window, 0).filter(|&mode| mode != 0);
+            self.ime.conversion = self.ime.conversion.or(before);
+        } else if allowed
+            && !command
+            && let Some(mode) = self.ime.conversion.take()
+        {
+            crate::windows::set_ime_conversion(window, mode);
         }
     }
 
@@ -655,6 +682,12 @@ pub struct ImeState {
     pub(in crate::app) last_area: Option<cpui_render::Rect>,
     /// 上一次告知窗口的输入法是否启用，尚未告知时为 `None`。
     pub(in crate::app) allowed: Option<bool>,
+    /// 上一次同步时是否在 Vim 的命令行或查找中输入。
+    #[cfg(windows)]
+    command: bool,
+    /// 打开 Vim 的命令行或查找之前输入法的转换模式，原来就是英文时为 `None`。
+    #[cfg(windows)]
+    conversion: Option<u32>,
 }
 
 impl ImeState {
