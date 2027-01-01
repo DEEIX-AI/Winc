@@ -243,7 +243,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(49.0)),
+        ("revision", Json::Number(50.0)),
         ("documentView", code::views::capability()),
         ("canvas", code::views::canvas_capability()),
         ("fileMarkRemoval", Json::Bool(true)),
@@ -568,7 +568,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/showPick", "items.detail placeholder selected"),
                 ("winc/showInput", "value placeholder password"),
                 ("winc/run", "cwd stdin timeout"),
-                (terminals::OPEN, "cwd env title icon show managed save id"),
+                (
+                    terminals::OPEN,
+                    "cwd env title autoTitle icon show managed save id",
+                ),
                 (
                     "winc/terminalOutput",
                     "limit output truncated exitStatus exitStatus.code exitStatus.signal",

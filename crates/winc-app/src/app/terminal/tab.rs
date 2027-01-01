@@ -720,7 +720,11 @@ impl TermTab {
             return None;
         }
         if let Some(run) = &self.run {
-            return Some(&run.config.name);
+            return Some(if run.config.name.is_empty() {
+                self.label()
+            } else {
+                &run.config.name
+            });
         }
         if let Some(block) = self.blocks.last().filter(|b| b.running()) {
             let text = block.text.trim();

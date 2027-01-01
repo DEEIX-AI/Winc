@@ -1,6 +1,7 @@
 //! 终端归属的测试。
 
 use super::*;
+use crate::app::terminal::TermTab;
 
 /// 终端图标只能来自当前插件。解析后的 SVG 也占用收件箱额度。
 #[test]
@@ -133,4 +134,68 @@ fn pasting_needs_the_permission_and_a_recent_interaction() {
     app.code_message("acme.a", paste);
     let refused = super::editor::no_interaction(PASTE).0.to_string();
     assert!(app.code_fake_sent("acme.a")[0].contains(&refused));
+}
+
+/// `openTerminal` 的 `autoTitle` 参数默认关闭，开启后不固定标签名，程序可用 OSC 标题更新标签。
+#[test]
+fn open_terminal_auto_title_leaves_label_to_the_program() {
+    let icons = PageIcons::new(std::env::temp_dir());
+    let parse = |extra: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"winc/openTerminal","params":{{"argv":["codex","resume","--last"]{extra}}}}}"#
+        );
+        messages::decode_with_icons(body, &Default::default(), &icons).inbound
+    };
+    let unpack = |inbound: messages::Inbound| {
+        let messages::Inbound::Call {
+            request: Ok(Request::Terminal(TerminalRequest::Open(open))),
+            ..
+        } = inbound
+        else {
+            panic!("expected openTerminal request")
+        };
+        open
+    };
+
+    // Default: legacy behavior (pinned command line label).
+    let default_open = unpack(parse(""));
+    assert!(!default_open.auto_title);
+    let argv = vec!["codex".to_owned(), "resume".to_owned(), "--last".to_owned()];
+    assert_eq!(
+        tab_label_name(default_open.title, default_open.auto_title, &argv),
+        "codex resume --last"
+    );
+
+    // autoTitle = true without title: empty pinned name -> OSC title / foreground process decides.
+    let auto_open = unpack(parse(r#","autoTitle":true"#));
+    assert!(auto_open.auto_title);
+    let pinned = tab_label_name(auto_open.title, auto_open.auto_title, &argv);
+    assert_eq!(pinned, "");
+    let mut tab = TermTab::new(1, Default::default());
+    tab.name = pinned;
+    tab.process = "codex".into();
+    assert_eq!(tab.label(), "codex");
+    tab.set_title("修复登录问题".into());
+    assert_eq!(tab.label(), "修复登录问题");
+
+    // Explicit non-empty title takes precedence even with autoTitle = true.
+    let explicit = unpack(parse(r#","title":"My Agent","autoTitle":true"#));
+    assert_eq!(
+        tab_label_name(explicit.title, explicit.auto_title, &argv),
+        "My Agent"
+    );
+
+    // Non-boolean autoTitle is rejected with bad params.
+    let bad_body = r#"{"jsonrpc":"2.0","id":1,"method":"winc/openTerminal","params":{"argv":["codex"],"autoTitle":"yes"}}"#.to_owned();
+    let bad = messages::decode_with_icons(bad_body, &Default::default(), &icons).inbound;
+    assert!(matches!(
+        bad,
+        messages::Inbound::Call {
+            request: Err(Reason::BadParams {
+                field: "autoTitle",
+                ..
+            }),
+            ..
+        }
+    ));
 }
