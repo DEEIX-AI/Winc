@@ -869,17 +869,32 @@ impl Hub {
         }
         let timeout = match &request {
             Request::Raw { .. }
+            | Request::Completion { .. }
+            | Request::Resolve(_)
+            | Request::Hover(_)
+            | Request::Definition(_)
+            | Request::Navigate(..)
             | Request::References { .. }
             | Request::Interactive(
-                InteractiveRequest::Format(_)
+                InteractiveRequest::Signature(_)
+                | InteractiveRequest::ResolveInlay(_)
+                | InteractiveRequest::Format(_)
+                | InteractiveRequest::Actions {
+                    automatic: false, ..
+                }
                 | InteractiveRequest::Actions { only: Some(_), .. }
                 | InteractiveRequest::ResolveAction(_)
                 | InteractiveRequest::Execute(_)
+                | InteractiveRequest::PrepareRename(_)
                 | InteractiveRequest::Rename { .. }
                 | InteractiveRequest::Diagnostics(_)
+                | InteractiveRequest::PrepareTypeHierarchy(_)
+                | InteractiveRequest::TypeHierarchySupertypes(_)
                 | InteractiveRequest::PrepareCallHierarchy(_)
                 | InteractiveRequest::Calls { .. }
-                | InteractiveRequest::WorkspaceSymbols(_),
+                | InteractiveRequest::SwitchSourceHeader
+                | InteractiveRequest::WorkspaceSymbols(_)
+                | InteractiveRequest::ResolveWorkspaceSymbol(_),
             ) => super::features::WORKSPACE_REQUEST_TIMEOUT,
             _ => super::features::REQUEST_TIMEOUT,
         };

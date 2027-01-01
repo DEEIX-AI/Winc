@@ -729,10 +729,8 @@ pub(crate) fn completion(value: Value<'_>, original: Option<&Arc<str>>) -> Optio
     let (items, incomplete) = if value.0.starts_with('[') {
         (value, false)
     } else {
-        (
-            value.field("items")?,
-            value.field("isIncomplete")?.is_true(),
-        )
+        let [items, incomplete] = value.fields(["items", "isIncomplete"]);
+        (items?, incomplete?.is_true())
     };
     Some(Completion {
         incomplete,
@@ -745,7 +743,34 @@ pub(crate) fn completion_item(
     value: Value<'_>,
     original: Option<&Arc<str>>,
 ) -> Option<CompletionItem> {
-    let text_edit = value.field("textEdit").and_then(|v| {
+    let [
+        label,
+        details,
+        kind,
+        detail,
+        documentation,
+        sort,
+        filter,
+        insert,
+        format,
+        edit,
+        additional,
+        command,
+    ] = value.fields([
+        "label",
+        "labelDetails",
+        "kind",
+        "detail",
+        "documentation",
+        "sortText",
+        "filterText",
+        "insertText",
+        "insertTextFormat",
+        "textEdit",
+        "additionalTextEdits",
+        "command",
+    ]);
+    let text_edit = edit.and_then(|v| {
         if let Some(edit) = text_edit(v) {
             Some(CompletionEdit::Replace(edit))
         } else {
@@ -757,7 +782,7 @@ pub(crate) fn completion_item(
         }
     });
 
-    let label_details = value.field("labelDetails").and_then(|details| {
+    let label_details = details.and_then(|details| {
         let detail = details.field("detail").and_then(Value::text);
         let description = details.field("description").and_then(Value::text);
         (detail.is_some() || description.is_some()).then_some(CompletionLabelDetails {
@@ -767,22 +792,20 @@ pub(crate) fn completion_item(
     });
 
     Some(CompletionItem {
-        label: value.field("label")?.text()?,
+        label: label?.text()?,
         label_details,
-        kind: value.field("kind").and_then(Value::number),
-        detail: value.field("detail").and_then(Value::text),
-        documentation: value.field("documentation").and_then(markup),
-        sort_text: value.field("sortText").and_then(Value::text),
-        filter_text: value.field("filterText").and_then(Value::text),
-        insert_text: value.field("insertText").and_then(Value::text),
-        insert_text_format: value.field("insertTextFormat").and_then(Value::number),
+        kind: kind.and_then(Value::number),
+        detail: detail.and_then(Value::text),
+        documentation: documentation.and_then(markup),
+        sort_text: sort.and_then(Value::text),
+        filter_text: filter.and_then(Value::text),
+        insert_text: insert.and_then(Value::text),
+        insert_text_format: format.and_then(Value::number),
         text_edit,
-        additional_text_edits: value
-            .field("additionalTextEdits")
+        additional_text_edits: additional
             .and_then(|edits| list(edits, self::text_edit))
             .unwrap_or_default(),
-        command: value
-            .field("command")
+        command: command
             .filter(|v| v.0.starts_with('{'))
             .and_then(interactive::command),
         original: original.map(|message| {

@@ -186,6 +186,12 @@ impl App {
         let Some(list) = &self.lsp.completion.list else {
             return false;
         };
+        // 部分应答合并后选中项可能改变，合并完成后再请求说明。
+        if let Some((at, ..)) = &self.lsp.completion.lsp_pending
+            && *at == list.cursor
+        {
+            return false;
+        }
         let pending = list
             .items
             .get(index)

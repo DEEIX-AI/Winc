@@ -651,7 +651,13 @@ impl App {
     /// 计算服务器 `key` 应使用的设置（JSON 原文）。
     fn lsp_settings_for(&self, key: &ServerKey) -> Option<String> {
         let python = || self.lsp_python_for(key);
-        configured::settings_of(&self.lsp_servers(), &self.config.lsp_servers, key, python)
+        let settings =
+            configured::settings_of(&self.lsp_servers(), &self.config.lsp_servers, key, python);
+        settings.or_else(|| {
+            // 此服务器收到首次设置通知后才开始处理文档请求。
+            (winc_config::plugin::server_name(&key.program) == "pyright-langserver")
+                .then(|| "{}".to_owned())
+        })
     }
 
     /// 将当前计算出的服务器设置同步给运行中的服务器（如切换 Python 解释器后）。

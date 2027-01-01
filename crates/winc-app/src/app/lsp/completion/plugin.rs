@@ -87,7 +87,10 @@ impl List {
         if current.revision == self.cursor.revision {
             return None;
         }
-        if self.trigger_character && self.has_lsp && current.head > current.start {
+        if (self.trigger_character || self.retry_after_trigger)
+            && self.has_lsp
+            && current.head > current.start
+        {
             let from_server = |hit: &Hit| match hit {
                 Hit::LanguageServer(row) => {
                     matches!(self.sources.get(row.index), Some(Source::Server(..)))
@@ -124,6 +127,13 @@ impl List {
             manifest: Vec::new(),
             trigger_character,
         }
+    }
+}
+
+impl CompletionState {
+    /// 需要转换整份列表时，等全部应答到达后再交给插件。
+    pub(in crate::app::lsp) fn can_preview(&self) -> bool {
+        self.lsp_pending.is_some() && self.plugin.awaiting.is_none()
     }
 }
 
@@ -476,6 +486,12 @@ impl App {
         current: Cursor,
         selected: Option<(String, Option<u32>)>,
     ) {
+        // 已显示不完整的列表时，继续输入应按新前缀刷新，无需等待其余服务器。
+        if list.incomplete
+            && let Some((_, _, keep)) = &mut self.lsp.completion.lsp_pending
+        {
+            *keep = false;
+        }
         self.lsp.completion.list = Some(list);
         self.merge_plugin_items();
         let refresh = self.show_completion_rows(current);
@@ -589,11 +605,17 @@ impl App {
 
     pub(super) fn resolve_lsp_origin(
         &mut self,
-        pending: Option<(Cursor, Rope)>,
         current: Cursor,
+        partial: bool,
     ) -> Option<(Cursor, Rope)> {
+        let pending = &mut self.lsp.completion.lsp_pending;
+        let pending = if partial {
+            pending.clone()
+        } else {
+            pending.take()
+        };
         match pending {
-            Some((origin, snapshot)) => {
+            Some((origin, snapshot, _)) => {
                 let doc = self.typed_document();
                 let usable =
                     doc.is_some_and(|doc| growth_from(doc, origin, &snapshot, current).is_some());

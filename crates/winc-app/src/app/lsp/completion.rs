@@ -325,7 +325,7 @@ impl App {
                 if !keep_lsp && let Some(trigger) = refresh {
                     self.lsp.completion.due = Some((now + DEBOUNCE, trigger));
                 }
-            } else if chain_ok {
+            } else if chain_ok || (keep_lsp && self.lsp.completion.list.is_none()) {
                 if !keep_lsp {
                     self.cancel_completion_refresh();
                 }
@@ -576,23 +576,33 @@ impl App {
         &mut self,
         lists: Vec<(ServerKey, PositionEncoding, Completion)>,
     ) {
-        let pending = self.lsp.completion.lsp_pending.take();
-        let pending = pending.map(|(at, text, _)| (at, text));
+        self.merge_lsp_completions(lists, false);
+    }
+
+    pub(super) fn merge_lsp_completions(
+        &mut self,
+        lists: Vec<(ServerKey, PositionEncoding, Completion)>,
+        partial: bool,
+    ) {
         let Some(current) = self.completion_cursor() else {
             self.dismiss_lsp_completion();
             return;
         };
-        let Some((cursor, text)) = self.resolve_lsp_origin(pending, current) else {
+        let Some((cursor, text)) = self.resolve_lsp_origin(current, partial) else {
             return;
         };
         let Some(encoding) = lists.first().map(|l| l.1) else {
             self.ask_awaiting_plugins(current);
-            self.open_snippet_completion(cursor, current);
+            self.open_snippet_completion(current, current);
+            if current.revision != cursor.revision {
+                self.lsp.completion.due =
+                    Some((Instant::now() + DEBOUNCE, CompletionTrigger::Invoked));
+            }
             return;
         };
         let mut incomplete = false;
         let mut empty_reply = false;
-        let mut items = Vec::new();
+        let mut items = Vec::with_capacity(lists.iter().map(|l| l.2.items.len()).sum());
         for (key, from, completion) in lists {
             incomplete |= completion.incomplete;
             empty_reply |= !completion.incomplete && completion.items.is_empty();
@@ -604,7 +614,9 @@ impl App {
                 .map(|item| (item, source.clone()));
             items.extend(usable);
         }
-        items.sort_by(|(a, _), (b, _)| order(a).cmp(order(b)));
+        if !items.is_sorted_by(|(a, _), (b, _)| order(a) <= order(b)) {
+            items.sort_by_cached_key(|(item, _)| order(item).to_owned());
+        }
         let (items, sources): (Vec<_>, Vec<_>) = items.into_iter().unzip();
         let filters: Vec<String> = items
             .iter()
@@ -623,7 +635,8 @@ impl App {
             encoding,
             incomplete,
             has_lsp: true,
-            retry_after_trigger: triggered && empty_reply,
+            retry_after_trigger: triggered && empty_reply
+                || cursor.revision != current.revision && items.is_empty() && !incomplete,
             resolved: vec![false; items.len()],
             items,
             sources,
@@ -1197,8 +1210,10 @@ fn map_through(
 
 /// 按列表的候选重新计算 `starts` 与 `filter_starts`。
 fn index_filter_starts(list: &mut List) {
+    // 相邻候选常替换同一段前缀，相同范围只换算一次。
+    let mut previous = None;
     let at: Vec<usize> = (list.items.iter().zip(&list.filters))
-        .map(|(item, filter)| filter_start(item, filter, &list.text, list.encoding, list.cursor))
+        .map(|(item, filter)| filter_start(item, filter, list, &mut previous))
         .collect();
     let mut starts = at.clone();
     starts.sort_unstable();
@@ -1227,18 +1242,22 @@ fn identifier_char(ch: char) -> bool {
 fn filter_start(
     item: &CompletionItem,
     filter: &str,
-    text: &Rope,
-    encoding: PositionEncoding,
-    cursor: Cursor,
+    list: &List,
+    previous: &mut Option<(winc_lsp::Range, Option<usize>)>,
 ) -> usize {
+    let cursor = list.cursor;
     let range = match &item.text_edit {
         Some(CompletionEdit::Replace(edit)) => edit.range,
         Some(CompletionEdit::InsertReplace { insert, .. }) => *insert,
         None => return cursor.start,
     };
-    encoding
-        .char_range(text, range)
-        .map(|at| at.start)
+    let text = &list.text;
+    let start = match *previous {
+        Some((last, start)) if last == range => start,
+        _ => list.encoding.char_range(text, range).map(|at| at.start),
+    };
+    *previous = Some((range, start));
+    start
         .filter(|&start| {
             start <= cursor.head
                 && cursor.head - start <= PREFIX_CHARS

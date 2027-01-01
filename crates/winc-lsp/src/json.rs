@@ -44,6 +44,19 @@ impl<'a> Value<'a> {
         }
     }
 
+    /// 一次遍历取得多个字段，与逐个查找一样保留同名字段的首个值。
+    pub fn fields<const N: usize>(self, names: [&str; N]) -> [Option<Self>; N] {
+        let mut fields = [None; N];
+        for (key, value) in self.object().into_iter().flatten() {
+            if let Some(name) = key.string()
+                && let Some(index) = names.iter().position(|&field| field == name)
+            {
+                fields[index].get_or_insert(value);
+            }
+        }
+        fields
+    }
+
     /// 依次返回数组元素所占的原文片段。不是数组时返回 `None`。
     pub fn array(self) -> Option<impl Iterator<Item = Self> + 'a> {
         let mut rest = self.0.strip_prefix('[')?;
