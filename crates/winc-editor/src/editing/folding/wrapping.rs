@@ -746,7 +746,7 @@ impl Document {
         let chars: Vec<char> = text.chars().collect();
         let breaks = match long {
             Some(long) if first > 0 => {
-                wrap::breaks_from(&chars, wrap.width, wrap.rule, long.indent)
+                wrap::breaks_from(&chars, wrap.width, wrap.rule, long.indent, Gaps::NONE)
             }
             _ => wrap::breaks(&chars, wrap.width, wrap.rule),
         };
@@ -767,7 +767,7 @@ impl Document {
 
     /// 返回第 `line` 行中含第 `part` 段的窗口：长行只含相邻的若干段，其他行为整行（最多
     /// [`Document::wrap_limit`] 个字符）。
-    fn window_at(&self, line: usize, part: usize) -> Arc<LineWindow> {
+    pub(super) fn window_at(&self, line: usize, part: usize) -> Arc<LineWindow> {
         if let Some(window) = self.line_window(line, part..part + 1) {
             return window;
         }
@@ -972,7 +972,11 @@ impl Document {
     /// 返回位置 `pos`（字符偏移）所在的显示行号（从 0 起）。
     pub fn row_at(&self, pos: usize) -> usize {
         let (line, col) = self.text.pos_to_line_col(pos);
-        self.folds.row_of(line) + self.part_of(line, col)
+        let part = match self.composition() {
+            Some(shown) if shown.pos == pos => shown.cursor,
+            _ => self.part_of(line, col),
+        };
+        self.folds.row_of(line) + part
     }
 
     /// 返回显示行内距离定点位置最近的光标位置，软换行的段尾和下一段开头是同一位置。
@@ -991,6 +995,9 @@ impl Document {
             .ghost_rows()
             .is_some_and(|range| range.contains(&row))
         {
+            if let Some(shown) = self.composition() {
+                return shown.pos;
+            }
             if let Some(ghost) = self.ghost() {
                 return ghost.at;
             }

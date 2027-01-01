@@ -451,6 +451,8 @@ impl App {
         let cell = self.metrics.cell;
         let tab_width = self.editor.active_tab_width();
         let bar = self.layout.scrollbar_hit();
+        // 组字时从组字起点移到输入法的光标处。
+        let typed = self.composing_units().map_or(0, |(before, _)| before);
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
@@ -482,7 +484,7 @@ impl App {
                 |row| row.x_of(col),
             ))
         };
-        let caret_x = x(col);
+        let caret_x = x(col) + axis.x(typed);
         let room = (width - pad - bar).max(0.0);
         let margin = (cell * 4.0).min(room / 2.0);
         let right = room - margin;

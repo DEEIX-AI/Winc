@@ -106,6 +106,31 @@ impl<'a> Gaps<'a> {
             ..self
         }
     }
+
+    /// 换算为组字期间一段文字的虚拟宽度：该段从第 `from` 列起，第 `at` 列处插入 `len` 个字符并
+    /// 盖住 `at` 到 `to` 列之前的原文。`cells` 与 `spacing` 存放换算后的列号。
+    pub fn composed(
+        self,
+        (from, at, to): (usize, usize, usize),
+        len: usize,
+        cells: &'a mut Vec<(usize, usize)>,
+        spacing: &'a mut Vec<u16>,
+    ) -> Self {
+        let moved = |col: usize| match col {
+            col if col < from => None,
+            col if col <= at => Some(col - from),
+            col if col < to => None,
+            col => Some(col - to + at - from + len),
+        };
+        cells.extend((self.cells.iter()).filter_map(|&(col, width)| Some((moved(col)?, width))));
+        let kept = (self.spacing.iter()).filter(|&&col| !(at..=to).contains(&usize::from(col)));
+        spacing.extend(kept.filter_map(|&col| u16::try_from(moved(col.into())?).ok()));
+        Self {
+            cells,
+            spacing,
+            ..self
+        }
+    }
 }
 
 /// 按顺序逐列读取虚拟宽度，列号须递增查询。

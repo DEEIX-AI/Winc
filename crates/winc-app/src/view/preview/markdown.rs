@@ -1179,6 +1179,8 @@ fn draw_live_caret(
     // 光标的高度和基线均按 [`line_box`] 由字号计算。
     let baseline = y + font.size * 1.05;
     let width = frame.measure(font, preedit);
+    // 超出右边缘时左移，保留正在输入的结尾。
+    let x = x.min(clip.right() - width - 2.0);
     frame.surface_clipped(Rect::new(x, y, width, h), 0.0, p.editor_bg, clip);
     frame.text(font, (x, baseline), preedit, p.text, clip);
     frame.rect_clipped(

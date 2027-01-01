@@ -235,18 +235,20 @@ impl App {
                     let starting = self.ime.preedit.is_empty() && !text.is_empty();
                     self.ime.preedit = text;
                     self.ime.field_preedit.clear();
-                    // 全选后光标可能在文末，首帧就要让组字起点和候选窗可见。
-                    if starting
-                        && let Some(doc) = self.editor.active()
-                        && let Some(sel) = self.preedit_selection(doc)
+                    // 全选后光标可能在文末，首帧就要让组字起点和候选窗可见。其后组字换行或变长时
+                    // 继续跟随输入法光标。
+                    if let Some((range, ..)) = self.composing()
+                        && (starting || !self.markdown_live())
                     {
+                        self.sync_wrap();
                         self.scroll.glide = None;
-                        self.reveal_position(Some(sel.from()));
+                        self.reveal_position(Some(range.start));
                     }
                 }
             }
             Ime::Commit(text) => {
                 self.ime.clear_preedit();
+                self.sync_wrap();
                 self.commit_text(text);
             }
             Ime::Disabled => self.ime.clear_preedit(),
@@ -329,6 +331,27 @@ impl App {
                 .current_columns(doc.tab_width(self.editor.tab_width))
                 .is_none())
         .then_some(doc.selection)
+    }
+
+    /// 普通文本区中正在组字时，返回组字覆盖的字符范围、组字文字和输入法光标之前的字符数，没有
+    /// 光标时为全部字符数。
+    pub(in crate::app) fn composing(&self) -> Option<(std::ops::Range<usize>, String, usize)> {
+        let text = self.preedit_at(Focus::Editor);
+        let doc = self.editor.active().filter(|doc| {
+            !text.is_empty()
+                && doc.edits_text()
+                && doc.readonly_reason().is_none()
+                && !self.showing_background_pane()
+        })?;
+        let columns = doc.current_columns(doc.tab_width(self.editor.tab_width));
+        let range = self
+            .preedit_selection(doc)
+            .map_or(doc.selection.head..doc.selection.head, |sel| {
+                sel.from()..sel.to()
+            });
+        let before = self.preedit_cursor(text).unwrap_or(text.len());
+        let cursor = text[..before].chars().count();
+        columns.is_none().then(|| (range, text.to_owned(), cursor))
     }
 
     /// 返回输入法在组字文字 `text` 中的光标（字节偏移）。输入法要求隐藏光标，或位置不在 `text`

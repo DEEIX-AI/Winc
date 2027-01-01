@@ -145,9 +145,13 @@ impl Screen<'_> {
         let head = &chars[..];
         // 按整行断开且该行超出 `head` 时改取可见的行内窗口，否则绘制 `head`；读到了行尾但超过
         // `MAX_LINE_CHARS` 个字符的行同样超出 `head`。
+        let composition = self.doc.composition().filter(|shown| shown.line == line);
         let window = (rows > 1 && long)
             .then(|| {
                 let parts = visible_parts(y, rows, text_rect, lh);
+                // 组字之后的各段下移，按原来的段号读取。
+                let above = composition.map_or(0, |shown| shown.extra);
+                let parts = parts.start.saturating_sub(above)..parts.end;
                 self.doc.line_window(line, parts)
             })
             .flatten();
@@ -159,7 +163,7 @@ impl Screen<'_> {
                 self.doc.long_line_span_units(line, range, self.tab_width)
             })
             .flatten();
-        let (chars, slice, breaks, truncated) = match (&window, &span) {
+        let (chars, slice, mut breaks, truncated) = match (&window, &span) {
             (Some(w), _) => (&w.chars[..], &w.text[..], w.breaks.clone(), false),
             (None, Some(s)) => (&s.chars[..], &s.text[..], Default::default(), false),
             (None, None) => {
@@ -171,11 +175,14 @@ impl Screen<'_> {
                 (head, content, breaks, long)
             }
         };
-        let (first_part, first_col, ends) = match (&window, &span) {
+        let (mut first_part, first_col, ends) = match (&window, &span) {
             (Some(w), _) => (w.part, w.col, w.ends),
             (None, Some(s)) => (0, s.col, s.ends),
             (None, None) => (0, 0, true),
         };
+        if let Some(shown) = composition {
+            shown.apply(&mut breaks, &mut first_part, first_col);
+        }
         let (x0, base) = match &span {
             Some(s) => {
                 let base = s.units % (self.tab_width.max(1) * text::SUB);
@@ -236,7 +243,7 @@ impl Screen<'_> {
         let reserve = (line == self.caret_line && !preedit.is_empty() && aligned.is_none())
             .then(|| self.caret_col.checked_sub(first_col))
             .flatten()
-            .filter(|&col| col <= chars.len());
+            .filter(|&col| col < chars.len() || ends && col == chars.len());
         // 幽灵文本的首行占用虚拟宽度，光标后的同行文字右移。同一文档的各窗格共用显示行，后台窗格
         // 同样绘制，不留空行。
         let ghost = match self.app.panes.drawing_background {
@@ -266,12 +273,20 @@ impl Screen<'_> {
             }
         }
         let preedit = reserve.map(|col| {
-            let layout = PreeditLayout::new(self.app, preedit, self.tab_width);
-            let cells = layout.cells();
+            let mut layout = PreeditLayout::new(self.app, preedit, self.tab_width);
+            let mut part = breaks.row_of(col);
+            if let Some(shown) = composition {
+                part = shown.first.saturating_sub(first_part);
+                layout.cuts.clone_from(&shown.cuts);
+                layout.left = self.app.metrics.text_x(x0).x(breaks.indent);
+            }
+            // 断开的组字文字只有最后一段与其后的原文同行。
+            let wrapped = !layout.cuts.is_empty();
+            let cells = layout.tail_cells();
             let inlay = match reserved.binary_search_by_key(&col, |&(at, _)| at) {
                 Ok(i) => {
                     let width = reserved[i].1;
-                    reserved[i].1 += cells;
+                    reserved[i].1 = if wrapped { cells } else { width + cells };
                     width
                 }
                 Err(i) => {
@@ -279,7 +294,12 @@ impl Screen<'_> {
                     0
                 }
             };
-            (inlay, layout)
+            Composing {
+                col,
+                part,
+                inlay,
+                layout,
+            }
         });
         let row = Row {
             line,
@@ -328,7 +348,9 @@ impl Screen<'_> {
             guide_indent,
             (vertical_guides, horizontal_guides),
         );
-        if let Some(suggestion) = self.doc.stored_edit_suggestion() {
+        if let Some(suggestion) = self.doc.stored_edit_suggestion()
+            && self.doc.composition().is_none()
+        {
             self.draw_suggestion(frame, &row, suggestion);
         }
         self.draw_marks(frame, &row);
@@ -705,7 +727,7 @@ impl Screen<'_> {
             if col > row.chars.len() {
                 continue;
             }
-            let (part, x) = self.place(row, row.line_start + col);
+            let (part, x) = self.place_before(row, col);
             let x = match next {
                 Some((at, after)) if at == col => after,
                 _ => x,
@@ -768,7 +790,7 @@ impl Screen<'_> {
             if col > row.chars.len() {
                 continue;
             }
-            let (part, x) = self.place(row, row.line_start + col);
+            let (part, x) = self.place_before(row, col);
             // 色块占用虚拟宽度的最后两列，与字面量之间保留清晰间距，垂直对齐字形视觉中线。
             let end = x + gaps.at(col) as f32 * cell;
             let base = row.baseline + part as f32 * self.lh;
@@ -1038,9 +1060,13 @@ impl Screen<'_> {
                 *ime_cursor = Some(target);
             } else {
                 *caret = CaretDraw::Static;
-                let (x, layout) = match &row.preedit {
-                    Some((cells, layout)) => (x + *cells as f32 * self.cell, Some(layout)),
-                    None => (x, None),
+                let (x, shift, layout) = match &row.preedit {
+                    Some(shown) => {
+                        let (part, x) = self.place_before(row, shown.col);
+                        let x = x + shown.inlay as f32 * self.cell;
+                        (x, part as f32 * lh, Some(&shown.layout))
+                    }
+                    None => (x, shift, None),
                 };
                 *ime_cursor = Some(draw_caret(
                     app,
