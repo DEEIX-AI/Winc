@@ -990,6 +990,15 @@ fn numbers(full: bool) -> Group {
         "<C-x><C-x>",
         "<C-a><C-a><C-x>",
         "999999999<C-a>",
+        "Vjg<C-a>",
+        "Vj5g<C-a>",
+        "Vjg<C-x>",
+        "Vjg<C-a>.",
+        "Vjg<C-a>u",
+        "v$g<C-a>",
+        "v$g<C-x>",
+        "vj$g<C-a>",
+        "vll5g<C-a>",
     ] {
         b.each(&NUMBERS, keys);
     }
@@ -1116,6 +1125,11 @@ fn blocks(full: bool) -> Group {
         "vjAX<Esc>gg.",
         "vjIX<Esc>gg.",
         "VjAX<Esc>j.",
+        "<C-v>jjlg<C-a>",
+        "<C-v>jj$g<C-a>",
+        "<C-v>jjlg<C-x>",
+        "<C-v>jjlg<C-a>u",
+        "<C-v>jjlg<C-a>.",
     ] {
         b.each(&BLOCK, keys);
     }

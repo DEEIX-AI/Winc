@@ -392,6 +392,10 @@ pub enum Action {
     Increment,
     /// `Ctrl-X`：光标处或其后的数减去次数。
     Decrement,
+    /// 可视模式的 `g Ctrl-A`：依次把选区内各行的数加上次数，每改一行增加一次次数。
+    IncrementSelection,
+    /// 可视模式的 `g Ctrl-X`：依次把选区内各行的数减去次数，每改一行增加一次次数。
+    DecrementSelection,
     /// `m{标记}`：把光标的位置记为标记。
     SetMark,
     /// `Ctrl-O`：回到跳转历史中的上一个位置。

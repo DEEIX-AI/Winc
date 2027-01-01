@@ -303,6 +303,8 @@ pub static ENTRIES: &[Entry] = &[
     action("R", Modes::N, Action::Replace),
     action("<C-a>", Modes::N, Action::Increment),
     action("<C-x>", Modes::N, Action::Decrement),
+    action("g<C-a>", Modes::V, Action::IncrementSelection),
+    action("g<C-x>", Modes::V, Action::DecrementSelection),
     // 滚动。
     scroll("<C-e>", Scrolling::LineDown),
     scroll("<C-y>", Scrolling::LineUp),
