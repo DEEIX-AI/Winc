@@ -1198,6 +1198,10 @@ impl App {
                 }
             }
             MenuCommand::AddFolder => self.ask_add_folder(),
+            MenuCommand::SetFolderAlias | MenuCommand::EditFolderAlias => {
+                self.ask_folder_alias(&target)
+            }
+            MenuCommand::ResetFolderAlias => self.reset_folder_alias(&target),
             MenuCommand::RemoveFolder => self.remove_folder(&target),
             MenuCommand::OpenWithDefaultApp => self.open_with_default_app(&target),
             MenuCommand::BrowseRemoteText => self.open_remote_pages(&target),

@@ -237,19 +237,36 @@ impl App {
     /// 在文件树中就地改名：那一行变成输入框，填入原来的名字，并选中扩展名之前的部分；`↩` 确认，
     /// `Esc` 放弃。
     pub(in crate::app) fn start_rename(&mut self, path: &Path) {
+        self.edit_tree_name(path, None);
+    }
+
+    pub(in crate::app) fn ask_folder_alias(&mut self, path: &Path) {
+        if let Some(file) = self.alias_project(path) {
+            self.edit_tree_name(path, Some(file.to_owned()));
+        }
+    }
+
+    fn edit_tree_name(&mut self, path: &Path, project: Option<std::path::PathBuf>) {
         self.bars.goto_input = None;
         let Some(ws) = &mut self.editor.workspace else {
             return;
         };
-        // 目录自己的一行不能改名。
-        if ws.is_folder_row(path) {
+        // 顶层目录只能编辑项目中的显示名。
+        if ws.is_folder_row(path) != project.is_some() {
             return;
         }
         let Some(index) = ws.row_of(path) else {
             return;
         };
         let entry = &ws.rows()[index];
-        let name = winc_editor::segment_name(path).into_owned();
+        let alias = project.map(|file| (file, ws.folder_alias(path).map(str::to_owned)));
+        let name = alias
+            .as_ref()
+            .and_then(|(_, old)| old.as_deref())
+            .map_or_else(
+                || winc_editor::segment_name(path),
+                std::borrow::Cow::Borrowed,
+            );
         let (kind, expanded) = (entry.kind, entry.expanded);
         ws.select_segment(index, Some(path));
 
@@ -268,6 +285,7 @@ impl App {
             field,
             error: None,
             rename: Some((path.to_path_buf(), expanded)),
+            alias,
             contents: None,
             save: None,
         });

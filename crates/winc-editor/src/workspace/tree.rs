@@ -113,6 +113,8 @@ pub struct Workspace {
     unavailable: Vec<(usize, PathBuf)>,
     /// 附加的文件夹（写法同 [`Self::root`]），按添加的顺序；见 [`Workspace::add_folder`]。
     extra: Vec<PathBuf>,
+    /// 仅用于文件树顶层，不参与路径解析。
+    folder_names: HashMap<PathBuf, String>,
     /// 由用户亲自添加的附加文件夹，见 [`Workspace::choose_folders`]。
     chosen: Vec<PathBuf>,
     /// 写法与真实路径不同的文件夹。
@@ -234,6 +236,7 @@ impl Workspace {
             project: None,
             unavailable: Vec::new(),
             extra: Vec::new(),
+            folder_names: HashMap::new(),
             chosen: Vec::new(),
             links: FolderLinks(Vec::from_iter(real.map(|real| (real, root.clone())))),
             selected: None,

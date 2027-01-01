@@ -164,23 +164,62 @@ fn project_folders(root: &Json, dir: &Path) -> Option<Vec<ProjectFolder>> {
 ///
 /// 读写失败时返回对应的 `io::Error`；已有的文件不是有效的 JSON 时返回 `InvalidData`，不覆盖它。
 pub fn write_project(path: &Path, folders: &[PathBuf]) -> io::Result<bool> {
+    write_folders(path, folders, None)
+}
+
+/// 另存项目时按源工作区的名称写入，不使用文件树为了区分同名目录而生成的标签。
+///
+/// # Errors
+///
+/// 同 [`write_project`]。
+pub fn write_project_as(
+    path: &Path,
+    folders: &[PathBuf],
+    names: &std::collections::HashMap<PathBuf, String>,
+) -> io::Result<bool> {
+    write_folders(path, folders, Some(names))
+}
+
+fn write_folders(
+    path: &Path,
+    folders: &[PathBuf],
+    names: Option<&std::collections::HashMap<PathBuf, String>>,
+) -> io::Result<bool> {
     let dir = path.parent().unwrap_or(Path::new(""));
     let old = match std::fs::read_to_string(path) {
         Ok(text) => Some(text),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
-    let listed = old.as_deref().and_then(|text| parse_project(text, dir));
-    if let Some(listed) = &listed
-        && listed.len() == folders.len()
-        && listed
+    let mut listed = old.as_deref().and_then(|text| parse_project(text, dir));
+    if let (Some(text), Some(current)) = (&old, &mut listed)
+        && current.len() == folders.len()
+        && current
             .iter()
             .zip(folders)
             .all(|(a, b)| same_dir(&a.path, b))
     {
-        return Ok(false);
+        let Some(names) = names else { return Ok(false) };
+        // 目录与顺序相同时只替换名称，保留目标文件中的注释和扩展字段。
+        let changes: Vec<_> = folders
+            .iter()
+            .enumerate()
+            .filter_map(|(i, path)| {
+                let name = names.get(path);
+                (current[i].name.as_ref() != name).then_some((i, name.map(String::as_str)))
+            })
+            .collect();
+        if changes.is_empty() {
+            return Ok(false);
+        }
+        let updated =
+            replace_names(text, dir, current, &changes).ok_or(io::ErrorKind::InvalidData)?;
+        return write_checked(path, text, &updated).map(|()| true);
     }
     let name_of = |folder: &Path| {
+        if let Some(names) = names {
+            return names.get(folder).cloned();
+        }
         let listed = listed.iter().flatten();
         listed
             .filter(|f| same_dir(&f.path, folder))
@@ -235,6 +274,146 @@ fn same_dir(a: &Path, b: &Path) -> bool {
         (Ok(a), Ok(b)) => a == b,
         _ => lexical(a) == lexical(b),
     }
+}
+
+/// 修改本机项目中一个目录的显示名。空名称恢复目录原名。
+///
+/// # Errors
+///
+/// 目录不唯一、原名已改变、项目不可写或读取失败时不覆盖文件。
+pub fn set_project_folder_name(
+    file: &Path,
+    folder: &Path,
+    old: Option<&str>,
+    name: &str,
+) -> io::Result<()> {
+    use io::ErrorKind;
+    if !is_project_file(file) || winc_backend::is_remote(file) || winc_backend::is_remote(folder) {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    let meta = std::fs::symlink_metadata(file)?;
+    if !meta.is_file() || meta.permissions().readonly() {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
+    let text = std::fs::read_to_string(file)?;
+    let dir = file.parent().ok_or(ErrorKind::InvalidInput)?;
+    let updated = edit_folder_name(&text, dir, folder, old, name).ok_or(ErrorKind::InvalidData)?;
+    write_checked(file, &text, &updated)
+}
+
+fn write_checked(file: &Path, original: &str, updated: &str) -> io::Result<()> {
+    if updated == original {
+        return Ok(());
+    }
+    if std::fs::read_to_string(file)? != original {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
+    write_atomic(file, updated)
+}
+
+/// 只改对应成员的字节范围。解析器会略过无效目录，因此必须先核对数组长度。
+fn edit_folder_name(
+    text: &str,
+    dir: &Path,
+    folder: &Path,
+    old: Option<&str>,
+    name: &str,
+) -> Option<String> {
+    let mut folders = parse_project(text, dir)?;
+    let mut matches = folders
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !winc_backend::is_remote(&f.path) && same_dir(&f.path, folder));
+    let (index, entry) = matches.next()?;
+    if matches.next().is_some() || entry.name.as_deref() != old {
+        return None;
+    }
+    let name = name.trim();
+    replace_names(
+        text,
+        dir,
+        &mut folders,
+        &[(index, (!name.is_empty()).then_some(name))],
+    )
+}
+
+/// 按下标逆序改写，避免前面的修改使后面的字节位置失效。写盘前重新解析校验。
+fn replace_names(
+    text: &str,
+    dir: &Path,
+    folders: &mut [ProjectFolder],
+    changes: &[(usize, Option<&str>)],
+) -> Option<String> {
+    use crate::plugin::authoring::tree;
+    let root = tree::parse(text)?;
+    let entries = root.get("folders")?.items()?;
+    if entries.len() != folders.len()
+        || root
+            .members()?
+            .iter()
+            .filter(|m| m.key == "folders")
+            .count()
+            != 1
+    {
+        return None;
+    }
+    let mut out = text.to_owned();
+    for &(i, name) in changes.iter().rev() {
+        replace_name(text, &mut out, &entries[i], name.unwrap_or_default())?;
+        folders[i].name = name.map(str::to_owned);
+    }
+    (parse_project(&out, dir)? == folders).then_some(out)
+}
+
+fn replace_name(
+    text: &str,
+    out: &mut String,
+    object: &crate::plugin::authoring::tree::Node,
+    name: &str,
+) -> Option<()> {
+    let members = object.members()?;
+    for key in ["name", "path", "host", "uri"] {
+        if members.iter().filter(|m| m.key == key).count() > 1 {
+            return None;
+        }
+    }
+    let value = Json::String(name.to_owned()).compact();
+    if let Some(member) = object.member("name") {
+        let node = member.value.as_ref()?;
+        node.as_str()?;
+        if name.is_empty() {
+            // 分别移除标记，保留键、冒号和值之间的注释。
+            let comma = skip_blank(text.as_bytes(), node.end);
+            let after = text.as_bytes().get(comma) == Some(&b',');
+            if after {
+                let end = comma + 1 + usize::from(text.as_bytes().get(comma + 1) == Some(&b' '));
+                out.replace_range(comma..end, "");
+            }
+            let colon = member.colon?;
+            if text[member.key_end..colon].trim().is_empty()
+                && text[colon + 1..node.start].trim().is_empty()
+            {
+                out.replace_range(member.key_start..node.end, "");
+            } else {
+                out.replace_range(node.start..node.end, "");
+                out.remove(colon);
+                out.replace_range(member.key_start..member.key_end, "");
+            }
+            if !after && members.len() > 1 {
+                let previous = members[members.len() - 2].value.as_ref()?;
+                let separator = skip_blank(text.as_bytes(), previous.end);
+                if text.as_bytes().get(separator) != Some(&b',') {
+                    return None;
+                }
+                out.remove(separator);
+            }
+        } else {
+            out.replace_range(node.start..node.end, &value);
+        }
+    } else if !name.is_empty() {
+        out.insert_str(members.first()?.key_start, &format!("\"name\": {value}, "));
+    }
+    Some(())
 }
 
 /// 写入文件的一个目录：远端主机、路径和显示名。

@@ -35,7 +35,7 @@ pub use json::Json;
 pub use project::{
     PROJECT_EXTENSION, PROJECT_EXTENSIONS, ProjectError, ProjectFolder, ProjectKind, idea_folders,
     is_project_file, parse_project, project_kind, read_project, read_project_with_watch,
-    write_project,
+    set_project_folder_name, write_project, write_project_as,
 };
 pub use run::{
     DebugConfig, DebugDraft, DependsOrder, LoadedConfigs, RunConfig, RunPlanError,

@@ -164,3 +164,25 @@ fn foreign_projects_are_read_by_kind() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn folder_name_edits_preserve_comments_and_only_touch_one_folder() {
+    let dir = Path::new("workspace");
+    let path = dir.join("b");
+    let src = r#"{"folders":[{"path":"a"}, /*keep*/ {"path":"b","custom":1,}], "watch":true}"#;
+    let edit = |s: &str, old, name: &str| edit_folder_name(s, dir, &path, old, name);
+    let added = edit(src, None, "订单").unwrap();
+    let changed = edit(&added, Some("订单"), "a\"b").unwrap();
+    assert_eq!(
+        changed,
+        src.replace(r#""path":"b""#, r#""name": "a\"b", "path":"b""#)
+    );
+    let cleared = edit(&changed, Some("a\"b"), "").unwrap();
+    assert_eq!(cleared, src);
+    let commented = r#"{"folders":[{"path":"b","name"/*key*/: /*value*/"docs"}]}"#;
+    let reset = edit(commented, Some("docs"), "").unwrap();
+    assert!(reset.contains("/*key*/") && reset.contains("/*value*/"));
+    assert!(edit(&added, None, "stale").is_none());
+    assert!(edit(&src.replace("\"a\"", "\"b\""), None, "wrong").is_none());
+    assert!(edit(&src.replace("\"b\"", "\"c\""), None, "wrong").is_none());
+}

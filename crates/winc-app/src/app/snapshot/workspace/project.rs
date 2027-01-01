@@ -48,6 +48,10 @@ fn a_project_file_opens_its_folders_and_records_changes() {
     assert_eq!(app.extra_folders(), std::slice::from_ref(&docs));
     let workspace = app.editor.workspace.as_ref().unwrap();
     assert_eq!(workspace.project(), Some(file.as_path()));
+    assert_eq!(
+        workspace.rows()[workspace.row_of(&docs).unwrap()].label(),
+        "文档"
+    );
     assert_eq!(workspace.name, "team");
     assert!(
         app.editor
@@ -55,6 +59,15 @@ fn a_project_file_opens_its_folders_and_records_changes() {
             .iter()
             .all(|doc| doc.path.as_deref() != Some(&file))
     );
+
+    // 只改变显示名，目录列表不变时也应更新，清空后恢复真实目录名。
+    let mut project = app.project_of(&file).unwrap();
+    project.names.clear();
+    app.load_project(&project);
+    let workspace = app.editor.workspace.as_ref().unwrap();
+    let row = &workspace.rows()[workspace.row_of(&docs).unwrap()];
+    assert_eq!(row.label(), "project-docs");
+    app.load_project(&app.project_of(&file).unwrap());
 
     // 项目的默认名称取自项目文件，也可以起名或另存为。
     let menu = project_menu(&mut app);
@@ -139,7 +152,7 @@ fn foreign_project_files_open_read_only() {
     let docs = canonical(sample_folder("project-vscode-docs"));
     let extra = canonical(sample_folder("project-vscode-extra"));
     let file = main.join("team.code-workspace");
-    let text = "{\n  // VS Code\n  \"folders\": [{ \"path\": \".\" }, { \"path\": \"../project-vscode-docs\" }],\n  \"settings\": {}\n}\n";
+    let text = "{\n  // VS Code\n  \"folders\": [{ \"path\": \".\", \"name\": \"App\" }, { \"path\": \"../project-vscode-docs\" }],\n  \"settings\": {}\n}\n";
     std::fs::write(&file, text).unwrap();
     let mut app = blank_app(false);
     app.open_from_outside(&file);
@@ -147,6 +160,11 @@ fn foreign_project_files_open_read_only() {
     assert_eq!(app.extra_folders(), std::slice::from_ref(&docs));
     let workspace = app.editor.workspace.as_ref().unwrap();
     assert_eq!(workspace.project(), None);
+    assert!(app.alias_project(&docs).is_none());
+    assert_eq!(
+        workspace.rows()[workspace.row_of(&main).unwrap()].label(),
+        "App"
+    );
     assert_eq!(workspace.name, "team");
 
     app.add_folder(&extra);
@@ -157,6 +175,17 @@ fn foreign_project_files_open_read_only() {
     app.save_project_as(main.join("team"));
     let saved = winc_config::read_project(&main.join("team.winc-project")).unwrap();
     assert_eq!(saved.len(), 3);
+    assert_eq!(saved[0].name.as_deref(), Some("App"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    // 切换到同一根目录的 Sublime 项目时，不应沿用旧的根目录别名。
+    let sublime = file.with_extension("sublime-project");
+    std::fs::write(&sublime, text).unwrap();
+    app.open_from_outside(&sublime);
+    let ws = app.editor.workspace.as_ref().unwrap();
+    assert_eq!(
+        ws.rows()[ws.row_of(&main).unwrap()].label(),
+        "project-vscode-main"
+    );
     for dir in [&main, &docs, &extra] {
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -184,4 +213,68 @@ fn unavailable_folders_stay_in_the_project_file() {
     for dir in [&main, &extra] {
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+#[test]
+fn alias_edits_and_save_as_preserve_project_data() {
+    use winc_editor::Command;
+    let main = canonical(sample_folder("alias-main"));
+    let docs = canonical(sample_folder("alias-docs"));
+    let file = main.join("alias.winc-project");
+    let text = r#"{"folders":[{"path":"."},{"path":"../alias-docs","name":"文档"}]}"#;
+    std::fs::write(&file, text).unwrap();
+    let mut app = blank_app(false);
+    app.open_from_outside(&file);
+    let edit = |app: &mut App, name: &str| {
+        app.open_context_menu(MenuTarget::Tree(Some(docs.clone())), (20.0, 20.0));
+        app.run_menu_command(MenuCommand::EditFolderAlias);
+        let input = app.panels.name_input.as_mut().unwrap();
+        input.field.set_text(name);
+    };
+    edit(&mut app, "取消");
+    app.close_prompt();
+    edit(&mut app, "离开");
+    let tree = app.layout.tree;
+    click(&mut app, (tree.x + 40.0, tree.y + 8.0));
+    assert!(app.panels.name_input.is_none());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+
+    // 另一个程序修改主目录别名后，编辑附加目录不能把旧名称带入副本。
+    let external = text.replace(r#""path":".""#, r#""path":".","name":"资料""#);
+    std::fs::write(&file, external).unwrap();
+    edit(&mut app, " 资料 ");
+    app.submit_prompt();
+    let ws = app.editor.workspace.as_ref().unwrap();
+    let label = |path: &Path| ws.rows()[ws.row_of(path).unwrap()].label();
+    assert_ne!(label(&main), label(&docs));
+    assert_eq!(ws.folder_alias(&main), Some("资料"));
+    assert!(docs.is_dir());
+
+    let copy = main.join("copy.winc-project");
+    let target = text.replace(r#""path":""#, r#"/*keep*/"custom":42,"path":""#);
+    std::fs::write(&copy, target).unwrap();
+    app.save_project_as(copy.clone());
+    let saved = winc_config::read_project(&copy).unwrap();
+    assert_eq!(saved.len(), 2);
+    assert!(saved.iter().all(|f| f.name.as_deref() == Some("资料")));
+    let contents = std::fs::read_to_string(&copy).unwrap();
+    assert_eq!(contents.matches("/*keep*/").count(), 2);
+    assert_eq!(contents.matches(r#""custom":42"#).count(), 2);
+
+    // 编辑中的配置优先，手动保存后文件树使用刚写入的名称。
+    app.open_path(&copy);
+    app.run(Command::SelectAll);
+    app.run(Command::Insert(text.replace("文档", "手册")));
+    app.reset_folder_alias(&docs);
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), contents);
+    app.save_active();
+    let ws = app.editor.workspace.as_ref().unwrap();
+    assert_eq!(ws.rows()[ws.row_of(&docs).unwrap()].label(), "手册");
+    app.open_context_menu(MenuTarget::Tree(Some(docs.clone())), (20.0, 20.0));
+    app.run_menu_command(MenuCommand::ResetFolderAlias);
+    assert_eq!(winc_config::read_project(&copy).unwrap()[1].name, None);
+    let ws = app.editor.workspace.as_ref().unwrap();
+    assert_eq!(ws.rows()[ws.row_of(&docs).unwrap()].label(), "alias-docs");
+    let _ = std::fs::remove_dir_all(&main);
+    let _ = std::fs::remove_dir_all(&docs);
 }

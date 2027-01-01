@@ -7,6 +7,7 @@
 //! 其他编辑器的项目文件（见 [`winc_config::project_kind`]）和远端主机上的项目文件只读：打开后
 //! 按未保存的项目处理，以文件名为项目名，不写回原文件。远端的项目文件在连接时于后台读取。
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use winc_config::{
@@ -31,6 +32,8 @@ pub(crate) struct ProjectFolders {
     pub root: PathBuf,
     /// 附加的目录，按文件中的顺序，不含打开的目录。
     pub extra: Vec<PathBuf>,
+    /// 项目中显式指定的顶层目录显示名。
+    pub names: HashMap<PathBuf, String>,
 }
 
 /// 读取项目文件 `file` 中的目录，路径按打开时记录的写法（见 [`winc_editor::given_path`]）。
@@ -43,20 +46,33 @@ pub(crate) struct ProjectFolders {
 pub(crate) fn project_folders(file: &Path) -> Result<ProjectFolders, ProjectError> {
     let given = |path: PathBuf| winc_editor::given_path(&path);
     let (folders, watch) = read_project_with_watch(file)?;
-    let mut folders = folders.into_iter().map(|f| given(f.path));
+    let mut folders = folders.into_iter();
     let root = folders.next().ok_or(ProjectError::Invalid)?;
-    let mut extra: Vec<PathBuf> = Vec::new();
+    let kind = winc_config::project_kind(file);
+    let show_names = matches!(kind, Some(ProjectKind::Winc | ProjectKind::VsCode));
+    let mut names = HashMap::new();
+    let mut record = |path: PathBuf, name: Option<String>| {
+        if show_names && let Some(name) = name {
+            names.insert(path.clone(), name);
+        }
+        path
+    };
+    let root = record(given(root.path), root.name);
+    let mut extra = Vec::with_capacity(folders.len());
+    let mut seen = HashSet::with_capacity(folders.len());
     for folder in folders {
-        if folder != root && !extra.contains(&folder) {
-            extra.push(folder);
+        let path = given(folder.path);
+        if path != root && seen.insert(path.clone()) {
+            extra.push(record(path, folder.name));
         }
     }
     Ok(ProjectFolders {
-        native: winc_config::is_project_file(file) && !winc_backend::is_remote(file),
+        native: kind == Some(ProjectKind::Winc) && !winc_backend::is_remote(file),
         watch,
         file: given(file.to_path_buf()),
         root,
         extra,
+        names,
     })
 }
 
@@ -238,6 +254,7 @@ impl App {
             && workspace.project() == Some(project.file.as_path());
         if same {
             // 文件列出的目录都已打开。
+            workspace.set_folder_names(&project.names);
             workspace.set_unavailable(Vec::new());
             return;
         }
@@ -248,6 +265,9 @@ impl App {
         }
         for extra in workspace.extra_folders().to_vec() {
             workspace.remove_folder(&extra);
+        }
+        if !project.native {
+            workspace.set_project(None);
         }
         workspace.choose_folders(chosen);
         let mut skipped = Vec::new();
@@ -264,9 +284,9 @@ impl App {
             workspace.set_unavailable(unavailable);
         } else {
             let stem = project.file.file_stem().map(|stem| stem.to_string_lossy());
-            workspace.set_project(None);
             workspace.set_alias(stem.as_deref());
         }
+        workspace.set_folder_names(&project.names);
         if !skipped.is_empty() {
             let names = skipped.join(t!("common-list-separator"));
             self.notify(
@@ -289,10 +309,13 @@ impl App {
         self.show_files();
     }
 
-    /// 只采用已保存的项目文件中的监视开关。编辑中暂时不是有效项目时保留原设置。
-    pub(super) fn project_watch_saved(&mut self, file: &Path) {
-        if let Ok((_, watch)) = read_project_with_watch(file) {
-            self.set_project_watch(watch);
+    /// 保存时只刷新显示名和监视开关，不增删已打开的目录。内容无效时保留原设置。
+    pub(super) fn project_saved(&mut self, file: &Path) {
+        if let Ok(project) = project_folders(file) {
+            if let Some(workspace) = &mut self.editor.workspace {
+                workspace.set_folder_names(&project.names);
+            }
+            self.set_project_watch(project.watch);
         }
     }
 
@@ -363,15 +386,29 @@ impl App {
             name.push(PROJECT_EXTENSION);
             PathBuf::from(name)
         };
-        let Some(workspace) = &self.editor.workspace else {
+        let Some(workspace) = &mut self.editor.workspace else {
             return;
         };
         let folders = workspace.listed_folders();
-        match write_project(&file, &folders) {
+        let saved = if workspace
+            .project()
+            .is_some_and(|path| winc_editor::same_folder(path, &file))
+        {
+            write_project(&file, &folders)
+        } else {
+            // 关闭监视时，其他程序也可能修改源项目。只同步名称，不改变窗口中的目录。
+            if let Some(source) = workspace.project()
+                && let Ok(project) = project_folders(source)
+            {
+                workspace.set_folder_names(&project.names);
+            }
+            winc_config::write_project_as(&file, &folders, workspace.folder_names())
+        };
+        match saved {
             Ok(_) => {
                 let name = winc_editor::display_name(&file).into_owned();
                 self.carry_choices_to(&file);
-                self.project_watch_saved(&file);
+                self.project_saved(&file);
                 if let Some(workspace) = &mut self.editor.workspace {
                     workspace.set_project(Some(file));
                 }
@@ -399,6 +436,70 @@ impl App {
                 ..known
             });
         });
+    }
+
+    /// 只有本机可写回的项目中占一行的目录才能设置别名。
+    pub(in crate::app) fn alias_project(&self, folder: &Path) -> Option<&Path> {
+        let ws = self.editor.workspace.as_ref()?;
+        if !ws.is_folder_row(folder) || winc_backend::is_remote(folder) {
+            return None;
+        }
+        ws.project()
+            .filter(|file| winc_config::is_project_file(file) && !winc_backend::is_remote(file))
+    }
+
+    pub(in crate::app) fn reset_folder_alias(&mut self, folder: &Path) {
+        let Some(file) = self.alias_project(folder).map(Path::to_owned) else {
+            return;
+        };
+        let Some(old) = self
+            .editor
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.folder_alias(folder))
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        self.save_folder_alias(&file, folder, Some(&old), "");
+    }
+
+    pub(in crate::app) fn save_folder_alias(
+        &mut self,
+        file: &Path,
+        folder: &Path,
+        old: Option<&str>,
+        input: &str,
+    ) {
+        let name = input.trim();
+        if self.alias_project(folder) != Some(file) || name == old.unwrap_or_default() {
+            return;
+        }
+        if self.editor.documents.iter().any(|doc| {
+            (doc.is_dirty() || self.pending_edits(doc))
+                && doc
+                    .path
+                    .as_deref()
+                    .is_some_and(|path| winc_editor::same_folder(path, file))
+        }) {
+            self.notify(NoticeKind::Warning, t!("folder-alias-dirty").to_owned());
+            return;
+        }
+        if let Err(e) = winc_config::set_project_folder_name(file, folder, old, name) {
+            if e.kind() == std::io::ErrorKind::InvalidData
+                || e.kind() == std::io::ErrorKind::WouldBlock
+            {
+                self.notify(NoticeKind::Warning, t!("folder-alias-conflict").to_owned());
+            } else {
+                self.project_write_failed(file, &e);
+            }
+            return;
+        }
+        self.project_saved(file);
+        let path = self.editor.document_path(file);
+        self.sync_documents(|p| p == file || p == path);
+        self.relayout();
+        self.request_redraw();
     }
 
     /// 提示项目文件 `file` 写入失败的原因。

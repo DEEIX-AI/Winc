@@ -203,6 +203,12 @@ pub enum MenuCommand {
     NewFolder,
     /// 把一个目录加为窗口的附加目录。
     AddFolder,
+    /// 只修改项目文件中的目录显示名。
+    SetFolderAlias,
+    /// 编辑已有别名。
+    EditFolderAlias,
+    /// 清除项目中的目录显示名。
+    ResetFolderAlias,
     /// 从窗口中移除附加的目录，不改动磁盘上的内容。
     RemoveFolder,
     /// 给窗口中的这组目录起名。

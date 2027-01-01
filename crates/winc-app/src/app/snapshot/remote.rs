@@ -294,6 +294,7 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
         },
         error: None,
         rename: None,
+        alias: None,
         contents: None,
         save: None,
     };
