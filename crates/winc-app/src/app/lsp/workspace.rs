@@ -301,6 +301,7 @@ impl App {
             };
             boxes.push(plan);
         }
+        let typed = self.typed_document().map(|doc| (doc.id, doc.revision));
         let active = self.editor.active().map(|doc| doc.id);
         for job in edit.open {
             apply(self.editor.document_mut(job.id).unwrap(), job.changes);
@@ -315,6 +316,12 @@ impl App {
         }
         if let Some(index) = active.and_then(|id| self.editor.index_of(id)) {
             self.editor.active = Some(index);
+        }
+        // 服务器给出的修改不算键入，光标随文字后移时不查询补全。
+        if typed.is_some_and(|(id, revision)| {
+            (self.editor.document(id)).is_some_and(|doc| doc.revision != revision)
+        }) {
+            self.skip_completion_edit();
         }
         self.lsp_documents_changed();
         self.relayout();
