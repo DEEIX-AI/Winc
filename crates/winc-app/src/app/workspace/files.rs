@@ -930,6 +930,7 @@ impl App {
             self.auto_save_active();
         }
         self.editor.active = Some(index);
+        self.end_stale_pan();
         self.disk.rereads.poll_due = None;
         self.load_active_in_background();
         self.make_room_for_editor();

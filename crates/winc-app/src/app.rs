@@ -738,10 +738,8 @@ enum Drag {
         sheet: preview::tables::SheetKey,
         card: bool,
     },
-    /// 拖动图片预览中的图片（`App::drag_picture`）；`at` 是上一次的鼠标位置（窗口坐标）。
-    Picture {
-        at: (f32, f32),
-    },
+    /// 拖动图片或分页预览。
+    Pan(input::mouse::Pan),
     /// 在终端中拖选文字。
     TerminalSelect,
     /// 终端中的程序启用了鼠标上报：按住参数所示的按键拖动，松开时上报。

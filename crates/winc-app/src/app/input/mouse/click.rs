@@ -525,6 +525,40 @@ impl App {
             return;
         }
 
+        // 先由画布和遮挡层处理，图片和分页预览只在正文区域内开始平移。
+        if button == MouseButton::Middle
+            && !self.overlays.picker.open
+            && !self.on_diagram_view(x, y)
+            && matches!(
+                self.target_at(x, y),
+                Target::None
+                    | Target::Editor
+                    | Target::LatexSource
+                    | Target::Tree(_)
+                    | Target::Picture
+            )
+        {
+            if self.picture_at(x, y) {
+                if self.picture_pannable() {
+                    self.start_pan(Surface::Picture, (x, y));
+                }
+                return;
+            }
+            use crate::app::ScrollTarget;
+            match self.scroll_target_at(x, y) {
+                ScrollTarget::Pdf if self.on_pdf_body() => {
+                    self.preview.pdf.zoom_motion = None;
+                    self.start_pan(Surface::Pdf, (x, y));
+                    return;
+                }
+                ScrollTarget::Page(doc) if let Some(view) = self.pan_view_at(doc, (x, y)) => {
+                    self.start_pan(Surface::Document(view), (x, y));
+                    return;
+                }
+                _ => {}
+            }
+        }
+
         // 中键在编辑区的文字上拖动时进行列选择，效果等同于 `⇧⌥` 拖动。
         if button == MouseButton::Middle
             && !self.settings.open

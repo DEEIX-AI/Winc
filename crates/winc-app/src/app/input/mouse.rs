@@ -43,6 +43,23 @@ use winc_layout::{
 };
 use winc_theme::*;
 
+/// 按下时确定的平移目标。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::app) enum Surface {
+    Picture,
+    Pdf,
+    Document(u64),
+}
+
+/// 平移期间保持目标不变，切换标签或窗格时结束拖动。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::app) struct Pan {
+    surface: Surface,
+    at: (f32, f32),
+    tab: Option<winc_editor::DocumentId>,
+    pane: winc_editor::panes::PaneId,
+}
+
 /// 触控板调整字号时，每调整一档所需的滚动距离（逻辑像素）。
 ///
 /// 取自调参，只影响触控板调整字号的灵敏度。
@@ -54,6 +71,42 @@ pub(in crate::app) const ZOOM_WHEEL_PIXELS: f32 = 48.0;
 const FONT_PINCH_STEP: f32 = 0.1;
 
 impl App {
+    pub(in crate::app) fn start_pan(&mut self, surface: Surface, at: (f32, f32)) {
+        self.pointer.drag = Drag::Pan(Pan {
+            surface,
+            at,
+            tab: self.editor.active().map(|d| d.id),
+            pane: self.editor.panes.focused,
+        });
+        self.update_cursor_icon();
+    }
+
+    pub(in crate::app) fn end_stale_pan(&mut self) {
+        if let Drag::Pan(pan) = self.pointer.drag
+            && (pan.tab != self.editor.active().map(|d| d.id)
+                || pan.pane != self.editor.panes.focused
+                || pan.surface == Surface::Picture && self.shown_picture().is_none())
+        {
+            self.end_pointer_drag();
+            self.update_cursor_icon();
+        }
+    }
+
+    fn pan_to(&mut self, mut pan: Pan, x: f32, y: f32) {
+        self.end_stale_pan();
+        if self.pointer.drag == Drag::None {
+            return;
+        }
+        let (dx, dy) = (x - pan.at.0, y - pan.at.1);
+        match pan.surface {
+            Surface::Picture => self.scroll_picture_by(dx, dy),
+            Surface::Pdf => self.scroll_pdf_by(dx, dy),
+            Surface::Document(view) => self.drag_view(view, dx, dy),
+        }
+        pan.at = (x, y);
+        self.pointer.drag = Drag::Pan(pan);
+    }
+
     /// 处理鼠标按键 `button` 松开：结束拖动，并在需要时关闭标签或执行窗口按钮。
     ///
     /// 左键按在关闭按钮上、或中键按在标签上之后，松开时鼠标仍在同一个标签上才关闭该标签；

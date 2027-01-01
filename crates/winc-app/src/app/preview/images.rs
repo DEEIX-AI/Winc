@@ -184,6 +184,7 @@ impl App {
         {
             self.preview.images.gif_redraw_deadline = None;
         }
+        self.end_stale_pan();
         self.release_hidden_pictures();
         self.advance_previews();
     }

@@ -214,23 +214,29 @@ impl App {
             .map(|m| m.view)
     }
 
-    pub(super) fn under(&self, doc: DocumentId, point: (f32, f32)) -> Option<u64> {
+    fn mount_at(&self, doc: DocumentId, point: (f32, f32)) -> Option<&Mount> {
         let page = self.plugin_page(doc)?;
         let PageState::Ready(tree) = &page.state else {
             return None;
         };
-        self.views()?
-            .mounts
-            .iter()
-            .find(|m| {
-                m.doc == doc
-                    && m.port.shown
-                    && m.port.clip.contains(point.0, point.1)
-                    && m.port.fallback.is_none()
-                    && m.matches(page)
-                    && tree.visible(&m.id, &page.view).is_some()
-            })
-            .map(|m| m.view)
+        self.views()?.mounts.iter().find(|m| {
+            m.doc == doc
+                && m.port.shown
+                && m.port.clip.contains(point.0, point.1)
+                && m.matches(page)
+                && tree.visible(&m.id, &page.view).is_some()
+        })
+    }
+
+    pub(super) fn under(&self, doc: DocumentId, point: (f32, f32)) -> Option<u64> {
+        let m = self.mount_at(doc, point)?;
+        m.port.fallback.is_none().then_some(m.view)
+    }
+
+    /// 等待新版本的图块时，保留的旧画面也随视口平移。
+    pub(in crate::app) fn pan_view_at(&self, doc: DocumentId, point: (f32, f32)) -> Option<u64> {
+        let m = self.mount_at(doc, point)?;
+        m.book.is_some().then_some(m.view)
     }
 
     /// 坐标处是否为编辑区或分栏预览中页面的文档视图。
@@ -589,6 +595,25 @@ impl App {
         self.flash(t!("plugin-view-zoom", zoom = percent));
         self.request_redraw();
         true
+    }
+
+    /// 拖动时只平移按下处的视图，移出页面后仍跟随指针。
+    pub(in crate::app) fn drag_view(&mut self, view: u64, dx: f32, dy: f32) {
+        let Some(m) = self.views_mut().and_then(|v| {
+            v.mounts
+                .iter_mut()
+                .find(|m| m.view == view && m.port.shown && !m.retired)
+        }) else {
+            return;
+        };
+        let Some(book) = &m.book else { return };
+        m.port.pan(book, -dx);
+        let (doc, id, max) = (m.doc, m.id.clone(), m.port.max);
+        if let Some(page) = self.plugin_page_mut(doc) {
+            let y = page.view.precise_offset(&id, max, false) - f64::from(dy);
+            page.view.set_offset(&id, y.clamp(0., max), max, false);
+        }
+        self.request_redraw();
     }
 
     /// 只平移指针下的视口。
