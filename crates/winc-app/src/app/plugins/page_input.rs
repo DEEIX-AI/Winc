@@ -17,6 +17,7 @@ pub(crate) use timers::AnimButton;
 
 use std::sync::Arc;
 
+use winc_editor::panes::PaneId;
 use winc_editor::{DocumentId, Reading};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
@@ -348,6 +349,34 @@ impl App {
         Some((rect, tip?))
     }
 
+    /// 把焦点交给 `hit` 所指的输入框，`background` 为其所在的后台窗格。返回输入框是否已有该窗格中
+    /// 的坐标，没有时请求重绘。
+    fn focus_drawn_field(&mut self, hit: &PageHit, background: Option<PaneId>) -> bool {
+        let pane = background.or_else(|| self.page_layout_target(hit.doc).0);
+        let (revision, view, ..) = hit.stamp;
+        let Some(paint) = self
+            .preview
+            .pages
+            .text_layout(hit.doc, pane, background, revision, view)
+            .and_then(|layout| layout.wraps.get(&*hit.id))
+        else {
+            self.request_redraw();
+            return false;
+        };
+        let geometry = paint.geometry.as_ref().map(crate::field::FieldView::linked);
+        self.focus_page_field(hit.doc, hit.id.to_string());
+        // 尚未量取坐标时先显示内容，保留原光标位置。
+        let Some(geometry) = geometry else {
+            self.request_redraw();
+            return false;
+        };
+        let Some(input) = self.focused_page_field() else {
+            return false;
+        };
+        input.field.view = geometry;
+        true
+    }
+
     /// 输入框、下拉菜单和拖动条在按下时立即处理。
     pub(in crate::app) fn page_press_immediate(&self, index: usize) -> bool {
         self.hits.plugin_page.get(index).is_some_and(|(_, hit)| {
@@ -399,28 +428,9 @@ impl App {
                 return;
             }
             HitKind::Field(background) => {
-                let pane = background.or_else(|| self.page_layout_target(doc).0);
-                let (revision, view, ..) = hit.stamp;
-                let Some(paint) = self
-                    .preview
-                    .pages
-                    .text_layout(doc, pane, background, revision, view)
-                    .and_then(|layout| layout.wraps.get(&id))
-                else {
-                    self.request_redraw();
+                if !self.focus_drawn_field(&hit, background) {
                     return;
-                };
-                let geometry = paint.geometry.as_ref().map(crate::field::FieldView::linked);
-                self.focus_page_field(doc, id);
-                // 尚未量取坐标时先显示内容，保留原光标位置。
-                let Some(geometry) = geometry else {
-                    self.request_redraw();
-                    return;
-                };
-                let Some(input) = self.focused_page_field() else {
-                    return;
-                };
-                input.field.view = geometry;
+                }
                 let (x, y) = self.pointer.mouse;
                 if !self.press_page_code(doc) {
                     self.click_field(x, y);

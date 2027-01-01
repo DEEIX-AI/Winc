@@ -71,6 +71,16 @@ impl App {
                     }
                 }
             }
+            MenuTarget::CodeBox(page, instance) => {
+                if self.current_page_field_identity() == Some((page, instance)) {
+                    match command {
+                        MenuCommand::Copy => self.copy_field(false),
+                        MenuCommand::LspCodeActions => self.show_lsp_actions(),
+                        MenuCommand::LspRename => self.show_lsp_rename(),
+                        _ => {}
+                    }
+                }
+            }
             MenuTarget::PageImage(doc, source) => {
                 if command == MenuCommand::CopyImage && self.page_visible(doc) {
                     self.copy_page_image(doc, &source);

@@ -36,6 +36,16 @@ impl App {
                 entries.extend(targets::page_options(items.len()));
                 entries
             }
+            MenuTarget::CodeBox(..) => {
+                let selected = (self.focused_code_box())
+                    .is_some_and(|(_, input)| !input.field.selected_text().is_empty());
+                let mut entries = vec![MenuEntry::Item(MenuCommand::Copy, selected)];
+                if let Some(doc) = self.code_box_document() {
+                    entries.push(MenuEntry::Separator);
+                    entries.extend(self.lsp_editor_commands(doc));
+                }
+                entries
+            }
             MenuTarget::PageImage(..) => vec![MenuEntry::Item(MenuCommand::CopyImage, true)],
             MenuTarget::PreviewProviders(_, options, _) => targets::page_options(options.len()),
             MenuTarget::PageSelect(_, _, options, groups, ..) => {
@@ -1267,6 +1277,7 @@ impl App {
             }
             MenuTarget::Editor(_)
             | MenuTarget::PageCopy(..)
+            | MenuTarget::CodeBox(..)
             | MenuTarget::Diff(..)
             | MenuTarget::DiffGutter(..)
             | MenuTarget::Markdown { .. }

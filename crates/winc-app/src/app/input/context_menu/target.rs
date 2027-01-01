@@ -13,6 +13,8 @@ pub enum MenuTarget {
     ),
     /// 页面文字所在的标签、可选的输入框内容版本和页面附加的菜单项（标识和文字）。
     PageCopy(DocumentId, Option<u64>, std::sync::Arc<[(String, String)]>),
+    /// 插件页面上有语言操作的代码框所在的标签和代码框的实例标识。
+    CodeBox(DocumentId, u64),
     /// 插件页面上右键点中的图片。
     PageImage(DocumentId, crate::app::plugins::pages::MediaSource),
     /// 插件页面下拉菜单的标签、标识、打开时的选项、可选分组名、可选备注和选中项。

@@ -60,7 +60,10 @@ impl App {
     }
 
     pub(super) fn active_config_fix(&self) -> Option<&str> {
-        let doc = self.editor.active()?;
+        let doc = self
+            .editor
+            .active()
+            .filter(|_| self.code_box_document().is_none())?;
         self.config_fix_at(doc.id, doc.selection.range().start)
     }
 
