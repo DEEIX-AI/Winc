@@ -102,6 +102,7 @@ fn git_commit_plugin_button_shows_without_document_and_passes_repository() {
         .permissions;
     let mut app = blank_app(false);
     app.config.git_enabled = Some(true);
+    app.config.git_line_counts = Some(false);
     app.config.plugins_enabled = Some(true);
     app.config.plugins_active.insert("emoji".into(), true);
     app.state.approve_plugin("emoji", "1.0.0", &permissions);
@@ -129,32 +130,25 @@ fn git_commit_plugin_button_shows_without_document_and_passes_repository() {
         app.visible_plugin_buttons(ButtonLocation::GitCommit).len(),
         2
     );
-    let find_button = |app: &App, target_index: usize| {
-        let &(rect, index) = app
-            .hits
-            .plugin_git_commit
-            .iter()
-            .find(|&&(_, idx)| idx == target_index)
-            .expect("gitCommit plugin button should be painted");
-        let id = app
-            .bar_button_at(rect.x + 2.0, rect.y + 2.0)
-            .expect("hit test should find gitCommit button");
-        assert_eq!(
-            id,
-            crate::app::BarButtonId::Plugin(ButtonLocation::GitCommit, index)
-        );
-        id
+    let press = |app: &mut App, index| {
+        let id = BarButtonId::Plugin(ButtonLocation::GitCommit, index);
+        let rect = app.bar_button_rect(id).unwrap();
+        let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        assert_eq!(app.bar_button_at(x, y), Some(id));
+        app.on_mouse_move(x, y);
+        assert_eq!(app.pointer.hover, Hover::BarButton(id));
+        app.on_mouse_down(MouseButton::Left);
+        app.on_mouse_up(MouseButton::Left);
     };
 
-    let cmd_id = find_button(&app, 0);
-    app.click_bar_button(cmd_id);
+    press(&mut app, 0);
+    assert_eq!(app.plugin_runtime.command_runs.background.len(), 1);
     let run = &app.plugin_runtime.command_runs.background[0];
     assert_eq!(run.entry.config.args, [dir.to_string_lossy()]);
 
     // 点击 `main:` 按钮会授予用户操作窗口，使 `winc/setCommitMessage` 回填成功。
     app.code_fake_start("emoji", "fixture-tool");
-    let main_id = find_button(&app, 1);
-    app.click_bar_button(main_id);
+    press(&mut app, 1);
     let msg = winc_config::Json::object([
         ("jsonrpc", winc_config::Json::String("2.0".into())),
         ("id", winc_config::Json::Number(1.0)),
@@ -175,7 +169,7 @@ fn git_commit_plugin_button_shows_without_document_and_passes_repository() {
     assert_eq!(app.git.commit.message.text(), "feat: from plugin");
 
     // 已授权的插件在宿主销毁后才回复，不能覆盖用户的草稿。
-    app.click_bar_button(main_id);
+    press(&mut app, 1);
     app.git.commit.message.set_text("draft");
     app.window_destroyed();
     app.code_message("emoji", &msg);
