@@ -20,7 +20,7 @@ impl Terminal {
     /// 返回还原当前状态的字节，接收的终端须与本终端大小相同、带有相同的随机数，并且没有写入过
     /// 内容。
     ///
-    /// 图片和程序报告的状态不包含在内。
+    /// 包含由占位格显示的图片，不包含其余图片和程序报告的状态。
     pub fn snapshot(&self) -> Vec<u8> {
         self.emu.snapshot().into_bytes()
     }
@@ -138,6 +138,7 @@ impl Emulator {
         }
         out.push_str(&style_bytes(&self.pen, 0, &links));
         charsets(self.charsets, self.shift_out, &mut out);
+        self.graphics.write_images(&mut out);
         if let Some(saved) = &self.shell_keyboard {
             let _ = write!(out, "\x1b{SHELL_KEYBOARD}{}", u8::from(saved.signed));
             for (stack, level) in &saved.screens {

@@ -11,6 +11,7 @@ mod editing;
 mod graphics;
 mod history;
 mod perform;
+pub mod placeholder;
 mod record;
 mod reflow;
 mod row;

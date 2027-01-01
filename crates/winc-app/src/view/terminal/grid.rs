@@ -1,6 +1,9 @@
 //! 网格的绘制：终端颜色换算、按样式分段绘制一行、光标、输入法组字。
 
 use super::*;
+use crate::app::terminal::images::TermImage;
+use winc_pty::protocol::ImagePlacement;
+use winc_pty::term::placeholder::PLACEHOLDER;
 use winc_pty::width::{char_width, is_emoji_tail};
 
 use crate::view::editor::ligature_at;
@@ -230,6 +233,7 @@ pub(super) fn draw_line(
     app: &App,
     frame: &mut Frame<'_>,
     colors: &Colors<'_>,
+    tab: &TermTab,
     line: &Line,
     row: Rect,
     baseline: f32,
@@ -254,6 +258,21 @@ pub(super) fn draw_line(
             frame.rect_clipped(rect, 0.0, bg, clip);
         }
     }
+    tab.images.image_runs(line, |run, p, img| {
+        let width = run.len.min(usize::from(p.cols) - run.col);
+        let strip = Rect::new(x_of(run.start), row.y, width as f32 * cell, row.h);
+        let x = strip.x - run.col as f32 * cell;
+        let y = row.y - run.row as f32 * row.h;
+        draw_image(
+            frame,
+            p,
+            img,
+            (x, y),
+            (cell, row.h),
+            clip.intersect(strip),
+            true,
+        );
+    });
     for &(start, end, color) in marks {
         // 面板刚变窄、重排好的屏幕还没回来时，选区的起点可能在新的宽度外面：底色最多铺 10000 格，
         // 屏幕宽度远小于这个上限，异常的值不会画到屏幕外。
@@ -298,11 +317,19 @@ pub(super) fn draw_line(
                     chars.clear();
                     chars.extend(part.text.chars());
                 }
+                let mut placeholder = false;
                 for (c, w) in cells(part.text) {
                     index += 1;
                     let rest = &part.text[offset..];
                     offset += c.len_utf8();
                     if offset <= joined {
+                        col += w;
+                        continue;
+                    }
+                    if w > 0 {
+                        placeholder = c == PLACEHOLDER;
+                    }
+                    if placeholder {
                         col += w;
                         continue;
                     }
@@ -687,7 +714,7 @@ pub(super) fn cluster_at(line: &Line, col: usize) -> Option<Cluster> {
             (None, _) => at += w,
         }
     }
-    found.filter(|cluster| cluster.base != ' ')
+    found.filter(|cluster| !matches!(cluster.base, ' ' | PLACEHOLDER))
 }
 
 /// 在格子 `at` 里按样式绘制 `cluster`，颜色统一用 `color`（块光标里的字）。
@@ -851,86 +878,92 @@ pub(super) fn draw_images(
         let y = origin
             + (display_row as i64 - first as i64) as f32 * lh
             + f32::from(placement.cell_y) / scale;
-        let box_w = f32::from(placement.cols.max(1)) * cell;
-        let box_h = f32::from(placement.rows.max(1)) * lh;
+        draw_image(frame, placement, img, (x, y), (cell, lh), clip, false);
+    }
+}
 
-        let (orig_w, orig_h) = img.original;
-        let sx = placement.src_x.min(orig_w);
-        let sy = placement.src_y.min(orig_h);
-        let sw = if placement.src_w > 0 {
-            placement.src_w.min(orig_w.saturating_sub(sx))
+fn draw_image(
+    frame: &mut Frame<'_>,
+    placement: &ImagePlacement,
+    img: &TermImage,
+    (mut x, mut y): (f32, f32),
+    (cell, lh): (f32, f32),
+    clip: Rect,
+    center: bool,
+) {
+    let scale = frame.scale().max(1.0);
+    let box_w = f32::from(placement.cols.max(1)) * cell;
+    let box_h = f32::from(placement.rows.max(1)) * lh;
+
+    let (orig_w, orig_h) = img.original;
+    let sx = placement.src_x.min(orig_w);
+    let sy = placement.src_y.min(orig_h);
+    let sw = if placement.src_w > 0 {
+        placement.src_w.min(orig_w.saturating_sub(sx))
+    } else {
+        orig_w.saturating_sub(sx)
+    };
+    let sh = if placement.src_h > 0 {
+        placement.src_h.min(orig_h.saturating_sub(sy))
+    } else {
+        orig_h.saturating_sub(sy)
+    };
+    if sw == 0 || sh == 0 {
+        return;
+    }
+
+    // 显式指定了 `c`/`r` 时在占格矩形内等比缩放，未指定时按 1:1 物理像素绘制（不放大模糊小图）。
+    let (draw_w, draw_h) = if placement.fit_cells {
+        let aspect = sw as f32 / sh as f32;
+        if box_w / box_h > aspect {
+            (box_h * aspect, box_h)
         } else {
-            orig_w.saturating_sub(sx)
-        };
-        let sh = if placement.src_h > 0 {
-            placement.src_h.min(orig_h.saturating_sub(sy))
-        } else {
-            orig_h.saturating_sub(sy)
-        };
-        if sw == 0 || sh == 0 {
-            continue;
+            (box_w, box_w / aspect)
         }
+    } else {
+        let nat_w = sw as f32 / scale;
+        let nat_h = sh as f32 / scale;
+        if nat_w <= box_w && nat_h <= box_h {
+            (nat_w, nat_h)
+        } else {
+            let s = (box_w / nat_w).min(box_h / nat_h);
+            (nat_w * s, nat_h * s)
+        }
+    };
+    if center {
+        x += (box_w - draw_w) * 0.5;
+        y += (box_h - draw_h) * 0.5;
+    }
+    let rect = Rect::new(x, y, draw_w, draw_h);
+    let visible = rect.intersect(clip);
+    if visible.w <= 0.0 || visible.h <= 0.0 {
+        return;
+    }
 
-        // 显式指定了 `c`/`r` 时在占格矩形内等比缩放；未指定时按 1:1 物理像素绘制（不放大模糊小图）。
-        let (draw_w, draw_h) = if placement.fit_cells {
-            let aspect = sw as f32 / sh as f32;
-            if box_w / box_h > aspect {
-                (box_h * aspect, box_h)
+    let px = &img.pixels;
+    let full_source = sx == 0 && sy == 0 && sw == orig_w && sh == orig_h;
+    // 占位格只采样当前可见条带，避免同一图片的不同放置反复生成整图缩略图。
+    if full_source && !center {
+        let phys_w = (rect.w * scale).round().max(1.0) as u32;
+        let phys_h = (rect.h * scale).round().max(1.0) as u32;
+        img.blit_scaled(phys_w, phys_h, |src| {
+            if phys_w == src.width && phys_h == src.height {
+                frame.pixels((rect.x, rect.y), src.width, src.height, &src.rgba, clip);
             } else {
-                (box_w, box_w / aspect)
+                frame.pixels_scaled(rect, src.width, src.height, &src.rgba, clip);
             }
-        } else {
-            let nat_w = sw as f32 / scale;
-            let nat_h = sh as f32 / scale;
-            if nat_w <= box_w && nat_h <= box_h {
-                (nat_w, nat_h)
-            } else {
-                let s = (box_w / nat_w).min(box_h / nat_h);
-                (nat_w * s, nat_h * s)
-            }
-        };
-        let rect = Rect::new(x, y, draw_w, draw_h);
-        let visible = rect.intersect(clip);
-        if visible.w <= 0.0 || visible.h <= 0.0 {
-            continue;
-        }
-
-        let px = &img.pixels;
-        let full_source = sx == 0 && sy == 0 && sw == orig_w && sh == orig_h;
-        if full_source {
-            let phys_w = (rect.w * scale).round().max(1.0) as u32;
-            let phys_h = (rect.h * scale).round().max(1.0) as u32;
-            img.blit_scaled(phys_w, phys_h, |src| {
-                if phys_w == src.width && phys_h == src.height {
-                    frame.pixels((rect.x, rect.y), src.width, src.height, &src.rgba, clip);
-                } else {
-                    frame.pixels_scaled(rect, src.width, src.height, &src.rgba, clip);
-                }
-            });
-        } else {
-            let map = |v: u32, orig: u32, cur: u32| -> u32 {
-                if orig == 0 {
-                    0
-                } else {
-                    ((u64::from(v) * u64::from(cur)) / u64::from(orig)) as u32
-                }
-            };
-            let cx = map(sx, orig_w, px.width).min(px.width.saturating_sub(1));
-            let cy = map(sy, orig_h, px.height).min(px.height.saturating_sub(1));
-            let cw = map(sw, orig_w, px.width)
-                .max(1)
-                .min(px.width.saturating_sub(cx));
-            let ch = map(sh, orig_h, px.height)
-                .max(1)
-                .min(px.height.saturating_sub(cy));
-            let stride = px.width as usize * 4;
-            let mut crop = Vec::with_capacity(cw as usize * ch as usize * 4);
-            for row_i in cy..cy + ch {
-                let start = row_i as usize * stride + cx as usize * 4;
-                crop.extend_from_slice(&px.rgba[start..start + cw as usize * 4]);
-            }
-            frame.pixels_scaled(rect, cw, ch, &crop, clip);
-        }
+        });
+    } else {
+        // 按源矩形反推整张图片的位置，只绘制裁剪区内的像素。
+        let dx = draw_w / sw as f32;
+        let dy = draw_h / sh as f32;
+        let full = Rect::new(
+            x - sx as f32 * dx,
+            y - sy as f32 * dy,
+            orig_w as f32 * dx,
+            orig_h as f32 * dy,
+        );
+        frame.pixels_scaled(full, px.width, px.height, &px.rgba, visible);
     }
 }
 

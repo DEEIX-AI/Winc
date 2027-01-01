@@ -472,7 +472,7 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
     let band_clip = Rect::new(card.x, view.y, card.w, view.h);
     let (first, origin) = app.terminal_origin();
     let count = tab.grid_rows() as u64 + 2;
-    if !tab.images.is_empty() {
+    if tab.images.has_anchored() {
         draw_images(frame, tab, grid, view, (cell, lh), (first, origin), true);
     }
     let selected = tab.selection_range();
@@ -535,7 +535,7 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
             }
         }
         let baseline = baseline_in(row, ascent, descent);
-        draw_line(app, frame, &colors, line, row, baseline, &marks, view);
+        draw_line(app, frame, &colors, tab, line, row, baseline, &marks, view);
         // 按住 ⌘ 时鼠标下的链接：强调色的下划线。
         if let Some(link) = app
             .terminal
@@ -557,7 +557,7 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
             draw_outcome(app, frame, block, line, row, view);
         }
     }
-    if !tab.images.is_empty() {
+    if tab.images.has_anchored() {
         draw_images(frame, tab, grid, view, (cell, lh), (first, origin), false);
     }
     if let Some(block) = tab.sticky() {
@@ -796,7 +796,7 @@ fn draw_sticky(
     );
     match tab.sticky_line(index) {
         Some(line) => {
-            draw_line(app, frame, colors, line, row, baseline, &[], clip);
+            draw_line(app, frame, colors, tab, line, row, baseline, &[], clip);
             draw_outcome(app, frame, block, line, row, clip);
         }
         None => {

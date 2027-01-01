@@ -12,6 +12,8 @@ use crate::protocol::{Event, GraphicsEvent, ImageDelete, ImageFormat, ImagePlace
 
 use super::Emulator;
 
+mod saved;
+
 /// 单张图片原始载荷上限（字节，16 MiB）。
 pub(super) const MAX_IMAGE_BYTES: usize = 16 << 20;
 /// 单条 Kitty APC 序列（base64 编码前）的长度上限（字节，24 MiB）。
@@ -30,6 +32,7 @@ pub(super) struct Graphics {
     next_id: u32,
     /// 已传图片的像素宽高 `(width, height)`，供 `a=p` 计算占格。
     dims: HashMap<u32, (u32, u32)>,
+    saved: saved::Images,
 }
 
 #[derive(Debug)]
@@ -49,6 +52,7 @@ impl Graphics {
     pub(super) fn clear(&mut self) {
         self.chunk = None;
         self.dims.clear();
+        self.saved = saved::Images::default();
     }
 
     fn alloc_id(&mut self) -> u32 {
@@ -111,6 +115,7 @@ struct Params {
     rows: u16,
     z: i32,
     no_cursor_move: bool,
+    virtual_placement: bool,
     delete: u8,
     has_action: bool,
     has_quiet: bool,
@@ -142,6 +147,7 @@ impl Default for Params {
             rows: 0,
             z: 0,
             no_cursor_move: false,
+            virtual_placement: false,
             delete: b'a',
             has_action: false,
             has_quiet: false,
@@ -214,6 +220,7 @@ fn parse_params(control: &[u8]) -> Option<Params> {
             "c" => p.cols = v.parse().ok()?,
             "r" => p.rows = v.parse().ok()?,
             "z" => p.z = v.parse().ok()?,
+            "U" => p.virtual_placement = v == "1",
             "C" => p.no_cursor_move = v == "1",
             "d" => {
                 if let Some(&b) = v.as_bytes().first() {
@@ -608,7 +615,11 @@ impl Emulator {
         }
         self.graphics.record_dims(params.id, width, height);
 
-        let placement = display.then(|| self.build_placement(params, (width, height)));
+        let placement = (display && !params.virtual_placement)
+            .then(|| self.build_placement(params, (width, height)));
+        self.graphics
+            .saved
+            .transmit(params, format, (width, height), &data, &mut self.events);
         self.events.push(Event::Graphics(GraphicsEvent::Transmit {
             id: params.id,
             format,
@@ -618,6 +629,9 @@ impl Emulator {
             data,
             placement,
         }));
+        if display && params.virtual_placement {
+            self.place_virtual(params, (width, height));
+        }
         // 客户端显式指定了 `i=` 或 `I=` 时才回写应答（未指定 `i` 但指定了 `I` 时附带分配的 `i`）。
         if reply_params.id != 0 || reply_params.number != 0 {
             self.reply_graphics(params, None);
@@ -635,9 +649,14 @@ impl Emulator {
             .get(&params.id)
             .copied()
             .unwrap_or((0, 0));
-        let placement = self.build_placement(params, dims);
-        self.events
-            .push(Event::Graphics(GraphicsEvent::Place(placement)));
+        if params.virtual_placement {
+            self.place_virtual(params, dims);
+        } else {
+            let placement = self.build_placement(params, dims);
+            self.graphics.saved.replace_named(placement);
+            self.events
+                .push(Event::Graphics(GraphicsEvent::Place(placement)));
+        }
         self.reply_graphics(params, None);
     }
 
@@ -702,6 +721,7 @@ impl Emulator {
         if matches!(del, ImageDelete::All { free: true, .. }) {
             self.graphics.dims.clear();
         }
+        self.delete_virtual(del, free);
         self.events
             .push(Event::Graphics(GraphicsEvent::Delete(del)));
     }
@@ -722,7 +742,7 @@ impl Emulator {
         let mut line = self.current_line(start_row);
         let (cols, rows) = self.placement_cells(params, dims);
 
-        if !params.no_cursor_move && rows > 0 {
+        if !params.virtual_placement && !params.no_cursor_move && rows > 0 {
             let advance = rows.saturating_sub(1);
             for _ in 0..advance {
                 self.linefeed();
@@ -822,6 +842,9 @@ impl Emulator {
                 }
             }
         };
+        if params.virtual_placement {
+            return (c, r);
+        }
         (c.clamp(1, self.cols.max(1)), r.clamp(1, MAX_PLACEMENT_ROWS))
     }
 
