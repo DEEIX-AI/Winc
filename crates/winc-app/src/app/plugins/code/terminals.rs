@@ -54,6 +54,8 @@ pub(super) struct Open {
     env: Vec<(String, String)>,
     /// 标签上显示的名字，没有时取命令行。
     title: Option<String>,
+    /// 不固定标签名称：标签名由程序标题（OSC 0/2）或前台进程名决定。
+    auto_title: bool,
     /// 显式指定的标签图标。缺省时由终端按程序识别。
     icon: Option<PageIcon>,
     /// 是否切到新标签并把焦点交给它。
@@ -346,6 +348,16 @@ fn tab_title(text: &str) -> String {
     messages::plain(text.trim(), MAX_TITLE, false)
 }
 
+/// 计算插件终端的固定标签名（`tab.name`）。返回空字符串时不锁定标签名，由程序通过
+/// OSC 0/2 设置的标题或前台进程名决定。`autoTitle` 为真且没有显式 `title` 时返回空字符串。
+fn tab_label_name(title: Option<String>, auto_title: bool, argv: &[String]) -> String {
+    match (title, auto_title) {
+        (Some(title), _) => title,
+        (None, false) => tab_title(&argv.join(" ")),
+        (None, true) => String::new(),
+    }
+}
+
 /// 返回终端已关闭的错误响应。
 fn closed() -> Failed {
     (
@@ -381,6 +393,7 @@ pub(super) fn open(params: &Json, icons: &PageIcons) -> Result<Request, Reason> 
         Some(Json::String(title)) => Some(tab_title(title)).filter(|title| !title.is_empty()),
         Some(_) => return Err(bad("title")),
     };
+    let auto_title = messages::optional_bool(params, method, "autoTitle")?.unwrap_or(false);
     let show = messages::optional_bool(params, method, "show")?.unwrap_or(true);
     let managed = messages::optional_bool(params, method, "managed")?.unwrap_or(false);
     let icon = match params.get("icon") {
@@ -392,6 +405,7 @@ pub(super) fn open(params: &Json, icons: &PageIcons) -> Result<Request, Reason> 
         cwd,
         env,
         title,
+        auto_title,
         icon,
         show,
         managed,
@@ -586,9 +600,7 @@ impl App {
         if open.show || open.save != CommandSave::None {
             self.code_require_interaction(plugin, OPEN, received)?;
         }
-        let title = open
-            .title
-            .unwrap_or_else(|| tab_title(&open.argv.join(" ")));
+        let title = tab_label_name(open.title, open.auto_title, &open.argv);
         let spec = PluginTerminal {
             argv: open.argv,
             cwd: path,
