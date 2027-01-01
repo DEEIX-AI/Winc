@@ -2756,6 +2756,69 @@ keys VjAX<Esc>j.
 > reg . v "X"
 
 case b0199
+use b1
+cursor 0 6
+keys <C-v>jjlg<C-a>
+> unchanged
+> cursor 0 6
+
+case b0200
+use b1
+cursor 5 2
+keys <C-v>jjlg<C-a>
+> unchanged
+> cursor 5 2
+
+case b0201
+use b1
+cursor 0 6
+keys <C-v>jj$g<C-a>
+> unchanged
+> cursor 0 6
+
+case b0202
+use b1
+cursor 5 2
+keys <C-v>jj$g<C-a>
+> unchanged
+> cursor 5 2
+
+case b0203
+use b1
+cursor 0 2
+keys <C-v>jjlg<C-x>
+> unchanged
+> cursor 0 2
+
+case b0204
+use b1
+cursor 4 3
+keys <C-v>jjlg<C-x>
+> unchanged
+> cursor 4 3
+
+case b0205
+use b1
+cursor 1 1
+keys <C-v>jjlg<C-a>u
+> unchanged
+> cursor 1 0
+
+case b0206
+use b1
+cursor 0 0
+keys <C-v>jjlg<C-a>.
+> unchanged
+> cursor 0 0
+
+case b0207
+use b1
+cursor 2 4
+keys <C-v>jjlg<C-a>.
+> unchanged
+> cursor 2 4
+
+case b0208
 use b2
 cursor 1 0
 keys <C-v>jld
@@ -2768,7 +2831,7 @@ keys <C-v>jld
 > reg " b1 " " ""
 > reg 1 b1 " " ""
 
-case b0200
+case b0209
 use b2
 cursor 0 11
 keys <C-v>jly
@@ -2777,7 +2840,7 @@ keys <C-v>jly
 > reg " b2 "  " "il"
 > reg 0 b2 "  " "il"
 
-case b0201
+case b0210
 use b2
 cursor 0 5
 keys <C-v>jj$y
@@ -2786,7 +2849,7 @@ keys <C-v>jj$y
 > reg " b26 "foo bar.baz  qux_1 (x) end" "   lead, tail;  " ""
 > reg 0 b26 "foo bar.baz  qux_1 (x) end" "   lead, tail;  " ""
 
-case b0202
+case b0211
 use b2
 cursor 4 13
 keys <C-v>jj$y
@@ -2795,7 +2858,7 @@ keys <C-v>jj$y
 > reg " b2 "éx"
 > reg 0 b2 "éx"
 
-case b0203
+case b0212
 use b2
 cursor 0 20
 keys <C-v>jlIX<Esc>
@@ -2807,7 +2870,7 @@ keys <C-v>jlIX<Esc>
 > cursor 0 16
 > reg . v "X"
 
-case b0204
+case b0213
 use b2
 cursor 1 15
 keys <C-v>jlAX<Esc>
@@ -2819,7 +2882,7 @@ keys <C-v>jlAX<Esc>
 > cursor 1 0
 > reg . v "X"
 
-case b0205
+case b0214
 use b2
 cursor 1 0
 keys <C-v>jlcX<Esc>
@@ -2833,7 +2896,7 @@ keys <C-v>jlcX<Esc>
 > reg 1 b1 " " ""
 > reg . v "X"
 
-case b0206
+case b0215
 use b2
 cursor 1 3
 keys <C-v>jlyp
@@ -2846,7 +2909,7 @@ keys <C-v>jlyp
 > reg " b4 "   l" ""
 > reg 0 b4 "   l" ""
 
-case b0207
+case b0216
 use b3
 cursor 1 21
 keys <C-v>jld
@@ -2863,7 +2926,7 @@ keys <C-v>jld
 > reg " b1 "s" ""
 > reg 1 b1 "s" ""
 
-case b0208
+case b0217
 use b3
 cursor 1 4
 keys <C-v>jly
@@ -2872,7 +2935,7 @@ keys <C-v>jly
 > reg " b2 "ca" "if"
 > reg 0 b2 "ca" "if"
 
-case b0209
+case b0218
 use b3
 cursor 0 7
 keys <C-v>jj$y
@@ -2881,7 +2944,7 @@ keys <C-v>jj$y
 > reg " b19 "() {" "l(a, [b, c], \"s)\");" "(x) { y('(') }"
 > reg 0 b19 "() {" "l(a, [b, c], \"s)\");" "(x) { y('(') }"
 
-case b0210
+case b0219
 use b3
 cursor 8 2
 keys <C-v>jj$y
@@ -2890,7 +2953,7 @@ keys <C-v>jj$y
 > reg " b2 "il"
 > reg 0 b2 "il"
 
-case b0211
+case b0220
 use b3
 cursor 1 8
 keys <C-v>jlIX<Esc>
@@ -2906,7 +2969,7 @@ keys <C-v>jlIX<Esc>
 > cursor 1 8
 > reg . v "X"
 
-case b0212
+case b0221
 use b3
 cursor 2 16
 keys <C-v>jlAX<Esc>
@@ -2922,7 +2985,7 @@ keys <C-v>jlAX<Esc>
 > cursor 2 1
 > reg . v "X"
 
-case b0213
+case b0222
 use b3
 cursor 1 21
 keys <C-v>jlcX<Esc>
@@ -2940,7 +3003,7 @@ keys <C-v>jlcX<Esc>
 > reg 1 b1 "s" ""
 > reg . v "X"
 
-case b0214
+case b0223
 use b3
 cursor 2 7
 keys <C-v>jlyp
@@ -2957,7 +3020,7 @@ keys <C-v>jlyp
 > reg " b7 "   if (" ""
 > reg 0 b7 "   if (" ""
 
-case b0215
+case b0224
 use b1
 cursor 1 1
 keys yl<C-v>jj2lp
@@ -2973,7 +3036,7 @@ keys yl<C-v>jj2lp
 > reg 0 v "j"
 > reg 1 b2 "ij" "kl" ""
 
-case b0216
+case b0225
 use b1
 cursor 0 2
 keys yj<C-v>jlp
@@ -2991,7 +3054,7 @@ keys yj<C-v>jlp
 > reg 0 V "abcdefgh" "ij"
 > reg 1 b1 "c" ""
 
-case b0217
+case b0226
 use b1
 cursor 4 3
 keys yj<C-v>jlp
@@ -3009,7 +3072,7 @@ keys yj<C-v>jlp
 > reg 0 V "uvwxyz12" "  indented line"
 > reg 1 b2 "xy" "nd"
 
-case b0218
+case b0227
 use b1
 cursor 1 1
 keys vjy<C-v>jlp
@@ -3026,7 +3089,7 @@ keys vjy<C-v>jlp
 > reg 0 v "j" "kl"
 > reg 1 b2 "j" "lm"
 
-case b0219
+case b0228
 use b1
 cursor 0 2
 keys <C-v>jly<C-v>jj2lp
@@ -3042,7 +3105,7 @@ keys <C-v>jly<C-v>jj2lp
 > reg 0 b1 "c" ""
 > reg 1 b3 "cde" "" "mno"
 
-case b0220
+case b0229
 use b1
 cursor 4 3
 keys <C-v>jly<C-v>jj2lp
@@ -3058,7 +3121,7 @@ keys <C-v>jly<C-v>jj2lp
 > reg 0 b2 "xy" "nd"
 > reg 1 b3 "xyz" "nde" "t o"
 
-case b0221
+case b0230
 use b1
 cursor 1 1
 keys yl<C-v>jlP

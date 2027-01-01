@@ -390,101 +390,381 @@ cursor 3 33
 keys 999999999<C-a>
 
 case n0074
+use b1
+cursor 0 4
+keys Vjg<C-a>
+
+case n0075
+use b1
+cursor 0 14
+keys Vjg<C-a>
+
+case n0076
+use b1
+cursor 1 0
+keys Vjg<C-a>
+
+case n0077
+use b1
+cursor 1 12
+keys Vjg<C-a>
+
+case n0078
+use b1
+cursor 1 25
+keys Vjg<C-a>
+
+case n0079
+use b1
+cursor 3 26
+keys Vjg<C-a>
+
+case n0080
+use b1
+cursor 0 5
+keys Vj5g<C-a>
+
+case n0081
+use b1
+cursor 0 17
+keys Vj5g<C-a>
+
+case n0082
+use b1
+cursor 1 2
+keys Vj5g<C-a>
+
+case n0083
+use b1
+cursor 1 15
+keys Vj5g<C-a>
+
+case n0084
+use b1
+cursor 2 3
+keys Vj5g<C-a>
+
+case n0085
+use b1
+cursor 3 29
+keys Vj5g<C-a>
+
+case n0086
+use b1
+cursor 0 2
+keys Vjg<C-x>
+
+case n0087
+use b1
+cursor 0 12
+keys Vjg<C-x>
+
+case n0088
+use b1
+cursor 0 27
+keys Vjg<C-x>
+
+case n0089
+use b1
+cursor 1 11
+keys Vjg<C-x>
+
+case n0090
+use b1
+cursor 1 20
+keys Vjg<C-x>
+
+case n0091
+use b1
+cursor 3 21
+keys Vjg<C-x>
+
+case n0092
+use b1
+cursor 0 0
+keys Vjg<C-a>.
+
+case n0093
+use b1
+cursor 0 8
+keys Vjg<C-a>.
+
+case n0094
+use b1
+cursor 0 23
+keys Vjg<C-a>.
+
+case n0095
+use b1
+cursor 1 6
+keys Vjg<C-a>.
+
+case n0096
+use b1
+cursor 1 18
+keys Vjg<C-a>.
+
+case n0097
+use b1
+cursor 3 0
+keys Vjg<C-a>.
+
+case n0098
+use b1
+cursor 3 33
+keys Vjg<C-a>.
+
+case n0099
+use b1
+cursor 0 5
+keys Vjg<C-a>u
+
+case n0100
+use b1
+cursor 0 17
+keys Vjg<C-a>u
+
+case n0101
+use b1
+cursor 1 2
+keys Vjg<C-a>u
+
+case n0102
+use b1
+cursor 1 15
+keys Vjg<C-a>u
+
+case n0103
+use b1
+cursor 2 3
+keys Vjg<C-a>u
+
+case n0104
+use b1
+cursor 3 29
+keys Vjg<C-a>u
+
+case n0105
+use b1
+cursor 0 0
+keys v$g<C-a>
+
+case n0106
+use b1
+cursor 0 8
+keys v$g<C-a>
+
+case n0107
+use b1
+cursor 0 23
+keys v$g<C-a>
+
+case n0108
+use b1
+cursor 1 6
+keys v$g<C-a>
+
+case n0109
+use b1
+cursor 1 18
+keys v$g<C-a>
+
+case n0110
+use b1
+cursor 3 0
+keys v$g<C-a>
+
+case n0111
+use b1
+cursor 3 33
+keys v$g<C-a>
+
+case n0112
+use b1
+cursor 0 5
+keys v$g<C-x>
+
+case n0113
+use b1
+cursor 0 17
+keys v$g<C-x>
+
+case n0114
+use b1
+cursor 1 2
+keys v$g<C-x>
+
+case n0115
+use b1
+cursor 1 15
+keys v$g<C-x>
+
+case n0116
+use b1
+cursor 2 3
+keys v$g<C-x>
+
+case n0117
+use b1
+cursor 3 29
+keys v$g<C-x>
+
+case n0118
+use b1
+cursor 0 4
+keys vj$g<C-a>
+
+case n0119
+use b1
+cursor 0 14
+keys vj$g<C-a>
+
+case n0120
+use b1
+cursor 1 0
+keys vj$g<C-a>
+
+case n0121
+use b1
+cursor 1 12
+keys vj$g<C-a>
+
+case n0122
+use b1
+cursor 1 25
+keys vj$g<C-a>
+
+case n0123
+use b1
+cursor 3 26
+keys vj$g<C-a>
+
+case n0124
+use b1
+cursor 0 2
+keys vll5g<C-a>
+
+case n0125
+use b1
+cursor 0 12
+keys vll5g<C-a>
+
+case n0126
+use b1
+cursor 0 27
+keys vll5g<C-a>
+
+case n0127
+use b1
+cursor 1 11
+keys vll5g<C-a>
+
+case n0128
+use b1
+cursor 1 20
+keys vll5g<C-a>
+
+case n0129
+use b1
+cursor 3 21
+keys vll5g<C-a>
+
+case n0130
 use b2
 cursor 0 11
 keys <C-a>
 
-case n0075
+case n0131
 use b2
 cursor 1 3
 keys <C-a>
 
-case n0076
+case n0132
 use b2
 cursor 3 9
 keys <C-a>
 
-case n0077
+case n0133
 use b2
 cursor 0 7
 keys <C-x>
 
-case n0078
+case n0134
 use b2
 cursor 1 0
 keys <C-x>
 
-case n0079
+case n0135
 use b2
 cursor 3 1
 keys <C-x>
 
-case n0080
+case n0136
 use b2
 cursor 4 15
 keys <C-x>
 
-case n0081
+case n0137
 use b2
 cursor 0 7
 keys 3<C-a>
 
-case n0082
+case n0138
 use b2
 cursor 1 0
 keys 3<C-a>
 
-case n0083
+case n0139
 use b2
 cursor 3 1
 keys 3<C-a>
 
-case n0084
+case n0140
 use b2
 cursor 4 15
 keys 3<C-a>
 
-case n0085
+case n0141
 use b3
 cursor 1 4
 keys <C-a>
 
-case n0086
+case n0142
 use b3
 cursor 2 7
 keys <C-a>
 
-case n0087
+case n0143
 use b3
 cursor 6 4
 keys <C-a>
 
-case n0088
+case n0144
 use b3
 cursor 0 10
 keys <C-x>
 
-case n0089
+case n0145
 use b3
 cursor 1 21
 keys <C-x>
 
-case n0090
+case n0146
 use b3
 cursor 4 0
 keys <C-x>
 
-case n0091
+case n0147
 use b3
 cursor 0 10
 keys 3<C-a>
 
-case n0092
+case n0148
 use b3
 cursor 1 21
 keys 3<C-a>
 
-case n0093
+case n0149
 use b3
 cursor 4 0
 keys 3<C-a>
