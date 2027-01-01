@@ -8,6 +8,17 @@ fn canonical(dir: PathBuf) -> PathBuf {
     winc_config::files::canonicalize(&dir).unwrap()
 }
 
+/// 多目录项目在文件树最上层显示的名称，按行排列。
+fn folder_names(app: &App) -> Vec<&str> {
+    let workspace = app.editor.workspace.as_ref().unwrap();
+    workspace
+        .rows()
+        .iter()
+        .filter(|row| row.depth == 0)
+        .map(|row| row.name.as_str())
+        .collect()
+}
+
 /// 项目菜单中列出的命令。
 fn project_menu(app: &mut App) -> Vec<MenuCommand> {
     app.open_context_menu(MenuTarget::Project, (10.0, 10.0));
@@ -49,6 +60,7 @@ fn a_project_file_opens_its_folders_and_records_changes() {
     let workspace = app.editor.workspace.as_ref().unwrap();
     assert_eq!(workspace.project(), Some(file.as_path()));
     assert_eq!(workspace.name, "team");
+    assert_eq!(folder_names(&app), ["project-main", "文档"]);
     assert!(
         app.editor
             .documents
@@ -111,6 +123,10 @@ fn a_project_file_opens_its_folders_and_records_changes() {
     app.release_tree_item();
     assert_eq!(app.editor.root(), Some(main.as_path()));
     assert_eq!(app.extra_folders(), [extra.clone(), docs.clone()]);
+    assert_eq!(
+        folder_names(&app),
+        ["project-main", "project-extra", "文档"]
+    );
     let reordered = winc_config::read_project(&file).unwrap();
     let paths: Vec<_> = reordered
         .iter()
@@ -119,6 +135,15 @@ fn a_project_file_opens_its_folders_and_records_changes() {
     assert_eq!(paths, [main.clone(), extra.clone(), docs.clone()]);
     assert_eq!(reordered[2].name.as_deref(), Some("文档"));
     assert!(docs.is_dir() && extra.is_dir());
+
+    // 目录不变时，重新打开项目也应更新显示名。
+    let saved = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, saved.replace("文档", "说明")).unwrap();
+    app.open_from_outside(&file);
+    assert_eq!(
+        folder_names(&app),
+        ["project-main", "project-extra", "说明"]
+    );
 
     // 移除到只剩打开的目录：名字仍是项目的。
     app.remove_folder(&docs);
@@ -139,7 +164,15 @@ fn foreign_project_files_open_read_only() {
     let docs = canonical(sample_folder("project-vscode-docs"));
     let extra = canonical(sample_folder("project-vscode-extra"));
     let file = main.join("team.code-workspace");
-    let text = "{\n  // VS Code\n  \"folders\": [{ \"path\": \".\" }, { \"path\": \"../project-vscode-docs\" }],\n  \"settings\": {}\n}\n";
+    let text = r#"{
+  // VS Code
+  "folders": [
+    { "path": ".", "name": "主目录" },
+    { "path": "../project-vscode-docs", "name": "  " }
+  ],
+  "settings": {}
+}
+"#;
     std::fs::write(&file, text).unwrap();
     let mut app = blank_app(false);
     app.open_from_outside(&file);
@@ -148,6 +181,7 @@ fn foreign_project_files_open_read_only() {
     let workspace = app.editor.workspace.as_ref().unwrap();
     assert_eq!(workspace.project(), None);
     assert_eq!(workspace.name, "team");
+    assert_eq!(folder_names(&app), ["主目录", "project-vscode-docs"]);
 
     app.add_folder(&extra);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text);

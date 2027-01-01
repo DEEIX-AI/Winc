@@ -7,6 +7,7 @@
 //! 其他编辑器的项目文件（见 [`winc_config::project_kind`]）和远端主机上的项目文件只读：打开后
 //! 按未保存的项目处理，以文件名为项目名，不写回原文件。远端的项目文件在连接时于后台读取。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use winc_config::{
@@ -31,6 +32,23 @@ pub(crate) struct ProjectFolders {
     pub root: PathBuf,
     /// 附加的目录，按文件中的顺序，不含打开的目录。
     pub extra: Vec<PathBuf>,
+    /// 项目文件为各个目录指定的显示名，路径的写法与 `root`、`extra` 一致。
+    names: HashMap<PathBuf, String>,
+}
+
+impl ProjectFolders {
+    /// 就地打开项目时，主目录可能已按另一条符号链接路径打开，显示名跟随窗口中的路径。
+    fn apply_names(&self, workspace: &mut winc_editor::Workspace) {
+        let mut names = self.names.clone();
+        if self.root != workspace.root
+            && names.contains_key(&self.root)
+            && winc_editor::same_folder(&self.root, &workspace.root)
+            && let Some(name) = names.remove(&self.root)
+        {
+            names.insert(workspace.root.clone(), name);
+        }
+        workspace.set_folder_names(names);
+    }
 }
 
 /// 读取项目文件 `file` 中的目录，路径按打开时记录的写法（见 [`winc_editor::given_path`]）。
@@ -41,9 +59,18 @@ pub(crate) struct ProjectFolders {
 ///
 /// 同 [`read_project_with_watch`]。
 pub(crate) fn project_folders(file: &Path) -> Result<ProjectFolders, ProjectError> {
-    let given = |path: PathBuf| winc_editor::given_path(&path);
     let (folders, watch) = read_project_with_watch(file)?;
-    let mut folders = folders.into_iter().map(|f| given(f.path));
+    let kind = winc_config::project_kind(file);
+    let mut names = HashMap::new();
+    let mut folders = folders.into_iter().map(|folder| {
+        let path = winc_editor::given_path(&folder.path);
+        if matches!(kind, Some(ProjectKind::Winc | ProjectKind::VsCode))
+            && let Some(name) = folder.name
+        {
+            names.entry(path.clone()).or_insert(name);
+        }
+        path
+    });
     let root = folders.next().ok_or(ProjectError::Invalid)?;
     let mut extra: Vec<PathBuf> = Vec::new();
     for folder in folders {
@@ -52,11 +79,12 @@ pub(crate) fn project_folders(file: &Path) -> Result<ProjectFolders, ProjectErro
         }
     }
     Ok(ProjectFolders {
-        native: winc_config::is_project_file(file) && !winc_backend::is_remote(file),
+        native: kind == Some(ProjectKind::Winc) && !winc_backend::is_remote(file),
         watch,
-        file: given(file.to_path_buf()),
+        file: winc_editor::given_path(file),
         root,
         extra,
+        names,
     })
 }
 
@@ -237,7 +265,8 @@ impl App {
             && workspace.extra_folders() == project.extra.as_slice()
             && workspace.project() == Some(project.file.as_path());
         if same {
-            // 文件列出的目录都已打开。
+            // 文件列出的目录都已打开，显示名可能有变化。
+            project.apply_names(workspace);
             workspace.set_unavailable(Vec::new());
             return;
         }
@@ -249,6 +278,7 @@ impl App {
         for extra in workspace.extra_folders().to_vec() {
             workspace.remove_folder(&extra);
         }
+        project.apply_names(workspace);
         workspace.choose_folders(chosen);
         let mut skipped = Vec::new();
         let mut unavailable = Vec::new();
@@ -289,10 +319,13 @@ impl App {
         self.show_files();
     }
 
-    /// 只采用已保存的项目文件中的监视开关。编辑中暂时不是有效项目时保留原设置。
-    pub(super) fn project_watch_saved(&mut self, file: &Path) {
-        if let Ok((_, watch)) = read_project_with_watch(file) {
-            self.set_project_watch(watch);
+    /// 保存项目文件后更新目录显示名和监视开关，保持已打开的目录不变。文件暂时无效时保留原设置。
+    pub(super) fn project_saved(&mut self, file: &Path) {
+        if let Ok(project) = project_folders(file) {
+            if let Some(workspace) = &mut self.editor.workspace {
+                project.apply_names(workspace);
+            }
+            self.set_project_watch(project.watch);
         }
     }
 
@@ -371,7 +404,7 @@ impl App {
             Ok(_) => {
                 let name = winc_editor::display_name(&file).into_owned();
                 self.carry_choices_to(&file);
-                self.project_watch_saved(&file);
+                self.project_saved(&file);
                 if let Some(workspace) = &mut self.editor.workspace {
                     workspace.set_project(Some(file));
                 }
