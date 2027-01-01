@@ -6,7 +6,9 @@
 use winc_search::Replacement;
 
 mod batch;
+mod match_lines;
 pub use batch::{PreparedReplacement, ReplaceAll, ReplaceAllJob, ReplaceConfirmation};
+pub use match_lines::MatchLines;
 pub(crate) use winc_search::{Matcher, Options, Pattern, count_chars, joined};
 
 use std::cell::Cell;
@@ -136,6 +138,8 @@ pub struct Search {
     wrap_forward: Option<usize>,
     /// 前 `MAX_MATCHES` 处匹配所在的行号，升序且不重复。
     lines: Vec<usize>,
+    /// 全文件命中行的位图，供「只显示匹配的行」使用；不受 `MAX_MATCHES` 限制。
+    matched_lines: MatchLines,
     /// 结果所属的文档及其版本；与本次相同时不重新搜索。
     key: Option<Key>,
     /// 编译 `matcher` 时的查询和选项；与当前条件相同时不必重新编译。
@@ -250,9 +254,14 @@ impl Search {
         self.is_counted() || self.matches.len() == MAX_MATCHES
     }
 
-    /// 返回有匹配的行号（从 0 起），升序且不重复。
+    /// 返回前 `MAX_MATCHES` 处匹配所在的行号（从 0 起），升序且不重复。
     pub fn lines(&self) -> &[usize] {
         &self.lines
+    }
+
+    /// 返回整篇文档中命中的行号位图，用于「只显示匹配的行」。
+    pub fn matched_lines(&self) -> &MatchLines {
+        &self.matched_lines
     }
 
     /// 返回与位置范围 `from` 到 `to`（字符偏移，左闭右开）有交集的匹配。
@@ -302,15 +311,22 @@ impl Search {
         self.resume.is_none()
     }
 
-    /// 返回已搜索范围的行数上界：行号（从 0 起）小于该值的行都已搜索过。
+    /// 返回已搜索范围的行数上界：行号（从 0 起）小于该值的行都已搜索过；完成时返回
+    /// `usize::MAX`。
     ///
-    /// 前 `MAX_MATCHES` 处匹配已经找到时，以上限处匹配的末行为界。
-    /// 否则以搜索断点为界，搜索完成时为 `usize::MAX`。
+    /// 与保存了前 `MAX_MATCHES` 处匹配的 [`Self::lines`] 无关：计数按时间片覆盖整篇文档，
+    /// 「只显示匹配的行」据此把筛选推进到文件末尾。
     pub fn searched_lines(&self) -> usize {
-        if self.total >= MAX_MATCHES {
-            return self.lines.last().map_or(0, |&line| line + 1);
-        }
         self.resume.map_or(usize::MAX, |resume| resume.line)
+    }
+
+    /// 返回匹配窗口已覆盖到的行数上界，供文档改动后从检查点续查（见 [`Self::restart_from`]）。
+    fn window_line_bound(&self) -> usize {
+        if self.total >= MAX_MATCHES {
+            self.lines.last().copied().unwrap_or(0)
+        } else {
+            self.searched_lines()
+        }
     }
 
     /// 是否由 `doc` 的当前内容搜索得到：文档标识与 `revision` 都相同，且不是差异快照的结果。
@@ -386,11 +402,7 @@ impl Search {
             self.restart();
             return;
         }
-        let limit = if self.total >= MAX_MATCHES {
-            self.lines.last().copied().unwrap_or(0)
-        } else {
-            self.searched_lines()
-        };
+        let limit = self.window_line_bound();
         let line = kept.min(limit);
         let text = doc.text();
         if line == 0 || line >= text.line_count() {
@@ -412,6 +424,7 @@ impl Search {
                 self.current = None;
                 self.wrap_forward = None;
                 self.resume = Some(resume);
+                self.matched_lines.clear_from(kept);
                 return;
             }
         }
@@ -419,6 +432,7 @@ impl Search {
         self.matches.truncate(matches);
         let lines = self.lines.partition_point(|&l| l < line);
         self.lines.truncate(lines);
+        self.matched_lines.clear_from(line);
         self.checkpoints
             .truncate(matches.div_ceil(CHECKPOINT_INTERVAL));
         self.gave_up = self.gave_up.filter(|&l| l < line);
@@ -444,6 +458,7 @@ impl Search {
         self.joined_text = None;
         self.joined_cursor = JoinedCursor::default();
         self.lines.clear();
+        self.matched_lines.clear();
         self.gave_up = None;
         self.current = None;
         self.candidates.clear();
@@ -610,6 +625,9 @@ impl Search {
                 let mut paused_in_line = false;
                 let flow = matcher.find_all_from(line, &mut cursor, |s, e, before| {
                     let save = refilling || self.total < MAX_MATCHES;
+                    if !refilling {
+                        self.matched_lines.set(index);
+                    }
                     let checkpoint = !refilling && self.total.is_multiple_of(CHECKPOINT_INTERVAL);
                     if save || checkpoint {
                         let begin = pos + count_chars(&line.as_bytes()[byte..s]);
@@ -693,17 +711,18 @@ impl Search {
                     line_byte,
                 });
             }
+            let m = self
+                .joined_cursor
+                .match_at(&joined.text, &joined.starts, s, e);
             if save {
-                let m = self
-                    .joined_cursor
-                    .match_at(&joined.text, &joined.starts, s, e);
                 self.matches.push(m.range);
-                if !self.refilling {
-                    for line in m.line..=m.last {
-                        if self.lines.last().is_none_or(|&l| l < line) {
-                            self.lines.push(line);
-                        }
+            }
+            if !self.refilling {
+                for line in m.line..=m.last {
+                    if save && self.lines.last().is_none_or(|&l| l < line) {
+                        self.lines.push(line);
                     }
+                    self.matched_lines.set(line);
                 }
             }
             if self.refilling {

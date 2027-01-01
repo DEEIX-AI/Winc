@@ -147,18 +147,19 @@ impl Search {
         }
         if save {
             self.matches.push((c.pos, end_pos));
-            if !refilling {
-                // 终点恰好在换行之后（末段为空）时，不计入终点所在的行。
-                let last = if end_byte == 0 {
-                    end_line - 1
-                } else {
-                    end_line
-                };
-                for line in c.line..=last {
-                    if self.lines.last().is_none_or(|&l| l < line) {
-                        self.lines.push(line);
-                    }
+        }
+        if !refilling {
+            // 终点恰好在换行之后（末段为空）时，不计入终点所在的行。
+            let last = if end_byte == 0 {
+                end_line - 1
+            } else {
+                end_line
+            };
+            for line in c.line..=last {
+                if save && self.lines.last().is_none_or(|&l| l < line) {
+                    self.lines.push(line);
                 }
+                self.matched_lines.set(line);
             }
         }
         if refilling {

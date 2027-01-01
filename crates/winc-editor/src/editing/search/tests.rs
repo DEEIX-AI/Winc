@@ -82,7 +82,8 @@ fn joined_matches_count_and_replace_beyond_the_cap() {
     assert_eq!(search.total_matches(), MAX_MATCHES * 2);
     assert_eq!(search.matches().len(), MAX_MATCHES);
     assert_eq!(search.matches()[MAX_MATCHES - 1], (49_995, 49_999));
-    assert_eq!(search.searched_lines(), MAX_MATCHES * 2);
+    assert_eq!(search.searched_lines(), usize::MAX);
+    assert_eq!(search.matched_lines().count(), MAX_MATCHES * 4);
     search.replacement = "-".into();
     assert_eq!(search.replace_all(&mut doc), Ok(MAX_MATCHES * 2));
     assert_eq!(
@@ -268,6 +269,74 @@ fn replacement_checks_the_original_and_current_editing_state() {
     assert_eq!(doc.text().substring(0, usize::MAX), format!("x{text}"));
     doc.execute(Command::Undo, 10, 4);
     assert!(!doc.is_dirty());
+}
+
+/// 回归：命中超过 `MAX_MATCHES` 后，「只显示匹配的行」仍须覆盖整篇文档，而不是停在第
+/// 10000 处匹配所在的行。
+#[test]
+fn line_filter_covers_whole_file_beyond_the_match_window() {
+    let lines = 35_000;
+    let mut text = String::new();
+    for line in 0..lines {
+        if line >= 5_000 && line % 2 == 0 {
+            text.push_str("NEEDLE line\n");
+        } else {
+            text.push_str("other line\n");
+        }
+    }
+    let mut doc = Document::from_text(DocumentId(1), &text);
+    let mut search = query("NEEDLE");
+    search_all(&mut search, &doc);
+
+    assert_eq!(search.total_matches(), 15_000);
+    assert_eq!(search.matches().len(), MAX_MATCHES);
+    assert_eq!(search.searched_lines(), usize::MAX);
+    assert_eq!(search.matched_lines().count(), 15_000);
+    assert!(!search.matched_lines().is_set(0));
+    assert!(search.matched_lines().is_set(5_000));
+    assert!(search.matched_lines().is_set(34_998));
+
+    // 分两次推进筛选边界，验证增量追加与一次筛完整篇的结果一致。
+    doc.filter_lines(Some(search.matched_lines()), 20_000);
+    doc.filter_lines(Some(search.matched_lines()), search.searched_lines());
+    assert!(doc.folds().is_filtered());
+    assert!(!doc.folds().filter_dense());
+    assert!(doc.folds().is_hidden(0));
+    assert!(!doc.folds().is_hidden(5_000));
+    assert!(doc.folds().is_hidden(5_001));
+    assert!(!doc.folds().is_hidden(34_998));
+    assert!(doc.folds().is_hidden(34_999));
+    assert_eq!(doc.folds().row_count(doc.text().line_count()), 15_000);
+}
+
+/// 回归：未搜完时编辑文档，复用前面未变行的命中位图时不能残留改动行之后的旧命中。
+#[test]
+fn filter_lines_discards_stale_hits_after_edit() {
+    let text = format!("NEEDLE {}\n", "x".repeat(120)).repeat(30_000);
+    let mut doc = Document::from_text(DocumentId(1), &text);
+    let mut search = query("NEEDLE");
+    search.update(&doc);
+    assert!(!search.is_complete());
+    assert!(search.matched_lines().count() > 0);
+
+    doc.selection = Selection::point(doc.text().line_start(29_000));
+    doc.execute(Command::Insert("y".into()), 10, 4);
+    search_all(&mut search, &doc);
+
+    let mut fresh = query("NEEDLE");
+    search_all(&mut fresh, &doc);
+    assert_eq!(search.searched_lines(), usize::MAX);
+    assert_eq!(
+        search.matched_lines().count(),
+        fresh.matched_lines().count()
+    );
+    for line in 0..doc.text().line_count() {
+        assert_eq!(
+            search.matched_lines().is_set(line),
+            fresh.matched_lines().is_set(line),
+            "第 {line} 行的命中位图不一致"
+        );
+    }
 }
 
 #[test]
