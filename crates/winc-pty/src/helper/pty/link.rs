@@ -103,19 +103,23 @@ impl Stream {
     }
 }
 
-/// 连接地址 `path`。没有进程在等待时删掉留下的文件。
+/// 连接地址 `path`。地址不存在或没有进程在等待时删掉留下的文件并返回 `None`。
 ///
 /// # Errors
 ///
-/// 地址不存在或没有进程在等待时返回对应的 `std::io::Error`。
-pub fn connect(path: &Path) -> io::Result<Stream> {
-    let stream = UnixStream::connect(path).inspect_err(|error| {
-        if error.kind() == io::ErrorKind::ConnectionRefused {
+/// 因其他原因无法连接时返回对应的 `std::io::Error`。
+pub fn connect(path: &Path) -> io::Result<Option<Stream>> {
+    let stream = match UnixStream::connect(path) {
+        Ok(stream) => stream,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
             let _ = std::fs::remove_file(path);
+            return Ok(None);
         }
-    })?;
+        Err(error) => return Err(error),
+    };
     stream.set_nonblocking(true)?;
-    Ok(Stream(stream))
+    Ok(Some(Stream(stream)))
 }
 
 /// 脱离主程序：离开它的会话，标准输入输出改到 `/dev/null`，不再受启动它的终端关闭影响。

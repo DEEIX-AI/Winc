@@ -233,7 +233,7 @@ impl Helper {
         self.send(&FromHelper::Kept { tab: id, on });
     }
 
-    /// 接回地址 `path` 上保留的终端，作为标签 `id`。没有地址或没有可以接回的终端时返回假。
+    /// 接回保留的终端。只有未指定地址或确认终端已不存在时才返回假，允许启动新程序。
     pub(super) fn attach(
         &mut self,
         id: u16,
@@ -242,19 +242,43 @@ impl Helper {
         size: Size,
         record: Option<PathBuf>,
     ) -> bool {
-        if self.tabs.contains_key(&id) {
-            return false;
+        let Some(path) = path else { return false };
+        if self.refuse_duplicate(id) {
+            return true;
         }
-        let Some(Ok(stream)) = path.map(|path| pty::connect(path)) else {
-            return false;
+        let connected = match pty::connect(path) {
+            Ok(None) => return false,
+            Ok(Some(stream)) => self.restore_link(id, stream, scrollback, size, record),
+            Err(_) => false,
         };
+        if connected {
+            return true;
+        }
+        // 保留断线标签，关闭其他标签时辅助进程仍可处理重试。
+        let term = self.terminal(size, 0, &[], (&[], false), None);
+        self.tabs.insert(id, Tab::new(term, None, false, None));
+        self.spawned = true;
+        self.send(&FromHelper::Disconnected { tab: id });
+        true
+    }
+
+    fn restore_link(
+        &mut self,
+        id: u16,
+        stream: pty::Stream,
+        scrollback: u32,
+        size: Size,
+        record: Option<PathBuf>,
+    ) -> bool {
         let mut link = Link::new(stream);
         let mut deadline = Instant::now() + REPLY_WAIT;
         let (first, rest) = loop {
             let (messages, read) = link.receive::<ToHelper>(&mut self.buf);
             let mut messages = messages.into_iter();
-            if let Some(ToHelper::Remote { event, .. }) = messages.next() {
-                break (event, messages);
+            match messages.next() {
+                Some(ToHelper::Remote { event, .. }) => break (event, messages),
+                Some(_) => return false,
+                None => {}
             }
             let now = Instant::now();
             match read {
@@ -437,6 +461,16 @@ impl Helper {
     /// 是否不再发给主程序。
     pub(super) fn relay(&mut self, message: &FromHelper) -> bool {
         let (id, event) = match message {
+            FromHelper::Disconnected { tab } if !self.detached => {
+                // 本地伪终端或对方报告的伪终端已断开。只有辅助进程之间断线时才保留地址。
+                let keep = self.tabs.get(tab).and_then(|tab| tab.keep.as_ref());
+                if keep.is_some_and(|k| k.on && (k.listener.is_some() || k.link.is_some())) {
+                    message.encode(&mut self.out);
+                    self.keep(*tab, None);
+                    return true;
+                }
+                return false;
+            }
             FromHelper::Remote { tab, .. } if !self.detached => {
                 let keep = self.tabs.get_mut(tab).and_then(|tab| tab.keep.as_mut());
                 if let Some(Keep {

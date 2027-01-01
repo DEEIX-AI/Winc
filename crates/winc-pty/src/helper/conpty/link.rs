@@ -154,27 +154,28 @@ impl Drop for Stream {
     }
 }
 
-/// 连接地址 `path`。没有进程在等待时删掉留下的文件。
+/// 连接地址 `path`。第一条管道不存在时删除残留的文件并返回 `None`。
 ///
 /// # Errors
 ///
-/// 地址不存在、正被占用，或者对方不属于同一用户时返回对应的 `std::io::Error`。
-pub fn connect(path: &Path) -> io::Result<Stream> {
+/// 管道被占用、第二条管道打开失败或身份验证失败时返回错误。
+pub fn connect(path: &Path) -> io::Result<Option<Stream>> {
     // 对方只能识别本进程的用户，不能以它的身份访问其他资源。
     let mut options = OpenOptions::new();
     options.custom_flags(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION);
-    let output = (options.clone().write(true))
-        .open(name(path, "in"))
-        .inspect_err(|error| {
-            if error.kind() == io::ErrorKind::NotFound {
-                let _ = std::fs::remove_file(path);
-            }
-        })?;
+    let output = match options.clone().write(true).open(name(path, "in")) {
+        Ok(output) => output,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let _ = std::fs::remove_file(path);
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
     let input = options.read(true).open(name(path, "out"))?;
     if !trusted(&input, &output, GetNamedPipeServerProcessId) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    Ok(Stream::new(input, output))
+    Ok(Some(Stream::new(input, output)))
 }
 
 /// 脱离主程序：关闭通往它的标准输出，此后不再写标准错误。
