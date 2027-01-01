@@ -1048,7 +1048,12 @@ fn draw_detail_scrollbar(
         app.settings.plugin_detail_scroll = max_scroll;
     }
     let thumb = settings_thumb(scroll_area, scroll.min(max_scroll), max_scroll);
-    let look = app.scrollbar_look(ScrollArea::Settings, 99, scroll, thumb.map(|_| scroll_area));
+    let look = app.scrollbar_look(
+        ScrollArea::PluginDetail,
+        0,
+        scroll,
+        thumb.map(|_| scroll_area),
+    );
     if let Some(thumb) = thumb
         && look.opacity > 0.0
     {

@@ -6,6 +6,12 @@ use crate::app::editor::definition::PlacesKind;
 use winc_layout::PanelButton;
 use winit::keyboard::ModifiersState;
 
+/// 插件页分栏时右侧详情的可滚动区域。
+fn plugin_detail_area(layout: &winc_layout::SettingsLayout) -> Option<cpui_render::Rect> {
+    let split = layout.plugin_split.as_ref()?;
+    split.selected.map(|_| split.detail_body())
+}
+
 impl App {
     /// 返回侧栏顶部切换按钮、搜索面板、大纲（含编辑区右侧的大纲）、调试面板和问题面板中的
     /// 悬停目标。不在这些位置时返回 `None`。
@@ -120,6 +126,10 @@ impl App {
                 layout.nav_scroll,
                 layout.nav_max_scroll,
             )
+        } else if let Some(area) = plugin_detail_area(&layout).filter(|area| area.contains(x, y)) {
+            let max = self.settings.plugin_detail_max_scroll;
+            let scroll = self.settings.plugin_detail_scroll.min(max);
+            (Scrollbar::PluginDetail, area, scroll, max)
         } else {
             let (area, max) = self.settings_scroll_area();
             (Scrollbar::Settings, area, layout.scroll, max)
@@ -141,11 +151,18 @@ impl App {
         if bar == Scrollbar::Settings {
             self.settings.fold = None;
         }
-        let (area, max) = if bar == Scrollbar::SettingsNav {
-            let layout = self.settings_layout();
-            (layout.nav_body, layout.nav_max_scroll)
-        } else {
-            self.settings_scroll_area()
+        let (area, max) = match bar {
+            Scrollbar::SettingsNav => {
+                let layout = self.settings_layout();
+                (layout.nav_body, layout.nav_max_scroll)
+            }
+            Scrollbar::PluginDetail => {
+                let Some(area) = plugin_detail_area(&self.settings_layout()) else {
+                    return;
+                };
+                (area, self.settings.plugin_detail_max_scroll)
+            }
+            _ => self.settings_scroll_area(),
         };
         let Some(thumb) = settings_thumb(area, 0.0, max) else {
             return;
@@ -155,7 +172,11 @@ impl App {
         if bar == Scrollbar::SettingsNav {
             self.settings.nav_scroll = scroll;
         } else {
-            self.settings.scroll = scroll;
+            if bar == Scrollbar::PluginDetail {
+                self.settings.plugin_detail_scroll = scroll;
+            } else {
+                self.settings.scroll = scroll;
+            }
             self.settings.scrolled_at = Some(Instant::now());
         }
         self.request_redraw();

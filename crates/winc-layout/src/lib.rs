@@ -660,6 +660,8 @@ pub enum Scrollbar {
     Settings,
     /// 设置浮层的分类列表滚动条。
     SettingsNav,
+    /// 插件页右侧详情的竖直滚动条。
+    PluginDetail,
     /// 调试面板的一个列表。
     Debug(DebugPane),
     /// 问题面板的列表。
