@@ -313,6 +313,22 @@ pub(super) fn draw_area_field(
     let (hidden, room) = view.window.unwrap_or((0.0, area.h));
     let first = ((scroll + hidden) / AREA_LINE).floor() as u32;
     let last = last_row.min(((scroll + hidden + room) / AREA_LINE).ceil() as u32);
+    if let (Some(first), Some(last)) = (view.stops.first(), view.stops.last()) {
+        let color = p.text.alpha(if p.dark { 0.10 } else { 0.07 });
+        for block in field.blocks_in(first.0..last.0) {
+            // 在块之前组字时，块从组字文字的末尾开始。
+            let start = (block.start == field.caret()).then_some(pre_end);
+            for (row, a, b) in view.row_spans(block) {
+                let a = match start {
+                    Some(start) if row < start.0 => continue,
+                    Some(start) if row == start.0 => start.1,
+                    _ => a,
+                };
+                let rect = Rect::new(area.x + a, band(row).y + 1.0, b - a, AREA_LINE - 2.0);
+                frame.rect_clipped(rect, 3.0, color, area);
+            }
+        }
+    }
     let (from, to) = field.selection();
     let extra = modal.map_or(&[][..], |modal| &modal.ranges);
     for (from, to) in std::iter::once((from, to)).chain(extra.iter().copied()) {

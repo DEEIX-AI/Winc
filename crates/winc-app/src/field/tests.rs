@@ -110,3 +110,30 @@ fn multiline_set_text_normalizes_crlf_and_cr() {
     assert!(f.undo());
     assert_eq!(f.text(), "");
 }
+
+/// 块的内部不停光标，退格一次删去整个块，撤销后它仍是一个块。
+#[test]
+fn a_block_moves_and_deletes_as_one_unit() {
+    let block = |text: &str| Block {
+        text: text.to_owned(),
+        tip: None,
+    };
+    let mut field = TextField::multiline();
+    field.set_text("见 [图 1] 和 [图 10]");
+    field.set_blocks(&[block("[图 1]"), block("[图 10]")].into());
+    let (first, second) = ("见 ".len(), "见 [图 1] 和 ".len());
+    field.set_caret(first, false);
+    field.move_caret(Unit::Char, true, true);
+    assert_eq!(field.selected_text(), "[图 1]");
+    field.set_caret(second + 2, false);
+    assert_eq!(field.caret(), second);
+    field.move_to_edge(true, false);
+    field.move_caret(Unit::Word, false, false);
+    assert_eq!(field.caret(), second);
+    field.move_to_edge(true, false);
+    field.delete(Unit::Char, false);
+    assert_eq!(field.text(), "见 [图 1] 和 ");
+    field.undo();
+    field.delete(Unit::Char, false);
+    assert_eq!(field.text(), "见 [图 1] 和 ");
+}

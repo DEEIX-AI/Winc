@@ -4,6 +4,7 @@ use super::*;
 use crate::app::plugins::pages::controls::{
     Caption, InputKeys, InputKind, Number, Scale, SelectKind, Thumbs, Widget,
 };
+use crate::field::Block;
 
 /// 非下拉选择控件的选项数上限。
 pub(in crate::app::plugins::code) const MAX_OPTIONS: usize = 100;
@@ -50,6 +51,32 @@ pub(super) fn input_keys(item: &Json) -> Option<InputKeys> {
         Some(names) => names.as_array().filter(|names| names.len() <= MAX_KEYS)?,
     };
     InputKeys::from_names(names.iter().map(Json::as_str).collect::<Option<Vec<_>>>()?)
+}
+
+/// 一个输入框中块的数量上限。
+pub(in crate::app::plugins::code) const MAX_BLOCKS: usize = 64;
+/// 块的悬停提示最多保留的字符数。
+pub(in crate::app::plugins::code) const MAX_BLOCK_TIP: usize = 2000;
+/// 块的悬停提示最多保留的行数。
+const MAX_BLOCK_LINES: usize = 20;
+
+/// 读取输入框的 `blocks`，略去文字为空的项和超出 [`MAX_BLOCKS`] 的项。
+pub(super) fn blocks(item: &Json) -> Option<Arc<[Block]>> {
+    let list = item.get("blocks")?.as_array()?.iter().take(MAX_BLOCKS);
+    let blocks = list.filter_map(|block| {
+        let text = block.get("text")?.as_str()?;
+        let text: String = text.chars().take(MAX_TEXT).collect();
+        let text = super::super::messages::input_text(&text, false);
+        let tip = (block.get("tooltip").and_then(Json::as_str))
+            .map(|tip| plain(&tip.replace('\t', "    "), MAX_BLOCK_TIP, true))
+            .filter(|tip| !tip.trim().is_empty())
+            .map(|tip| {
+                let end = tip.match_indices('\n').nth(MAX_BLOCK_LINES - 1);
+                Arc::from(&tip[..end.map_or(tip.len(), |(at, _)| at)])
+            });
+        (!text.trim().is_empty()).then_some(Block { text, tip })
+    });
+    Some(blocks.collect())
 }
 
 fn number(value: &Json) -> Option<f64> {

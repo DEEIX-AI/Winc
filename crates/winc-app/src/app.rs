@@ -1351,7 +1351,8 @@ impl App {
         } else {
             hover
         };
-        if hover == self.pointer.hover {
+        // 输入框中的块各有提示，在同一输入框中移到另一个块时重新计时。
+        if !self.hover_block(hover) && hover == self.pointer.hover {
             return;
         }
 
@@ -1378,9 +1379,7 @@ impl App {
             self.request_redraw();
             return;
         }
-        if hover != self.pointer.hover {
-            self.leave_tooltip();
-        }
+        self.leave_tooltip();
         self.pointer.hover = hover;
         if let Hover::InlineBlame(line) = hover {
             self.request_inline_blame_message(line);

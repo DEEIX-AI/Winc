@@ -344,9 +344,55 @@ impl App {
         let (rect, hit) = self.page_hit_at(at, self.pointer.mouse)?;
         let tip = match hit.kind {
             HitKind::TreeRow(at) if hit.tip.is_none() => self.tree_row_tip(&hit, at),
+            HitKind::Field(background) if hit.tip.is_none() => {
+                let (_, rect, tip) = self.field_block(&hit, background)?;
+                return Some((rect, tip?));
+            }
             _ => hit.tip,
         };
         Some((rect, tip?))
+    }
+
+    /// 记录指针在 `hover` 处所指的输入框中的块，返回是否与此前不同。
+    pub(in crate::app) fn hover_block(&mut self, hover: Hover) -> bool {
+        let hit = match hover {
+            Hover::PluginPage(at) => self.hits.plugin_page.get(at),
+            _ => None,
+        };
+        let block = hit.and_then(|(_, hit)| match hit.kind {
+            HitKind::Field(background) => self.field_block(hit, background),
+            _ => None,
+        });
+        let start = block.map(|(start, ..)| start);
+        std::mem::replace(&mut self.overlays.tooltip.block, start) != start
+    }
+
+    /// 指针在输入框 `hit` 中所指的块：起点、所在行中的区域和提示。
+    fn field_block(
+        &self,
+        hit: &PageHit,
+        background: Option<PaneId>,
+    ) -> Option<(usize, Rect, Option<Arc<str>>)> {
+        let mut inputs = self.plugin_page(hit.doc)?.inputs.iter();
+        let input = inputs.find(|input| *input.id == *hit.id)?;
+        let pane = background.or_else(|| self.page_layout_target(hit.doc).0);
+        let layout = (self.preview.pages).layout_for_pane(hit.doc, pane, background)?;
+        let view = layout.wraps.get(&*hit.id)?.geometry.as_ref()?;
+        let (x, y) = self.pointer.mouse;
+        let row = ((y - view.top) / view.line_height).floor();
+        let near = view.position_at_point(x, y);
+        // 块的两端可能是最近的位置，分别核对前后的字符。
+        let found = [Some(near), near.checked_sub(1)].into_iter().flatten();
+        found
+            .filter_map(|at| input.field.block_at(at))
+            .find_map(|(range, tip)| {
+                let spans = view.row_spans(range.clone());
+                let &(_, a, b) = spans.iter().find(|(r, ..)| *r as f32 == row)?;
+                let top = view.top + row * view.line_height;
+                let rect = Rect::new(view.origin + a, top, b - a, view.line_height);
+                let rect = rect.intersect(view.area);
+                (rect.contains(x, y)).then(|| (range.start, rect, tip.cloned()))
+            })
     }
 
     /// 把焦点交给 `hit` 所指的输入框，`background` 为其所在的后台窗格。返回输入框是否已有该窗格中

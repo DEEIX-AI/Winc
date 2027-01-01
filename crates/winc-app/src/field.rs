@@ -6,7 +6,9 @@
 //! 光标按字素（grapheme）移动。接受位置的接口先把 `pos` 限制在文字长度以内，再退到最近的有效边界，
 //! 越界时不会 panic。
 
+mod blocks;
 mod rows;
+pub(crate) use blocks::Block;
 use cpui_render::Rect;
 pub(crate) use rows::{Rows, Starts};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -185,6 +187,8 @@ pub struct TextField {
     ///
     /// 光标以其他方式移动或文字变化时清除。
     goal_x: Option<f32>,
+    /// 作为整体编辑的块。
+    blocks: blocks::Blocks,
     /// 上一次绘制时记录的几何，供鼠标点击和拖选使用。
     pub view: FieldView,
 }
@@ -582,6 +586,7 @@ impl TextField {
             history: History::default(),
             upstream: false,
             goal_x: None,
+            blocks: blocks::Blocks::default(),
             view: FieldView::default(),
             multiline: false,
             tabs: false,
@@ -674,7 +679,7 @@ impl TextField {
         } else if target > i64::from(last) {
             self.set_caret(self.text.len(), extend);
         } else if let Some((pos, end)) = self.view.nearest_place(target as u32, x) {
-            self.set_caret(pos, extend);
+            self.set_caret(self.outside_block(pos, Some(delta > 0)), extend);
             self.upstream = end;
         }
         self.goal_x = Some(x);
@@ -732,7 +737,8 @@ impl TextField {
         }
     }
 
-    fn invalidate_geometry(&mut self) {
+    fn text_changed(&mut self) {
+        self.blocks.find(&self.text);
         self.view.cached = Default::default();
         self.view.rows.clear();
         self.view.ends.clear();
@@ -750,7 +756,7 @@ impl TextField {
             let new = Buffer::Shared(value, self.limit());
             let old = std::mem::replace(&mut self.text, new);
             self.remember_edit(old);
-            self.invalidate_geometry();
+            self.text_changed();
         }
         self.set_caret(self.text.len(), false);
     }
@@ -864,7 +870,7 @@ impl TextField {
         edit.0.applied.store(true, Ordering::Relaxed);
         selected.field.view = std::mem::take(&mut self.view);
         *self = selected.field;
-        self.invalidate_geometry();
+        self.text_changed();
         selected.initial.map(FieldValue::from)
     }
 
@@ -982,8 +988,14 @@ impl TextField {
         let first = at - graphemes[..at].iter().rev().take_while(same).count();
         let last = at + graphemes[at + 1..].iter().take_while(same).count();
 
-        self.anchor = graphemes[first].0;
-        self.caret = graphemes[last].0 + graphemes[last].1.len();
+        (self.anchor, self.caret) = match self.block_at(graphemes[at].0) {
+            Some((block, _)) => (block.start, block.end),
+            None => (
+                graphemes[first].0,
+                graphemes[last].0 + graphemes[last].1.len(),
+            ),
+        };
+        self.leave_blocks();
         self.map_selection();
         self.typing = false;
         self.upstream = false;
@@ -1000,7 +1012,7 @@ impl TextField {
         while !self.text.is_char_boundary(pos) {
             pos -= 1;
         }
-        self.caret = pos;
+        self.caret = self.outside_block(pos, None);
 
         if !extend {
             self.anchor = self.caret;
@@ -1020,7 +1032,7 @@ impl TextField {
     pub fn move_caret(&mut self, unit: Unit, forward: bool, extend: bool) {
         if unit == Unit::Line {
             let (pos, end) = self.line_edge(forward);
-            self.set_caret(pos, extend);
+            self.set_caret(self.outside_block(pos, Some(forward)), extend);
             self.upstream = end;
             return;
         }
@@ -1032,7 +1044,7 @@ impl TextField {
             self.boundary(self.caret, unit, forward)
         };
 
-        self.set_caret(target, extend);
+        self.set_caret(self.outside_block(target, Some(forward)), extend);
     }
 
     /// 键入或粘贴 `text`：按 `accept` 过滤后替换选区。
@@ -1114,10 +1126,11 @@ impl TextField {
     /// 返回文字是否发生变化。
     pub fn delete(&mut self, unit: Unit, forward: bool) -> bool {
         if self.caret == self.anchor {
-            self.anchor = match unit {
+            let to = match unit {
                 Unit::Line => self.line_edge(forward).0,
                 _ => self.boundary(self.caret, unit, forward),
             };
+            self.anchor = self.outside_block(to, Some(forward));
         }
 
         self.replace_selection("", false)
@@ -1228,9 +1241,10 @@ impl TextField {
         let old = std::mem::replace(&mut self.text, text);
         Snapshot::push(to, old, self.caret, self.anchor);
         self.history.cleared = false;
-        self.invalidate_geometry();
+        self.text_changed();
         self.caret = caret;
         self.anchor = anchor;
+        self.leave_blocks();
         self.typing = false;
         self.upstream = false;
         self.goal_x = None;
@@ -1273,9 +1287,10 @@ impl TextField {
         };
         buffer.replace_range(from..to, text);
         self.history.cleared = false;
-        self.invalidate_geometry();
+        self.text_changed();
         self.caret = from + text.len();
         self.anchor = self.caret;
+        self.leave_blocks();
         self.typing = typing;
         self.upstream = false;
         self.goal_x = None;

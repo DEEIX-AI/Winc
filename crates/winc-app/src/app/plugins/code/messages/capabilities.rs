@@ -101,6 +101,8 @@ fn limits() -> Json {
         ("spans", number(nodes::MAX_SPANS)),
         ("spanLinks", number(pages::MAX_SPAN_LINKS)),
         ("tooltip", number(nodes::MAX_TOOLTIP)),
+        ("inputBlocks", number(nodes::controls::MAX_BLOCKS)),
+        ("blockTooltip", number(nodes::controls::MAX_BLOCK_TIP)),
         ("listItems", number(nodes::MAX_LIST_ITEMS)),
         ("tabs", number(nodes::MAX_TABS)),
         ("treeItems", number(pages::MAX_TREE_ITEMS)),
@@ -366,7 +368,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("progress", "id kind value text tone bleed"),
                 (
                     "input",
-                    "id label tooltip disabled kind multiline minLines submit placeholder value keys images",
+                    "id label tooltip disabled kind multiline minLines submit placeholder value keys images blocks blocks.text blocks.tooltip",
                 ),
                 ("checkbox", "id label tooltip disabled value toggle"),
                 (
