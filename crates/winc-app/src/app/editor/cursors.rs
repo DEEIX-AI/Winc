@@ -9,7 +9,19 @@ use winc_i18n::t;
 use super::*;
 use crate::app::diff::SelectUnit;
 
+const BRACKET_CONTENTS_SCAN_LIMIT: usize = 20_000;
+
 impl App {
+    /// Returns the range selected by double-clicking at `pos`: the contents of a matched opening
+    /// bracket immediately before `pos`, or the word at `pos`.
+    pub(in crate::app) fn double_click_selection(
+        doc: &mut winc_editor::Document,
+        pos: usize,
+    ) -> (usize, usize) {
+        let bracket = doc.matching_bracket_contents(pos, BRACKET_CONTENTS_SCAN_LIMIT);
+        bracket.unwrap_or_else(|| SelectUnit::Word.around(doc.text(), pos))
+    }
+
     /// 在最上方光标的上一行添加光标（`⌥⌘↑`）；`down` 为真时在最下方光标的下一行添加（`⌥⌘↓`）。
     pub(in crate::app) fn add_cursor_vertically(&mut self, down: bool) {
         let tab_width = self.editor.active_tab_width();
@@ -164,7 +176,11 @@ impl App {
         let Some(doc) = self.text_document() else {
             return;
         };
-        let origin = unit.around(doc.text(), pos);
+        let origin = if unit == SelectUnit::Word {
+            Self::double_click_selection(doc, pos)
+        } else {
+            unit.around(doc.text(), pos)
+        };
         doc.add_selection(Selection::new(origin.0, origin.1));
         self.cursors_changed();
         self.start_text_drag(Drag::Select {

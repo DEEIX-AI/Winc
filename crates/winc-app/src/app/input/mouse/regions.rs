@@ -978,7 +978,7 @@ impl App {
 
         match count {
             2 => {
-                let (a, b) = SelectUnit::Word.around(doc.text(), pos);
+                let (a, b) = Self::double_click_selection(doc, pos);
                 doc.selection = Selection::new(a, b);
                 self.start_text_drag(Drag::Select {
                     unit: SelectUnit::Word,

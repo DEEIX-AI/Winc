@@ -48,6 +48,31 @@ impl Document {
         winc_core::movement::matching_code_bracket(&self.text, self.selection.head, limit, quoted)
     }
 
+    /// Returns the contents range of the opening bracket immediately before `pos`.
+    ///
+    /// Returns `None` when `pos` does not immediately follow an opening bracket or when the bracket
+    /// has no matching closing bracket.
+    pub fn matching_bracket_contents(
+        &mut self,
+        pos: usize,
+        limit: usize,
+    ) -> Option<(usize, usize)> {
+        let open = pos.checked_sub(1)?;
+        let is_open = {
+            let (line, col) = self.text.pos_to_line_col(open);
+            let content = self.text.line_content(line);
+            let slice = content.slice();
+            col < slice.len_chars() && matches!(slice.char(col), '(' | '[' | '{')
+        };
+        if !is_open {
+            return None;
+        }
+        let quoted = self.highlighter.quoted_brackets(&self.text);
+        let (paired_open, close) =
+            winc_core::movement::matching_code_bracket(&self.text, pos, limit, quoted)?;
+        (paired_open == open).then_some((open + 1, close))
+    }
+
     /// 返回括号对缓存的更新提示：第一处可能改动的行，以及未改动后缀在新文档中的起始行。
     ///
     /// 无法确定改动范围时，后缀为 `None`，从第一处可能改动的行起重新分析。

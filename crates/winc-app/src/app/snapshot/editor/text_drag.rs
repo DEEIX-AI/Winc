@@ -46,6 +46,80 @@ fn selected(app: &App) -> (usize, usize) {
     (s.from(), s.to())
 }
 
+fn double_click_at(app: &mut App, at: (f32, f32)) {
+    app.pointer.last_click = None;
+    click(app, at);
+    if let Some(last) = &mut app.pointer.last_click {
+        last.at = std::time::Instant::now();
+    }
+    click(app, at);
+}
+
+fn right_of(app: &App, line: usize, col: usize) -> (f32, f32) {
+    before(app, line, col + 1)
+}
+
+#[test]
+fn double_click_right_of_an_opening_bracket_selects_its_contents() {
+    let cases = [
+        ("foo(bar)", 0, 3, "bar"),
+        ("[1, 2, 3]", 0, 0, "1, 2, 3"),
+        ("{a: 1}", 0, 0, "a: 1"),
+        ("foo(a, (b))", 0, 3, "a, (b)"),
+        ("{\n    a: 1,\n    b: 2\n}", 0, 0, "\n    a: 1,\n    b: 2\n"),
+    ];
+    for (source, line, open, expected) in cases {
+        let mut app = blank_app(false);
+        app.new_file_with_text(source.to_owned(), None);
+        paint(&mut app);
+        let at = right_of(&app, line, open);
+        double_click_at(&mut app, at);
+        let (from, to) = selected(&app);
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.text().substring(from, to), expected, "{source:?}");
+    }
+
+    let mut app = blank_app(false);
+    app.new_file_with_text("foo()".to_owned(), None);
+    paint(&mut app);
+    let at = right_of(&app, 0, 3);
+    double_click_at(&mut app, at);
+    assert_eq!(selected(&app), (4, 4));
+}
+
+#[test]
+fn double_click_keeps_word_selection_when_no_bracket_pair_applies() {
+    let mut app = blank_app(false);
+    app.new_file_with_text("let alpha = 1;".to_owned(), None);
+    paint(&mut app);
+    let at = over(&app, 0, 6);
+    double_click_at(&mut app, at);
+    assert_eq!(selected(&app), (4, 9));
+
+    let mut app = blank_app(false);
+    app.new_file_with_text("foo(1, 2".to_owned(), None);
+    paint(&mut app);
+    let at = right_of(&app, 0, 3);
+    double_click_at(&mut app, at);
+    assert_eq!(selected(&app), (4, 5));
+
+    let mut app = blank_app(false);
+    app.new_file_with_text("[1, 2, 3]".to_owned(), None);
+    paint(&mut app);
+    let at = right_of(&app, 0, 1);
+    double_click_at(&mut app, at);
+    assert_eq!(selected(&app), (1, 2));
+
+    let source = "let s = \"(a\"; f(0);";
+    let mut app = blank_app(false);
+    app.new_file_with_text(source.to_owned(), Some(winc_syntax::detect("a.rs")));
+    paint(&mut app);
+    let open = source.find('(').unwrap();
+    let at = right_of(&app, 0, open);
+    double_click_at(&mut app, at);
+    assert_eq!(selected(&app), (open + 1, open + 2));
+}
+
 /// 同一个折行点，反选应排除前一段的空格，双击选词不能命中下一段。
 #[test]
 fn shift_click_and_double_click_at_a_soft_wrap_use_different_boundaries() {
