@@ -41,6 +41,8 @@ pub enum SettingsPart {
     MarketDetailTab(MarketDetailTab),
     /// 「已安装」右侧详情区的子标签（概览 / 设置 / 快捷键 / 运行记录）。
     InstalledDetailTab(InstalledDetailTab),
+    /// 「已安装」右侧概览中的仓库链接（`owner/repo ↗`），参数为安装列表中的序号。
+    PluginUrl(usize),
     /// 插件设置页中返回插件列表的路径段。
     PluginBack,
     /// 插件设置页标题行中查看说明文件或更新日志的按钮，参数为安装列表中的序号。

@@ -651,6 +651,14 @@ impl App {
         if let Some(&(setting, _)) = link {
             return Some(SettingsPart::Install(setting));
         }
+        if let Some(&(index, _)) = self
+            .hits
+            .plugin_url
+            .as_ref()
+            .filter(|(_, r)| r.contains(x, y))
+        {
+            return Some(SettingsPart::PluginUrl(index));
+        }
         if let Some(link) = self
             .hits
             .reset_links

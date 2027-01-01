@@ -70,6 +70,8 @@ pub(crate) enum ScrollArea {
     Settings,
     /// 设置浮层的分类列表。
     SettingsNav,
+    /// 插件页右侧的详情。
+    PluginDetail,
     /// 终端面板的回滚缓冲。
     Terminal,
     /// Markdown 预览。
@@ -104,7 +106,7 @@ pub(crate) enum ScrollArea {
 
 impl ScrollArea {
     /// 全部区域，遍历时用。浮在其他区域之上的选择面板和查找对话框排在前面，悬停时先匹配。
-    const ALL: [ScrollArea; 36] = [
+    const ALL: [ScrollArea; 37] = [
         ScrollArea::Alert,
         ScrollArea::PluginInput,
         ScrollArea::Picker,
@@ -128,6 +130,7 @@ impl ScrollArea {
         ScrollArea::LogBranches,
         ScrollArea::Settings,
         ScrollArea::SettingsNav,
+        ScrollArea::PluginDetail,
         ScrollArea::Terminal,
         ScrollArea::Markdown,
         ScrollArea::MarkdownTable,
@@ -164,6 +167,7 @@ impl ScrollArea {
             ScrollArea::LogBranches => Some(Scrollbar::LogBranches),
             ScrollArea::Settings => Some(Scrollbar::Settings),
             ScrollArea::SettingsNav => Some(Scrollbar::SettingsNav),
+            ScrollArea::PluginDetail => Some(Scrollbar::PluginDetail),
             ScrollArea::Terminal => Some(Scrollbar::Terminal),
             ScrollArea::Markdown => Some(Scrollbar::Markdown),
             ScrollArea::MarkdownTable => Some(Scrollbar::MarkdownTable),
@@ -415,7 +419,10 @@ impl App {
         let settings = self.settings.open;
         let covered = self.overlays.has_dialog() || self.modal_open();
         let hovered = ScrollArea::ALL.into_iter().find(|&area| {
-            let in_settings = matches!(area, ScrollArea::Settings | ScrollArea::SettingsNav);
+            let in_settings = matches!(
+                area,
+                ScrollArea::Settings | ScrollArea::SettingsNav | ScrollArea::PluginDetail
+            );
             // 窗口内提示框、插件输入/选择对话框与对话框基准面板盖在模态层之上，其滚动条照常响应。
             let modal_dialog = (area == ScrollArea::Alert && self.overlays.alert.is_some())
                 || (area == ScrollArea::PluginInput && self.overlays.plugin_input.is_some());

@@ -164,7 +164,8 @@ impl App {
             // 拖动滚动条时下方的设置项不高亮；滑块在拖动和悬停时加深颜色。
             let hover = match self.pointer.drag {
                 Drag::Scrollbar {
-                    bar: bar @ (Scrollbar::Settings | Scrollbar::SettingsNav),
+                    bar:
+                        bar @ (Scrollbar::Settings | Scrollbar::SettingsNav | Scrollbar::PluginDetail),
                     grab,
                 } => {
                     self.drag_settings_scrollbar(bar, y, grab);
@@ -717,7 +718,7 @@ impl App {
             }
             // 设置浮层打开时已在前面的分支处理，不会执行到此处。
             Drag::Scrollbar {
-                bar: Scrollbar::Settings | Scrollbar::SettingsNav,
+                bar: Scrollbar::Settings | Scrollbar::SettingsNav | Scrollbar::PluginDetail,
                 ..
             } => {}
             Drag::Minimap { from, scroll } => self.drag_minimap(y, from, scroll),

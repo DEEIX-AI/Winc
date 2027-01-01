@@ -1060,6 +1060,15 @@ impl App {
         self.plugins.as_ref()?.catalog.as_ref()?.plugins.get(index)
     }
 
+    /// 返回第 `index` 个已安装插件的来源仓库地址，没有安装记录时返回 `None`。
+    pub(crate) fn installed_plugin_url(&self, index: usize) -> Option<&str> {
+        let plugin = self.plugin_at(index)?;
+        let manifest = plugin.manifest.as_ref().ok()?;
+        (!plugin.development && plugin.owns_values())
+            .then(|| self.state.plugin_source(&manifest.id))?
+            .map(|source| source.url.as_str())
+    }
+
     fn plugin_details(&self, index: usize) -> Option<(String, String, winc_layout::PluginPageRow)> {
         let plugin = self.plugin_at(index)?;
         let current = *self.plugins.as_ref()?.on.get(index)?;
@@ -1126,14 +1135,8 @@ impl App {
                 if !manifest.description.is_empty() {
                     details.push(manifest.description.clone());
                 }
-                if !plugin.development
-                    && plugin.owns_values()
-                    && let Some(source) = self.state.plugin_source(&manifest.id)
-                {
-                    details.push(t!(
-                        "settings-plugin-consent-source",
-                        url = source.url.as_str()
-                    ));
+                if let Some(url) = self.installed_plugin_url(index) {
+                    details.push(t!("settings-plugin-consent-source", url = url));
                 }
                 let secret_titles: Vec<&str> = (manifest.settings.iter())
                     .filter(|setting| setting.is_secret())

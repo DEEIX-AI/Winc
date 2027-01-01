@@ -143,6 +143,7 @@ fn draw_dialog_contents(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsL
     app.hits.setting_issues.clear();
     app.hits.reset_links.clear();
     app.hits.install_links.clear();
+    app.hits.plugin_url = None;
     let search_caret = draw_search(app, frame, layout);
     frame.within(layout.nav_body, |frame| draw_nav(app, frame, layout));
     // 分类放不下时，列表右侧的滚动条与正文的相同：滚动时或鼠标移到右边缘时显示。
