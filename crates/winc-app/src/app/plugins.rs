@@ -1392,6 +1392,9 @@ impl App {
         }
         let id = approval.id.clone();
         let enabling = change.is_none().then(|| approval.folder.clone());
+        if matches!(change, Some((_, false))) {
+            self.link.shared.plugin_exits.borrow_mut().terminate(&id);
+        }
         self.update_state(move |state| {
             if let Some((permission, grant)) = &change {
                 state.set_plugin_grant(

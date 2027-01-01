@@ -1359,18 +1359,11 @@ impl App {
                         due(idle);
                         continue;
                     }
-                    if let Some(peer) = &process.peer {
-                        if !peer.send(messages::notification(
-                            "winc/exit",
-                            Json::Object(BTreeMap::new()),
-                        )) {
-                            failed.push(id.clone());
-                            continue;
-                        }
-                        peer.close();
+                    if let Some(until) = process.request_exit(now + EXIT_GRACE) {
+                        due(until);
+                    } else {
+                        failed.push(id.clone());
                     }
-                    process.phase = Phase::Exiting(now + EXIT_GRACE);
-                    due(now + EXIT_GRACE);
                 }
                 Phase::Exiting(until) if now >= until => {
                     terminated.push(id.clone());

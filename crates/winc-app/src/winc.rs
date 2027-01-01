@@ -316,6 +316,7 @@ pub struct Shared {
     /// 各窗口中尚未保存的插件文件页面所属插件；每处理完一个事件刷新一次。
     dirty_plugin_pages: RefCell<Vec<(WindowKey, String)>>,
     pending_plugin_fs: PendingPluginFs,
+    pub(crate) plugin_exits: RefCell<crate::app::plugins::code::PluginExits>,
     /// 正在执行目录替换/删除的插件及其引用计数，期间禁止重新启动进程。
     fs_locked_plugins: RefCell<std::collections::HashMap<String, usize>>,
     /// 窗口的个数（含关着、等着从程序坞叫回来的窗口）。
@@ -768,6 +769,9 @@ impl Winc {
             slot.app.finish_waiting();
         }
         let exit = self.advance_quit();
+        if self.left_screen {
+            return (Vec::new(), exit);
+        }
         self.refresh_shared();
         // 菜单栏的命令菜单随当前窗口的键位、语言和模块开关变化，菜单项的快捷键让出当前窗口
         // 中由键位表处理的按键。

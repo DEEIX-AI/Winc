@@ -6,6 +6,9 @@ use winit::event_loop::ControlFlow;
 
 impl ApplicationHandler<Envelope> for Winc {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.left_screen {
+            return;
+        }
         for slot in &mut self.windows {
             if !slot.app.window.hidden {
                 slot.app.resumed(event_loop);
@@ -17,6 +20,9 @@ impl ApplicationHandler<Envelope> for Winc {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, envelope: Envelope) {
         match envelope.event {
+            // 语言服务器由各窗口共用：取出事件后在收尾时交给各窗口。
+            UserEvent::Lsp(wake) => self.shared.lsp.borrow_mut().drain(Some(wake)),
+            _ if self.left_screen => return,
             UserEvent::Launched(launch, answer) => self.launched(event_loop, *launch, answer),
             UserEvent::Opened(targets) => self.opened(event_loop, targets),
             // 程序坞菜单在别的应用位于前台时也能用，新建后还要把窗口切到前台。
@@ -80,8 +86,6 @@ impl ApplicationHandler<Envelope> for Winc {
                     slot.app.set_window_controls(controls.clone());
                 }
             }
-            // 语言服务器由各窗口共用：取出事件后在收尾时交给各窗口。
-            UserEvent::Lsp(wake) => self.shared.lsp.borrow_mut().drain(Some(wake)),
             UserEvent::LspInstallChecked(result) => self.lsp_install_checked(envelope.to, &result),
             UserEvent::PluginCommandFinished(done) => {
                 self.plugin_command_finished(event_loop, envelope.to, done);
@@ -146,6 +150,9 @@ impl ApplicationHandler<Envelope> for Winc {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.left_screen {
+            return;
+        }
         let Some(key) = self.key_of(id) else {
             return;
         };
@@ -179,8 +186,18 @@ impl ApplicationHandler<Envelope> for Winc {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let wake = self.next_wake();
-        let ask = self.windows.iter().any(|slot| slot.app.asks_before_quit());
+        let wake = if self.left_screen {
+            None
+        } else {
+            self.next_wake()
+        };
+        let plugins = self.shared.plugin_exits.borrow_mut().tick(Instant::now());
+        if self.left_screen && plugins.is_none() && !self.shared.lsp.borrow().running() {
+            event_loop.exit();
+            return;
+        }
+        let wake = wake.into_iter().chain(plugins).min();
+        let ask = plugins.is_some() || self.windows.iter().any(|slot| slot.app.asks_before_quit());
         self.shared.ask_on_quit.store(ask, Ordering::Relaxed);
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -188,6 +205,7 @@ impl ApplicationHandler<Envelope> for Winc {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         // 隐藏窗口时已经记过现场的不再写入：其间启动的新进程可能已经更新状态文件。
         if !self.left_screen {
+            self.stop_plugins_for_quit();
             self.record_exit();
         }
         winc_backend::remote::stop_port_forwards();

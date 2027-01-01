@@ -458,7 +458,40 @@ fn detached_page_edits_survive_exit_and_pending_discard() {
     assert_eq!(app.plugin_page(tab).unwrap().inputs[0].field.text(), "汉字");
 }
 
-fn pipes() -> (Launch, std::io::PipeWriter) {
+/// 两个窗口的进程各收到一次退出通知，输入关闭后共用同一截止时刻。
+#[test]
+fn quitting_shares_one_deadline_across_plugin_windows() {
+    use std::io::Read;
+
+    let mut winc = crate::winc::Winc::new(None, None);
+    let mut inputs = Vec::new();
+    for _ in 0..2 {
+        let mut app = running();
+        let (input, writer) = std::io::pipe().unwrap();
+        let (launch, stdout) = pipes(writer);
+        let peer =
+            Peer::start_with(launch, messages::MAX_MESSAGE, |_| unreachable!(), || {}).unwrap();
+        process(&mut app).peer = Some(peer);
+        inputs.push((input, stdout));
+        winc.add_detached(app);
+    }
+
+    let key = winc.keys()[0];
+    winc.app(key).request_quit();
+    let now = Instant::now();
+    assert!(!winc.settle_for_test().1);
+    for (input, _) in &mut inputs {
+        let mut frames = String::new();
+        input.read_to_string(&mut frames).unwrap();
+        assert_eq!(frames.matches("winc/exit").count(), 1);
+    }
+    let shared = &winc.app(key).link.shared;
+    let until = shared.plugin_exits.borrow_mut().tick(now).unwrap();
+    assert!(shared.plugin_exits.borrow_mut().tick(until).is_none());
+    assert!(winc.settle_for_test().1);
+}
+
+fn pipes(stdin: impl std::io::Write + Send + 'static) -> (Launch, std::io::PipeWriter) {
     use std::io;
     use winc_lsp::{Control, Exit, Spawned};
 
@@ -482,7 +515,7 @@ fn pipes() -> (Launch, std::io::PipeWriter) {
     let (stdout, writer) = io::pipe().unwrap();
     let (stderr, _) = io::pipe().unwrap();
     let launch = Launch::Spawned(Spawned {
-        stdin: Box::new(io::sink()),
+        stdin: Box::new(stdin),
         stdout: Box::new(stdout),
         stderr: Box::new(stderr),
         control: Box::new(Pipes),
@@ -493,7 +526,7 @@ fn pipes() -> (Launch, std::io::PipeWriter) {
 /// 最后一帧开始解码时，管道中的前序消息均已入队。
 fn queued(app: &mut App, reply: &str, dirty: &str) -> std::io::PipeWriter {
     use std::io::Write;
-    let (launch, mut writer) = pipes();
+    let (launch, mut writer) = pipes(std::io::sink());
     let (done, ready) = std::sync::mpsc::channel();
     let source = app.plugins.as_ref().unwrap().code.source.clone();
     let peer = Peer::start_with(

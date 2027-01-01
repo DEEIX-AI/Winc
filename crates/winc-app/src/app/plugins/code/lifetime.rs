@@ -6,7 +6,73 @@ use crate::app::plugins::pages::Editing;
 
 pub(super) const MAX_CRASHES: usize = 256;
 
+/// 已从窗口移出的连接只保留到进程退出或宽限期结束。
+#[derive(Default)]
+pub(crate) struct PluginExits {
+    peers: Vec<(String, Peer<messages::Parsed>, Instant)>,
+    quit: Option<Instant>,
+}
+
+impl std::fmt::Debug for PluginExits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginExits")
+            .field("count", &self.peers.len())
+            .field("quit", &self.quit)
+            .finish()
+    }
+}
+
+impl PluginExits {
+    /// 全部窗口和在途启动共用同一个截止时刻。
+    pub(crate) fn begin_quit(&mut self) {
+        self.quit.get_or_insert_with(|| Instant::now() + EXIT_GRACE);
+    }
+
+    /// 进程结束时由连接唤醒事件循环。到期释放连接会终止仍在运行的进程。
+    pub(crate) fn tick(&mut self, now: Instant) -> Option<Instant> {
+        let mut wake = self.quit.filter(|&at| now < at && launching_plugins());
+        self.peers.retain(|(_, peer, until)| {
+            if peer.ended() || now >= *until {
+                return false;
+            }
+            wake = Some(wake.map_or(*until, |at| at.min(*until)));
+            true
+        });
+        wake
+    }
+
+    /// 在撤权或替换目录前一并终止已离开窗口的进程。
+    pub(crate) fn terminate(&mut self, plugin: &str) -> Vec<winc_lsp::ExitHandle> {
+        self.peers
+            .extract_if(.., |(id, _, _)| id == plugin)
+            .map(|(_, peer, _)| peer.exit_handle())
+            .collect()
+    }
+}
+
 impl Process {
+    /// 通知进程退出并关闭输入。已经请求退出的进程沿用较早的截止时刻。
+    pub(super) fn request_exit(&mut self, until: Instant) -> Option<Instant> {
+        if let Phase::Exiting(at) = self.phase {
+            return Some(at.min(until));
+        }
+        if self.phase != Phase::Running {
+            return None;
+        }
+        if let Some(peer) = &self.peer {
+            if !peer.send(messages::notification(
+                "winc/exit",
+                Json::Object(BTreeMap::new()),
+            )) {
+                return None;
+            }
+            peer.close();
+        }
+        self.phase = Phase::Exiting(until);
+        self.revoke();
+        Some(until)
+    }
+
     /// 同步撤销授权并发出终止信号，容器交给后台回收。
     fn stop(&mut self) {
         self.phase = Phase::Failed;
@@ -349,12 +415,21 @@ impl App {
         let mut usage = Vec::new();
         let mut terminals = Vec::new();
         let mut plugins_stopped = Vec::new();
+        let mut exits = self.link.shared.plugin_exits.borrow_mut();
+        let deadline = exits.quit.unwrap_or_else(|| Instant::now() + EXIT_GRACE);
         for (id, process) in &mut plugins.code.running {
-            process.stop();
+            if let Some(until) = process.request_exit(deadline) {
+                if let Some(peer) = process.peer.take() {
+                    exits.peers.push((id.clone(), peer, until));
+                }
+            } else {
+                process.stop();
+            }
             plugins_stopped.push(id.clone());
             terminals.extend(process.terminals.handles());
             usage.extend(plugins.pages.release_assets(id));
         }
+        drop(exits);
         let mut code = std::mem::take(&mut plugins.code);
         code.saving.clear();
         if !code.running.is_empty()

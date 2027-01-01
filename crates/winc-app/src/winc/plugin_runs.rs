@@ -74,11 +74,12 @@ impl Winc {
         let fs_ops = std::mem::take(&mut *self.shared.pending_plugin_fs.0.borrow_mut());
         for (from, plugin, work) in fs_ops {
             self.shared.lock_plugin_fs(&plugin);
-            let handles: Vec<winc_lsp::ExitHandle> = self
-                .windows
-                .iter_mut()
-                .filter_map(|slot| slot.app.stop_code_plugin_for_fs(&plugin))
-                .collect();
+            let mut handles = self.shared.plugin_exits.borrow_mut().terminate(&plugin);
+            handles.extend(
+                self.windows
+                    .iter_mut()
+                    .filter_map(|slot| slot.app.stop_code_plugin_for_fs(&plugin)),
+            );
             let proxy = from
                 .and_then(|key| self.windows.iter().find(|slot| slot.key == key))
                 .or_else(|| self.windows.first())
