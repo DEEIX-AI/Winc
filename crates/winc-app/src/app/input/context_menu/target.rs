@@ -28,6 +28,8 @@ pub enum MenuTarget {
     PluginNotes(std::sync::Arc<crate::app::plugins::code::NoteMenu>),
     /// 插件页面中节点的右键菜单。
     PageNode(std::sync::Arc<crate::app::plugins::page_input::NodeMenu>),
+    /// 插件页面中链接的地址，以及该处原有的页面菜单。
+    PageLink(std::sync::Arc<str>, Option<Box<MenuTarget>>),
     /// 插件列表顶部的「添加插件」菜单。
     InstallPlugin,
     /// 插件列表顶部的分类筛选菜单。
@@ -299,6 +301,14 @@ pub enum MenuTarget {
 }
 
 impl MenuTarget {
+    /// 链接的菜单返回该处原有的页面菜单，其余返回自身。
+    pub(super) fn page_menu(&self) -> &Self {
+        match self {
+            Self::PageLink(_, Some(menu)) => menu,
+            _ => self,
+        }
+    }
+
     /// 记录弹出菜单时的编辑目标；只读预览的选区独立于文档。
     pub(in crate::app) fn markdown(app: &App, link: Option<MarkdownMenuLink>) -> Option<Self> {
         let stamp = DocStamp::of(app)?;

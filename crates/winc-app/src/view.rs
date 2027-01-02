@@ -64,6 +64,7 @@ use fields::*;
 use find_bar::{draw_match, draw_search};
 use overlays::{draw_conflict, draw_goto, draw_notice_stack, draw_picker};
 use status::draw_status;
+pub(crate) use tooltip::tip_address;
 use workspace::sidebar::{
     draw_sidebar, draw_sidebar_button, draw_tree_overflow, draw_tree_overflow_closing,
     tree_overflow,

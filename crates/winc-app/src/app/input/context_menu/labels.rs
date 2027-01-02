@@ -26,8 +26,8 @@ impl App {
         match command {
             MenuCommand::SearchTool(tool) => MenuLabel::plain(self.panel_tool_label(tool)),
             MenuCommand::PageOption(i) => {
-                let target = self.overlays.context_menu.as_ref().map(|menu| &menu.target);
-                match target {
+                let menu = self.overlays.context_menu.as_ref();
+                match menu.map(|menu| menu.target.page_menu()) {
                     Some(MenuTarget::PreviewProviders(_, options, _)) => {
                         MenuLabel::plain(options.get(i).map_or("", |(_, s)| s.as_str()))
                     }

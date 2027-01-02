@@ -25,7 +25,7 @@ impl App {
         {
             return;
         }
-        let Some(menu) = self.overlays.context_menu.take() else {
+        let Some(mut menu) = self.overlays.context_menu.take() else {
             return;
         };
         // 弹出菜单的按钮在菜单关掉以后放开。
@@ -42,6 +42,15 @@ impl App {
             return;
         }
 
+        if let MenuTarget::PageLink(url, page) = menu.target {
+            if command == MenuCommand::CopyLinkUrl {
+                return self.set_clipboard(url.to_string(), false);
+            }
+            let Some(page) = page else {
+                return;
+            };
+            menu.target = *page;
+        }
         if command.runs_in_plugins() {
             return self.run_plugin_menu_item(menu, command);
         }
@@ -91,6 +100,7 @@ impl App {
                     self.plugin_note_chosen(&notes, index);
                 }
             }
+            MenuTarget::PageLink(..) => {}
             MenuTarget::PageNode(menu) => {
                 if let MenuCommand::PageOption(index) = command {
                     self.page_menu_chosen(&menu, index);

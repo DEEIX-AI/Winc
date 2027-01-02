@@ -309,6 +309,14 @@ pub(super) fn page_options(count: usize) -> Vec<MenuEntry> {
         .collect()
 }
 
+/// 在页面菜单 `entries` 之前加上「复制链接地址」，原有的菜单项以分隔线隔开。
+pub(super) fn add_page_link(entries: &mut Vec<MenuEntry>) {
+    if !entries.is_empty() {
+        entries.insert(0, MenuEntry::Separator);
+    }
+    entries.insert(0, MenuEntry::Item(MenuCommand::CopyLinkUrl, true));
+}
+
 /// 按分组组织页面下拉框选项：同组归并到同一分组标题下（按首次出现顺序），保留原始选项序号。
 pub(super) fn page_grouped_options(
     count: usize,
