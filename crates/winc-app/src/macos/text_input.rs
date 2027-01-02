@@ -4,6 +4,9 @@
 //! 替换随后按键事件中的文字。`winit` 在提交标记文本后把下一次按键视为输入法按键，不再派发：
 //! 提交发生在按键以外（离开窗口、点选候选词）时复位输入状态；按键中提交以后，带 `⌘` 或 `⌃` 的
 //! 按键仍作为快捷键派发。
+//!
+//! 输入法停用时 `winit` 不把按键交给它，它却仍收到修饰键的变化，会把 `⇧` 与字母的组合看作单按
+//! `⇧` 而切换中英文。此时带 `⇧` 的按键也交给输入法看到，其结果全部丢弃。
 
 mod touch;
 
@@ -25,6 +28,7 @@ use crate::winc::WindowProxy;
 type InsertText = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, NSRange);
 type KeyDown = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
 type DoCommand = extern "C-unwind" fn(*mut AnyObject, Sel, Sel);
+type SetMarked = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, NSRange, NSRange);
 type SelectedRange = extern "C-unwind" fn(*mut AnyObject, Sel) -> NSRange;
 type Substring = extern "C-unwind" fn(*mut AnyObject, Sel, NSRange, *mut NSRange) -> *mut AnyObject;
 type FirstRect = extern "C-unwind" fn(*mut AnyObject, Sel, NSRange, *mut NSRange) -> CGRect;
@@ -34,6 +38,7 @@ struct Originals {
     insert_text: InsertText,
     key_down: KeyDown,
     do_command: DoCommand,
+    set_marked: SetMarked,
     selected_range: SelectedRange,
     substring: Substring,
     first_rect: FirstRect,
@@ -50,6 +55,8 @@ pub struct InputContext {
     /// 首次查询前只保存视图坐标，窗口跨屏移动后仍以查询时所在的屏幕为准。
     initial_area: Cell<Option<CGRect>>,
     use_native_area: Cell<bool>,
+    /// 输入法是否已停用（`Window::set_ime_allowed`）。
+    disabled: Cell<bool>,
     touches: RefCell<Vec<Retained<AnyObject>>>,
 }
 
@@ -75,6 +82,11 @@ impl InputContext {
         true
     }
 
+    /// 与 `Window::set_ime_allowed` 一同调用。
+    pub fn set_allowed(&self, allowed: bool) {
+        self.disabled.set(!allowed);
+    }
+
     /// 按事件更新，连续按键之间可能还没有重绘。
     pub fn update(&self, editor: Option<(&Rope, Selection)>) {
         let mut current = self.editor.borrow_mut();
@@ -92,6 +104,8 @@ thread_local! {
     /// 内容视图地址对应的输入上下文，窗口关闭后自动失效。
     static WINDOWS: RefCell<Vec<(usize, Weak<InputContext>)>> = const { RefCell::new(Vec::new()) };
     static KEY: RefCell<Option<KeyInput>> = const { RefCell::new(None) };
+    /// 正在把按键交给已停用的输入法，丢弃它的结果（见 [`show_shifted_key`]）。
+    static DISCARD: Cell<bool> = const { Cell::new(false) };
 }
 
 /// 一次 `keyDown:` 内输入法的处理结果。嵌套派发时各次按键分别保存。
@@ -150,6 +164,7 @@ fn register(view: &AnyObject, window: &AnyObject, proxy: Option<WindowProxy>) ->
         editor: RefCell::default(),
         initial_area: Cell::default(),
         use_native_area: Cell::new(!matches!(ORIGINALS.get(), Some(Some(_)))),
+        disabled: Cell::default(),
         touches: RefCell::default(),
     });
     WINDOWS.with_borrow_mut(|windows| {
@@ -181,6 +196,7 @@ fn install(class: &AnyClass) {
         let insert = method(sel!(insertText:replacementRange:))?;
         let key = method(sel!(keyDown:))?;
         let command = method(sel!(doCommandBySelector:))?;
+        let marked = method(sel!(setMarkedText:selectedRange:replacementRange:))?;
         let selected = method(sel!(selectedRange))?;
         let substring = method(sel!(attributedSubstringForProposedRange:actualRange:))?;
         let rect = method(sel!(firstRectForCharacterRange:actualRange:))?;
@@ -194,6 +210,8 @@ fn install(class: &AnyClass) {
             let key = ffi::method_setImplementation(key, transmute::<KeyDown, Imp>(key_down))?;
             let command =
                 ffi::method_setImplementation(command, transmute::<DoCommand, Imp>(do_command))?;
+            let marked =
+                ffi::method_setImplementation(marked, transmute::<SetMarked, Imp>(set_marked))?;
             let selected = ffi::method_setImplementation(
                 selected,
                 transmute::<SelectedRange, Imp>(selected_range),
@@ -211,6 +229,7 @@ fn install(class: &AnyClass) {
                 insert_text: transmute::<Imp, InsertText>(insert),
                 key_down: transmute::<Imp, KeyDown>(key),
                 do_command: transmute::<Imp, DoCommand>(command),
+                set_marked: transmute::<Imp, SetMarked>(marked),
             })
         }
     });
@@ -411,7 +430,13 @@ extern "C-unwind" fn key_down(this: *mut AnyObject, cmd: Sel, event: *mut AnyObj
             flags
         })
     };
-    let outer = KEY.replace(Some(KeyInput::new(flags)));
+    let input = KeyInput::new(flags);
+    if input.modifiers == ModifiersState::SHIFT
+        && client(this).is_some_and(|client| client.disabled.get())
+    {
+        show_shifted_key(this, event);
+    }
+    let outer = KEY.replace(Some(input));
     (originals().key_down)(this, cmd, event);
     // 组字结束后同一按键还可能直接插入标点，此时 winit 不一定派发键盘事件。
     if let Some(key) = KEY.replace(outer)
@@ -420,6 +445,34 @@ extern "C-unwind" fn key_down(this: *mut AnyObject, cmd: Sel, event: *mut AnyObj
         && !key.command
     {
         send_text(this, key.inserted);
+    }
+}
+
+/// 把按键 `event` 交给已停用的输入法，不采用它的结果，并取消由此开始的组字。
+fn show_shifted_key(view: *mut AnyObject, event: *mut AnyObject) {
+    let outer = DISCARD.replace(true);
+    // SAFETY: 主线程调用公开的 AppKit 方法，参数和返回类型与声明一致，`view` 是有效的内容视图，
+    // `event` 是有效的按键事件。向空的输入上下文发送消息前先判空。
+    unsafe {
+        let context: *mut AnyObject = msg_send![view, inputContext];
+        if let Some(context) = context.as_ref() {
+            let _: Bool = msg_send![context, handleEvent: event];
+            let () = msg_send![context, discardMarkedText];
+        }
+    }
+    DISCARD.set(outer);
+}
+
+/// 实现 `- setMarkedText:selectedRange:replacementRange:`：输入法停用时不开始组字。
+extern "C-unwind" fn set_marked(
+    this: *mut AnyObject,
+    cmd: Sel,
+    text: *mut AnyObject,
+    selected: NSRange,
+    range: NSRange,
+) {
+    if client(this).is_none_or(|client| !client.disabled.get()) {
+        (originals().set_marked)(this, cmd, text, selected, range);
     }
 }
 
@@ -440,6 +493,9 @@ extern "C-unwind" fn insert_text(
     text: *mut AnyObject,
     range: NSRange,
 ) {
+    if DISCARD.get() {
+        return;
+    }
     // SAFETY: `AppKit` 在主线程调用本方法，`this` 是有效的内容视图，`text` 是 NSString 或
     // NSAttributedString；字符串由 `rust_string` 立即拷贝。
     let (marked, string) = unsafe {
@@ -485,6 +541,9 @@ extern "C-unwind" fn insert_text(
 ///
 /// 同一次按键中刚提交标记文本、按键带 `⌘` 或 `⌃` 时，先复位输入状态，使按键作为快捷键派发。
 extern "C-unwind" fn do_command(this: *mut AnyObject, cmd: Sel, selector: Sel) {
+    if DISCARD.get() {
+        return;
+    }
     if KEY.with_borrow_mut(|slot| {
         slot.as_mut().is_some_and(|key| {
             key.command = true;

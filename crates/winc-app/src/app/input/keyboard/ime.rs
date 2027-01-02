@@ -506,6 +506,10 @@ impl App {
             && let Some(window) = &self.window.handle
         {
             window.set_ime_allowed(allowed);
+            #[cfg(target_os = "macos")]
+            if let Some(context) = &self.ime.context {
+                context.set_allowed(allowed);
+            }
             #[cfg(windows)]
             if allowed {
                 crate::windows::reactivate_ime_context(window);
