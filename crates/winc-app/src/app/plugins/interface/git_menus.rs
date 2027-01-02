@@ -151,15 +151,22 @@ impl App {
             }
             // 选中多个文件时菜单作用于整个选区，插件菜单项只作用于一个文件，不列出。
             MenuTarget::CommitFile(..) if self.commit_multi_selected() => return None,
-            MenuTarget::CommitFile(path, _) => {
-                let mut entries = self.git.status.iter().flat_map(|s| &s.entries);
-                let entry = entries.find(|e| e.path == *path)?;
+            MenuTarget::CommitFile(repo_root, paths) => {
+                let [path] = paths.as_slice() else {
+                    return None;
+                };
+                let staged = self.status_in(repo_root, |s| {
+                    s.entries
+                        .iter()
+                        .find(|e| e.path == *path)
+                        .map(|e| e.staged.is_some())
+                })??;
                 let object = GitObject::Change {
                     file: path.clone(),
                     commit: None,
-                    staged: Some(entry.staged.is_some()),
+                    staged: Some(staged),
                 };
-                (root()?, object)
+                (repo_root.clone(), object)
             }
             MenuTarget::LogFile(_, path) => {
                 let view = self.log_view()?;
@@ -224,5 +231,51 @@ mod tests {
             .plugin_git_target(&all, &MenuTarget::TagOps(0), &[], &[], &snapshot)
             .unwrap();
         assert!(matches!(target.object, GitObject::Tag(ref name) if name == "v1.0"));
+    }
+
+    #[test]
+    fn commit_file_menu_resolves_single_change_and_rejects_multi() {
+        use winc_editor::git::{Change, Entry, Status};
+
+        let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
+        let repo = PathBuf::from("/repo");
+        let file = repo.join("src/main.rs");
+        app.git.root = Some(repo.clone());
+        app.git.status = Some(Status {
+            entries: vec![Entry {
+                path: file.clone(),
+                from: None,
+                staged: Some(Change::Modified),
+                unstaged: None,
+                is_dir: false,
+                is_submodule: false,
+            }],
+            ..Default::default()
+        });
+        let mut all = Contributions::default();
+        all.interface.menu_locations[MenuLocation::Change as usize].push(0);
+
+        let single = MenuTarget::CommitFile(repo.clone(), vec![file.clone()]);
+        let target = app
+            .plugin_git_target(&all, &single, &[], &[], &[])
+            .expect("single change target");
+        assert_eq!(target.repository, repo);
+        assert_eq!(
+            target.object,
+            GitObject::Change {
+                file: file.clone(),
+                commit: None,
+                staged: Some(true),
+            }
+        );
+
+        let multi = MenuTarget::CommitFile(repo, vec![file.clone(), file]);
+        assert!(app.plugin_git_target(&all, &multi, &[], &[], &[]).is_none());
+
+        let unknown = MenuTarget::CommitFile(PathBuf::from("/missing"), vec![PathBuf::from("a")]);
+        assert!(
+            app.plugin_git_target(&all, &unknown, &[], &[], &[])
+                .is_none()
+        );
     }
 }
