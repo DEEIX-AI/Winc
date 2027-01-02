@@ -129,7 +129,11 @@ impl App {
 #[derive(Clone)]
 pub(super) enum Operation {
     Render(Arc<PageTree>),
-    Update(String, Option<Arc<PageNode>>, bool),
+    Update(
+        String,
+        Option<Arc<PageNode>>,
+        Option<crate::app::plugins::pages::PageWidth>,
+    ),
     Title(String),
     Input {
         id: String,
@@ -277,7 +281,7 @@ impl Broadcast {
 
     /// 按组创建新树，旧树在各标签完成切换前仍可读取。
     fn prepare(&mut self, work: &mut Work) {
-        let Operation::Update(id, node, wide) = &mut self.operation else {
+        let Operation::Update(id, node, width) = &mut self.operation else {
             return;
         };
         let Some((tree, _)) = self.groups.last() else {
@@ -309,7 +313,11 @@ impl Broadcast {
             .unwrap_or_else(|| Arc::from(id));
         let result = Arc::make_mut(&mut tree).publish(id, node.clone());
         debug_assert!(result.is_ok());
-        Arc::make_mut(&mut tree).wide |= *wide;
+        if let Some(width) = *width {
+            let tree = Arc::make_mut(&mut tree);
+            // 延续原 `wide |= *wide` 的只扩不缩语义：`winc/update` 仅在给出更宽档位时扩宽。
+            tree.width = tree.width.max(width);
+        }
         self.ready = Some(Delivery {
             tree,
             docs,

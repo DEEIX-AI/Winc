@@ -148,7 +148,7 @@ fn draw_failed(
     area: Rect,
 ) {
     let panel = app.plugin_page(doc).is_some_and(|p| p.panel);
-    let (left, width) = page_column(area, false, panel);
+    let (left, width) = page_column(area, crate::app::plugins::pages::PageWidth::Standard, panel);
     let (pad_top, _) = app.plugin_page(doc).map_or((0.0, 0.0), page_pad);
     let message = failure_label(app, frame, doc, message, width);
     let row = Rect::new(left, area.y + pad_top, width, 20.0);

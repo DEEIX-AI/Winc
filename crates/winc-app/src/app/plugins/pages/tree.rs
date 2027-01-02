@@ -808,13 +808,38 @@ impl PageNode {
     }
 }
 
+/// 插件页面的宽度档位。
+/// 变体声明顺序代表宽度递增（`Standard < Wide < Full`），供 `winc/update` 取较宽值。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub(crate) enum PageWidth {
+    /// 标准正文宽度。
+    #[default]
+    Standard,
+    /// 宽版（1200 逻辑像素）。
+    Wide,
+    /// 铺满可视区域（保留左右留白）。
+    Full,
+}
+
+impl PageWidth {
+    /// 按协议字段 `width` 读取宽度档位，未提供或值未知时为 `None`。
+    pub(crate) fn parse(value: Option<&winc_config::Json>) -> Option<Self> {
+        match value?.as_str()? {
+            "standard" => Some(Self::Standard),
+            "wide" => Some(Self::Wide),
+            "full" => Some(Self::Full),
+            _ => None,
+        }
+    }
+}
+
 /// 页面的内容：顶层节点、标识索引、散列和版本号。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PageTree {
     /// 顶层的节点，自上而下排列。
     pub roots: Nodes,
-    /// 是否使用宽正文列。
-    pub wide: bool,
+    /// 正文列宽度档位。
+    pub width: PageWidth,
     /// 选中文字的右键菜单中附加的菜单项：标识和文字。
     pub selection_menu: Arc<[(String, String)]>,
     /// 内容的版本号，每棵新的或改过的树各不相同，布局据此判断是否重排。
@@ -834,7 +859,7 @@ impl PageTree {
     pub(crate) fn new(roots: Vec<PageNode>) -> Self {
         let mut tree = Self {
             roots: roots.into(),
-            wide: false,
+            width: PageWidth::Standard,
             selection_menu: Arc::default(),
             revision: 0,
             animated: false,
@@ -863,7 +888,7 @@ impl PageTree {
     /// 仅在比对整页渲染结果时合并顶层散列。
     pub(in crate::app::plugins) fn hash(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
-        self.wide.hash(&mut hasher);
+        self.width.hash(&mut hasher);
         self.selection_menu.hash(&mut hasher);
         self.roots.hash(&mut hasher);
         hasher.finish()

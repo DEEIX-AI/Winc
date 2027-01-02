@@ -339,8 +339,8 @@ pub(super) enum Inbound {
         id: String,
         /// 通过完整校验的新节点。
         node: Option<Box<PageNode>>,
-        /// 是否将正文列改为宽列。
-        wide: bool,
+        /// 可选的正文列宽度档位。
+        width: Option<crate::app::plugins::pages::PageWidth>,
     },
     /// 放入键为 `key` 的图片，`blob` 为 `None` 时删除这个键的图片。
     PutImage {
@@ -654,7 +654,8 @@ fn render(params: &Json, icons: &PageIcons) -> Result<Inbound, Reason> {
     if !tree.valid_views() {
         return Err(bad("nodes"));
     }
-    tree.wide = params.get("width").and_then(Json::as_str) == Some("wide");
+    tree.width =
+        crate::app::plugins::pages::PageWidth::parse(params.get("width")).unwrap_or_default();
     tree.selection_menu = match params.get("selectionMenu") {
         None | Some(Json::Null) => Arc::default(),
         Some(items) => (items.as_array())
@@ -699,7 +700,7 @@ fn update(params: &Json, icons: &PageIcons) -> Result<Inbound, Reason> {
         )),
     };
     Ok(Inbound::Update {
-        wide: params.get("width").and_then(Json::as_str) == Some("wide"),
+        width: crate::app::plugins::pages::PageWidth::parse(params.get("width")),
         page: page.to_owned(),
         tab,
         id: id.to_owned(),

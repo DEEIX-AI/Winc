@@ -32,7 +32,7 @@ pub(super) fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, 
     };
     let (tree, sidebar) = (Arc::clone(tree), page.sidebar || page.section);
     let docked = page.docked();
-    let (left, width) = page_column(area, tree.wide, page.panel);
+    let (left, width) = page_column(area, tree.width, page.panel);
     let (pad_top, pad_bottom) = page_pad(page);
     let mut bars = cached
         .as_mut()

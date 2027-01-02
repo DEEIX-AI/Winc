@@ -814,14 +814,14 @@ impl App {
                 tab,
                 id,
                 node,
-                wide,
+                width,
             } => {
                 let removal = node.is_none();
                 self.broadcast(
                     plugin,
                     page,
                     tab,
-                    Operation::Update(id, node.map(Arc::from), wide),
+                    Operation::Update(id, node.map(Arc::from), width),
                     bytes,
                     work,
                 );

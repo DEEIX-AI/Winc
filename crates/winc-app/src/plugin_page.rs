@@ -723,15 +723,24 @@ pub(crate) struct PageLayout {
 }
 
 /// 返回页面区域 `area` 中正文列的左边和宽度（逻辑像素）。
-pub(crate) fn page_column(area: Rect, wide: bool, panel: bool) -> (f32, f32) {
+pub(crate) fn page_column(
+    area: Rect,
+    page_width: crate::app::plugins::pages::PageWidth,
+    panel: bool,
+) -> (f32, f32) {
+    use crate::app::plugins::pages::PageWidth;
     let pad = if !panel && area.w >= 600.0 {
         SIDE_PAD
     } else {
         SIDE_PAD_NARROW
     };
-    let width = (area.w - pad * 2.0)
-        .clamp(1.0, if wide || panel { 1200.0 } else { MAX_WIDTH })
-        .floor();
+    let max = match page_width {
+        PageWidth::Full => f32::MAX,
+        PageWidth::Wide => 1200.0,
+        PageWidth::Standard if panel => 1200.0,
+        PageWidth::Standard => MAX_WIDTH,
+    };
+    let width = (area.w - pad * 2.0).clamp(1.0, max).floor();
     let left = (area.x + (area.w - width) / 2.0).round();
     (left, width)
 }
@@ -1209,5 +1218,22 @@ impl PageLayouts {
             .rev()
             .find(|layout| layout.doc == doc && layout.background.is_none())
             .or_else(|| self.entries.iter().rev().find(|layout| layout.doc == doc))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::plugins::pages::PageWidth;
+
+    #[test]
+    fn page_column_respects_standard_wide_and_full_widths() {
+        let area = Rect::new(0.0, 0.0, 2000.0, 800.0);
+        let (_, standard) = page_column(area, PageWidth::Standard, false);
+        let (_, wide) = page_column(area, PageWidth::Wide, false);
+        let (_, full) = page_column(area, PageWidth::Full, false);
+        assert_eq!(standard, MAX_WIDTH);
+        assert_eq!(wide, 1200.0);
+        assert_eq!(full, area.w - SIDE_PAD * 2.0);
     }
 }
