@@ -274,6 +274,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
             names([
                 "winc/initialize",
                 "winc/settingsChanged",
+                "winc/requirementsChanged",
                 "winc/appearanceChanged",
                 "winc/workspaceChanged",
                 "winc/foldersChanged",
@@ -639,6 +640,14 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/openFolder", "path remote newWindow"),
                 ("winc/showPage", "page focus"),
                 ("winc/closePage", "page tab"),
+                (
+                    "winc/getRequirements",
+                    "requirements requirements.program requirements.found requirements.path requirements.remote",
+                ),
+                (
+                    "winc/requirementsChanged",
+                    "requirements requirements.program requirements.found requirements.path requirements.remote",
+                ),
                 ("winc/getPageSelection", "page tab text node"),
                 ("winc/getCommitMessage", "message"),
                 ("winc/setCommitMessage", "message applied"),

@@ -116,7 +116,7 @@ impl App {
     pub(in crate::app) fn prepare_installed_plugin_detail(&mut self, index: usize) {
         self.load_plugin_secrets(index);
         self.refresh_plugin_reset_links();
-        self.look_up_plugin_requires(false);
+        self.look_up_opened_plugin_requires(false);
         self.ensure_local_plugin_readme(index);
     }
 
@@ -144,7 +144,7 @@ impl App {
         self.finish_plugin_page_navigation();
         self.settings_nav_into_view();
         self.refresh_plugin_reset_links();
-        self.look_up_plugin_requires(true);
+        self.look_up_opened_plugin_requires(true);
         self.refresh_plugin_shown();
     }
 

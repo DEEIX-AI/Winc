@@ -108,7 +108,7 @@ impl App {
         let root = self.editor.root().map(Path::to_path_buf);
         let formatter = self.format.formatter.clone();
         let command = command.to_owned();
-        let work = move || {
+        self.look_up_requires(move || {
             let place = ToolPlace::of(&dir);
             formatter.refresh_programs(&place);
             let wanted: Vec<Wanted> = needs.iter().map(|need| need.wanted.clone()).collect();
@@ -117,34 +117,17 @@ impl App {
                 .map_or(ProgramDirs::None, ProgramDirs::Listed);
             let found = formatter.find_wanted(&place, (&dir, root.as_deref()), &wanted, dirs);
             RequiresFound::Installed(command, needs.into_iter().zip(found).collect())
-        };
-        match self.link.proxy.clone() {
-            Some(proxy) => winc_editor::background::spawn_blocking(move || {
-                let _ = proxy.send_event(UserEvent::PluginRequires(Box::new(work())));
-            }),
-            None => {
-                self.receive_plugin_requires(work());
-            }
-        }
+        });
     }
 
-    /// 其他窗口的安装命令在 `folder` 所在的主机上运行结束：在后台刷新那台主机上查找程序所用的
-    /// `PATH`，再重新查找插件页的程序。
-    pub(crate) fn receive_programs_installed(&mut self, folder: &Path) {
+    /// 其他窗口的安装命令在 `place` 上运行结束：在后台刷新那里查找程序所用的 `PATH`，再重新查找
+    /// 插件页和代码插件需要的程序。
+    pub(crate) fn receive_programs_installed(&mut self, place: ToolPlace) {
         let formatter = self.format.formatter.clone();
-        let dir = folder.to_path_buf();
-        let work = move || {
-            formatter.refresh_programs(&ToolPlace::of(&dir));
+        self.look_up_requires(move || {
+            formatter.refresh_programs(&place);
             RequiresFound::Refreshed
-        };
-        match self.link.proxy.clone() {
-            Some(proxy) => winc_editor::background::spawn_blocking(move || {
-                let _ = proxy.send_event(UserEvent::PluginRequires(Box::new(work())));
-            }),
-            None => {
-                self.receive_plugin_requires(work());
-            }
-        }
+        });
     }
 
     /// 处理安装命令 `command` 之后重新查找的结果：更新插件页，收起提示条上它的「安装」，
@@ -154,8 +137,7 @@ impl App {
         command: &str,
         found: Vec<(Need, Option<bool>)>,
     ) {
-        self.look_up_plugin_requires(true);
-        self.clear_missing_code_programs();
+        self.programs_changed();
         for (need, found) in found {
             let action = NoticeAction::InstallRequired {
                 command: command.to_owned(),

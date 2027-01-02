@@ -401,6 +401,7 @@ impl App {
         });
         let loading = plugins.project.as_ref().is_some_and(|p| !p.loaded);
         let mut removed = Vec::new();
+        let mut asked = Vec::new();
         let now = Instant::now();
         for (id, process) in &mut plugins.code.running {
             let new = plugins.active.code.get(id);
@@ -425,6 +426,9 @@ impl App {
                     messages::notification("winc/settingsChanged", settings),
                     now,
                 );
+                if process.requirements.is_some() {
+                    asked.push(id.clone());
+                }
             }
         }
         for id in removed {
@@ -432,6 +436,9 @@ impl App {
             if loading {
                 self.suspend_plugin_pages(&id);
             }
+        }
+        for id in asked {
+            self.code_requirement_settings_changed(&id);
         }
         self.code_subscriptions();
     }

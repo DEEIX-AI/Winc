@@ -31,6 +31,7 @@ use winit::window::{Window, WindowId};
 
 use winc_config::State;
 use winc_editor::Editor;
+use winc_editor::format::ToolPlace;
 
 use crate::app::{App, UserEvent, font_set};
 use crate::bench::Bench;
@@ -163,6 +164,8 @@ pub enum Request {
     /// 窗口 `.0` 中的安装命令在目录 `.1` 所在的主机上运行结束：其他窗口刷新查找程序所用的
     /// `PATH`，并重新查找插件页的程序。
     ProgramsInstalled(Option<WindowKey>, PathBuf),
+    /// 打开插件页时查找了代码插件 `.0` 需要的程序：各窗口为请求过结果的插件进程同样重新查找。
+    RequirementsChecked(String),
     /// 文件或目录从 `.0` 移到了 `.1`（在一个窗口剪切、到另一个窗口粘贴）：各窗口里打开的
     /// 文件、最近的文件、文件树跟着更新。
     Moved(PathBuf, winc_backend::fs::Destination),
@@ -813,10 +816,17 @@ impl Winc {
                 false
             }
             Request::ProgramsInstalled(from, folder) => {
+                let place = ToolPlace::of(folder);
                 for slot in &mut self.windows {
                     if Some(slot.key) != *from {
-                        slot.app.receive_programs_installed(folder);
+                        slot.app.receive_programs_installed(place.clone());
                     }
+                }
+                false
+            }
+            Request::RequirementsChecked(plugin) => {
+                for slot in &mut self.windows {
+                    slot.app.code_recheck_requirements(Some(plugin));
                 }
                 false
             }
@@ -1108,6 +1118,7 @@ impl Winc {
                     | Request::RiskFeedLoaded(..)
                     | Request::RestartCodePlugin(..)
                     | Request::ProgramsInstalled(..)
+                    | Request::RequirementsChecked(..)
                     | Request::Moved(..)
                     | Request::PluginMessage(..)
                     | Request::DragOver(..)

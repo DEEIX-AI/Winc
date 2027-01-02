@@ -32,10 +32,26 @@ impl Formatter {
         wanted: &[Wanted],
         dirs: ProgramDirs<'_>,
     ) -> Vec<Option<bool>> {
+        let found = self.locate_wanted(place, (dir, root), wanted, dirs);
+        found
+            .into_iter()
+            .map(|path| path.map(|path| path.is_some()))
+            .collect()
+    }
+
+    /// 同 [`Formatter::find_wanted`]，依次返回各项在编辑器中的路径，远端主机上的路径带有主机。
+    /// 外层 `None` 表示无法查询，内层 `None` 表示找不到。
+    pub fn locate_wanted(
+        &self,
+        place: &ToolPlace,
+        (dir, root): (&Path, Option<&Path>),
+        wanted: &[Wanted],
+        dirs: ProgramDirs<'_>,
+    ) -> Vec<Option<Option<PathBuf>>> {
         let base = root
             .filter(|root| ToolPlace::of(root).same(place))
             .unwrap_or(dir);
-        let mut found: Vec<Option<bool>> = vec![None; wanted.len()];
+        let mut found = vec![None; wanted.len()];
         let mut searched = Vec::new();
         for (index, item) in wanted.iter().enumerate() {
             match item {
@@ -45,10 +61,9 @@ impl Formatter {
                         ProgramDirs::Default => tools::find_in_project(name, dir),
                         ProgramDirs::Listed(bins) => tools::find_in_bins(name, dir, bins, false),
                     };
-                    if local.is_some() {
-                        found[index] = Some(true);
-                    } else {
-                        searched.push(index);
+                    match local {
+                        Some(path) => found[index] = Some(Some(path)),
+                        None => searched.push(index),
                     }
                 }
                 Wanted::Path(text) => found[index] = file_at(place, (dir, base), text),
@@ -62,32 +77,41 @@ impl Formatter {
             .collect();
         if let Some(paths) = self.find_all(place, &names) {
             for (index, path) in searched.into_iter().zip(paths) {
-                found[index] = Some(path.is_some());
+                found[index] = match path {
+                    Some(path) => place.editor_path(path).map(Some),
+                    None => Some(None),
+                };
             }
         }
         found
     }
 }
 
-/// 检查 `place` 上的路径 `text` 是否存在且是文件，`dir` 是该位置上的目录，相对路径相对于该
-/// 位置上的目录 `base`。无法检查时返回 `None`，其他用户的主目录（`~name/`）也无法检查。
-fn file_at(place: &ToolPlace, (dir, base): (&Path, &Path), text: &str) -> Option<bool> {
+/// 检查 `place` 上的路径 `text` 是否存在且是文件，返回它在编辑器中的路径，不存在或不是文件时
+/// 内层为 `None`。`dir` 是该位置上的目录，相对路径相对于该位置上的目录 `base`。无法检查时返回
+/// `None`，其他用户的主目录（`~name/`）也无法检查。
+fn file_at(place: &ToolPlace, (dir, base): (&Path, &Path), text: &str) -> Option<Option<PathBuf>> {
     let Some(rest) = text.strip_prefix("~/") else {
         if text.starts_with('~') {
             return None;
         }
-        if is_relative(text) {
-            return place.has_file(&winc_backend::join(base, text));
-        }
-        return place.has_file(Path::new(text));
+        let path = match is_relative(text) {
+            true => winc_backend::join(base, text),
+            false => PathBuf::from(text),
+        };
+        return match place.has_file(&path)? {
+            true => place.editor_path(path).map(Some),
+            false => Some(None),
+        };
     };
     let home: PathBuf = match place {
         ToolPlace::Local => std::env::home_dir()?,
         ToolPlace::Remote(_) => crate::remote_env::home_dir(dir)?,
     };
-    match winc_backend::fs::metadata(winc_backend::join(&home, rest)) {
-        Ok(metadata) => Some(metadata.is_file()),
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Some(false),
+    let path = winc_backend::join(&home, rest);
+    match winc_backend::fs::metadata(&path) {
+        Ok(metadata) => Some(metadata.is_file().then_some(path)),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Some(None),
         Err(_) => None,
     }
 }

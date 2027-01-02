@@ -144,6 +144,12 @@ impl Winc {
             let recovered = result.recover(&mut self.shared.lsp.borrow_mut());
             for slot in &mut self.windows {
                 slot.app.refresh_lsp_after_install(result, &recovered);
+                // 发起安装的窗口在查找服务器之前已刷新 `PATH`，其他窗口先刷新再重新查找。
+                if Recipient::Window(slot.key) == owner {
+                    slot.app.programs_changed();
+                } else {
+                    slot.app.receive_programs_installed(result.place().clone());
+                }
             }
         } else if let Some(app) = self.recipient(owner) {
             app.refresh_lsp_after_install(result, &[]);

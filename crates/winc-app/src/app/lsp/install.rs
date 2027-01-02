@@ -142,6 +142,11 @@ impl Installed {
         }
     }
 
+    /// 安装命令运行的位置。
+    pub(crate) fn place(&self) -> &ToolPlace {
+        &self.place
+    }
+
     pub(crate) fn ready(&self) -> bool {
         self.program.is_some()
     }

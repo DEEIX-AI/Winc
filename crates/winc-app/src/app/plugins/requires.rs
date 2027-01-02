@@ -226,6 +226,8 @@ pub(crate) enum RequiresFound {
     Installed(String, Vec<(Need, Option<bool>)>),
     /// 快速打开面板的来源列出的候选项。
     Picker(super::pickers::PickerFound),
+    /// 代码插件 `.0` 请求的查找：请求编号，以及各项的路径，见 [`Formatter::locate_wanted`]。
+    Code(String, u64, Vec<Option<Option<PathBuf>>>),
     /// 其他窗口的安装命令结束后，本窗口已刷新查找程序所用的 `PATH`。
     Refreshed,
 }
@@ -249,6 +251,12 @@ pub(in crate::app) struct RequireRuns {
 }
 
 impl RequireRuns {
+    /// 分配下一个请求的编号。
+    pub(super) fn next_request(&mut self) -> u64 {
+        self.requests += 1;
+        self.requests
+    }
+
     /// 命令 `command`（完整标识）是否有按钮按下时会取消的等待（见 [`Pending::of_button`]），
     /// 当前文档为 `active`。
     pub(super) fn waiting(&self, command: &str, active: Option<DocumentId>) -> bool {
@@ -328,8 +336,7 @@ impl App {
         };
         let root = (self.plugin_command_context_at(target).root()).map(Path::to_path_buf);
         let runs = &mut self.plugin_runtime.command_runs.requires;
-        runs.requests += 1;
-        let request = runs.requests;
+        let request = runs.next_request();
         runs.pending.push(Pending {
             command: command.clone(),
             root: self.editor.root().map(Path::to_path_buf),
@@ -362,6 +369,28 @@ impl App {
         }
     }
 
+    /// 在后台执行查找 `work`，结果交给 [`App::receive_plugin_requires`]。没有事件循环时立即执行。
+    pub(super) fn look_up_requires(
+        &mut self,
+        work: impl FnOnce() -> RequiresFound + Send + 'static,
+    ) {
+        match self.link.proxy.clone() {
+            Some(proxy) => winc_editor::background::spawn_blocking(move || {
+                let _ = proxy.send_event(UserEvent::PluginRequires(Box::new(work())));
+            }),
+            None => {
+                self.receive_plugin_requires(work());
+            }
+        }
+    }
+
+    /// 安装命令结束、查找程序所用的 `PATH` 已刷新之后，重新查找插件页和代码插件需要的程序。
+    pub(crate) fn programs_changed(&mut self) {
+        self.look_up_plugin_requires(true);
+        self.clear_missing_code_programs();
+        self.code_recheck_requirements(None);
+    }
+
     /// 处理后台查找的结果，返回命令是否已继续运行或已提示。
     pub(in crate::app) fn receive_plugin_requires(&mut self, done: RequiresFound) -> bool {
         let (request, missing) = match done {
@@ -382,9 +411,12 @@ impl App {
                 self.receive_picker_items(found);
                 return false;
             }
+            RequiresFound::Code(plugin, request, found) => {
+                self.code_requirements_found(&plugin, request, &found);
+                return false;
+            }
             RequiresFound::Refreshed => {
-                self.look_up_plugin_requires(true);
-                self.clear_missing_code_programs();
+                self.programs_changed();
                 return false;
             }
         };

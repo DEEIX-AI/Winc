@@ -42,6 +42,7 @@ mod page_size;
 mod place;
 mod process;
 mod projects;
+mod requirements;
 mod saving;
 pub(super) mod scope;
 mod secrets;
@@ -243,6 +244,8 @@ struct Process {
     problems: diagnostics::Reported,
     /// 正在等待结果的 `winc/getSecret` 请求数。
     secrets: usize,
+    /// 请求过 `winc/getRequirements` 时的查找和最近告知的结果。
+    requirements: Option<requirements::Requirements>,
     /// 正在等待用户选择或输入的请求。
     asking: Option<asks::Asking>,
     /// 用户放下或选中的、进程可以读取的文件。
@@ -317,6 +320,7 @@ impl Process {
             watching: None,
             problems: diagnostics::Reported::default(),
             secrets: 0,
+            requirements: None,
             asking: None,
             files: user_files::UserFiles::default(),
             active: None,
@@ -345,6 +349,7 @@ impl Process {
         self.interaction = None;
         self.edit_grant = None;
         self.asking = None;
+        self.requirements = None;
         self.files = user_files::UserFiles::default();
         self.reply_wait = false;
         self.building = None;
@@ -402,6 +407,7 @@ impl Process {
             && self.badges.is_empty()
             && self.problems.is_empty()
             && self.secrets == 0
+            && !(self.requirements.as_ref()).is_some_and(requirements::Requirements::pending)
             && self.selection.is_none()
             && self.projects.is_none()
             && self.watching.is_none()
