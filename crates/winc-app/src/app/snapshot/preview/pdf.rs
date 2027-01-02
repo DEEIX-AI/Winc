@@ -28,3 +28,45 @@ fn a_previewed_pdf_can_be_rewritten_by_other_programs() {
     assert_eq!(count(&app), 5);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `PyMuPDF` 生成的一页 AES-128 PDF；密码两端的空格是密码的一部分。
+#[cfg(windows)]
+#[test]
+fn pdf_password_can_be_cancelled_and_retried() {
+    use winit::keyboard::{Key, NamedKey};
+    let dir = sample_folder("pdf-password");
+    let path = dir.join("加密.pdf");
+    std::fs::write(&path, include_bytes!("locked.pdf")).unwrap();
+    let mut app = open_pdf(&path, false);
+    shoot_if_asked(&mut app, "pdf-password");
+    let enter = Key::Named(NamedKey::Enter);
+    assert!(app.overlays.form_dialog.as_ref().unwrap().name.is_masked());
+    assert!(app.dialog_key(&Key::Named(NamedKey::Escape), "", false));
+    shoot_if_asked(&mut app, "pdf-locked");
+    assert!(app.overlays.form_dialog.is_none());
+    assert!(app.pdf_key(&enter));
+    for password in ["abc", " abc "] {
+        let dialog = app.overlays.form_dialog.as_mut().unwrap();
+        assert!(dialog.name.text().is_empty());
+        dialog.name.set_text(password);
+        assert!(app.dialog_key(&enter, "", false));
+        app.wait_for_pdf();
+        if password == "abc" {
+            shoot_if_asked(&mut app, "pdf-password-retry");
+        } else {
+            paint(&mut app);
+        }
+    }
+    assert!(app.overlays.form_dialog.is_none());
+    let pages = app.preview.pdf.pages.as_ref().unwrap();
+    assert_eq!(pages.as_ref().unwrap().len(), 1);
+    app.wait_for_pdf();
+    assert!(app.preview.pdf.rendered.contains_key(&0));
+    std::fs::write(&path, b"%PDF-1.7\ninvalid").unwrap();
+    app.check_disk();
+    app.wait_for_pdf();
+    paint(&mut app);
+    assert!(app.overlays.form_dialog.is_none());
+    assert!(app.preview.pdf.pages.as_ref().unwrap().is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

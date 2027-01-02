@@ -94,6 +94,21 @@ pub fn read(path: &Path) -> Result<Vec<u8>, String> {
     winc_backend::fs::read(path).map_err(|e| e.to_string())
 }
 
+/// 打开 PDF 失败。
+#[derive(Debug)]
+pub enum OpenError {
+    /// 未提供密码或密码不正确。
+    Password,
+    /// 可以直接显示给用户的原因。
+    Failed(String),
+}
+
+impl From<String> for OpenError {
+    fn from(reason: String) -> Self {
+        Self::Failed(reason)
+    }
+}
+
 /// 打开的 PDF 文档；只能在打开它的线程上使用。
 pub struct Document {
     inner: platform::Document,
@@ -110,10 +125,17 @@ impl Document {
     ///
     /// # Errors
     ///
-    /// 文件无法读取、不是有效的 PDF、加密或没有页，或需要的 poppler-utils 没有安装时返回给用户看
-    /// 的原因。
-    pub fn open(path: &Path) -> Result<Document, String> {
-        Self::with_pages(platform::Document::open(path)?)
+    /// Windows 需要密码或密码不正确时返回 [`OpenError::Password`]。其他平台忽略
+    /// `password`。其余错误附有给用户看的原因。
+    pub fn open(path: &Path, password: Option<&str>) -> Result<Document, OpenError> {
+        #[cfg(windows)]
+        let opened = platform::Document::open(path, password)?;
+        #[cfg(not(windows))]
+        let opened = {
+            let _ = password;
+            platform::Document::open(path)?
+        };
+        Self::with_pages(opened).map_err(OpenError::Failed)
     }
 
     /// 打开内存中的 PDF 内容 `bytes`，读出页数和各页大小。
@@ -121,8 +143,15 @@ impl Document {
     /// # Errors
     ///
     /// 同 [`Document::open`]。
-    pub fn from_bytes(bytes: &[u8]) -> Result<Document, String> {
-        Self::with_pages(platform::Document::from_bytes(bytes)?)
+    pub fn from_bytes(bytes: &[u8], password: Option<&str>) -> Result<Document, OpenError> {
+        #[cfg(windows)]
+        let opened = platform::Document::from_bytes(bytes, password)?;
+        #[cfg(not(windows))]
+        let opened = {
+            let _ = password;
+            platform::Document::from_bytes(bytes)?
+        };
+        Self::with_pages(opened).map_err(OpenError::Failed)
     }
 
     /// 由系统打开的结果创建；没有页时返回原因。

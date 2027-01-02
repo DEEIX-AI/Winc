@@ -52,6 +52,8 @@ pub enum PlaceholderAction {
     GoToOffset,
     /// 读取失败时重试。
     Retry,
+    /// 重新输入当前 PDF 的打开密码。
+    UnlockPdf,
     /// 用系统默认应用打开。
     OpenWithDefaultApp,
     /// 在系统文件管理器中显示。
@@ -679,6 +681,7 @@ impl App {
         };
 
         match action {
+            PlaceholderAction::UnlockPdf => self.ask_pdf_password(false),
             PlaceholderAction::ShowSource => self.toggle_preview(),
             PlaceholderAction::ShowHex => self.show_hex(),
             PlaceholderAction::BrowseText => self.browse_text(),

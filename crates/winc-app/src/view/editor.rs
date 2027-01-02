@@ -269,6 +269,23 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         .is_some_and(Unsupported::reads_as_pages)
     {
         match app.preview.pdf.pages.clone() {
+            Some(Err(reason)) if app.preview.pdf.locked => {
+                if app.overlays.form_dialog.is_some() {
+                    frame.surface(app.layout.editor, app.palette.editor_bg);
+                } else {
+                    let actions = [
+                        (
+                            PlaceholderAction::UnlockPdf,
+                            t!("preview-pdf-enter-password"),
+                        ),
+                        (
+                            PlaceholderAction::OpenWithDefaultApp,
+                            t!("common-open-with-default-app"),
+                        ),
+                    ];
+                    draw_placeholder(app, frame, reason, &actions);
+                }
+            }
             Some(Err(reason)) => {
                 use PlaceholderAction::*;
                 let message = t!("editor-preview-failed", reason = reason);

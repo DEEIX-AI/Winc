@@ -59,6 +59,12 @@ pub(crate) enum FormKind {
     AddRepository,
     /// 为指定的最近目录或项目设置别名。
     RenameGroup(PathBuf),
+    /// 打开加密 PDF。只接受同一文档同一版本的答复。
+    PdfPassword {
+        doc: (winc_editor::DocumentId, u64),
+        name: String,
+        wrong: bool,
+    },
     /// 交互式变基。
     Rebase(Box<RebaseForm>),
     /// 连接远端主机：主机、端口，见 [`crate::app::remote`]。
@@ -176,6 +182,9 @@ impl FormKind {
             FormKind::GoToRevision => Some(QuestionView::go_to_revision()),
             FormKind::CompareRevision { commit } => Some(QuestionView::compare_revision(commit)),
             FormKind::AddRepository => Some(QuestionView::add_repository()),
+            FormKind::PdfPassword { name, wrong, .. } => {
+                Some(QuestionView::pdf_password(name, *wrong))
+            }
             FormKind::RenameGroup(_) => Some(QuestionView::rename_group()),
             FormKind::Worktree
             | FormKind::Branch { .. }
@@ -555,6 +564,15 @@ impl App {
                 base_enabled: false,
                 dir: None,
             },
+            FormKind::PdfPassword { .. } => FormPlan {
+                problem: None,
+                problem_in: None,
+                confirm: t!("common-open"),
+                enabled: !dialog.name.text().is_empty(),
+                base: String::new(),
+                base_enabled: false,
+                dir: None,
+            },
             FormKind::AddRepository => FormPlan {
                 problem: None,
                 problem_in: None,
@@ -856,6 +874,12 @@ impl App {
             self.compare_log_with_revision(commit, revision);
             return;
         }
+        if let FormKind::PdfPassword { doc, .. } = &dialog.kind {
+            let (doc, password) = (*doc, dialog.name.text().to_owned());
+            self.close_form_dialog();
+            self.unlock_pdf(doc, password);
+            return;
+        }
         if let FormKind::RenameGroup(folder) = &dialog.kind {
             let (folder, name) = (folder.clone(), dialog.name.text().to_owned());
             self.close_form_dialog();
@@ -899,6 +923,7 @@ impl App {
             | FormKind::ForwardPort(_)
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
+            | FormKind::PdfPassword { .. }
             | FormKind::RenameGroup(_)
             | FormKind::AddRepository => {}
             FormKind::Clone(_) => self.submit_clone(),

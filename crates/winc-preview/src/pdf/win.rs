@@ -18,7 +18,7 @@ use windows::Storage::StorageFile;
 use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
 use windows::core::HSTRING;
 
-use super::PageSize;
+use super::{OpenError, PageSize};
 use crate::image::Pixels;
 
 /// 设备无关像素（DIP，1/96 英寸）换成点（1/72 英寸）的比例。
@@ -32,7 +32,16 @@ pub(super) fn used() -> bool {
     USED.load(Ordering::Acquire)
 }
 
-/// 打开失败时给用户看的原因；系统给出的错误码对用户没有意义，统一说明为无效的 PDF。
+/// 成功打开后 `IsPasswordProtected` 仍可能为真，只在加载失败时判断密码。
+fn load_error(error: windows::core::Error) -> OpenError {
+    match error.code().0 as u32 {
+        0x8007_052B => OpenError::Password, // HRESULT_FROM_WIN32(ERROR_WRONG_PASSWORD)
+        0x8004_8040 => OpenError::Failed(t!("preview-pdf-unsupported").to_owned()),
+        _ => OpenError::Failed(invalid(error)),
+    }
+}
+
+/// 无法读取文档或页面。
 fn invalid(_: windows::core::Error) -> String {
     t!("preview-pdf-invalid").to_owned()
 }
@@ -50,19 +59,28 @@ pub(super) struct Document {
 
 impl Document {
     /// 打开 `path`，返回文档和各页大小。
-    pub(super) fn open(path: &Path) -> Result<(Document, Vec<PageSize>), String> {
+    pub(super) fn open(
+        path: &Path,
+        password: Option<&str>,
+    ) -> Result<(Document, Vec<PageSize>), OpenError> {
         let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))
             .and_then(|op| op.join())
             .map_err(|e| e.message())?;
         USED.store(true, Ordering::Release);
-        let doc = PdfDocument::LoadFromFileAsync(&file)
-            .and_then(|op| op.join())
-            .map_err(invalid)?;
-        Self::read(doc)
+        let doc = match password {
+            Some(value) => PdfDocument::LoadFromFileWithPasswordAsync(&file, &HSTRING::from(value)),
+            None => PdfDocument::LoadFromFileAsync(&file),
+        }
+        .and_then(|op| op.join())
+        .map_err(load_error)?;
+        Self::read(doc).map_err(OpenError::Failed)
     }
 
     /// 打开内存中的 PDF 内容 `bytes`（系统复制一份），返回文档和各页大小。
-    pub(super) fn from_bytes(bytes: &[u8]) -> Result<(Document, Vec<PageSize>), String> {
+    pub(super) fn from_bytes(
+        bytes: &[u8],
+        password: Option<&str>,
+    ) -> Result<(Document, Vec<PageSize>), OpenError> {
         let writer = DataWriter::new().map_err(invalid)?;
         writer.WriteBytes(bytes).map_err(invalid)?;
         let buffer = writer.DetachBuffer().map_err(invalid)?;
@@ -70,19 +88,24 @@ impl Document {
         (stream.WriteAsync(&buffer))
             .and_then(|op| op.join())
             .map_err(invalid)?;
+        // 写入完成后不再持有中间缓冲区，避免它与系统解析文档的内存叠加。
+        drop(buffer);
+        drop(writer);
         stream.Seek(0).map_err(invalid)?;
         USED.store(true, Ordering::Release);
-        let doc = PdfDocument::LoadFromStreamAsync(&stream)
-            .and_then(|op| op.join())
-            .map_err(invalid)?;
-        Self::read(doc)
+        let doc = match password {
+            Some(value) => {
+                PdfDocument::LoadFromStreamWithPasswordAsync(&stream, &HSTRING::from(value))
+            }
+            None => PdfDocument::LoadFromStreamAsync(&stream),
+        }
+        .and_then(|op| op.join())
+        .map_err(load_error)?;
+        Self::read(doc).map_err(OpenError::Failed)
     }
 
     /// 读出已打开的 `doc` 的各页大小。
     fn read(doc: PdfDocument) -> Result<(Document, Vec<PageSize>), String> {
-        if doc.IsPasswordProtected().unwrap_or(false) {
-            return Err(t!("preview-pdf-encrypted").to_owned());
-        }
         let count = doc.PageCount().map_err(invalid)?;
         let mut pages = Vec::new();
         for index in 0..count {
