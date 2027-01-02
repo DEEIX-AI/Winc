@@ -153,7 +153,7 @@ fn line_endings_change_everywhere() {
 /// 回归：选区超出内层括号对时，每向外一层都从新的左括号重新扫描，嵌套很深时总扫描量随层数
 /// 平方增长。
 ///
-/// 各层共用 `SCAN_LIMIT` 个字符的预算，用完以后不再向外找。
+/// 各层共用 `BRACKET_SCAN_LIMIT` 个字符的预算，用完以后不再向外找。
 #[test]
 fn expanding_through_deep_nesting_shares_one_budget() {
     let n = 1100;

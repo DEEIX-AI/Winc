@@ -394,7 +394,7 @@ pub fn change_line_endings(
 /// 查找括号时最多扫描的字符数（字符）。
 ///
 /// 取自调参，用于避免在超大文件中扫描整个文件。
-const SCAN_LIMIT: usize = 1_000_000;
+pub const BRACKET_SCAN_LIMIT: usize = 1_000_000;
 
 /// 返回右括号 `close` 对应的左括号；`close` 不是右括号时返回 `None`。
 fn opener_of(close: char) -> Option<char> {
@@ -410,8 +410,8 @@ fn opener_of(close: char) -> Option<char> {
 /// `None`。
 ///
 /// 按行倒序扫描，不逐字符调用 `char_at`：大文件的每一行都要从磁盘读取并解码，逐字符调用会为
-/// 每个字符重新读取并解码所在行。每行的换行符同样计入 `SCAN_LIMIT` 的字符预算。`quoted` 返回
-/// `true` 的括号不计。
+/// 每个字符重新读取并解码所在行。每行的换行符同样计入 `BRACKET_SCAN_LIMIT` 的字符预算。
+/// `quoted` 返回 `true` 的括号不计。
 fn enclosing_open(
     text: &impl Lines,
     pos: usize,
@@ -419,7 +419,7 @@ fn enclosing_open(
     mut quoted: impl FnMut(usize, usize) -> bool,
 ) -> Option<usize> {
     let mut closers: Vec<char> = Vec::new();
-    let mut budget = SCAN_LIMIT;
+    let mut budget = BRACKET_SCAN_LIMIT;
     let (line, col) = text.pos_to_line_col(pos);
     for l in (0..=line).rev() {
         budget = budget.checked_sub(1)?;
@@ -469,7 +469,7 @@ pub fn jump_to_bracket(
     pos: usize,
     mut quoted: impl FnMut(usize, usize) -> bool,
 ) -> Option<usize> {
-    let pair = movement::matching_code_bracket(text, pos, SCAN_LIMIT, &mut quoted);
+    let pair = movement::matching_code_bracket(text, pos, BRACKET_SCAN_LIMIT, &mut quoted);
     if let Some((open, close)) = pair {
         let target = if pos == open || pos == open + 1 {
             close
@@ -483,7 +483,7 @@ pub fn jump_to_bracket(
         return Some(open);
     }
     // 向后查找同样按行读取，理由与 `enclosing_open` 相同。
-    let mut budget = SCAN_LIMIT;
+    let mut budget = BRACKET_SCAN_LIMIT;
     let (line, col) = text.pos_to_line_col(pos);
     for l in line..text.line_count() {
         budget = budget.checked_sub(1)?;
@@ -603,7 +603,7 @@ fn brackets_around(
     let (pair, missed) = scan_brackets(text, (from, to), floor, width.saturating_add(4), &mut skip);
     if missed && pair.is_some() {
         // 途中有左括号在限度内没有配对：它可能与更远处的括号配对，此时不再向外查找。
-        return scan_brackets(text, (from, to), 0, SCAN_LIMIT, &mut skip).0;
+        return scan_brackets(text, (from, to), 0, BRACKET_SCAN_LIMIT, &mut skip).0;
     }
     pair
 }
@@ -612,7 +612,7 @@ fn brackets_around(
 /// `limit` 个字符。同时返回是否有左括号因 `limit` 没有找到配对。
 ///
 /// 选区超出内层括号对时（例如 `[a], [b]` 中选了中间的 `], [`），继续向外查找。各层共用
-/// `SCAN_LIMIT` 个字符的预算，按两个括号之间的距离扣除。
+/// `BRACKET_SCAN_LIMIT` 个字符的预算，按两个括号之间的距离扣除。
 fn scan_brackets(
     text: &impl Lines,
     (from, to): (usize, usize),
@@ -621,7 +621,7 @@ fn scan_brackets(
     skip: &mut impl FnMut(usize, usize) -> bool,
 ) -> (Option<(usize, usize)>, bool) {
     let mut at = from;
-    let mut budget = SCAN_LIMIT;
+    let mut budget = BRACKET_SCAN_LIMIT;
     let mut missed = false;
     while let Some(open) = enclosing_open(text, at, floor, &mut *skip) {
         at = open;
