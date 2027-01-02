@@ -679,11 +679,11 @@ impl App {
         self.start_terminal();
     }
 
-    /// 终端面板处于展开状态且没有任何终端或待建终端时，在当前目录补建一个默认终端。
+    /// 终端面板处于展开状态且其中没有终端或待建终端时，在当前目录补建一个默认终端。另一停靠位置的
+    /// 待建终端不算。
     pub(in crate::app) fn ensure_open_terminal_tab(&mut self) {
         if !self.terminal.primary.open
             || self.terminal.dock_has_tabs(Dock::Primary)
-            || !self.terminal.want.is_empty()
             || self.shown_aux_tab_in(Dock::Primary).is_some()
         {
             return;

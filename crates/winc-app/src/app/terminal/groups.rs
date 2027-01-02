@@ -153,11 +153,12 @@ impl TerminalPanel {
             .any(|at| !self.group_tabs(at).is_empty())
     }
 
-    /// 指定面板是否有等待创建的终端标签或排队的运行任务。
+    /// 指定面板是否有等待创建的终端标签或排队的运行任务，建好后移到编辑区的不算。
     fn dock_has_pending_tabs(&self, dock: Dock) -> bool {
         self.want.iter().enumerate().any(|(i, _)| {
             let at = self.want_groups.get(i).copied().unwrap_or(self.group_at);
-            self.editor_at(at).is_none() && self.group_dock(at) == dock
+            let to_editor = self.want_editor.get(i).is_some_and(Option::is_some);
+            !to_editor && self.editor_at(at).is_none() && self.group_dock(at) == dock
         }) || (dock == Dock::Primary && !self.run_queue.is_empty())
     }
 
