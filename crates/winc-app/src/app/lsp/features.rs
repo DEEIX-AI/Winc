@@ -491,7 +491,8 @@ impl App {
             None::<()>
         });
         if let Some(id) = self.code_box_document() {
-            (signature, completion) = (false, false);
+            // 代码框旁没有灯泡，代码操作只在打开菜单时查询。
+            (signature, completion, actions) = (false, false, false);
             self.lsp_find_in(id, |_, caps| {
                 signature |= caps.interactive.signature.is_some();
                 completion |= caps.completion.is_some();

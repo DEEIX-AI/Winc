@@ -1,6 +1,7 @@
 //! 每个标签只保存初值引用，首次访问时才分配光标、选区和撤销状态。
 
 use super::*;
+use crate::field::Block;
 use std::sync::{
     OnceLock,
     atomic::{AtomicUsize, Ordering},
@@ -17,6 +18,8 @@ pub(crate) struct Slot {
     chars: usize,
     multiline: bool,
     min_lines: u8,
+    full: bool,
+    blocks: Arc<[Block]>,
     kind: InputKind,
     disabled: bool,
     pub(super) language: Option<Arc<str>>,
@@ -25,15 +28,17 @@ pub(crate) struct Slot {
 
 impl Slot {
     fn create(&self) -> Box<PageField> {
-        Box::new(PageField::new(
+        let mut input = Box::new(PageField::new(
             &self.id,
             self.value.as_ref().expect("初值存在"),
             self.chars,
-            (self.multiline, self.min_lines),
+            (self.multiline, self.min_lines, self.full),
             self.kind,
             self.disabled,
             self.language.as_ref(),
-        ))
+        ));
+        input.field.set_blocks(&self.blocks);
+        input
     }
 
     /// 只检查已有状态，不为未编辑的输入框分配空间。
@@ -88,6 +93,8 @@ impl PluginPage {
                 kind,
                 multiline,
                 min_lines,
+                full,
+                blocks,
                 language,
                 caption,
                 ..
@@ -96,8 +103,10 @@ impl PluginPage {
             {
                 slot.disabled = caption.disabled;
                 slot.language.clone_from(language);
-                let min_changed = slot.min_lines != *min_lines;
-                slot.min_lines = *min_lines;
+                let marked = slot.blocks != *blocks || slot.multiline != *multiline;
+                slot.blocks.clone_from(blocks);
+                let resized = (slot.min_lines, slot.full) != (*min_lines, *full);
+                (slot.min_lines, slot.full) = (*min_lines, *full);
                 if slot.multiline != *multiline || slot.kind != *kind {
                     let was_password = slot.kind == InputKind::Password;
                     let clear_password = was_password && *kind != InputKind::Password;
@@ -124,8 +133,11 @@ impl PluginPage {
                 if let Some(input) = slot.state.get_mut() {
                     input.disabled = caption.disabled;
                     input.language.clone_from(language);
-                    if min_changed {
-                        input.min_lines = *min_lines;
+                    if marked {
+                        input.field.set_blocks(blocks);
+                    }
+                    if resized {
+                        (input.min_lines, input.full) = (*min_lines, *full);
                         input.edited();
                     }
                 }
@@ -148,6 +160,8 @@ impl PluginPage {
                 value,
                 multiline,
                 min_lines,
+                full,
+                blocks,
                 kind,
                 language,
                 caption,
@@ -160,6 +174,8 @@ impl PluginPage {
                     chars: tree.initial_chars(id),
                     multiline: *multiline,
                     min_lines: *min_lines,
+                    full: *full,
+                    blocks: Arc::clone(blocks),
                     kind: *kind,
                     disabled: caption.disabled,
                     language: language.clone(),

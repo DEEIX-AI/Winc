@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use cpui_render::Rect;
 use winc_core::{Lines, Selection};
 use winc_lsp::{
     CodeAction, InteractiveRequest, Range, Request, ServerCommand, code_action_kind_within,
@@ -21,7 +22,7 @@ const ACTIONS_DELAY: Duration = Duration::from_millis(250);
 /// 代码操作查询所依据的文档及选择范围。
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Anchor {
-    /// 当前文档。
+    /// 当前文档或焦点所在代码框所属的文档。
     doc: DocumentId,
     /// 文档的版本。
     revision: u64,
@@ -107,7 +108,7 @@ impl App {
 
     /// 光标或选区是否与诊断重叠。
     fn caret_diagnosed(&self) -> bool {
-        self.editor.active().is_some_and(|doc| {
+        self.typed_document().is_some_and(|doc| {
             let span = doc.selection.range();
             let first = doc.text().line_of(span.start);
             let last = doc.text().line_of(span.end);
@@ -116,13 +117,14 @@ impl App {
         })
     }
 
-    /// 当前文档是否关联了支持代码操作的已就绪服务器。
+    /// 输入时使用语言功能的文档是否关联了支持代码操作的已就绪服务器。
     pub(in crate::app) fn lsp_code_actions_available(&self) -> bool {
-        self.active_config_fix().is_some() || self.lsp_any(|caps| caps.interactive.code_actions)
+        self.active_config_fix().is_some() || self.typed_any(|caps| caps.interactive.code_actions)
     }
 
     /// 由快捷键、菜单或行号栏灯泡打开代码操作菜单。
     pub(in crate::app) fn show_lsp_actions(&mut self) {
+        self.sync_code_boxes();
         if !self.lsp_code_actions_available() {
             self.hint_at_name(t!("lsp-no-actions"));
             return;
@@ -143,8 +145,8 @@ impl App {
 
     /// 返回当前适用的查询依据。
     fn actions_anchor(&self) -> Option<Anchor> {
-        let doc = self.editor.active()?;
-        if self.focus != crate::app::Focus::Editor || doc.readonly_reason().is_some() {
+        let doc = self.typed_document()?;
+        if !self.typing_code() || doc.readonly_reason().is_some() {
             return None;
         }
         Some(Anchor {
@@ -169,7 +171,11 @@ impl App {
             return true;
         }
         let automatic = !self.lsp.actions.show;
-        self.request_lsp(
+        let Some(id) = self.typed_document().map(|doc| doc.id) else {
+            return false;
+        };
+        self.request_lsp_in(
+            id,
             Feature::Actions(self.action_revisions()),
             move |doc, caps| {
                 caps.interactive.code_actions.then_some(())?;
@@ -254,19 +260,22 @@ impl App {
             self.hint_at_name(t!("lsp-no-actions"));
             return;
         }
-        // 菜单在光标所在行的下方，菜单项文字与代码的第 0 列对齐，不贴着行号栏。
-        let column = self.layout.text.x + self.text_pad();
-        let anchor = (self.editor.active()).and_then(|doc| self.anchor_point(doc.selection.head));
+        // 菜单在光标所在行的下方，菜单项文字与代码的第 0 列对齐，不贴着行号栏。代码框中与光标对齐。
+        let head = self.typed_document().map(|doc| doc.selection.head);
+        let anchor = head.and_then(|head| match self.code_box_document() {
+            Some(id) => self.code_box_rect(id, head),
+            None => (self.anchor_point(head)).map(|(_, y)| {
+                let column = self.layout.text.x + self.text_pad();
+                Rect::new(column, y, 0.0, self.fonts.line_height)
+            }),
+        });
         let at = anchor.map_or_else(
             || self.mouse(),
-            |(_, y)| {
-                let x = column - MENU_TITLE_INSET;
-                menu_below(cpui_render::Rect::new(x, y, 0.0, self.fonts.line_height))
-            },
+            |line| menu_below(Rect::new(line.x - MENU_TITLE_INSET, line.y, 0.0, line.h)),
         );
         self.open_context_menu(MenuTarget::LspActions, at);
-        if let Some((_, y)) = anchor {
-            self.align_popup(column, Some((y, y + self.fonts.line_height)));
+        if let Some(line) = anchor {
+            self.align_popup(line.x, Some((line.y, line.bottom())));
         }
     }
 
@@ -340,7 +349,7 @@ impl App {
             .map(|(key, _)| key.clone());
         if action.needs_resolve()
             && let Some(key) = key
-            && let Some(doc) = self.editor.active().map(|doc| doc.id)
+            && let Some(doc) = self.typed_document().map(|doc| doc.id)
         {
             self.request_lsp_to(
                 doc,
@@ -383,13 +392,13 @@ impl App {
         }
     }
 
-    /// 返回编辑器菜单里当前文档支持的符号操作。
+    /// 返回编辑器和代码框的菜单里文档 `doc` 支持的符号操作。
     pub(in crate::app) fn lsp_editor_commands(&self, doc: DocumentId) -> Vec<MenuEntry> {
-        if self.editor.active().is_none_or(|active| active.id != doc) {
+        if self.typed_document().is_none_or(|typed| typed.id != doc) {
             return Vec::new();
         }
         let actions = self.lsp_code_actions_available();
-        let rename = self.lsp_any(|caps| caps.interactive.rename);
+        let rename = self.typed_any(|caps| caps.interactive.rename);
         [
             (MenuCommand::LspCodeActions, actions),
             (MenuCommand::LspRename, rename),

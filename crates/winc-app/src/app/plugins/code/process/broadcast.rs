@@ -2,7 +2,7 @@
 
 use super::*;
 
-use crate::app::plugins::pages::{InputUpdate, MAX_NODES, PluginPage, PluginPages};
+use crate::app::plugins::pages::{InputUpdate, MAX_NODES, Placement, PluginPage, PluginPages};
 
 /// 分帧排版时可随旧布局保留的内嵌静态图片总字节数。动画的播放位置只适用于当前帧序列。
 const KEPT_IMAGES: usize = 1 << 20;
@@ -135,15 +135,14 @@ pub(super) enum Operation {
         id: String,
         value: Arc<String>,
         single: Arc<String>,
-        /// 是否只替换选区，没有选区时在光标处插入。
-        insert: bool,
+        placement: Placement,
         found: bool,
     },
 }
 
 impl Operation {
     /// 单行和多行输入框分别共享处理后的取值。
-    pub(super) fn input(id: String, (value, insert): (String, bool)) -> Self {
+    pub(super) fn input(id: String, (value, placement): (String, Placement)) -> Self {
         let value = Arc::new(value);
         let single = if value.contains('\n') {
             Arc::new(value.replace('\n', " "))
@@ -154,7 +153,7 @@ impl Operation {
             id,
             value,
             single,
-            insert,
+            placement,
             found: false,
         }
     }
@@ -466,7 +465,7 @@ impl App {
                         id,
                         value,
                         single,
-                        insert,
+                        placement,
                         found,
                     } => {
                         if !work.deliver(value.len(), 0) {
@@ -482,7 +481,7 @@ impl App {
                         {
                             *found = true;
                         } else if let Some(update) =
-                            open.set_input(id, (value, single), *insert, &mut window, room)
+                            open.set_input(id, (value, single), *placement, &mut window, room)
                         {
                             *found = true;
                             redraw |= !matches!(update, InputUpdate::Refused);

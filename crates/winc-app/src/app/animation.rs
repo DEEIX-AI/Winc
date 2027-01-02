@@ -765,6 +765,8 @@ pub struct Tooltip {
     pub(crate) leaving: Option<(Rect, String, TipPlace, Clock, Option<TipIcon>)>,
     /// 输入后暂停诊断提示，直到鼠标再次移动。
     pub(in crate::app) lsp_dismissed: bool,
+    /// 指针所指输入框中的块的起点，不在块上时为 `None`。
+    pub(in crate::app) block: Option<usize>,
     /// 行尾追溯刚进入或刚被关闭时的鼠标位置：过滤点击/切行后的微小抖动，位移达阈值才开始计时。
     pub(in crate::app) blame_anchor: Option<(f32, f32)>,
 }

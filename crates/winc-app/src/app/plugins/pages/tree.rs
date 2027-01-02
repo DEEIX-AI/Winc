@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use cpui_render::Color;
 use winc_theme::Palette;
 
+use crate::field::Block;
+
 mod memory;
 mod storage;
 use storage::Index;
@@ -287,8 +289,12 @@ pub(crate) enum NodeKind {
         multiline: bool,
         /// 多行输入框默认最少显示的行数（1 到 12）。
         min_lines: u8,
+        /// 代码框是否显示全部行，不受行数上限限制，也不在框内滚动。
+        full: bool,
         /// 多行输入框中回车是否提交，此时 Shift+回车换行。
         enter_submits: bool,
+        /// 多行输入框中作为整体编辑的各段文字。
+        blocks: Arc<[Block]>,
         /// 获得焦点时不执行默认动作、改为通知插件的按键。
         keys: InputKeys,
         /// 是否接收粘贴的图片和放下的文件。
@@ -575,9 +581,16 @@ impl NodeKind {
                 caption,
                 language,
                 value,
+                blocks,
                 ..
             } => {
-                count(placeholder) + caption.chars() + language.as_ref().map_or(0, |_| count(value))
+                let blocks = blocks
+                    .iter()
+                    .flat_map(|b| [Some(&*b.text), b.tip.as_deref()]);
+                count(placeholder)
+                    + caption.chars()
+                    + language.as_ref().map_or(0, |_| count(value))
+                    + blocks.flatten().map(|s| s.chars().count()).sum::<usize>()
             }
             NodeKind::Control(caption, widget) => {
                 caption.chars()

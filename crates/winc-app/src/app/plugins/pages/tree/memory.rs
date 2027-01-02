@@ -96,10 +96,15 @@ impl NodeKind {
                 value,
                 placeholder,
                 language,
+                blocks,
                 ..
             } => {
                 caption(c)
                     + 64
+                    + size_of_val(&**blocks)
+                    + (blocks.iter())
+                        .map(|b| b.text.capacity() + b.tip.as_ref().map_or(0, |s| 16 + s.len()))
+                        .sum::<usize>()
                     + value.capacity()
                     + placeholder.capacity()
                     + language.as_ref().map_or(0, |s| 16 + s.len())

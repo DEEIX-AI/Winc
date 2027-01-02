@@ -33,7 +33,7 @@ use crate::app::lsp::LineToken;
 use crate::app::plugins::pages::{
     Blob, MAX_BOX, MAX_CELL_TEXT, MAX_DEPTH, MAX_FIELD_TEXT, MAX_FRAMES, MAX_HOTSPOTS, MAX_IMAGE,
     MAX_MARKDOWN, MAX_NODES, MAX_PAGE_CELLS, MAX_PIXELS, MAX_SVG, MAX_TABLE_CELLS,
-    MAX_TABLE_COLUMNS, MIN_FRAME_MS, PageNode, PageTree, URL_KEY,
+    MAX_TABLE_COLUMNS, MIN_FRAME_MS, PageNode, PageTree, Placement, URL_KEY,
 };
 use winc_i18n::t;
 use winc_syntax::{Token, semantic_kind};
@@ -389,8 +389,8 @@ pub(super) enum Inbound {
         tab: Option<u64>,
         /// 输入框标识。
         id: String,
-        /// 新的文字，以及是否只替换选区（没有选区时在光标处插入）。
-        value: (String, bool),
+        /// 新的文字和写入方式。
+        value: (String, Placement),
     },
     /// 插件为文档 `document` 的版本 `revision` 给出的颜色，替换它此前给出的颜色。
     SetColors {
@@ -845,12 +845,16 @@ fn set_input(params: &Json) -> Result<Inbound, Reason> {
     if value.chars().nth(MAX_FIELD_TEXT).is_some() {
         return Err(bad("value"));
     }
-    let insert = params.get("insert").and_then(Json::as_bool) == Some(true);
+    let on = |field| params.get(field).and_then(Json::as_bool) == Some(true);
+    let placement = match (on("insert"), on("spaced")) {
+        (false, _) => Placement::Replace,
+        (true, spaced) => Placement::Insert { spaced },
+    };
     Ok(Inbound::SetInput {
         page: page.to_owned(),
         tab,
         id: id.to_owned(),
-        value: (input_text(value, true), insert),
+        value: (input_text(value, true), placement),
     })
 }
 

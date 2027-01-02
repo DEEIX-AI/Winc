@@ -404,6 +404,12 @@ impl App {
         self.cancel_lsp(Lane::Completion);
     }
 
+    /// 关闭补全，并把当前的文字和光标视为已处理，此前的修改不再触发查询。
+    pub(super) fn skip_completion_edit(&mut self) {
+        self.dismiss_lsp_completion();
+        self.lsp.completion.seen = self.typed_document().map(completion_position);
+    }
+
     /// 关闭语言服务器补全并取消尚未回到界面的查询。
     pub(in crate::app) fn dismiss_lsp_completion(&mut self) {
         let c = &mut self.lsp.completion;

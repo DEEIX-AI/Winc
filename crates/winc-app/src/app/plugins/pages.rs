@@ -297,6 +297,18 @@ pub(super) enum InputUpdate {
     Unchanged,
 }
 
+/// 插件写入输入框文字的方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Placement {
+    /// 换掉全部文字。
+    Replace,
+    /// 只替换选区，没有选区时在光标处插入，可以撤销。
+    Insert {
+        /// 插入处之前不是空白或文字开头时先补一个空格。
+        spaced: bool,
+    },
+}
+
 /// 页面上一个输入框的状态。
 #[derive(Debug, Clone)]
 pub(crate) struct PageField {
@@ -322,6 +334,8 @@ pub(crate) struct PageField {
     pub disabled: bool,
     /// 多行输入框默认最少显示的行数。
     pub min_lines: u8,
+    /// 代码框是否显示全部行，不在框内滚动。
+    pub full: bool,
 }
 
 impl PageField {
@@ -353,7 +367,7 @@ impl PageField {
         id: &str,
         value: &Arc<String>,
         chars: usize,
-        (multiline, min_lines): (bool, u8),
+        (multiline, min_lines, full): (bool, u8, bool),
         kind: InputKind,
         disabled: bool,
         language: Option<&Arc<str>>,
@@ -376,6 +390,7 @@ impl PageField {
             kind,
             disabled,
             min_lines: min_lines.clamp(1, 12),
+            full,
             changed: false,
             local: false,
         }
@@ -529,17 +544,20 @@ impl PluginPage {
     /// 把普通输入框 `id` 的文字换成 `value`，尚未发出的改动作废。单行输入框中的换行变为
     /// 空格。找不到普通输入框时返回空。
     ///
-    /// `insert` 为真时只替换选区，没有选区时在光标处插入，可以撤销。此时不改动禁用的输入框，
-    /// 改动由调用方记录。
+    /// 插入时不改动禁用的输入框，改动由调用方记录。
     pub(super) fn set_input(
         &mut self,
         id: &str,
         (value, single): (&Arc<String>, &Arc<String>),
-        insert: bool,
+        placement: Placement,
         window: &mut usize,
         room: usize,
     ) -> Option<InputUpdate> {
         let page = self.static_chars() + self.live_chars();
+        let (insert, spaced) = match placement {
+            Placement::Replace => (false, false),
+            Placement::Insert { spaced } => (true, spaced),
+        };
         let input = self
             .inputs
             .iter_mut()
@@ -551,7 +569,7 @@ impl PluginPage {
         } else {
             0
         };
-        let chars = kept + value.chars().count();
+        let chars = kept + value.chars().count() + usize::from(spaced);
         if chars > MAX_FIELD_TEXT
             || chars > input.chars
                 && (page - input.chars + chars > MAX_PAGE_TEXT
@@ -563,7 +581,14 @@ impl PluginPage {
         let multiline = input.field.is_multiline();
         let text = if multiline { value } else { single };
         if insert {
-            return Some(match input.field.edit(&|field| field.insert_once(text)) {
+            let insert = |field: &mut TextField| {
+                let before = &field.text()[..field.selection().0];
+                if spaced && before.ends_with(|c: char| !c.is_whitespace()) {
+                    return field.insert_once(&format!(" {text}"));
+                }
+                field.insert_once(text)
+            };
+            return Some(match input.field.edit(&insert) {
                 (true, _) => InputUpdate::Inserted,
                 (false, true) if !input.changed => InputUpdate::Deferred(input.deferred_event()),
                 _ => InputUpdate::Unchanged,

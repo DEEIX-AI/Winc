@@ -11,6 +11,7 @@ impl FieldPaint {
     /// 用折行后的光标行定位，先校正输入框自身的滚动量。
     pub(super) fn reveal_caret(&self, input: &mut PageField) -> Option<(f32, f32)> {
         let wrap = &self.lines.as_ref()?.wrap;
+        let room = height(wrap.lines(), row_range(input)) - 2.0 * FIELD_PAD;
         let field = &mut input.field;
         let row = if wrap.preedit == 0 {
             let line = wrap
@@ -23,12 +24,6 @@ impl FieldPaint {
         } else {
             wrap.caret.unwrap_or(wrap.preedit_span.1).0
         };
-        let min_rows = if input.language.is_some() {
-            1
-        } else {
-            usize::from(input.min_lines)
-        };
-        let room = height(wrap, input.language.is_some(), min_rows) - 2.0 * FIELD_PAD;
         let top = row as f32 * AREA_LINE;
         let max = (wrap.lines() as f32 * AREA_LINE - room).max(0.0);
         let scroll = field
@@ -112,6 +107,8 @@ impl FieldPaint {
         };
         let scale = frame.scale();
         let cell = app.metrics.cell;
+        let range = row_range(input);
+        let limit = range.1;
         let field = &mut input.field;
         let text = if focused {
             app.ime.field_preedit.as_str()
@@ -140,9 +137,9 @@ impl FieldPaint {
                 lines.change(field, preedit, stable && lines.wrap.lines() != 0);
                 self.follow = None;
             }
-            let limit = if code { MAX_LINES } else { FIELD_LINES.1 };
             if !self.used || changed {
-                lines.needed = if complete || field.caret() > lines.wrap.end {
+                lines.needed = if complete || limit == usize::MAX || field.caret() > lines.wrap.end
+                {
                     usize::MAX
                 } else {
                     (field.view.scroll / AREA_LINE) as usize + 2 * limit + 2
@@ -156,16 +153,16 @@ impl FieldPaint {
             }
             self.used = true;
             lines.materialise(field, limit);
-            let min_rows = if code {
-                1
-            } else {
-                usize::from(input.min_lines)
-            };
             if lines.wrap.end < lines.wrap.display.len() && lines.wrap.lines() < limit {
-                let rows = area_rows(frame, font, width, &lines.wrap.display, limit);
-                rows.max(min_rows) as f32 * AREA_LINE + 2.0 * FIELD_PAD
+                match self.measured {
+                    Some((.., h)) if !changed => h,
+                    _ => {
+                        let rows = area_rows(frame, font, width, &lines.wrap.display, limit);
+                        height(rows, range)
+                    }
+                }
             } else {
-                height(&lines.wrap, code, min_rows)
+                height(lines.wrap.lines(), range)
             }
         } else {
             if stable
@@ -176,14 +173,7 @@ impl FieldPaint {
             }
             self.lines = None;
             self.follow = None;
-            let limit = if code { MAX_LINES } else { FIELD_LINES.1 };
-            let min_rows = if code {
-                1
-            } else {
-                usize::from(input.min_lines)
-            };
-            let rows = area_rows(frame, font, width, field.text(), limit);
-            rows.max(min_rows) as f32 * AREA_LINE + 2.0 * FIELD_PAD
+            height(area_rows(frame, font, width, field.text(), limit), range)
         };
         self.measured = Some((input.revision, width, font, scale, cell, h));
         h
@@ -402,13 +392,18 @@ fn shifted(kinds: &[Class], old: &str, new: &str) -> Vec<Class> {
     moved
 }
 
-fn height(wrap: &AreaWrap<crate::field::Rows>, code: bool, min_rows: usize) -> f32 {
-    let lines = if code {
-        wrap.lines().min(MAX_LINES)
-    } else {
-        wrap.lines().clamp(min_rows, FIELD_LINES.1)
-    };
-    lines as f32 * AREA_LINE + 2.0 * FIELD_PAD
+/// 输入框最少和最多显示的行数。
+fn row_range(input: &PageField) -> (usize, usize) {
+    match (&input.language, input.full) {
+        (None, _) => (usize::from(input.min_lines), FIELD_LINES.1),
+        (Some(_), false) => (1, MAX_LINES),
+        (Some(_), true) => (1, usize::MAX),
+    }
+}
+
+/// 共有 `lines` 行文字的输入框的高度。
+fn height(lines: usize, (min, max): (usize, usize)) -> f32 {
+    lines.clamp(min, max) as f32 * AREA_LINE + 2.0 * FIELD_PAD
 }
 
 /// 将行内字符范围换算为全文的字节范围，换行符和未覆盖的字符保留普通文字颜色。

@@ -139,6 +139,18 @@ impl App {
         self.focused_part().map(|(joined, _)| joined.doc)
     }
 
+    /// 页面 `page` 的代码框 `id` 所属的文档有支持代码操作或重命名的服务器时返回该文档。
+    pub(in crate::app) fn code_box_commands(
+        &self,
+        page: DocumentId,
+        id: &str,
+    ) -> Option<DocumentId> {
+        let doc = self.lsp.boxes.part(page, id)?.0.doc;
+        self.lsp_find_in(doc, |_, caps| {
+            (caps.interactive.code_actions || caps.interactive.rename).then_some(doc)
+        })
+    }
+
     /// 输入时使用语言功能的文档：焦点所在的代码框所属的文档，否则为当前文档。
     pub(in crate::app) fn typed_document(&self) -> Option<&Document> {
         match self.code_box_document() {
@@ -154,8 +166,11 @@ impl App {
 
     /// 代码框支持的语言操作，供编辑区快捷键和 Vim 命名映射共用。
     pub(in crate::app) fn is_code_box_action(action: Action) -> bool {
-        use Action::{GoToDefinition, LspComplete, LspHover, LspRename};
-        matches!(action, LspComplete | GoToDefinition | LspHover | LspRename)
+        use Action::{GoToDefinition, LspCodeActions, LspComplete, LspHover, LspRename};
+        matches!(
+            action,
+            LspComplete | GoToDefinition | LspHover | LspRename | LspCodeActions
+        )
     }
 
     /// 焦点在属于某份文档的代码框中时，按编辑区的键位处理语言功能的快捷键，返回是否已处理。

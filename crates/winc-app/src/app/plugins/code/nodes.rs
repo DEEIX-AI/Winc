@@ -359,7 +359,16 @@ fn exceeds_limits(item: &Json) -> bool {
                 || item.get("backdrop").is_some_and(exceeds_limits)
         }
         "tabs" => strings("titles", MAX_TABS, MAX_TEXT),
-        "input" => over("value", MAX_FIELD_TEXT) || over("placeholder", MAX_TEXT),
+        "input" => {
+            let blocks = list("blocks");
+            over("value", MAX_FIELD_TEXT)
+                || over("placeholder", MAX_TEXT)
+                || blocks.len() > controls::MAX_BLOCKS
+                || blocks.iter().any(|block| {
+                    (block.get("text")).is_some_and(|s| long(s, MAX_TEXT))
+                        || (block.get("tooltip")).is_some_and(|s| long(s, controls::MAX_BLOCK_TIP))
+                })
+        }
         "select" => {
             let max = match item.get("kind").and_then(Json::as_str) {
                 None | Some("dropdown") | Some("menu") => controls::MAX_DROPDOWN,
@@ -534,6 +543,8 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 placeholder: String::new(),
                 multiline: true,
                 min_lines: 1,
+                full: flag(item, "fullHeight"),
+                blocks: Arc::default(),
                 enter_submits: false,
                 keys: InputKeys::default(),
                 images: false,
@@ -633,6 +644,10 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 placeholder: plain(field("placeholder"), MAX_TEXT, false),
                 multiline,
                 min_lines,
+                full: false,
+                blocks: controls::blocks(item)
+                    .filter(|_| multiline)
+                    .unwrap_or_default(),
                 enter_submits: multiline && field("submit") == "enter",
                 keys: controls::input_keys(item)?,
                 images: flag(item, "images"),

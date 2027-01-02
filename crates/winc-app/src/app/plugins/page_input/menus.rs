@@ -61,8 +61,9 @@ impl App {
             {
                 return Some(menu);
             }
-            if matches!(hit.kind, HitKind::Field(_)) {
-                return self.page_copy_target(doc);
+            if let HitKind::Field(background) = hit.kind {
+                return (self.code_box_menu(hit, background, (x, y)))
+                    .or_else(|| self.page_copy_target(doc));
             }
         }
         // 浮层即使没有菜单，也会遮住下方的图片和容器。
@@ -78,6 +79,29 @@ impl App {
             None if layer.is_some() => None,
             _ => self.page_copy_target(doc),
         }
+    }
+
+    /// 代码框 `hit` 有可用的语言操作时的菜单。点在选区之外时先把光标移到点击处。
+    fn code_box_menu(
+        &mut self,
+        hit: &PageHit,
+        background: Option<PaneId>,
+        (x, y): (f32, f32),
+    ) -> Option<MenuTarget> {
+        self.code_box_commands(hit.doc, &hit.id)?;
+        if !self.focus_drawn_field(hit, background) {
+            return None;
+        }
+        let field = &mut self.focused_page_field()?.field;
+        let at = field.view.position_at_point(x, y);
+        let (from, to) = field.selection();
+        if !(from..to).contains(&at) {
+            field.set_caret(at, false);
+            self.reset_blink();
+        }
+        self.sync_code_boxes();
+        let (page, instance) = self.current_page_field_identity()?;
+        Some(MenuTarget::CodeBox(page, instance))
     }
 
     /// 列表的一行 `row` 的菜单，有菜单时选中这一行。
