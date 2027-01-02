@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use cpui_render::Rect;
 use winc_editor::{DocumentId, Unsupported};
 use winc_preview::image::Pixels;
-use winc_preview::pdf::{Document, OutlineItem, PageSize};
+use winc_preview::pdf::{Document, OpenError, OutlineItem, PageSize};
 use winit::keyboard::{Key, NamedKey};
 
 use crate::app::animation::{Clock, PDF_MOTION};
@@ -143,9 +143,10 @@ impl PagedDocument {
 fn open_document(
     path: &Path,
     is_pptx: bool,
+    password: Option<&str>,
     glyphs: Arc<dyn winc_preview::svg::Glyphs>,
     outline: impl FnOnce(Vec<OutlineItem>) + Send + 'static,
-) -> Result<PagedDocument, String> {
+) -> Result<PagedDocument, OpenError> {
     if is_pptx {
         let deck = winc_preview::pptx::Deck::open(path, glyphs)?;
         outline(deck.outline());
@@ -160,26 +161,35 @@ fn open_document(
     if remote || cfg!(windows) {
         match winc_preview::pdf::read(path) {
             Ok(bytes) => {
+                // 目录解析器不读取加密 PDF 的书签，重试时不再让后台线程持有文件。
+                if password.is_some() {
+                    outline(Vec::new());
+                    return Document::from_bytes(&bytes, password).map(PagedDocument::Pdf);
+                }
                 // 转为 `Arc<[u8]>` 会复制一份。
                 let bytes = Arc::new(bytes);
                 let shared = Arc::clone(&bytes);
                 spawn(Box::new(move || {
                     outline(winc_preview::pdf::outline(&shared))
                 }));
-                return Document::from_bytes(&bytes).map(PagedDocument::Pdf);
+                return Document::from_bytes(&bytes, password).map(PagedDocument::Pdf);
             }
             Err(reason) if remote => {
                 outline(Vec::new());
-                return Err(reason);
+                return Err(reason.into());
             }
             Err(_) => {}
         }
     }
-    let file = path.to_owned();
-    spawn(Box::new(move || {
-        outline(winc_preview::pdf::read_outline(&file))
-    }));
-    Document::open(path).map(PagedDocument::Pdf)
+    if password.is_some() {
+        outline(Vec::new());
+    } else {
+        let file = path.to_owned();
+        spawn(Box::new(move || {
+            outline(winc_preview::pdf::read_outline(&file))
+        }));
+    }
+    Document::open(path, password).map(PagedDocument::Pdf)
 }
 
 /// 右下角工具栏上的按钮。
@@ -237,6 +247,8 @@ fn take_next(
 enum Done {
     /// 打开的结果：各页大小，或失败的原因。
     Opened(u64, Result<Vec<PageSize>, String>),
+    /// 系统要求密码；标志表示本次已提供过密码。
+    Locked(u64, bool),
     /// 渲染完的一页：页号、请求的位图宽度、是否为缩略图、深色主题色，以及位图或失败的原因。
     Rendered(
         u64,
@@ -258,6 +270,8 @@ pub(crate) struct PdfPreview {
     pub page: Option<(usize, usize)>,
     /// 预览的文档及其版本号（`revision`）；文档或版本改变时重新打开。
     doc: Option<(DocumentId, u64)>,
+    /// 取消后仍可按 Enter 重新输入。
+    pub(crate) locked: bool,
     /// 预览的文档的路径；没有文档时为 `None`。
     path: Option<PathBuf>,
     /// 当前文档在上一帧的阅读位置；尚未排版时为 `None`。
@@ -331,6 +345,7 @@ impl Default for PdfPreview {
         let (sender, receiver) = mpsc::channel();
         PdfPreview {
             doc: None,
+            locked: false,
             path: None,
             place: None,
             restore: None,
@@ -432,6 +447,7 @@ impl PdfPreview {
         }
         self.restore = None;
         self.doc = None;
+        self.locked = false;
         self.requests = None;
         self.generation += 1;
         self.requested.clear();
@@ -459,6 +475,7 @@ impl PdfPreview {
     /// 同一文档的内容已改变，准备重新打开：结束渲染线程，已显示的页、目录和滚动位置保留到
     /// 新的内容打开。
     fn reopen(&mut self) {
+        self.locked = false;
         self.requests = None;
         self.generation += 1;
         self.requested.clear();
@@ -648,6 +665,50 @@ impl App {
                 self.reveal_pdf_tools();
             }
         }
+        self.start_pdf(path, is_pptx, None);
+    }
+
+    pub(in crate::app) fn ask_pdf_password(&mut self, wrong: bool) {
+        let pdf = &self.preview.pdf;
+        let (Some(doc), Some(path)) = (pdf.doc, pdf.path.as_ref()) else {
+            return;
+        };
+        if !pdf.locked
+            || self.settings.open
+            || self.overlays.has_dialog()
+            || self.overlays.picker.open
+            || self.bars.goto_input.is_some()
+            || self.editor.active().map(|d| (d.id, d.revision)) != Some(doc)
+        {
+            return;
+        }
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        self.show_form_dialog(
+            crate::app::git::form::FormKind::PdfPassword { doc, name, wrong },
+            crate::app::TextField::masked(),
+            winc_layout::DialogPart::Branch,
+        );
+    }
+
+    pub(in crate::app) fn unlock_pdf(&mut self, doc: (DocumentId, u64), password: String) {
+        let pdf = &mut self.preview.pdf;
+        if !pdf.locked
+            || pdf.doc != Some(doc)
+            || self.editor.active().map(|d| (d.id, d.revision)) != Some(doc)
+        {
+            return;
+        }
+        if let Some(path) = pdf.path.clone() {
+            pdf.reopen();
+            self.start_pdf(path, false, Some(password));
+        }
+    }
+
+    fn start_pdf(&mut self, path: PathBuf, is_pptx: bool, password: Option<String>) {
         let pdf = &mut self.preview.pdf;
         let (requests, queue) = mpsc::channel::<Request>();
         pdf.requests = Some(requests);
@@ -676,9 +737,17 @@ impl App {
         let spawned = std::thread::Builder::new()
             .name("winc-pdf".to_owned())
             .spawn(move || {
-                let document = match open_document(&path, is_pptx, glyphs, outline) {
+                let attempted = password.is_some();
+                let result = open_document(&path, is_pptx, password.as_deref(), glyphs, outline);
+                drop(password);
+                let document = match result {
                     Ok(document) => document,
-                    Err(reason) => {
+                    Err(OpenError::Password) => {
+                        let _ = sender.send(Done::Locked(generation, attempted));
+                        notify();
+                        return;
+                    }
+                    Err(OpenError::Failed(reason)) => {
                         let _ = sender.send(Done::Opened(generation, Err(reason)));
                         notify();
                         return;
@@ -751,6 +820,12 @@ impl App {
         while let Ok(done) = self.preview.pdf.receiver.try_recv() {
             let pdf = &mut self.preview.pdf;
             match done {
+                Done::Locked(generation, wrong) if generation == pdf.generation => {
+                    pdf.opened(Err(winc_i18n::t!("preview-pdf-locked").to_owned()));
+                    pdf.locked = true;
+                    self.ask_pdf_password(wrong);
+                    changed = true;
+                }
                 Done::Opened(generation, opened) if generation == pdf.generation => {
                     pdf.opened(opened.map(Arc::from));
                     changed = true;
@@ -859,6 +934,10 @@ impl App {
         });
         if self.preview.pdf.doc.is_none() || !whole {
             return false;
+        }
+        if self.preview.pdf.locked && *key == Key::Named(NamedKey::Enter) {
+            self.ask_pdf_password(false);
+            return true;
         }
         // 翻一屏时与上一屏重叠一段，翻页后仍能看到上一屏末尾的内容。
         let page = (self.preview.pdf.area.h - ARROW_STEP * 2.0).max(ARROW_STEP);

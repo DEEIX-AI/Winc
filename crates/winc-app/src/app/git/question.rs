@@ -63,6 +63,26 @@ const OTHER_CONFIRM_LINES: usize = 8;
 const HOST_KEY_LINES: usize = 1;
 
 impl QuestionView {
+    /// PDF 打开密码只交给本次加载，不提供记住密码的选项。
+    pub(super) fn pdf_password(name: &str, wrong: bool) -> Self {
+        Self {
+            title: t!("preview-pdf-unlock").to_owned(),
+            message: wrong.then(|| t!("preview-pdf-wrong-password").to_owned()),
+            message_lines: usize::from(wrong),
+            values: vec![QuestionValue {
+                label: t!("preview-pdf-file"),
+                text: name.to_owned(),
+                mono: false,
+            }],
+            inputs: vec![QuestionInput {
+                label: t!("git-question-password"),
+                placeholder: "",
+            }],
+            confirm: t!("common-open"),
+            remember: "",
+        }
+    }
+
     /// 返回「转到提交号、分支或标签」对话框的内容：一个输入框。
     pub(super) fn go_to_revision() -> Self {
         Self {
