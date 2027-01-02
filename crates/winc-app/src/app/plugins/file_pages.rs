@@ -99,7 +99,9 @@ impl App {
             Some(None) => None,
             Some(Some((p, id))) => {
                 let chosen = pages.find(|(plugin, page)| plugin == p && page == id);
-                if chosen.is_none() {
+                let elsewhere = (self.plugins.as_ref())
+                    .is_some_and(|all| all.elsewhere.values().any(|plugin| plugin.id == p));
+                if chosen.is_none() && !elsewhere {
                     let missing_id = p.to_owned();
                     let installed = self
                         .plugins

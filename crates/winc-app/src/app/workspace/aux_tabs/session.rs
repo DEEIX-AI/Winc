@@ -130,14 +130,8 @@ impl App {
             if dock == Dock::Primary {
                 self.hide_dock_page();
             }
-            match shown {
-                Some(AuxTab::Outline) => self.panels.outline.in_panel = true,
-                Some(AuxTab::OpenEditors) => self.panels.open_editors.in_panel = true,
-                Some(AuxTab::Debug) => self.debug.panel.in_panel = true,
-                Some(AuxTab::Problems) => self.lsp.panel.in_panel = true,
-                Some(AuxTab::Result(tab)) => self.show_restored_result(tab),
-                Some(AuxTab::Page(doc)) => self.select_dock_page(Some(doc)),
-                None => {}
+            if let Some(tab) = shown {
+                self.select_aux_tab(tab);
             }
             self.ensure_terminal_dock_group(dock);
             self.terminal.dock_mut(dock).maximized = panel.maximized;

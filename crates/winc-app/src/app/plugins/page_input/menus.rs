@@ -45,7 +45,7 @@ impl App {
     /// 在页面 `doc` 的 (`x`, `y`) 处点击右键时的菜单，没有时为 `None`。
     ///
     /// 列表的行有菜单时先选中这一行，它已在选区中时选区不变。其余位置依次为图片、选中的文字和
-    /// 所在容器的菜单，选中的文字不在有菜单的容器内时容器优先。
+    /// 所在容器的菜单，选中的文字不在有菜单的容器内时容器优先。由系统打开的链接另外提供复制地址。
     pub(in crate::app) fn page_context_target(
         &mut self,
         doc: DocumentId,
@@ -72,11 +72,15 @@ impl App {
         let target = hits
             .iter()
             .find(|(rect, owner, _)| *owner == doc && rect.contains(x, y));
-        match target.map(|(_, _, hit)| hit) {
+        let menu = match target.map(|(_, _, hit)| hit) {
             Some(PageContext::Image(source)) => Some(MenuTarget::PageImage(doc, source.clone())),
             Some(PageContext::Menu(id)) => self.box_menu(doc, id),
             None if layer.is_some() => None,
             _ => self.page_copy_target(doc),
+        };
+        match hit.as_ref().and_then(|(_, hit)| hit.address()) {
+            Some(url) => Some(MenuTarget::PageLink(url.clone(), menu.map(Box::new))),
+            None => menu,
         }
     }
 

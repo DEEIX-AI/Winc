@@ -149,20 +149,24 @@ impl App {
                     .is_none_or(|page| !self.code_page_in_dock(&page.plugin, &page.page))
             })
             .collect();
-        let focus = self.focus;
-        let typing = self
-            .plugins
-            .as_ref()
-            .and_then(|plugins| plugins.pages.typing);
-        let on_page = focus == Focus::DockPage
-            || focus == Focus::PageField && typing.is_some_and(|doc| gone.contains(&doc));
-        let closed = !gone.is_empty();
+        self.close_dock_pages(gone);
+    }
+
+    /// 关闭停靠页面 `gone` 的标签，键盘焦点不在这些页面上时留在原处。
+    pub(super) fn close_dock_pages(&mut self, gone: Vec<DocumentId>) {
         for doc in gone {
-            self.close_aux_tab(crate::app::AuxTab::Page(doc));
-        }
-        // 面板换到相邻的标签时，不在被关闭页面上的焦点留在原处。原来的终端可能已被该标签遮住。
-        if closed && !on_page && !focus.in_terminal() {
-            self.set_focus(focus);
+            let tab = crate::app::AuxTab::Page(doc);
+            let dock = self.aux_tab_dock(tab);
+            let typing = (self.plugins.as_ref()).and_then(|plugins| plugins.pages.typing);
+            let focused = self.focus == Focus::DockPage
+                || self.focus == Focus::PageField && typing == Some(doc);
+            if focused || self.shown_aux_tab_in(dock) != Some(tab) {
+                self.close_aux_tab(tab);
+                continue;
+            }
+            self.select_dock_page(None);
+            self.forget_plugin_page(doc);
+            self.show_remaining_aux_tab(dock);
         }
     }
 }

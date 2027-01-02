@@ -313,6 +313,11 @@ impl App {
                 let result = self.code_show_page(plugin, &page, focus, received);
                 return self.code_answer(plugin, id, method, result);
             }
+            Ok(Request::ClosePage { page, tab }) => {
+                let result = self.code_close_page(plugin, &page, tab);
+                return self.code_answer(plugin, id, method, result);
+            }
+            Ok(Request::Requirements) => return self.code_get_requirements(plugin, id, receipt),
             Ok(Request::PageSelection { page, tab }) => {
                 Ok(self.code_page_selection(plugin, &page, tab))
             }

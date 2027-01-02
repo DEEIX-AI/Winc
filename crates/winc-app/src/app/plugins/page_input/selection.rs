@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::plugins::pages::{NodeKind, PageNode, TextTarget};
+use crate::plugin_page::Aim;
 use std::ops::Range;
 use unicode_segmentation::GraphemeCursor;
 use winc_core::movement;
@@ -93,13 +94,31 @@ fn unit(text: &str, at: usize, count: u8) -> Range<usize> {
     snap(text, start + line.char_to_byte(a), false)..snap(text, start + line.char_to_byte(b), true)
 }
 
+/// 含有位置 `at` 的一段同类文字 `range` 中要查询的词：连写的文字由系统分词，去掉两端的标点。
+#[cfg(target_os = "macos")]
+fn look_up_word(text: &str, at: usize, mut range: Range<usize>) -> Option<Range<usize>> {
+    let run = text.get(range.clone())?;
+    if let Some(word) = text
+        .get(range.start..at)
+        .and_then(|head| crate::macos::system_word_at(run, head.chars().count()))
+    {
+        let byte = |n| run.char_indices().nth(n).map_or(run.len(), |(i, _)| i);
+        range = range.start + byte(word.start)..range.start + byte(word.end);
+    }
+    let mark = |c: char| !c.is_alphanumeric();
+    let word = text.get(range.clone())?;
+    let start = range.end - word.trim_start_matches(mark).len();
+    let end = range.start + word.trim_end_matches(mark).len();
+    (start < end).then_some(start..end)
+}
+
 impl App {
     fn hit_page_text(
         &mut self,
         doc: DocumentId,
         mouse: (f32, f32),
         route: Option<&mut Vec<usize>>,
-        strict: bool,
+        aim: Aim,
     ) -> Option<crate::plugin_page::PagePoint> {
         let area = self.page_area(doc);
         let (revision, view, ..) = self.page_hit_stamp(doc);
@@ -108,7 +127,7 @@ impl App {
         self.preview
             .pages
             .text_layout(doc, pane, background, revision, view)?
-            .text_at(page, &self.frame.fonts, area, mouse, route, strict)
+            .text_at(page, &self.frame.fonts, area, mouse, route, aim)
     }
 
     /// 悬停沿用已绘制窗格的排版和各层滚动偏移。
@@ -120,7 +139,7 @@ impl App {
         let Some(doc) = self.page_at(x, y).or_else(|| self.docked_page_at(x, y)) else {
             return false;
         };
-        self.hit_page_text(doc, (x, y), None, true)
+        self.hit_page_text(doc, (x, y), None, Aim::Edge)
             .is_some_and(|hit| hit.text.is_some())
     }
 
@@ -131,9 +150,11 @@ impl App {
         }
         let mouse = self.pointer.mouse;
         let mut route = Vec::new();
-        let Some(hit) =
-            self.hit_page_text(doc, mouse, Some(&mut route), self.focus == Focus::PageField)
-        else {
+        let aim = match self.focus {
+            Focus::PageField => Aim::Edge,
+            _ => Aim::Near,
+        };
+        let Some(hit) = self.hit_page_text(doc, mouse, Some(&mut route), aim) else {
             return false;
         };
         let shift = self.pointer.modifiers.shift_key();
@@ -269,7 +290,7 @@ impl App {
             else {
                 return;
             };
-            let hit = self.hit_page_text(doc, (x, y), Some(&mut selection.route), false);
+            let hit = self.hit_page_text(doc, (x, y), Some(&mut selection.route), Aim::Near);
             let Some(page) = self.plugin_page_mut(doc) else {
                 return;
             };
@@ -347,7 +368,7 @@ impl App {
     }
 
     /// 页面 `doc` 中选中的文字和所在节点的标识，没有选中文字时为 `None`。
-    pub(in crate::app::plugins) fn page_selection(
+    pub(in crate::app) fn page_selection(
         &self,
         doc: DocumentId,
     ) -> Option<(String, Option<String>)> {
@@ -358,6 +379,62 @@ impl App {
         let selection = page.view.selection.as_ref()?;
         let node = selection.target.node(tree)?;
         Some((selection.copy(node)?, node.id.as_deref().map(str::to_owned)))
+    }
+
+    /// 返回指针处页面文字中要查询释义的文字、它的起点与基线（逻辑像素）和字号：指针在不超过
+    /// `limit` 个字符的选区上且选区起点可见时为选中的文字，否则为所在的词。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) fn page_look_up(
+        &mut self,
+        limit: usize,
+    ) -> Option<(String, (f32, f32), f32)> {
+        use crate::view::{baseline_in, ui_baseline};
+        let (x, y) = self.pointer.mouse;
+        let doc = self.page_at(x, y).or_else(|| self.docked_page_at(x, y))?;
+        let mut route = Vec::new();
+        let hit = self.hit_page_text(doc, (x, y), Some(&mut route), Aim::Char)?;
+        let (target, at, bounds, clip) = hit.text?;
+        let page = self.plugin_page(doc)?;
+        let PageState::Ready(tree) = &page.state else {
+            return None;
+        };
+        let text = target.node(tree)?.selectable()?;
+        let (pane, background) = self.page_layout_target(doc);
+        let layout = (self.preview.pages)
+            .layout_for_pane(doc, pane, background)
+            .filter(|layout| {
+                layout.key.revision == tree.revision && layout.key.view == page.view.revision
+            })?;
+        let fonts = &self.frame.fonts;
+        let baseline = |row, font: cpui_render::Font| match font.kind {
+            cpui_render::FontKind::Mono => {
+                let m = fonts.metrics(font);
+                baseline_in(row, m.ascent, m.descent)
+            }
+            _ => ui_baseline(self, row, font.size),
+        };
+        // 横向滚动后，选区的起点须仍可见，指针所在的词可以只露出一部分。
+        let found = |range: Range<usize>, partial: bool| {
+            let (x, y, size, shown) =
+                layout.text_origin(page, fonts, (&route, bounds), &range, baseline)?;
+            ((partial || shown) && (clip.y..=clip.bottom()).contains(&y))
+                .then(|| (text[range].to_owned(), (x, y), size))
+        };
+        let at = snap(text, at, false);
+        let fits = |range: &Range<usize>| {
+            range.contains(&at)
+                && (text.get(range.clone())).is_some_and(|s| s.chars().nth(limit).is_none())
+        };
+        (page.view.selection.as_ref())
+            .filter(|selection| selection.target == target)
+            .map(|selection| selection.range())
+            .filter(fits)
+            .filter(|range| text[range.clone()].contains(char::is_alphanumeric))
+            .and_then(|range| found(range, false))
+            .or_else(|| {
+                let word = Some(unit(text, at, 2)).filter(fits)?;
+                found(look_up_word(text, at, word).filter(fits)?, true)
+            })
     }
 
     /// 把页面 `doc` 中选中的文字随菜单项 `id` 发给插件。

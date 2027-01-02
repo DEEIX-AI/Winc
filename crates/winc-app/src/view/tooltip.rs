@@ -333,6 +333,17 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
     })
 }
 
+/// 提示中链接地址的最大字符数。
+const ADDRESS_CHARS: usize = 400;
+
+/// 返回提示中显示的链接地址，过长时只保留开头并加上省略号。
+pub(crate) fn tip_address(url: &str) -> Cow<'_, str> {
+    match url.char_indices().nth(ADDRESS_CHARS) {
+        Some((end, _)) => Cow::Owned(format!("{}…", &url[..end])),
+        None => Cow::Borrowed(url),
+    }
+}
+
 /// 返回鼠标所在的链接（Markdown 预览、终端）的提示；鼠标不在链接上时为 `None`。
 fn link_tip(app: &App) -> Option<(Rect, String)> {
     let key = if cfg!(target_os = "macos") {
@@ -344,7 +355,7 @@ fn link_tip(app: &App) -> Option<(Rect, String)> {
         Hover::TerminalLink(..) => {
             let (anchor, target) = app.terminal_link_tip()?;
             let hint = t!("preview-markdown-link-hint", key = key);
-            (anchor, format!("{target}\n{hint}"))
+            (anchor, format!("{}\n{hint}", tip_address(&target)))
         }
         // 代码块右上角的「自动换行」切换按钮。
         Hover::MarkdownLink(i) | Hover::MarkdownLinkText(i)
@@ -372,7 +383,7 @@ fn link_tip(app: &App) -> Option<(Rect, String)> {
                 None => title
                     .as_deref()
                     .filter(|t| !t.is_empty())
-                    .map_or_else(|| url.clone(), str::to_owned),
+                    .map_or_else(|| tip_address(url).into_owned(), str::to_owned),
             };
             // 无法打开的链接另起一行显示原因。
             let text = match app.preview.markdown.links.get(url) {

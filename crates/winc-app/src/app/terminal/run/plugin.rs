@@ -29,6 +29,15 @@ mod variables;
 mod windows;
 use super::*;
 
+/// 插件命令从中得知界面语言标签的环境变量，清单不能声明 `WINC_` 开头的变量。
+const LOCALE_ENV: &str = "WINC_LOCALE";
+
+/// 把 `env` 中的界面语言标签设为当前的标签。
+pub(super) fn set_locale(env: &mut Vec<(String, String)>) {
+    env.retain(|(key, _)| key != LOCALE_ENV);
+    env.push((LOCALE_ENV.to_owned(), winc_i18n::active_tag()));
+}
+
 impl App {
     pub(in crate::app) fn run_plugin_command(&mut self, index: usize) -> bool {
         self.run_plugin_command_at(index, PluginTarget::Active)
@@ -257,6 +266,7 @@ impl App {
             },
         );
         let mut config = resolved.map_err(|unresolved| Halt::Failed(unresolved.message()))?;
+        set_locale(&mut config.env);
         let windows = at.platform == Some(Platform::Windows);
         let program = (!command.command.shell).then(|| config.command.clone());
         let spawn = program.as_ref().filter(|_| spawned).map(|program| {

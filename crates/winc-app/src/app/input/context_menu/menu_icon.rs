@@ -121,7 +121,7 @@ impl App {
 
     /// 打开着的插件标注或页面节点菜单第 `index` 项的图标。
     fn note_menu_icon(&self, index: usize) -> Option<PageTabSymbol> {
-        match &self.overlays.context_menu.as_ref()?.target {
+        match self.overlays.context_menu.as_ref()?.target.page_menu() {
             MenuTarget::PluginNotes(menu) => menu.icon(index),
             MenuTarget::PageNode(menu) => menu.icon(index),
             _ => None,

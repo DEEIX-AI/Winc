@@ -121,6 +121,8 @@ pub struct Plugin {
     pub compatible: bool,
     /// 需要匹配的默认运行平台。
     pub platforms: Platforms,
+    /// 插件适用的工作区，只含 `remote`。
+    pub when: When,
     /// 插件的命令、格式化、修复和语言服务器运行前须能找到的程序。
     pub requires: Vec<Requirement>,
     /// 相对于插件目录的主题文件。
@@ -334,6 +336,7 @@ impl Plugin {
                 permissions: Vec::new(),
                 compatible: false,
                 platforms: Platforms::ALL,
+                when: When::default(),
                 requires: Vec::new(),
                 themes: Vec::new(),
                 localizations: Vec::new(),
@@ -386,6 +389,11 @@ impl Plugin {
         }
         issue::optional_text(root, "license").map_err(fatal)?;
         let platforms = Platforms::read(root, Platforms::ALL).map_err(fatal)?;
+        let mut notes = Vec::new();
+        let when = When::parse_remote(root, &mut notes).map_err(fatal)?;
+        for issue in notes {
+            report.top(issue, false);
+        }
         let description = optional_string(root, "description").map_err(fatal)?;
         let mut permissions = Vec::new();
         if let Some(value) = root.get("permissions") {
@@ -410,6 +418,7 @@ impl Plugin {
             permissions,
             compatible,
             platforms,
+            when,
             requires: Vec::new(),
             themes: Vec::new(),
             localizations: Vec::new(),
@@ -701,6 +710,27 @@ impl Plugin {
                     DialogFooterButton::Apply { .. } => None,
                 });
             rows.chain(footer).for_each(qualify);
+        }
+    }
+
+    /// 返回不依赖工作区的内容：主题、图标、语言、代码片段、界面语言与设置，去掉主进程、页面、
+    /// 命令、工具及各种入口。
+    pub fn without_workspace_parts(&self) -> Self {
+        Self {
+            inputs: Vec::new(),
+            language_servers: Vec::new(),
+            debuggers: Vec::new(),
+            formatters: Vec::new(),
+            fixers: Vec::new(),
+            keybindings: Vec::new(),
+            menus: Vec::new(),
+            buttons: Vec::new(),
+            commands: Vec::new(),
+            dialogs: Vec::new(),
+            main: None,
+            pages: Vec::new(),
+            pickers: Vec::new(),
+            ..self.clone()
         }
     }
 

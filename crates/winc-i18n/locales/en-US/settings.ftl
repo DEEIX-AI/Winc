@@ -1316,6 +1316,7 @@ plugin-page-field-deferred = Field display limit reached
 plugin-page-field-show = Click to show field contents
 plugin-page-players-full = This window has reached the playback limit.
 plugin-log-code-page-budget = Page { $page } exceeded the text or playback limit. Winc kept the affected tab unchanged.
+plugin-log-code-page-not-open = the plugin has no open tab with this page, and pages in the sidebar or a panel can’t be closed
 plugin-log-code-page-images = page { $page } would exceed the shared 64 MiB image budget
 plugin-log-code-image-refused = image { $key } exceeds the 64 MiB store budget after eviction
 plugin-log-code-image-too-large = the image contains { $length } bytes and the limit is { $limit } bytes

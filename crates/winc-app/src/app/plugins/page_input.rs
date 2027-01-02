@@ -96,6 +96,12 @@ impl PageHit {
             && self.kind == other.kind
             && self.url == other.url
     }
+
+    /// 链接的地址，只包括由系统打开的网页和邮件地址。
+    fn address(&self) -> Option<&Arc<str>> {
+        let url = self.url.as_ref().filter(|_| self.kind == HitKind::Link)?;
+        crate::system::openable_url(url).then_some(url)
+    }
 }
 
 /// 按原始逻辑坐标保存的图片热点组。
@@ -335,7 +341,7 @@ impl App {
         true
     }
 
-    /// 返回指针所指控件或图片热点的范围和提示。
+    /// 返回指针所指控件或图片热点的范围和提示，由系统打开的链接提示地址。
     pub(crate) fn page_tip(&self) -> Option<(Rect, Arc<str>)> {
         let Hover::PluginPage(at) = self.pointer.hover else {
             return None;
@@ -343,6 +349,9 @@ impl App {
         let (rect, hit) = self.page_hit_at(at, self.pointer.mouse)?;
         let tip = match hit.kind {
             HitKind::TreeRow(at) if hit.tip.is_none() => self.tree_row_tip(&hit, at),
+            HitKind::Link if hit.tip.is_none() => hit
+                .address()
+                .map(|url| crate::view::tip_address(url).into()),
             _ => hit.tip,
         };
         Some((rect, tip?))
@@ -365,6 +374,20 @@ impl App {
     pub(in crate::app) fn page_hit_is_field(&self, index: usize) -> bool {
         (self.hits.plugin_page.get(index))
             .is_some_and(|(_, hit)| matches!(hit.kind, HitKind::Field(_)))
+    }
+
+    /// 本帧第 `index` 个页面命中范围是否为弹层以外的链接、折叠块标题或可点击的容器，其中的文字
+    /// 属于页面正文。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) fn page_hit_shows_text(&self, index: usize) -> bool {
+        let (x, y) = self.pointer.mouse;
+        self.hits.page_popover_at(x, y).is_none()
+            && self.hits.plugin_page.get(index).is_some_and(|(_, hit)| {
+                matches!(
+                    hit.kind,
+                    HitKind::Link | HitKind::Region | HitKind::Details(_)
+                )
+            })
     }
 
     /// 点击了本帧第 `index` 个页面按钮、链接、输入框或标题：按钮标识和标识链接交给页面所属的

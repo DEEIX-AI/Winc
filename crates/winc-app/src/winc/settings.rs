@@ -144,6 +144,12 @@ impl Winc {
             let recovered = result.recover(&mut self.shared.lsp.borrow_mut());
             for slot in &mut self.windows {
                 slot.app.refresh_lsp_after_install(result, &recovered);
+                // 发起安装的窗口在查找服务器之前已刷新 `PATH`，其他窗口先刷新再重新查找。
+                if Recipient::Window(slot.key) == owner {
+                    slot.app.programs_changed();
+                } else {
+                    slot.app.receive_programs_installed(result.place().clone());
+                }
             }
         } else if let Some(app) = self.recipient(owner) {
             app.refresh_lsp_after_install(result, &[]);
@@ -174,6 +180,8 @@ impl Winc {
                 .find(|slot| slot.key == key)
                 .map(|slot| (key, slot.app.format_dir()))
         });
+        let remote =
+            (editor.and_then(|key| self.by_key(key))).is_some_and(|app| app.workspace_remote());
         if let Some(key) = self
             .windows
             .iter()
@@ -182,6 +190,7 @@ impl Winc {
         {
             if let Some(app) = self.by_key(key) {
                 app.set_lsp_settings_context(context);
+                app.set_opener_remote(remote);
                 app.open_settings_local(target);
             }
             self.focus_from_active(key);
@@ -225,6 +234,7 @@ impl Winc {
         app.window.settings_only = true;
         app.opening.parent_bounds = parent_bounds;
         app.set_lsp_settings_context(context);
+        app.set_opener_remote(remote);
         app.store.config_path = template.config_path;
         winc_config::state_writer::flush();
         app.state = (template.state_path.as_deref())

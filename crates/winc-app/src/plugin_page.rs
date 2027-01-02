@@ -29,7 +29,7 @@ pub(crate) use controls::{COMPACT_CHEVRON, COMPACT_GAP, COMPACT_ICON, COMPACT_PA
 pub(crate) use flow::TAB_PAD;
 pub(crate) use item_tree::TreeRows;
 pub(crate) use rich::{RichLines, TONE_PAD, rich_font, rich_line};
-pub(crate) use selection::PagePoint;
+pub(crate) use selection::{Aim, PagePoint};
 pub(crate) use typeset::TypesetRow;
 
 mod progress;

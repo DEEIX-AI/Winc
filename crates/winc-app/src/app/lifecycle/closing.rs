@@ -1,6 +1,8 @@
 //! 关闭标签、切换目录和退出，以及有未保存修改时的「保存」「不保存」「取消」选择；「全部保存」
 //! 使用同一条依次保存的流程。
 
+mod tabs;
+
 use std::collections::HashSet;
 use winc_editor::Document;
 use winc_editor::panes::PaneId;
@@ -107,23 +109,6 @@ impl App {
             .iter()
             .filter(move |d| d.is_dirty() && include(d))
             .map(move |d| (d.id, self.close_revision(d)))
-    }
-
-    /// 关闭第 `index` 个标签；有未保存的修改时先询问。
-    pub(in crate::app) fn close_tab(&mut self, index: usize) {
-        if let Some(doc) = self.editor.documents.get(index) {
-            self.close_tabs(vec![doc.id]);
-        }
-    }
-
-    /// 一次关闭多个标签：没有修改的直接关闭，有修改的合并为一次询问。
-    pub(in crate::app) fn close_tabs(&mut self, ids: Vec<DocumentId>) {
-        if ids.is_empty() {
-            return;
-        }
-        if !self.confirm_editor_terminal_tabs(&ids) {
-            self.request_close(CloseRequest::Tabs(self.editor.panes.focused, ids));
-        }
     }
 
     /// 直接退出前检查终端、插件进程、未备份文档和仍在编辑或保存的页面。

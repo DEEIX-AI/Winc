@@ -275,3 +275,38 @@ fn open_with_across_split_panes_and_startup_tab_replacement() {
 
     delete_for_test(&dir).unwrap();
 }
+
+/// 插件只能关闭自己的页面标签，有未保存修改的页面先询问，取消后保留。
+#[test]
+fn a_plugin_closes_only_its_own_pages_and_asks_before_losing_changes() {
+    use crate::app::SaveChoice;
+    let dir = sample_folder("plugin-close-page");
+    let mut app = app_with_file_page(&dir);
+    let (other, _) = app.open_plugin_page("acme.b", "outline", "B").unwrap();
+    let close = |app: &mut App, page: &str, tab: Option<winc_editor::DocumentId>| {
+        let tab = tab.map_or(Json::Null, |tab| Json::Number(tab.0 as f64));
+        let params = Json::object([("page", text(page)), ("tab", tab)]);
+        app.code_message("acme.a", &request(text("close"), "winc/closePage", params));
+        let sent = app.code_fake_sent("acme.a");
+        let has = |part: &str| sent.iter().any(|body| body.contains(part));
+        (has("\"error\""), has("winc/pageClosed"))
+    };
+    assert_eq!(close(&mut app, "outline", Some(other)), (true, false));
+    assert_eq!(close(&mut app, "outline", None), (true, false));
+
+    // 同一标签在两个窗格中打开，一次关闭全部去掉。
+    let id = editable(&mut app, &dir);
+    app.code_fake_start("acme.a", "python3 main.py");
+    app.run_action(winc_keymap::Action::SplitRight);
+    assert!(app.editor.panes.elsewhere(id));
+    assert_eq!(close(&mut app, "outline", Some(id)), (false, true));
+    assert!(app.editor.document(id).is_none());
+
+    let id = editable(&mut app, &dir);
+    app.edit_field(|field| field.insert("keep"));
+    assert_eq!(close(&mut app, "outline", None), (false, false));
+    app.answer_save_prompt(SaveChoice::Cancel);
+    assert!(app.editor.document(id).unwrap().is_dirty());
+    assert!(app.editor.document(other).is_some());
+    delete_for_test(&dir).unwrap();
+}

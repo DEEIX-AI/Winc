@@ -64,6 +64,7 @@ use fields::*;
 use find_bar::{draw_match, draw_search};
 use overlays::{draw_conflict, draw_goto, draw_notice_stack, draw_picker};
 use status::draw_status;
+pub(crate) use tooltip::tip_address;
 use workspace::sidebar::{
     draw_sidebar, draw_sidebar_button, draw_tree_overflow, draw_tree_overflow_closing,
     tree_overflow,
@@ -513,7 +514,7 @@ fn optical_center(app: &App, size: f32) -> f32 {
 }
 
 /// 返回字号为 `size` 的界面文本在 `row` 内垂直居中时的基线 y 坐标（逻辑像素，取整）。
-fn ui_baseline(app: &App, row: Rect, size: f32) -> f32 {
+pub(crate) fn ui_baseline(app: &App, row: Rect, size: f32) -> f32 {
     (row.y + row.h / 2.0 + optical_center(app, size)).round()
 }
 

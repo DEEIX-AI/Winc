@@ -112,11 +112,8 @@ impl ToolPlace {
                         return Some(None);
                     }
                     at.path
-                } else if windows {
-                    host_path::from_windows_text(path.to_str()?)
-                        .unwrap_or_else(|| host_path::bytes(path.as_os_str()))
                 } else {
-                    host_path::bytes(path.as_os_str())
+                    wire_path(windows, path)?
                 };
                 let native = if windows {
                     PathBuf::from(host_path::windows_text(&wire)?)
@@ -134,6 +131,30 @@ impl ToolPlace {
             Err(_) => None,
         }
     }
+
+    /// 把该位置上的路径 `path` 换成编辑器使用的路径：本机的原样返回，远端主机的换成带主机的
+    /// 路径。主机已断开时返回 `None`。
+    pub(super) fn editor_path(&self, path: PathBuf) -> Option<PathBuf> {
+        match self {
+            Self::Remote(target) if !winc_backend::is_remote(&path) => {
+                let windows = winc_backend::remote::host(target)?.is_windows();
+                Some(winc_backend::virtual_path(
+                    target,
+                    &wire_path(windows, &path)?,
+                ))
+            }
+            _ => Some(path),
+        }
+    }
+}
+
+/// 远端主机上的路径 `path` 在连接中的写法，`windows` 为主机是否运行 Windows。
+fn wire_path(windows: bool, path: &Path) -> Option<Vec<u8>> {
+    if !windows {
+        return Some(host_path::bytes(path.as_os_str()));
+    }
+    let wire = host_path::from_windows_text(path.to_str()?);
+    Some(wire.unwrap_or_else(|| host_path::bytes(path.as_os_str())))
 }
 
 /// 一个程序的查找结果：外层 `None` 表示还没有结果（正在查找或无法查询），内层 `None` 表示已

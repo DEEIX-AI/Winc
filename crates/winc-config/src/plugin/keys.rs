@@ -18,6 +18,7 @@ pub const ROOT_FIELDS: &[&str] = &[
     "platforms",
     "requires",
     "problemPatterns",
+    "when",
     "main",
     "contributes",
 ];

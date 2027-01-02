@@ -548,7 +548,7 @@ impl App {
                 .plugins
                 .as_ref()
                 .and_then(|p| p.interface.root_git_hosts(self.editor.root())),
-            remote: self.editor.root().is_some_and(winc_backend::is_remote),
+            remote: self.workspace_remote(),
             platform,
         }
     }

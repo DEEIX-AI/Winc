@@ -19,25 +19,24 @@ impl App {
     /// 上次相同则保留已有的结果。
     ///
     /// 程序在项目所在的主机上查找（没有项目时在本机），先查插件各工具 `localBin` 列出的目录，
-    /// 再查 `PATH`。
-    pub(in crate::app) fn look_up_plugin_requires(&mut self, force: bool) {
+    /// 再查 `PATH`。返回是否开始了查找。
+    pub(in crate::app) fn look_up_plugin_requires(&mut self, force: bool) -> bool {
         let page = self.active_plugin_detail_index();
         let listed = page.and_then(|index| Some((index, self.plugin_page_needs(index)?)));
         let Some((index, (needs, bins))) = listed else {
             self.settings.listed.plugin_required = None;
             self.plugin_runtime.command_runs.requires.page.asked = None;
-            return;
+            return false;
         };
         let dir = self.requires_dir();
         let asked = Some((index, dir.clone(), Arc::clone(&needs)));
         let runs = &mut self.plugin_runtime.command_runs.requires;
         if !force && runs.page.asked == asked {
-            return;
+            return false;
         }
         runs.page.asked = asked;
-        runs.requests += 1;
-        runs.page.request = runs.requests;
-        let request = runs.requests;
+        let request = runs.next_request();
+        runs.page.request = request;
         let status = match dir {
             Some(_) => RequiredStatus::Checking,
             None => RequiredStatus::Unknown,
@@ -73,10 +72,10 @@ impl App {
         self.settings.cache = None;
         self.request_redraw();
         let Some(dir) = dir.filter(|_| !needs.is_empty()) else {
-            return;
+            return false;
         };
         let formatter = self.format.formatter.clone();
-        let work = move || {
+        self.look_up_requires(move || {
             let place = ToolPlace::of(&dir);
             let wanted: Vec<Wanted> = needs.iter().map(|need| need.wanted.clone()).collect();
             let dirs = bins
@@ -86,14 +85,23 @@ impl App {
                 request,
                 formatter.find_wanted(&place, (&dir, None), &wanted, dirs),
             )
-        };
-        match self.link.proxy.clone() {
-            Some(proxy) => winc_editor::background::spawn_blocking(move || {
-                let _ = proxy.send_event(UserEvent::PluginRequires(Box::new(work())));
-            }),
-            None => {
-                self.receive_plugin_requires(work());
-            }
+        });
+        true
+    }
+
+    /// 打开插件页时查找它需要的程序，见 [`App::look_up_plugin_requires`]。开始查找时，各编辑窗口
+    /// 也为请求过结果的插件进程重新查找，独立的设置窗口没有插件进程。
+    pub(in crate::app) fn look_up_opened_plugin_requires(&mut self, force: bool) {
+        if !self.look_up_plugin_requires(force) {
+            return;
+        }
+        if let Some(manifest) = (self.active_plugin_detail_index())
+            .and_then(|index| self.plugin_at(index)?.manifest.as_ref().ok())
+            .filter(|manifest| manifest.main.is_some())
+        {
+            (self.link.shared).request(crate::winc::Request::RequirementsChecked(
+                manifest.id.clone(),
+            ));
         }
     }
 
@@ -113,18 +121,42 @@ impl App {
                 list.push(requirement.clone());
             }
         }
+        Some(self.plugin_needs(installed, manifest, &list))
+    }
+
+    /// 返回标识为 `plugin` 的插件的清单在顶层 `requires` 中列出的程序，以及先于 `PATH` 查找的
+    /// 目录。
+    pub(in crate::app::plugins) fn plugin_requirements(
+        &self,
+        plugin: &str,
+    ) -> Option<(Needs, Bins)> {
+        let catalog = self.plugins.as_ref()?.catalog.as_ref()?;
+        let (installed, manifest) = (catalog.plugins.iter())
+            .filter(|installed| !installed.overridden)
+            .filter_map(|installed| Some((installed, installed.manifest.as_ref().ok()?)))
+            .find(|(_, manifest)| manifest.id == plugin)?;
+        Some(self.plugin_needs(installed, manifest, &manifest.requires))
+    }
+
+    /// 把插件 `installed` 的 `list` 换成要查找的程序，同一程序只列一次，设置引用按当前值代入。
+    fn plugin_needs(
+        &self,
+        installed: &InstalledPlugin,
+        manifest: &Plugin,
+        list: &[Requirement],
+    ) -> (Needs, Bins) {
         let values: BTreeMap<_, _> = match installed.owns_values() {
             true => self.plugin_setting_texts(manifest),
             false => setting_values(manifest, None).0,
         };
         let platform = program_platform(self.editor.root());
         let mut unique: Vec<Need> = Vec::new();
-        for need in needs(&required(&list, manifest, &values), platform).iter() {
+        for need in needs(&required(list, manifest, &values), platform).iter() {
             if !unique.iter().any(|item| item.wanted == need.wanted) {
                 unique.push(need.clone());
             }
         }
-        Some((unique.into(), plugin_bins(manifest)))
+        (unique.into(), plugin_bins(manifest))
     }
 
     /// 更新插件页的查找结果，`found` 与列出的行一一对应。
