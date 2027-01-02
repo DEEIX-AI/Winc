@@ -485,7 +485,8 @@ impl Contributions {
                 if !full && !tools_only {
                     return None;
                 }
-                let plugin = installed.manifest.as_ref().ok()?;
+                let manifest = installed.manifest.as_ref().ok()?;
+                let plugin = plugins.elsewhere.get(&index).unwrap_or(manifest);
                 let key = installed.approval_key(&plugin.id);
                 let grants = state.plugin_grants(key, &plugin.version, &plugin.permissions)?;
                 Some((index, installed, plugin, grants, tools_only))
@@ -792,6 +793,7 @@ impl Contributions {
         let mut patterns = std::collections::BTreeSet::new();
         out.shortcuts = Shortcuts::collect(
             source_plugins.map(|(index, installed, plugin, _)| (index, installed, plugin)),
+            &plugins.elsewhere,
             config,
             &out,
             lookup,
@@ -986,6 +988,11 @@ impl App {
             return None;
         }
         place_on(&self.contributions()?.lsp, id, program_platform(path))
+    }
+
+    /// 工作区是否在远端主机上，没有工作区时为否。独立的设置窗口按打开它的窗口判断。
+    pub(crate) fn workspace_remote(&self) -> bool {
+        self.settings.opener_remote || self.editor.root().is_some_and(winc_backend::is_remote)
     }
 
     pub(in crate::app) fn plugin_folder(&self) -> Option<&Path> {

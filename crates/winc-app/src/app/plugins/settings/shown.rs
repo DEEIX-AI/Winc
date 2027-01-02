@@ -87,6 +87,7 @@ impl App {
         let plugin = installed.manifest.as_ref().ok()?;
         let global = &self.config.plugins_active;
         let blocked = hidden::blocked(installed, &self.state, global, plugins.project.as_ref());
+        let elsewhere = self.plugin_elsewhere(index);
         let all = plugin.platforms;
         let mut lines = Vec::new();
         let buttons = (plugin.buttons.iter()).map(|button| {
@@ -100,7 +101,7 @@ impl App {
             let shown = (group.rows.iter()).filter_map(|&row| {
                 self.plugin_button_shown(index, row, plugin.buttons[row].location)
             });
-            let shown = blocked.is_none().then(|| shown.collect());
+            let shown = (blocked.is_none() && !elsewhere).then(|| shown.collect());
             let kind = button_kind(button.location);
             let line = self.variant_line(&button.title, kind, (shown, &group, all), &button.when);
             lines.extend(line);
@@ -111,11 +112,15 @@ impl App {
             let command = &plugin.commands[group.rows[0]];
             let shown = (group.rows.iter())
                 .filter_map(|&row| self.plugin_command_shown(index, &plugin.id, row));
-            let shown = blocked.is_none().then(|| shown.collect());
+            let shown = (blocked.is_none() && !elsewhere).then(|| shown.collect());
             let kind = t!("settings-plugin-shown-command");
             let line =
                 self.variant_line(&command.run.name, kind, (shown, &group, all), &command.when);
             lines.extend(line);
+        }
+        // 插件不适用于当前工作区的原因写在页面标题下方，各行只写未显示。
+        if elsewhere {
+            lines.iter_mut().for_each(|line| line.shown = Some(false));
         }
         let note = blocked.map(|blocked| {
             t!(

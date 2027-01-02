@@ -135,7 +135,7 @@ pub struct PluginKeyLine {
     pub keys: Vec<String>,
     /// 是否为插件为内置命令或内联片段指定、不能修改的键。
     pub fixed: bool,
-    /// 该行在「快捷键」页插件行列表中的序号，插件未开启时为 `None`。
+    /// 该行在「快捷键」页插件行列表中的序号，插件未开启或不适用于当前工作区时为 `None`。
     pub row: Option<usize>,
 }
 
@@ -281,7 +281,11 @@ impl Listed {
             .plugin_keys
             .get(plugin)
             .filter(|keys| !keys.lines.is_empty())?;
-        let mut items = vec![Setting::PluginKeysNote(keys.off)];
+        // 已开启而各行都不能点击的插件不适用于当前工作区，原因写在页面标题下方。
+        let mut items = Vec::new();
+        if keys.off || keys.lines.iter().any(|line| line.row.is_some()) {
+            items.push(Setting::PluginKeysNote(keys.off));
+        }
         items.extend((0..keys.lines.len()).map(|index| Setting::PluginKey(plugin, index)));
         Some(Section {
             title: Some(t!("settings-plugin-keys")),

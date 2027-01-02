@@ -50,6 +50,24 @@ fn read_project_files(when: &Json) -> Result<Option<Vec<String>>, Issue> {
     Ok(when.get("projectFiles").map(|_| paths))
 }
 
+/// 返回条目的 `when` 对象，没有时为 `None`。`allowed` 以外的键作为未知键记入 `notes`。问题的
+/// 位置相对于条目。
+fn narrow_object<'a>(
+    item: &'a Json,
+    allowed: &'static [&'static str],
+    notes: &mut Vec<Issue>,
+) -> Result<Option<&'a Json>, Issue> {
+    let Some(when) = item.get("when") else {
+        return Ok(None);
+    };
+    if when.as_object().is_none() {
+        return Err(Issue::from(Reason::Type(Expected::Object)).at("when"));
+    }
+    let unknown = unknown_keys(when, allowed).into_iter();
+    notes.extend(unknown.map(|issue| issue.at("when")));
+    Ok(Some(when))
+}
+
 impl When {
     /// 判断两组条件是否因文件属性、设置、远端状态或平台而互斥。
     pub fn excludes(&self, other: &Self) -> bool {
@@ -110,17 +128,9 @@ impl When {
     /// 读取只依据插件设置取值的条目（工具条目和设置项）的 `when` 字段，只接受 `settings`，
     /// 其他键作为未知键报告并忽略。问题的位置相对于条目。
     pub(super) fn parse_settings(item: &Json, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
-        let Some(when) = item.get("when") else {
+        let Some(when) = narrow_object(item, &["settings"], notes)? else {
             return Ok(Self::default());
         };
-        if when.as_object().is_none() {
-            return Err(Issue::from(Reason::Type(Expected::Object)).at("when"));
-        }
-        notes.extend(
-            unknown_keys(when, &["settings"])
-                .into_iter()
-                .map(|issue| issue.at("when")),
-        );
         let settings =
             value_map(when.get("settings")).map_err(|issue| issue.at("settings").at("when"))?;
         Ok(Self {
@@ -135,18 +145,23 @@ impl When {
         item: &Json,
         notes: &mut Vec<Issue>,
     ) -> Result<Option<Vec<String>>, Issue> {
-        let Some(when) = item.get("when") else {
+        let Some(when) = narrow_object(item, &["projectFiles"], notes)? else {
             return Ok(None);
         };
-        if when.as_object().is_none() {
-            return Err(Issue::from(Reason::Type(Expected::Object)).at("when"));
-        }
-        notes.extend(
-            unknown_keys(when, &["projectFiles"])
-                .into_iter()
-                .map(|issue| issue.at("when")),
-        );
         read_project_files(when).map_err(|issue| issue.at("when"))
+    }
+
+    /// 读取清单顶层的 `when` 字段，只接受 `remote`，其他键作为未知键报告并忽略。问题的位置相对于
+    /// 清单。
+    pub(super) fn parse_remote(root: &Json, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
+        let Some(when) = narrow_object(root, &["remote"], notes)? else {
+            return Ok(Self::default());
+        };
+        let remote = optional_bool(when, "remote").map_err(|issue| issue.at("when"))?;
+        Ok(Self {
+            remote,
+            ..Self::default()
+        })
     }
 
     /// 读取对话框行的 `when` 字段，接受 `values`。问题的位置相对于行。

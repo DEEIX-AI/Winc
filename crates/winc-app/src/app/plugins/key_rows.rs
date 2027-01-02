@@ -515,13 +515,15 @@ impl App {
     }
 
     /// 返回安装列表中第 `index` 项插件在其设置页中列出的行，以及插件是否未开启。已开启的插件
-    /// 返回其在「快捷键」页中的行和序号，未开启的插件按清单列出，序号为 `None`。
+    /// 返回其在「快捷键」页中的行和序号，未开启或不适用于当前工作区的插件按清单列出，序号为
+    /// `None`。
     pub(crate) fn plugin_page_key_rows(
         &self,
         index: usize,
     ) -> (bool, Vec<(Option<usize>, PluginKeyRow)>) {
         let all = self.plugin_key_rows();
-        if all.enabled.contains(&index) {
+        let elsewhere = self.plugin_elsewhere(index);
+        if all.enabled.contains(&index) && !elsewhere {
             let rows = all.rows;
             let mine = (rows.iter().enumerate())
                 .filter(|(_, row)| row.plugin == index)
@@ -533,6 +535,9 @@ impl App {
             return (true, Vec::new());
         };
         let rows = manifest_rows(index, plugin, &self.config);
-        (true, rows.into_iter().map(|row| (None, row)).collect())
+        (
+            !elsewhere,
+            rows.into_iter().map(|row| (None, row)).collect(),
+        )
     }
 }

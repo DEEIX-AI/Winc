@@ -51,6 +51,8 @@ use winc_layout::{KeyRows, KeysLayout, Listed, SettingsText, SettingsView, theme
 pub struct SettingsState {
     /// 独立设置窗口所依据的编辑窗口和目录，用于按实际主机检查和安装语言服务器。
     pub(crate) lsp_context: Option<(crate::winc::WindowKey, PathBuf)>,
+    /// 打开独立设置窗口的编辑窗口的工作区是否在远端主机上。
+    pub(in crate::app) opener_remote: bool,
     /// 上次打开导入菜单时找到的 VS Code 配色主题。
     pub(crate) theme_sources: Vec<winc_theme::vscode::Source>,
     /// 保存前只在外观页绘制这套配色。
@@ -357,6 +359,16 @@ impl App {
                 self.refresh_format_rows(true);
             }
             self.reset_lsp_settings();
+        }
+    }
+
+    /// 记录打开独立设置窗口的编辑窗口的工作区是否在远端主机上，改变时重新整理插件的贡献。
+    pub(crate) fn set_opener_remote(&mut self, remote: bool) {
+        if self.settings.opener_remote != remote {
+            self.settings.opener_remote = remote;
+            if self.plugins.is_some() {
+                self.refresh_plugins();
+            }
         }
     }
 

@@ -381,7 +381,7 @@ impl App {
         let grants = self
             .state
             .plugin_grants(key, &plugin.version, &plugin.permissions)?;
-        if !self.plugin_on(index) {
+        if self.plugin_elsewhere(index) || !self.plugin_on(index) {
             return None;
         }
         let config = self.project_plugin_config();

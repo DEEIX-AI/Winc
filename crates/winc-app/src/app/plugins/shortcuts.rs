@@ -142,6 +142,7 @@ pub(super) struct Shortcuts {
 impl Shortcuts {
     pub(super) fn collect<'a>(
         plugins: impl Iterator<Item = (usize, &'a InstalledPlugin, &'a Plugin)> + Clone,
+        elsewhere: &BTreeMap<usize, Plugin>,
         config: &Config,
         active: &Contributions,
         lookup: impl Fn(&str) -> Option<&'static Language>,
@@ -149,7 +150,8 @@ impl Shortcuts {
         patterns: &mut BTreeSet<String>,
     ) -> Self {
         let enabled = plugins.clone().map(|(index, _, plugin)| (index, plugin));
-        let user = UserKeys::read(config, enabled.clone(), active, notes);
+        let here = (enabled.clone()).filter(|(index, _)| !elsewhere.contains_key(index));
+        let user = UserKeys::read(config, here, active, notes);
         let custom = &user.all;
         let mut out = Self::default();
         out.add_user_keys(&user, active);

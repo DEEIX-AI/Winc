@@ -565,6 +565,9 @@ pub(crate) struct Plugins {
     catalog: Option<Arc<PluginCatalog>>,
     project: Option<ProjectPlugins>,
     on: Vec<PluginStatus>,
+    /// 清单的 `when` 在当前工作区不成立的插件，键为插件在安装列表中的序号，值只含不依赖工作区的
+    /// 内容。
+    elsewhere: BTreeMap<usize, Plugin>,
     active: Contributions,
     interface: interface::WindowInterface,
     syntax: Option<syntax::WindowSyntax>,
@@ -905,9 +908,18 @@ impl App {
             .as_ref()
             .and_then(|_| program_platform(self.plugin_folder()));
         let config = settings::project::config(&self.config, &self.state, self.editor.root());
+        let remote = self.workspace_remote();
         if let Some(plugins) = &mut self.plugins {
             plugins.on.clear();
+            plugins.elsewhere.clear();
             if let Some(catalog) = &plugins.catalog {
+                let manifests = (catalog.plugins.iter().enumerate())
+                    .filter_map(|(index, plugin)| Some((index, plugin.manifest.as_ref().ok()?)));
+                plugins.elsewhere.extend(
+                    manifests
+                        .filter(|(_, plugin)| plugin.when.remote.is_some_and(|only| only != remote))
+                        .map(|(index, plugin)| (index, plugin.without_workspace_parts())),
+                );
                 plugins.on.extend(catalog.plugins.iter().map(|plugin| {
                     status(
                         plugin,
@@ -1064,17 +1076,20 @@ impl App {
         let plugin = self.plugin_at(index)?;
         let current = *self.plugins.as_ref()?.on.get(index)?;
         let tools_only = self.plugin_tools_only(index);
-        let label = match tools_only {
-            true => t!("settings-plugin-tools-only"),
-            false => current.label(),
+        let label = match &plugin.manifest {
+            Ok(manifest) if self.plugin_elsewhere(index) => {
+                self.hidden_text(hidden::Hidden::When(hidden::Clause::Remote), &manifest.when)
+            }
+            _ if tools_only => t!("settings-plugin-tools-only").to_owned(),
+            _ => current.label().to_owned(),
         };
-        let mut summary = vec![label.to_owned()];
+        let mut summary = vec![label.clone()];
         let mut details = Vec::new();
         let (update, check) = self.plugin_update_hint(plugin);
         let mut page = winc_layout::PluginPageRow {
             update,
             name: plugin.name().to_owned(),
-            status: label.to_owned(),
+            status: label,
             on: tools_only || current == PluginStatus::On,
             docs: plugin.docs.kinds(),
             ..Default::default()
@@ -1206,6 +1221,12 @@ impl App {
         self.refresh_plugin_runs();
     }
 
+    /// 安装列表中第 `index` 项插件已开启，但清单的 `when` 在当前工作区不成立。
+    fn plugin_elsewhere(&self, index: usize) -> bool {
+        (self.plugins.as_ref()).is_some_and(|plugins| plugins.elsewhere.contains_key(&index))
+            && (self.plugin_on(index) || self.plugin_tools_only(index))
+    }
+
     /// 返回插件行的名称及其状态是否需要留意。
     pub(crate) fn plugin_row(&self, index: usize) -> Option<(&str, bool)> {
         let plugin = self.plugin_at(index)?;
@@ -1219,11 +1240,12 @@ impl App {
                     | PluginStatus::Incompatible
                     | PluginStatus::ProjectOff
                     | PluginStatus::Overridden
-            ) || plugin.manifest.as_ref().is_ok_and(|manifest| {
-                !manifest
-                    .platforms
-                    .contains(winc_config::plugin::Platform::LOCAL)
-            }),
+            ) || self.plugin_elsewhere(index)
+                || plugin.manifest.as_ref().is_ok_and(|manifest| {
+                    !manifest
+                        .platforms
+                        .contains(winc_config::plugin::Platform::LOCAL)
+                }),
         ))
     }
 
