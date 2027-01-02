@@ -247,7 +247,12 @@ pub fn semantic_kind(name: &str) -> Option<(TokenKind, TokenScope)> {
         "operator" => K::Operator,
         "decorator" => K::Decorator,
         "attribute" => K::Attribute,
-        "constant" => K::Constant,
+        "constant" | "const" | "static" | "constParameter" | "boolean" => K::Constant,
+        "builtinAttribute" | "attributeBracket" | "derive" | "deriveHelper" => K::Attribute,
+        "selfKeyword" | "selfTypeKeyword" | "pseudoKeyword" => K::Keyword,
+        "procMacro" | "macroBang" => K::Macro,
+        "toolModule" => K::Namespace,
+        "escapeSequence" => K::Escape,
         _ => return None,
     };
     Some((kind, TokenScope::PLAIN))

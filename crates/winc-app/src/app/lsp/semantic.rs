@@ -844,6 +844,7 @@ fn decode(
     };
     let builtin = bit("defaultLibrary");
     let readonly = bit("readonly");
+    let constant = bit("constant");
     let inactive = bit("inactive");
     // 声明和定义用同一选择器。按服务器的图例预先计算位掩码，逐个记号解码时只查表。
     let declaration = bit("declaration") | bit("definition");
@@ -911,7 +912,9 @@ fn decode(
             }
             _ => continue,
         };
-        if bits & readonly != 0 && matches!(kind, TokenKind::Variable | TokenKind::Property) {
+        if (bits & readonly != 0 || bits & constant != 0)
+            && matches!(kind, TokenKind::Variable | TokenKind::Property)
+        {
             kind = TokenKind::Constant;
         } else if bits & builtin != 0 && matches!(kind, TokenKind::Type | TokenKind::Variable) {
             kind = TokenKind::Builtin;
@@ -1065,6 +1068,42 @@ fn tokens_beyond_the_text_are_dropped() {
     .unwrap();
     assert_eq!(cache.tokens.len(), 1);
     assert_eq!(cache.tokens[0].line, 0);
+}
+
+/// rust-analyzer 发的是非标准类别 `const`（`static` 同理）。图例包含该类别时，对应记号应解码为
+/// [`TokenKind::Constant`]，而不是因为类别未映射而被丢弃。
+#[cfg(test)]
+#[test]
+fn const_tokens_decode_to_constant() {
+    let options = SemanticOptions {
+        types: vec!["const".into()],
+        modifiers: vec![],
+        full: true,
+        delta: false,
+        range: false,
+    };
+    let rope = Rope::from_str("const TABLE: u32 = 1;\nfn main() { let _ = TABLE; }");
+    let tokens = SemanticTokens::Full {
+        id: None,
+        data: vec![0, 6, 5, 0, 0, 1, 19, 5, 0, 0],
+    };
+    let cache = decode(
+        tokens,
+        None,
+        &options,
+        &rope,
+        PositionEncoding::Utf16,
+        1,
+        false,
+    )
+    .unwrap();
+    assert_eq!(cache.tokens.len(), 2);
+    assert!(
+        cache
+            .tokens
+            .iter()
+            .all(|t| t.token.kind == TokenKind::Constant)
+    );
 }
 
 /// 检查范围缓存释放原始数组、全文增量基准保留并收缩缓冲区，且后续增量仍可合并。
