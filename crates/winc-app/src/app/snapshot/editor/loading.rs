@@ -391,6 +391,7 @@ fn prefix_failed_rewrite_keeps_old_snapshot_only_until_undo() {
 #[test]
 fn prefix_discard_waits_for_the_last_write_when_closing_a_folderless_window() {
     let (_dir, mut app, backups) = backed_prefix();
+    app.config.hot_exit = Some(false);
     app.run(Command::Insert("A".into()));
     app.backup_tick(Instant::now());
     let file = backups.read_all().pop().unwrap().file;

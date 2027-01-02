@@ -800,17 +800,15 @@ impl App {
         }
 
         self.preserve_prefixes(closing_tabs.as_deref());
-        // 已备份的文档在下次启动或再次打开原目录时恢复。没有打开目录的窗口单独关闭时逐个询问。
+        // 已备份的文档在下次启动或再次打开原目录/会话时恢复；未能备份的仍逐个询问。
         if !self.prepare_page_save(closing) {
             return;
         }
         let backed_up = match request {
             CloseRequest::Quit => self.back_up_for_quit(),
-            CloseRequest::CloseWindow { discard: false } | CloseRequest::Switch(_)
-                if self.editor.workspace.is_some() =>
-            {
-                self.back_up_for_quit()
-            }
+            // 关闭窗口时也写入热退出备份（包括没有打开目录的窗口），以免多窗口关闭时误弹保存提示。
+            CloseRequest::CloseWindow { discard: false } => self.back_up_for_quit(),
+            CloseRequest::Switch(_) if self.editor.workspace.is_some() => self.back_up_for_quit(),
             _ => {
                 self.keep_no_backups();
                 Default::default()
