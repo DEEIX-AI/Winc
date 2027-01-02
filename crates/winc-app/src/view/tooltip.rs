@@ -1045,7 +1045,7 @@ pub(in crate::view) fn tip_layout<'a>(
     layout
 }
 
-/// 从 (`x`, `top`) 起绘制排版好的说明行，只绘制与 `clip` 相交的行。`emphasis` 为签名帮助首行中
+/// 从 (`x`, `top`) 起绘制排版好的说明行，只绘制与 `clip` 相交的行。`emphasis` 为签名帮助首段中
 /// 活动参数的字节范围，`signature` 为是否为签名帮助，`select` 为所选的范围（起止的段落与
 /// 字节偏移），以选区颜色绘制在文字下方。链接以强调色绘制。
 pub(in crate::view) fn draw_tip_rows(
@@ -1084,12 +1084,14 @@ pub(in crate::view) fn draw_tip_rows(
                 offset,
             } => {
                 let text = &layout.lines[*line].text[bytes.clone()];
-                if i == 0
-                    && let Some(range) = emphasis.clone()
+                // 活动参数的字节范围以整段签名为准，各行只强调落在本行中的部分。
+                let local = |at: usize| at.clamp(bytes.start, bytes.end) - bytes.start;
+                if *line == 0
+                    && let Some(range) = &emphasis
                     && let (Some(before), Some(active), Some(after)) = (
-                        text.get(..range.start),
-                        text.get(range.clone()),
-                        text.get(range.end..),
+                        text.get(..local(range.start)),
+                        text.get(local(range.start)..local(range.end)),
+                        text.get(local(range.end)..),
                     )
                 {
                     let font = Font::mono(size);
@@ -1200,12 +1202,7 @@ fn layout_language_tip(
                 (Font::mono(size), true)
             }
         };
-        // 签名帮助的首行不折行，活动参数的字节范围以整行为准。
-        let wrap = if code && signature && rows.is_empty() {
-            vec![line.text.as_str()]
-        } else {
-            winc_layout::wrap_text(&line.text, room, |text| frame.measure(font, text))
-        };
+        let wrap = winc_layout::wrap_text(&line.text, room, |text| frame.measure(font, text));
         for text in wrap {
             width = width.max(frame.measure(font, text));
             let start = text.as_ptr() as usize - line.text.as_ptr() as usize;
