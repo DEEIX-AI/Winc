@@ -132,7 +132,7 @@ impl TextMetrics {
 
     /// 绘制期间字体系统由当前帧独占。提前测量，保持滚动限位与绘制使用相同的宽度。
     fn measure_truncation(fonts: &FontSystem, sizes: &ViewFonts) -> (f32, f32) {
-        let font = Font::ui(sizes.ui_small);
+        let font = Font::ui(sizes.code);
         let note = winc_i18n::t!("editor-line-truncated", count = MAX_LINE_CHARS);
         (
             4.0 + fonts.measure(font, &note),

@@ -31,12 +31,12 @@ const INLAY_INSET: f32 = 3.0;
 /// 颜色色块的边长与行高之比（取自调参）：略小于字母的高度，不超出色块占用的两列。
 const SWATCH_SCALE: f32 = 0.6;
 
-/// 当前行追溯至少要有的宽度（逻辑像素，取自调参）：约能写下作者名的开头几个字；再窄时不写，
+/// 当前行追溯至少要有的宽度（与字号之比，取自调参）：约能写下作者名的开头几个字。再窄时不写，
 /// 不只剩一个「…」。
-const INLINE_BLAME_MIN: f32 = 48.0;
-/// 提交说明至少要能露出的宽度（逻辑像素）：不足时省去「 · 说明」，只保留「作者, 时间」，
+const INLINE_BLAME_MIN: f32 = 4.0;
+/// 提交说明至少要能露出的宽度（与字号之比）：不足时省去「 · 说明」，只保留「作者, 时间」，
 /// 避免在窄窗格（如并排差异）里出现「 · feat:…」之类的无效残片。
-const INLINE_BLAME_SUMMARY_MIN: f32 = 64.0;
+const INLINE_BLAME_SUMMARY_MIN: f32 = 5.0;
 
 /// 在行尾绘制当前行追溯标注（普通编辑器与差异视图共用），返回可悬停的命中矩形与行号。
 ///
@@ -53,17 +53,17 @@ pub(in crate::view) fn draw_inline_blame_tail(
 ) -> Option<(Rect, usize)> {
     let (x, y) = origin;
     let avail = clip.right() - x;
-    if x < clip.x || avail < INLINE_BLAME_MIN {
+    let size = app.fonts.code;
+    if x < clip.x || avail < INLINE_BLAME_MIN * size {
         return None;
     }
     let p = &*app.palette;
-    let size = app.fonts.ui_small;
     let shown = if let Some((meta, _)) = text.split_once(" · ")
         && frame.measure(Font::ui(size), text) > avail
     {
         let sep = frame.measure(Font::ui(size), " · ");
         let meta_w = frame.measure(Font::ui(size), meta);
-        if avail - meta_w - sep >= INLINE_BLAME_SUMMARY_MIN {
+        if avail - meta_w - sep >= INLINE_BLAME_SUMMARY_MIN * size {
             crate::view::truncate_end(frame, text, size, avail)
         } else {
             crate::view::truncate_end(frame, meta, size, avail)
@@ -946,7 +946,7 @@ impl Screen<'_> {
 
         if row.truncated {
             let x = app.metrics.text_x(origin_x).x(units) + 4.0;
-            let size = app.fonts.ui_small;
+            let size = app.fonts.code;
             let note = t!("editor-line-truncated", count = MAX_LINE_CHARS);
             let x = frame.text(
                 Font::ui(size),
@@ -967,7 +967,7 @@ impl Screen<'_> {
             }
         }
 
-        // 当前行追溯：行尾（有行内诊断的说明时为说明之后）隔开四个字符宽，用小号淡色字写最后修改
+        // 当前行追溯：行尾（有行内诊断的说明时为说明之后）隔开四个字符宽，用淡色字写最后修改
         // 这一行的提交，不伸到滚动条下面。放不下时截短并以「…」结尾，行尾不在可视区内或余下不足
         // `INLINE_BLAME_MIN` 时不写。截断、折叠的行行尾另有内容，不写。
         if let Some((line, text)) = &self.line_blame
@@ -1134,10 +1134,18 @@ impl Screen<'_> {
         shape: CaretShape,
     ) {
         let (app, lh, clip) = (self.app, self.lh, self.text_rect);
-        let (part, x, width) = self.char_box(row, pos - row.line_start);
+        let col = pos - row.line_start;
+        let (part, mut x, width) = self.char_box(row, col);
+        // 右向左文字中 Tab 的开头在右边。
+        if row.chars.get(col) == Some(&'\t')
+            && let text::RowX::Visual(visual) = self.row_x(row, part)
+            && visual.rtl(col - row.breaks.start_of(part))
+        {
+            x += (width - self.cell).max(0.0);
+        }
         let y = row.y + part as f32 * lh;
         let baseline = row.baseline + part as f32 * lh;
-        let under = Some((row.chars, pos - row.line_start));
+        let under = Some((row.chars, col));
         draw_modal_caret(app, frame, (x, y, width), under, baseline, shape, clip);
     }
 }

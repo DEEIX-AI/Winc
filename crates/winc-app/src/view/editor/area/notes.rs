@@ -96,7 +96,7 @@ impl Screen<'_> {
         let tail = (row.breaks.rows() - 1) as f32 * self.lh;
         let (y, baseline) = (row.y + tail, row.baseline + tail);
         let clip = Rect::new(text_rect.x, text_rect.y, right - text_rect.x, text_rect.h);
-        let size = app.fonts.ui_small;
+        let size = app.fonts.code;
         let mut end = message_end;
         for ShownNote { key, note, .. } in self.notes.on(row.line) {
             if note.text.is_empty() {

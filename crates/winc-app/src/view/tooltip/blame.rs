@@ -17,15 +17,15 @@ pub(super) struct Section {
 }
 
 impl Section {
-    /// 按宽度上限 `room` 排版。
+    /// 按宽度上限 `room` 和高度上限 `free` 排版，放不下的代码行以「…」结尾。
     pub(super) fn new(
         app: &App,
         frame: &mut Frame<'_>,
         preview: Option<BlamePreview<'_>>,
-        room: f32,
+        (room, free): (f32, f32),
     ) -> Self {
         let font = Font::ui(app.fonts.ui_small);
-        let mono = Font::mono(app.fonts.ui_small);
+        let mono = Font::mono(app.fonts.code);
         let preview = preview.map(|preview| {
             let title = match preview.modified {
                 true => t!("git-blame-preview-modified"),
@@ -34,7 +34,11 @@ impl Section {
             let mut code: Vec<String> = (preview.lines.into_iter())
                 .map(|line| code_line(frame, mono, line, room))
                 .collect();
-            if preview.truncated {
+            // 标题与「查看提交」两行总要显示。
+            let fixed = 2.0 * (RULE_GAP + TIP_LINE);
+            let rows = ((free - fixed) / app.fonts.line_height).max(1.0) as usize;
+            if preview.truncated || code.len() > rows {
+                code.truncate(rows.saturating_sub(1));
                 code.push("…".to_owned());
             }
             (title, code)
@@ -52,7 +56,7 @@ impl Section {
             width = (code.iter())
                 .map(|line| frame.measure(mono, line))
                 .fold(width, f32::max);
-            height += RULE_GAP + TIP_LINE * (code.len() + 1) as f32;
+            height += RULE_GAP + TIP_LINE + app.fonts.line_height * code.len() as f32;
         }
         Section {
             preview,
@@ -78,10 +82,11 @@ impl Section {
             let row = Rect::new(x, y, w, TIP_LINE);
             ui_text_small(frame, app, x, row, title, p.text_dim, card);
             y += TIP_LINE;
-            let mono = Font::mono(size);
+            let mono = Font::mono(app.fonts.code);
             let metrics = frame.metrics(mono);
+            let line_height = app.fonts.line_height;
             for line in code {
-                let row = Rect::new(x, y, w, TIP_LINE);
+                let row = Rect::new(x, y, w, line_height);
                 let shade = match line.as_bytes().first() {
                     Some(b'+') => Some(p.diff_added),
                     Some(b'-') => Some(p.diff_deleted),
@@ -89,12 +94,12 @@ impl Section {
                 };
                 // 增删的底色铺到卡片两缘，行首的标记不贴着色块边。
                 if let Some(shade) = shade {
-                    let band = Rect::new(card.x + 1.0, y, card.w - 2.0, TIP_LINE);
+                    let band = Rect::new(card.x + 1.0, y, card.w - 2.0, line_height);
                     frame.rect_clipped(band, 0.0, shade.line, card);
                 }
                 let baseline = baseline_in(row, metrics.ascent, metrics.descent);
                 frame.text(mono, (x, baseline), line, p.text, row);
-                y += TIP_LINE;
+                y += line_height;
             }
         }
         rule(frame, y);
