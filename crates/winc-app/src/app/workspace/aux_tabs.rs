@@ -518,6 +518,35 @@ impl App {
         self.request_redraw();
     }
 
+    /// 把辅助标签 `tab` 记为所在面板选中的标签，焦点和面板的开合不变，由调用方重新排版。
+    pub(in crate::app) fn select_aux_tab(&mut self, tab: AuxTab) {
+        match tab {
+            AuxTab::Outline => self.panels.outline.in_panel = true,
+            AuxTab::OpenEditors => self.panels.open_editors.in_panel = true,
+            AuxTab::Debug => self.debug.panel.in_panel = true,
+            AuxTab::Problems => self.lsp.panel.in_panel = true,
+            AuxTab::Result(tab) => self.show_restored_result(tab),
+            AuxTab::Page(doc) => self.select_dock_page(Some(doc)),
+        }
+    }
+
+    /// 面板 `dock` 中显示的辅助标签关掉之后换上余下的最后一个，键盘焦点和正在用的终端栏不变。
+    ///
+    /// 查找对话框或另一侧面板正在使用结果列表时不换上结果标签。没有可换上的标签时显示终端，面板
+    /// 里也没有终端时收起。
+    pub(in crate::app) fn show_remaining_aux_tab(&mut self, dock: Dock) {
+        let listing = self.search_dialog.open || self.docked_search_shown();
+        let next = (self.aux_tabs_in(dock).into_iter().rev())
+            .find(|tab| !(listing && matches!(tab, AuxTab::Result(_))));
+        match next {
+            Some(tab) => self.select_aux_tab(tab),
+            None if !self.dock_has_terminal_content(dock) => self.set_dock_open(dock, false),
+            None => {}
+        }
+        self.relayout();
+        self.request_redraw();
+    }
+
     /// 正在拖动的辅助标签 `tab` 在 (`x`, `y`) 松开时放到哪里，以及标出落点的区域；不能放或放回
     /// 原处时返回 `None`。辅助栏开着时落点是整个面板，收着时是编辑区靠那一侧的一条；大纲还可以
     /// 拖回侧栏，放回文件树下方。

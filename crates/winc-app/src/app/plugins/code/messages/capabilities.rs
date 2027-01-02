@@ -638,6 +638,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/openFile", "view line column readOnly origin beside"),
                 ("winc/openFolder", "path remote newWindow"),
                 ("winc/showPage", "page focus"),
+                ("winc/closePage", "page tab"),
                 ("winc/getPageSelection", "page tab text node"),
                 ("winc/getCommitMessage", "message"),
                 ("winc/setCommitMessage", "message applied"),

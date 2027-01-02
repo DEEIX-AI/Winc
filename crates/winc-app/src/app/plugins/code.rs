@@ -11,6 +11,7 @@ pub(super) mod assets;
 mod badges;
 pub(super) mod base64;
 mod buffers;
+mod close_page;
 mod colors;
 mod commands;
 mod commit;

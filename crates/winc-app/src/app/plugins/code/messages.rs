@@ -177,6 +177,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/showDiff", diffs::show_diff),
     ("winc/openFolder", folders::open_folder),
     ("winc/showPage", super::show_page::show_page),
+    ("winc/closePage", super::close_page::close_page),
     ("winc/getSymbols", symbols::get_symbols),
     ("winc/getSecret", secrets::get_secret),
     ("winc/getProjects", projects::get_projects),
@@ -1034,6 +1035,13 @@ pub(super) enum Request {
         page: String,
         /// 是否把键盘焦点交给页面。
         focus: bool,
+    },
+    /// `winc/closePage`：关闭插件自己的页面。
+    ClosePage {
+        /// 页面的标识。
+        page: String,
+        /// 只关闭这个编号的标签，`None` 时关闭页面的每个标签。
+        tab: Option<u64>,
     },
     /// `winc/getPageSelection`：读取插件自己的页面中选中的文字。
     PageSelection {

@@ -1290,6 +1290,7 @@ plugin-page-field-deferred = 已达输入框显示上限
 plugin-page-field-show = 点击显示输入框内容
 plugin-page-players-full = 此窗口中正在播放的控件数已达上限。
 plugin-log-code-page-budget = 页面「{ $page }」超出文字或播放控件限额，受影响的标签保留原内容。
+plugin-log-code-page-not-open = 插件没有打开这个页面的标签，侧栏和面板中的页面不能关闭
 plugin-log-code-page-images = 页面「{ $page }」的内容会超出共享的 64 MiB 图片限额
 plugin-log-code-image-refused = 清除未引用的图片后仍无法在 64 MiB 的限额内存放图片「{ $key }」
 plugin-log-code-image-too-large = 图片大小为 { $length } 字节，超过 { $limit } 字节的上限
