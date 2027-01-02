@@ -370,6 +370,60 @@ fn sealing_inside_a_group_starts_a_new_unit() {
     assert_eq!(rope.to_string(), "yz");
 }
 
+#[test]
+fn edits_that_cancel_out_clear_the_dirty_mark_only_when_the_text_matches() {
+    let mut seed = 7_usize;
+    let mut next = |below: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) % below
+    };
+    let mut cleared = 0;
+    for _ in 0..3000 {
+        let mut rope = Rope::from_str("aabab");
+        let mut history = History::default();
+        let mut saved = rope.clone();
+        for _ in 0..8 {
+            match next(8) {
+                0 => drop(history.undo(&mut rope)),
+                1 => drop(history.redo(&mut rope)),
+                2 if next(4) == 0 => {
+                    history.mark_saved();
+                    saved = rope.clone();
+                }
+                _ => {
+                    let at = next(rope.len_chars() + 1);
+                    let removed = next(3).min(rope.len_chars() - at);
+                    let text = ["", "a", "b", "ab"][next(4)];
+                    let kind = [EditKind::Typing, EditKind::Other][next(2)];
+                    replaced(&mut history, &mut rope, at, removed, text, kind);
+                    cleared += usize::from(!history.is_dirty());
+                }
+            }
+            assert!(history.is_dirty() || rope == saved);
+        }
+    }
+    assert!(cleared > 1000);
+
+    // 键入后删去，撤销到中途时仍有修改，回到起点时没有。
+    let mut rope = Rope::from_str("你好");
+    let mut history = History::default();
+    type_at(&mut rope, &mut history, 1, "x");
+    replaced(&mut history, &mut rope, 1, 1, "", EditKind::Deleting);
+    assert!(!history.is_dirty());
+    history.undo(&mut rope).unwrap();
+    assert!(history.is_dirty());
+    history.undo(&mut rope).unwrap();
+    assert!(!history.is_dirty());
+
+    // 写出另一份内容期间改回原样仍算未保存，没有写成时才与磁盘一致。
+    type_at(&mut rope, &mut history, 1, "x");
+    history.begin_save();
+    replaced(&mut history, &mut rope, 1, 1, "", EditKind::Deleting);
+    assert!(history.is_dirty());
+    history.save_ended();
+    assert!(!history.is_dirty());
+}
+
 /// 在 `rope` 的 `at` 处键入 `text`，记入 `history`。
 fn type_at(rope: &mut Rope, history: &mut History, at: usize, text: &str) {
     let t = replace_selection(&*rope, Selection::point(at), text, EditKind::Typing);

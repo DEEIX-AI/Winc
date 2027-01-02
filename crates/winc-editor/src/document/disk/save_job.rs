@@ -390,7 +390,7 @@ impl Document {
             session,
             text,
             known: self.disk_stamp(),
-            version: self.history.seal(),
+            version: self.history.begin_save(),
             revision: self.revision,
             private: false,
             known_version: self.known_version(),
@@ -421,7 +421,7 @@ impl Document {
         Ok(HandedSave {
             target: winc_config::files::canonicalize(&path).unwrap_or_else(|_| path.clone()),
             path,
-            version: self.history.seal(),
+            version: self.history.begin_save(),
             revision: self.revision,
         })
     }
@@ -433,6 +433,7 @@ impl Document {
     /// 写入失败时保留正文和历史。远端发布结果未确认或镜像未更新时标记为待核对，
     /// 暂停自动保存。保存期间文档路径改变（重命名、移动）时返回错误且文档不变。
     pub fn finish_save(&mut self, saved: Saved) -> io::Result<()> {
+        self.history.save_ended();
         if self.path.as_ref() != Some(&saved.path) {
             return Err(io::Error::other(t!("editor-moved-while-saving")));
         }

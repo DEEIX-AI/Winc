@@ -24,6 +24,10 @@ pub struct History {
     ///
     /// 保存时的内容已无法撤回到，或不存在已保存的版本时为 `None`。
     saved_version: Option<u64>,
+    /// 保存之后内容又改回保存时的各个版本号，递增（见 [`restores`]）。
+    restored: Vec<u64>,
+    /// 正在后台写出与保存时不同的内容：写完之前磁盘上可能是任一份，各版本都算未保存。
+    saving: bool,
     /// 封口标记：为真时，下一次键入不与栈顶事务合并。
     ///
     /// 保存、撤销、重做和清空之后置为真。
@@ -82,6 +86,8 @@ impl Default for History {
             base_version: 0,
             next_version: 0,
             saved_version: Some(0),
+            restored: Vec::new(),
+            saving: false,
             sealed: false,
             groups: 0,
             grouped: false,
@@ -126,14 +132,46 @@ impl History {
         })
     }
 
-    /// 是否有未保存的修改，即当前版本号与保存时的版本号不一致。
+    /// 是否有未保存的修改，即当前版本的内容与保存时不同，或者正在写出另一份内容。
     pub fn is_dirty(&self) -> bool {
-        self.saved_version != Some(self.version())
+        !self.is_saved(self.version())
+    }
+
+    /// 版本 `version` 是否已保存。
+    fn is_saved(&self, version: u64) -> bool {
+        !self.saving && self.matches_saved(version)
+    }
+
+    /// 版本 `version` 的内容是否与保存时相同。
+    fn matches_saved(&self, version: u64) -> bool {
+        self.saved_version == Some(version) || self.restored.binary_search(&version).is_ok()
+    }
+
+    /// 仍能撤回到与保存时相同的版本，且此后的修改相互抵消时，把当前版本记为与保存时相同。
+    fn note_restored(&mut self) {
+        let since = |version| match self.undo.binary_search_by_key(&version, |t| t.version) {
+            Ok(at) => Some(at + 1),
+            Err(_) => (version == self.base_version).then_some(0),
+        };
+        // 重做栈已清空，撤销栈中没有的版本不会再出现。
+        while self
+            .restored
+            .last()
+            .is_some_and(|&version| since(version).is_none())
+        {
+            self.restored.pop();
+        }
+        let same = self.restored.last().copied().or(self.saved_version);
+        if let Some(since) = same.and_then(since)
+            && restores(&self.undo[since..])
+        {
+            self.restored.push(self.version());
+        }
     }
 
     /// 把当前版本记为已保存，并封口，使下一次键入另起一个撤销单元。
     pub fn mark_saved(&mut self) {
-        self.saved_version = Some(self.version());
+        self.mark_saved_version(self.version());
         self.sealed = true;
     }
 
@@ -143,23 +181,36 @@ impl History {
     /// 撤销不会清空恢复出的内容，同时文档仍保持未保存状态直到手动保存。
     pub fn mark_unsaved(&mut self) {
         self.saved_version = None;
+        self.restored.clear();
+        self.saving = false;
         self.sealed = true;
     }
 
     /// 封口并返回当前版本号，使下一次键入另起一个撤销单元。
-    ///
-    /// 后台保存发起时调用；写完时把这个版本记为已保存
-    /// （[`History::mark_saved_version`]），撤销能正好回到写出的那一刻。
     pub fn seal(&mut self) -> u64 {
         self.sealed = true;
         self.version()
     }
 
-    /// 把之前某一刻 [`History::seal`] 返回的版本 `version` 记为已保存。
+    /// 把之前某一刻 [`History::begin_save`] 返回的版本 `version` 记为已保存。
     ///
     /// 后台保存写出的是发起保存那一刻的内容，写完时内容可能已经又改过了。
     pub fn mark_saved_version(&mut self, version: u64) {
         self.saved_version = Some(version);
+        self.restored.clear();
+        self.saving = false;
+    }
+
+    /// 开始在后台写出当前内容：封口并返回版本号。写完时用 [`History::mark_saved_version`] 记为
+    /// 已保存，结束时总要调用 [`History::save_ended`]。
+    pub fn begin_save(&mut self) -> u64 {
+        self.saving = !self.matches_saved(self.version());
+        self.seal()
+    }
+
+    /// 后台写出已经结束，没有写成时磁盘上仍是上次保存的内容。
+    pub fn save_ended(&mut self) {
+        self.saving = false;
     }
 
     /// 开始一个分组：到对应的 [`History::end_group`] 为止，入栈的事务合并成一个撤销单元。
@@ -302,6 +353,7 @@ impl History {
             self.grouped = grouping;
             self.undo.push(transaction);
         }
+        self.note_restored();
         self.trim(MAX_UNDO_BYTES);
     }
 
@@ -511,10 +563,9 @@ impl History {
 
     /// 临时编辑开始时是否有未保存的修改；不在临时编辑中时同 [`History::is_dirty`]。
     pub fn was_dirty(&self) -> bool {
-        self.provisional.as_ref().map_or_else(
-            || self.is_dirty(),
-            |p| Some(p.current) != self.saved_version,
-        )
+        self.provisional
+            .as_ref()
+            .map_or_else(|| self.is_dirty(), |p| !self.is_saved(p.current))
     }
 
     /// 下一个撤销单元是否需要按原始端点恢复空选区。
@@ -572,6 +623,57 @@ fn revert(transaction: &Transaction, text: &mut impl EditBuffer) {
             .collect();
         text.replace_each(&changes);
     }
+}
+
+/// 判断 `transactions` 依次应用后内容是否与之前完全相同，例如键入后又删去，或删去后重新键入。
+///
+/// 每次修改后调用：删除与插入的字节数不等时立即返回假，修改超过 256 处或文字超过 64 KiB 时
+/// 也返回假。
+fn restores(transactions: &[Transaction]) -> bool {
+    const CHANGES: usize = 256;
+    const BYTES: usize = 64 << 10;
+    let (mut removed, mut inserted) = (0, 0);
+    for (i, change) in transactions.iter().flat_map(|t| &t.changes).enumerate() {
+        if i == CHANGES {
+            return false;
+        }
+        removed += change.removed.len();
+        inserted += change.inserted.len();
+    }
+    if removed != inserted
+        || inserted > BYTES
+        || transactions.iter().any(|t| t.kind == EditKind::Replaced)
+    {
+        return false;
+    }
+    // 各处互不相邻的净修改：当前文本中的起点、原来的文字和现在的文字。
+    let mut nets: Vec<(usize, Vec<char>, Vec<char>)> = Vec::new();
+    for change in transactions.iter().flat_map(|t| &t.changes) {
+        let mut old: Vec<char> = change.removed.chars().collect();
+        let mut new: Vec<char> = change.inserted.chars().collect();
+        let (mut start, end) = (change.start, change.start + old.len());
+        let (mut met, mut apart): (Vec<_>, Vec<_>) = (nets.into_iter())
+            .partition(|(at, _, now)| *at <= end && at + now.len() >= change.start);
+        for (at, ..) in apart.iter_mut().filter(|(at, ..)| *at > end) {
+            *at = *at - old.len() + new.len();
+        }
+        // 与删除的范围相接的净修改并成一处：删除的文字中属于它们的各段换回原来的文字。从后向前
+        // 换，前面各段的位置不变。
+        met.sort_unstable_by_key(|(at, ..)| std::cmp::Reverse(*at));
+        for (at, was, now) in met {
+            let to = at + now.len();
+            old.splice(
+                at.max(change.start) - change.start..to.min(end) - change.start,
+                was,
+            );
+            new.extend(now.iter().skip(end - at.min(end)).filter(|_| to > end));
+            new.splice(..0, now.into_iter().take(change.start.saturating_sub(at)));
+            start = start.min(at);
+        }
+        apart.push((start, old, new));
+        nets = apart;
+    }
+    nets.iter().all(|(_, was, now)| was == now)
 }
 
 /// 估算一组修改在撤销栈中占用的内存（字节）：每处修改本身的大小，加上删除和插入的文本占用的
