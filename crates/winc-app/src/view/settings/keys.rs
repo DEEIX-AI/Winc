@@ -391,18 +391,62 @@ fn draw_edit_controls(
         parts.push((remove, part));
         x = chip.right() + 6.0;
     }
+    // 新键与其他命令冲突、优先级较低或取代文字输入时的提醒。
+    let matched = edit.matches(&winc_keymap::current());
+    let conflicts = app.key_edit_conflict_names(&matched.conflicts);
+    let warning = match edit.recorded {
+        Some(keys) if edit.takes_typing() => {
+            let key = keys_label(keys);
+            Some(t!("settings-keys-takes-typing", key = key))
+        }
+        Some(keys) if !conflicts.is_empty() => {
+            let names: Vec<String> = (conflicts.iter())
+                .map(|name| t!("workspace-quoted-name", name = name.as_str()))
+                .collect();
+            let names = names.join(t!("workspace-list-separator"));
+            let key = keys_label(keys);
+            Some(t!("settings-keys-conflict", key = key, names = names))
+        }
+        Some(keys) if !matched.priorities.is_empty() => {
+            let key = keys_label(keys);
+            let names: Vec<_> = matched
+                .priorities
+                .into_iter()
+                .filter_map(|(action, when)| {
+                    let scope = when.note()?;
+                    Some(t!(
+                        "settings-keys-scoped-command",
+                        name = action.title(),
+                        scope = scope
+                    ))
+                })
+                .collect();
+            let names = names.join(t!("workspace-list-separator"));
+            Some(t!("settings-keys-priority", key = key, names = names))
+        }
+        _ => None,
+    };
     let text = match edit.recorded {
         Some(keys) => keys_label(keys),
         None => t!("settings-keys-press").to_owned(),
     };
-    let w = (frame.measure(Font::ui(size), &text) + 20.0).max(KEYS_FIELD_W);
+    let icon_w = if warning.is_some() { 20.0 } else { 0.0 };
+    let w = (frame.measure(Font::ui(size), &text) + 20.0 + icon_w).max(KEYS_FIELD_W);
     let field = Rect::new(x, y, w, KEYS_FIELD_H);
-    // 外圈用描边而不是铺底后再遮住，淡入途中不透出强调色。
+    // 外圈用描边而不是铺底后再遮住，淡入途中不透出强调色。有提醒时外圈和底色为黄色，右端是
+    // 提醒图标。
     frame.rect_clipped(field, RADIUS_ROW, p.editor_bg, clip);
+    let mut edge = p.accent;
+    if warning.is_some() {
+        edge = Color::hex(0xF2_B9_0C);
+        frame.rect_clipped(field, RADIUS_ROW, edge.alpha(0.2), clip);
+        let icon = (field.right() - 15.0, center(field).1);
+        icons::warning(frame, icon, p.warning, clip);
+    }
     let ring = field.inset(-0.75, -0.75);
     let r = RADIUS_ROW + 0.75;
     let shapes = Stroke::rounded_rect(Rect::new(ring.x, ring.y, ring.w, ring.h), r);
-    frame.stroke(&shapes, 1.5, p.accent, clip);
+    frame.stroke(&shapes, 1.5, edge, clip);
     let color = if edit.recorded.is_some() {
         p.text
     } else {
@@ -441,45 +485,9 @@ fn draw_edit_controls(
 
     // 第三行：操作说明、冲突提示或更窄范围内优先执行的命令。
     let third = line(KEYS_ROW + 38.0, KEYS_EDIT_H - KEYS_ROW - 38.0 - 4.0);
-    let matched = edit.matches(&winc_keymap::current());
-    let conflicts = app.key_edit_conflict_names(&matched.conflicts);
-    let (message, color) = match edit.recorded {
-        Some(keys) if edit.takes_typing() => {
-            let key = keys_label(keys);
-            (t!("settings-keys-takes-typing", key = key), p.warning)
-        }
-        Some(keys) if !conflicts.is_empty() => {
-            let names: Vec<String> = (conflicts.iter())
-                .map(|name| t!("workspace-quoted-name", name = name.as_str()))
-                .collect();
-            let names = names.join(t!("workspace-list-separator"));
-            let key = keys_label(keys);
-            (
-                t!("settings-keys-conflict", key = key, names = names),
-                p.warning,
-            )
-        }
-        Some(keys) if !matched.priorities.is_empty() => {
-            let key = keys_label(keys);
-            let names: Vec<_> = matched
-                .priorities
-                .into_iter()
-                .filter_map(|(action, when)| {
-                    let scope = when.note()?;
-                    Some(t!(
-                        "settings-keys-scoped-command",
-                        name = action.title(),
-                        scope = scope
-                    ))
-                })
-                .collect();
-            let names = names.join(t!("workspace-list-separator"));
-            (
-                t!("settings-keys-priority", key = key, names = names),
-                p.warning,
-            )
-        }
-        _ => (t!("settings-keys-edit-hint").to_owned(), p.text_muted),
+    let (message, color) = match warning {
+        Some(message) => (message, p.warning),
+        None => (t!("settings-keys-edit-hint").to_owned(), p.text_muted),
     };
     let room = (rect.right() - SETTINGS_INSET - left).max(0.0);
     let message = truncate_end(frame, &message, size, room);
