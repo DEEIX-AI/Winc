@@ -589,7 +589,11 @@ impl App {
                 let running = tab.ended.is_none() && !self.terminal.crashed;
                 let block = block.and_then(|id| {
                     let b = tab.blocks.iter().find(|b| b.id == id)?;
-                    Some((!b.text.is_empty(), self.terminal_can_rerun(id)))
+                    Some((
+                        !b.text.is_empty(),
+                        self.terminal.can_open_output(tab, b),
+                        self.terminal_can_rerun(id),
+                    ))
                 });
                 let group = (
                     self.terminal_group_right(),

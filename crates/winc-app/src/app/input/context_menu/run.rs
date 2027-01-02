@@ -1260,6 +1260,7 @@ impl App {
         match (command, block) {
             (MenuCommand::CopyCommand, Some(id)) => return self.copy_terminal_command(id),
             (MenuCommand::CopyOutput, Some(id)) => return self.copy_terminal_output(id),
+            (MenuCommand::OpenOutputInEditor, Some(id)) => return self.open_terminal_output(id),
             (MenuCommand::Rerun, Some(id)) => return self.rerun_terminal_command(id),
             _ => {}
         }

@@ -31,7 +31,7 @@ use winc_pty::Terminal;
 #[cfg(windows)]
 use winc_pty::msys::Msys;
 use winc_pty::protocol::{
-    Decoder, Event, FromHelper, Line, MAGIC, Message, RemoteEvent, RemoteRequest, Size,
+    Decoder, Event, FromHelper, Line, MAGIC, Message, Modes, RemoteEvent, RemoteRequest, Size,
     StartFailure, Theme, ToHelper, VERSION,
 };
 
@@ -165,6 +165,12 @@ impl Tab {
         let exit = self.exit.take_if(|_| self.unfed.is_empty());
         if let Some((code, _)) = exit {
             if self.banner {
+                // 结束标记所在行不计入输出。程序未换行就退出时，保留最后一行。
+                if !self.term.modes().has(Modes::ALT_SCREEN)
+                    && !self.term.line(self.term.cursor().0).text.is_empty()
+                {
+                    self.term.feed(b"\r\n");
+                }
                 self.term.feed(format!("\x1b]133;D;{code}\x07").as_bytes());
             }
             self.term.process_exited();

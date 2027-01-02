@@ -242,6 +242,7 @@ impl App {
         t.link = None;
         t.pointed = None;
         t.requests.clear();
+        t.opening_output = None;
         t.resize_due = None;
         t.held_input = None;
         self.code_terminals_lost();
@@ -1062,6 +1063,7 @@ impl App {
                         }
                     }
                     Request::Problems => self.run_output_arrived(id, lines),
+                    Request::OpenOutput => self.terminal_output_lines(id, start, lines, more),
                     Request::Plugin => self.code_terminal_lines(request, start, lines, !more),
                     Request::View | Request::Copy => {
                         if let Some(tab) = t.by_id(id) {

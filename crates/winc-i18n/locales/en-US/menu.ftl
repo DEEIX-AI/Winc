@@ -157,6 +157,7 @@ menu-terminal-move-to-bottom-panel = Move to Bottom
 menu-terminal-close = Close Terminal
 menu-terminal-copy-command = Copy Command
 menu-terminal-copy-output = Copy Output
+menu-terminal-open-output = Open Output in Editor
 menu-terminal-rerun = Run Again
 
 ## Table menu

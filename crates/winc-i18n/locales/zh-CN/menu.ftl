@@ -147,6 +147,7 @@ menu-terminal-move-to-bottom-panel = 移到底部
 menu-terminal-close = 关闭终端
 menu-terminal-copy-command = 复制命令
 menu-terminal-copy-output = 复制输出
+menu-terminal-open-output = 在编辑器中打开输出
 menu-terminal-rerun = 重新运行
 
 ## 表格菜单

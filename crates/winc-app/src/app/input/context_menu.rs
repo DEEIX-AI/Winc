@@ -940,6 +940,8 @@ pub enum MenuCommand {
     CopyCommand,
     /// 终端：右键点着的命令块的整段输出。
     CopyOutput,
+    /// 终端：在独立文本标签里打开这个命令块的输出。
+    OpenOutputInEditor,
     /// 终端：再运行一次右键点着的命令。
     Rerun,
     /// 搜索结果：替换这一行，`true` 是文件行（替换这个文件里剩下的全部匹配），`false` 是匹配行

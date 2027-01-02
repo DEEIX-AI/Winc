@@ -255,6 +255,7 @@ impl App {
 
     /// 标签的行号全部重来了（改尺寸重排、⌘K）：查找要重新取回滚缓冲，F8 记的位置作废。
     pub(in crate::app) fn terminal_renumbered(&mut self, id: u16) {
+        self.terminal.cancel_output_read(id);
         let t = &mut self.terminal;
         if t.errors.as_ref().is_some_and(|e| e.tab == id) {
             t.errors = None;
