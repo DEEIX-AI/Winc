@@ -243,7 +243,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(49.0)),
+        ("revision", Json::Number(50.0)),
         ("documentView", code::views::capability()),
         ("canvas", code::views::canvas_capability()),
         ("fileMarkRemoval", Json::Bool(true)),
@@ -507,7 +507,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/setStatus", "text tooltip align"),
                 (
                     "winc/getEditor",
-                    "text vim vim.mode vim.pending vim.recording",
+                    "text vim vim.mode vim.pending vim.recording insertSpaces tabSize",
                 ),
                 (
                     "winc/getSymbols",
