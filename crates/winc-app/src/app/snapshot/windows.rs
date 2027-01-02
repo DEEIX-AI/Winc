@@ -44,25 +44,25 @@ fn two_windows(
 }
 
 #[test]
-fn closing_a_window_without_a_folder_asks_about_unsaved_files() {
+fn closing_a_window_without_a_folder_hot_exits_unsaved_files() {
     let (mut winc, a, b, dir) = two_windows("windows-close-untitled");
     let root = super::workspace::session::backup_root("windows-close-untitled");
     for key in [a, b] {
-        winc.app(key).backup.root = Some(root.clone());
+        let app = winc.app(key);
+        app.backup.root = Some(root.clone());
+        app.config.hot_exit = Some(true);
     }
-    // 没开目录的窗口中有未保存的笔记：备份没有之后恢复的时机，关闭前必须询问。
-    winc.app(b).new_file();
-    winc.app(b).run(Command::Insert("笔记".into()));
-    winc.app(b).request_close_window();
-    assert!(winc.app(b).closing.prompt.is_some() && !winc.app(b).window.hidden);
-    winc.app(b).answer_save_prompt(SaveChoice::Cancel);
-    winc.settle_for_test();
-    assert_eq!(winc.keys(), [a, b], "取消了就留着");
 
     // 开着目录的窗口仍然不询问：内容写入备份，以后打开该目录时恢复。
     winc.app(a).run(Command::Insert("// 还没存\n".into()));
     winc.app(a).request_close_window();
     assert!(winc.app(a).closing.prompt.is_none() && winc.app(a).window.hidden);
+
+    // 没开目录的窗口中有未保存的笔记：开着热退出时写入备份并直接关闭，之后由会话恢复。
+    winc.app(b).new_file();
+    winc.app(b).run(Command::Insert("笔记".into()));
+    winc.app(b).request_close_window();
+    assert!(winc.app(b).closing.prompt.is_none(), "hot exit should not prompt");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -524,4 +524,35 @@ fn move_tabs_skips_closing_or_busy_target_and_provisional_docs() {
             .unwrap(),
         "未保存内容"
     );
+}
+
+#[test]
+fn hot_exit_closes_extra_folderless_window_without_prompting() {
+    let mut winc = Winc::new(None, None);
+    let a = winc.add_detached(blank_app(false));
+    let b = winc.add_detached(blank_app(false));
+    let root = super::workspace::session::backup_root("hot-exit-window-close");
+    for key in [a, b] {
+        let app = winc.app(key);
+        app.backup.root = Some(root.clone());
+        app.config.hot_exit = Some(true);
+    }
+
+    let app = winc.app(b);
+    app.press_new_tab();
+    app.run(Command::Insert("unsaved".into()));
+    assert!(app.editor.active().unwrap().is_dirty());
+
+    // Capture root before close clears editor state.
+    let editor_root = winc.app(b).editor.root().map(|p| p.to_path_buf());
+
+    winc.app(b).request_close_window();
+
+    // Hot exit should back up and close without prompting; backup stays on disk.
+    let backups = winc_editor::backup::Backups::new(&root, editor_root.as_deref());
+    assert_eq!(backups.read_all().len(), 1);
+    // The other window is unaffected.
+    assert!(!winc.app(a).window.hidden);
+
+    let _ = std::fs::remove_dir_all(&root);
 }
