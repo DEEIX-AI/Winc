@@ -13,8 +13,9 @@ use winc_preview::image::{Picture, Source};
 use winc_preview::svg;
 
 use crate::app::animation::{Clock, PDF_MOTION};
+use crate::app::input::mouse::Surface;
 use crate::app::preview::pdf::PINCH_STEP;
-use crate::app::{App, Drag, Focus};
+use crate::app::{App, Focus};
 
 /// 图片四周的留白（逻辑像素）：适应预览区域时图片与区域边缘的最小距离，
 /// 放大后滚动到边缘时同样留出。
@@ -243,10 +244,6 @@ impl App {
             doc,
             ..PictureView::default()
         };
-        if matches!(self.pointer.drag, Drag::Picture { .. }) {
-            self.pointer.drag = Drag::None;
-            self.update_cursor_icon();
-        }
     }
 
     /// 是否正在显示图片，且 (`x`, `y`)（窗口坐标）位于其预览区域内。
@@ -329,15 +326,7 @@ impl App {
         if self.click_count(x, y) == 2 {
             self.zoom_picture(None, None);
         } else if self.picture_pannable() {
-            self.pointer.drag = Drag::Picture { at: (x, y) };
-            self.update_cursor_icon();
+            self.start_pan(Surface::Picture, (x, y));
         }
-    }
-
-    /// 处理拖动图片时鼠标从 `at` 移到 (`x`, `y`)（窗口坐标）：图片随鼠标移动相同的距离，到达
-    /// 内容的边缘后不再移动。
-    pub(in crate::app) fn drag_picture(&mut self, x: f32, y: f32, at: (f32, f32)) {
-        self.scroll_picture_by(x - at.0, y - at.1);
-        self.pointer.drag = Drag::Picture { at: (x, y) };
     }
 }

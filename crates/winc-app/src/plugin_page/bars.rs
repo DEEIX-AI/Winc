@@ -24,7 +24,7 @@ pub(crate) struct PageBar {
     /// 滑块的绘制范围。
     pub thumb: Rect,
     /// 最大滚动量。
-    pub max: f32,
+    pub max: f64,
     reveal: Reveal,
 }
 
@@ -56,10 +56,11 @@ impl PageBars {
         container: Option<(&Arc<str>, bool)>,
         track: Rect,
         clip: Rect,
-        scroll: f32,
-        max: f32,
+        scroll: impl Into<f64>,
+        max: impl Into<f64>,
     ) -> Option<(Rect, ThumbLook)> {
-        let near = max - scroll <= track.h;
+        let (scroll, max) = (scroll.into(), max.into());
+        let near = max - scroll <= f64::from(track.h);
         match container {
             None => self.scroll.near_end = near,
             Some((id, true)) if clip.w > 0.0 && clip.h > 0.0 => {
@@ -69,10 +70,16 @@ impl PageBars {
             }
             _ => {}
         }
-        let thumb = scrollbar_thumb(track, scroll, track.h + max)?;
+        let thumb = scrollbar_thumb(track, scroll as f32, track.h + max as f32)?;
         let end = container.is_some_and(|(_, end)| end);
         let key = container.map(|(id, _)| id);
-        let look = self.add(app, (key, end, false), (track, clip), thumb, (scroll, max));
+        let look = self.add(
+            app,
+            (key, end, false),
+            (track, clip),
+            thumb,
+            (scroll as f32, max),
+        );
         Some((thumb, look))
     }
 
@@ -86,7 +93,13 @@ impl PageBars {
     ) -> Option<(Rect, ThumbLook)> {
         let thumb = hscrollbar_thumb(track, scroll, track.w + max)?;
         let place = (track, track);
-        let look = self.add(app, (Some(id), false, true), place, thumb, (scroll, max));
+        let look = self.add(
+            app,
+            (Some(id), false, true),
+            place,
+            thumb,
+            (scroll, max.into()),
+        );
         Some((thumb, look))
     }
 
@@ -97,7 +110,7 @@ impl PageBars {
         (key, end, across): (Option<&Arc<str>>, bool, bool),
         (track, clip): (Rect, Rect),
         thumb: Rect,
-        (scroll, max): (f32, f32),
+        (scroll, max): (f32, f64),
     ) -> ThumbLook {
         static SERIAL: AtomicU64 = AtomicU64::new(0);
         let previous =

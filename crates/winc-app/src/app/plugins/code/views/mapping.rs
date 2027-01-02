@@ -79,7 +79,7 @@ pub(super) struct Mapping {
     pub pending: Option<Query>,
     next: Option<Instant>,
     current: u64,
-    last: Option<(f64, f32, f32)>,
+    last: Option<(f64, f64, f64)>,
     /// 两侧最近一次对应或单独滚动预览时的编辑区行号，更换快照后保留。
     row: Option<f64>,
     anchors: Vec<(f64, Point)>,
@@ -288,7 +288,7 @@ impl Mount {
         let port = &self.port;
         let y = app
             .plugin_page(self.doc)
-            .map_or(port.y as f32, |p| p.view.offset(&self.id, port.max, false));
+            .map_or(port.y, |p| p.view.precise_offset(&self.id, port.max, false));
         let row = doc.scroll_line;
         let cursor = doc.selection.head;
         let state = (row, y, port.max);
@@ -326,15 +326,15 @@ impl Mount {
                 }
                 map.queue(Target::Source(line as usize, 0), false);
             } else {
-                if port.y as f32 != y {
+                if port.y != y {
                     map.last = previous;
                     return;
                 }
                 map.row = Some(row);
                 map.clicked = None;
-                let line = if y <= first as f32 {
+                let line = if y <= first {
                     Some(0.)
-                } else if y >= last as f32 {
+                } else if y >= last {
                     Some(f64::from(text_line(doc, max)))
                 } else {
                     map.interpolate(port, book, false, port.y)
@@ -369,11 +369,10 @@ impl Mount {
     }
 
     fn align_output(&mut self, app: &mut App, offset: f64) {
-        let y = offset.clamp(0., f64::from(self.port.max));
+        let y = offset.clamp(0., self.port.max);
         self.port.y = y;
         if let Some(page) = app.plugin_page_mut(self.doc) {
-            page.view
-                .set_offset(&self.id, y as f32, self.port.max, false);
+            page.view.set_offset(&self.id, y, self.port.max, false);
         }
         self.remember(app);
         // 预览跟随编辑区时，更换快照后仍重新对齐。
@@ -386,7 +385,7 @@ impl Mount {
         if let Some(l) = &mut self.live
             && let Some(d) = app.editor.active()
         {
-            l.map.last = Some((d.scroll_line, self.port.y as f32, self.port.max));
+            l.map.last = Some((d.scroll_line, self.port.y, self.port.max));
             l.map.row = Some(d.scroll_line);
             l.map.cursor = Some(d.selection.head);
         }

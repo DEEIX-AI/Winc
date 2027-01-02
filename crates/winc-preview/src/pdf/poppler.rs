@@ -123,25 +123,34 @@ impl Document {
         Ok((doc, pages))
     }
 
-    /// 把第 `index` 页画成 `width × height` 像素的位图。
-    ///
-    /// 页面按自身比例缩放，居中放进白色底的位图。`pdftoppm` 只输出左上角 `width × height` 的
-    /// 区域，舍入后小了的部分留白。
-    pub(super) fn render(&self, index: usize, width: u32, height: u32) -> Result<Pixels, String> {
+    /// 按整页的物理尺寸绘制指定区域。
+    pub(super) fn render(
+        &self,
+        index: usize,
+        size: (u32, u32),
+        [x, y, width, height]: [u32; 4],
+    ) -> Result<Pixels, String> {
         let failed = || t!("preview-pdf-render-failed").to_owned();
         let page = self.pages.get(index).ok_or_else(failed)?;
         let (w, h) = (page.width.abs(), page.height.abs());
-        // 按分辨率而不是 `-scale-to-x`、`-scale-to-y` 指定大小：`pdftoppm` 默认按旋转前的方向
-        // 换算这两个参数，旋转 90 度的页面输出的宽高互换。两个方向用同一分辨率，页面保持自身比例。
-        let dpi = 72.0 * (f64::from(width) / w).min(f64::from(height) / h);
-        if !dpi.is_finite() || dpi <= 0.0 {
-            return Err(failed());
-        }
         let number = (index + 1).to_string();
         let mut command = tool("pdftoppm");
+        command.args(["-f", &number, "-l", &number, "-cropbox"]);
+        if super::fills(size, w, h) {
+            // 页宽和页高按显示方向指定，裁切坐标相对于旋转后的左上角。
+            command
+                .arg("-scale-dimension-before-rotation")
+                .args(["-scale-to-x", &size.0.to_string()])
+                .args(["-scale-to-y", &size.1.to_string()]);
+        } else {
+            let dpi = 72.0 * (f64::from(size.0) / w).min(f64::from(size.1) / h);
+            if !dpi.is_finite() || dpi <= 0.0 {
+                return Err(failed());
+            }
+            command.args(["-r", &dpi.to_string()]);
+        }
         command
-            .args(["-f", &number, "-l", &number, "-cropbox"])
-            .args(["-r", &dpi.to_string()])
+            .args(["-x", &x.to_string(), "-y", &y.to_string()])
             .args(["-W", &width.to_string(), "-H", &height.to_string()])
             .arg(&self.path);
         let mut running = Running::spawn(command, failed)?;

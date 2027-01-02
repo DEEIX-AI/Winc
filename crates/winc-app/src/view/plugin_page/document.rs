@@ -114,7 +114,9 @@ pub(super) fn draw(
     let vertical = paint
         .bars
         .show(app, Some((id, false)), area, clip, scroll, max);
-    let horizontal = paint.bars.show_across(app, id, clip, across);
+    let horizontal = paint
+        .bars
+        .show_across(app, id, clip, (across.0 as f32, across.1 as f32));
     for (thumb, look) in [vertical, horizontal].into_iter().flatten() {
         frame.within(clip, |frame| draw_thumb(frame, &p, thumb, look));
     }

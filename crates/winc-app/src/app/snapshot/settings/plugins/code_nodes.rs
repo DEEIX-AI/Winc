@@ -85,7 +85,7 @@ fn follow_end_keeps_the_first_retained_message_when_history_is_prepended() {
     let history = messages(0..10).chain(messages(11..30));
     let max = render(&mut app, history.collect(), false);
     let view = &mut app.plugin_page_mut(doc).unwrap().view;
-    assert!((max - view.offset(&id, max, true) - old).abs() < 1.0);
+    assert!((max - view.precise_offset(&id, max, true) - old).abs() < 1.0);
     view.set_offset(&id, max, max, true);
     render(
         &mut app,
@@ -1017,7 +1017,7 @@ fn a_contained_scroll_box_keeps_one_scroll_inside() {
     };
     wheel(&mut app);
     let page = app.plugin_page_mut(doc).unwrap();
-    assert_eq!(page.view.offset(&key, max, false), max);
+    assert_eq!(page.view.precise_offset(&key, max, false), max);
     assert_eq!(page.scroll, 0.0);
 
     // 清除上次滚动的时刻等同于停顿。

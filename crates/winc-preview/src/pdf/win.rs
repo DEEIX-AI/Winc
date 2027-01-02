@@ -98,11 +98,30 @@ impl Document {
         Ok((Document { doc }, pages))
     }
 
-    /// 把第 `index` 页画成 `width × height` 像素的位图。
-    pub(super) fn render(&self, index: usize, width: u32, height: u32) -> Result<Pixels, String> {
+    /// 按整页的物理尺寸绘制指定区域。
+    pub(super) fn render(
+        &self,
+        index: usize,
+        size: (u32, u32),
+        [x, y, width, height]: [u32; 4],
+    ) -> Result<Pixels, String> {
         let index = u32::try_from(index).map_err(|_| t!("preview-pdf-render-failed").to_owned())?;
         let page = self.doc.GetPage(index).map_err(failed)?;
         let options = PdfPageRenderOptions::new().map_err(failed)?;
+        if size != (width, height) {
+            // 源区域按页面显示方向的设备无关像素指定，目标尺寸只包含所取区域。
+            let page_size = page.Size().map_err(failed)?;
+            let dx = f64::from(page_size.Width) / f64::from(size.0);
+            let dy = f64::from(page_size.Height) / f64::from(size.1);
+            options
+                .SetSourceRect(windows::Foundation::Rect {
+                    X: (f64::from(x) * dx) as f32,
+                    Y: (f64::from(y) * dy) as f32,
+                    Width: (f64::from(width) * dx) as f32,
+                    Height: (f64::from(height) * dy) as f32,
+                })
+                .map_err(failed)?;
+        }
         options.SetDestinationWidth(width).map_err(failed)?;
         options.SetDestinationHeight(height).map_err(failed)?;
         // 中转格式用不压缩的 BMP：默认的 PNG 要压缩再解压。在 Windows 10、Ryzen 9 5900X 上实测，

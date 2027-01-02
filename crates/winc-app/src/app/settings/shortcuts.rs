@@ -82,21 +82,17 @@ impl KeyEdit {
         found
     }
 
-    /// 新按下的快捷键是否会取代文字输入：单段、不带 Ctrl、Alt、⌘ 的按键（功能键等除外），且该
-    /// 命令在编辑区或输入框中生效。
-    pub(crate) fn takes_typing(&self) -> bool {
+    /// 录入的快捷键是否需要提示它与文字输入的关系。
+    pub(crate) fn warns_about_typing(&self, (first, second): Keys) -> bool {
         use winc_keymap::{KeyCode, Mods};
-        let Some((first, None)) = self.recorded else {
-            return false;
-        };
-        let plain = [Mods::CTRL, Mods::ALT, Mods::META]
-            .into_iter()
-            .all(|bit| !first.mods.has(bit));
+        if second.is_some() {
+            return input::types_character(first);
+        }
         let typing = !matches!(
             first.key,
             KeyCode::F(_) | KeyCode::Escape | KeyCode::Insert | KeyCode::Tap
         ) && !first.key.is_mouse();
-        plain
+        Mods::SHIFT.has(first.mods)
             && typing
             && self
                 .scopes

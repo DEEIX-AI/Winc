@@ -45,10 +45,11 @@ impl App {
             {
                 continue;
             }
-            let offset = page.view.offset(id, bar.max, bar.end);
-            let next = (offset - dy).clamp(0.0, bar.max);
+            let max = bar.max;
+            let offset = page.view.precise_offset(id, max, bar.end);
+            let next = (offset - f64::from(dy)).clamp(0.0, max);
             if next != offset {
-                dy -= offset - next;
+                dy -= (offset - next) as f32;
                 page.view.set_offset(id, next, bar.max, bar.end);
                 if wheel
                     && let PageState::Ready(tree) = &page.state
@@ -76,7 +77,7 @@ impl App {
             .bars(doc, revision, view)
             .find(|b| b.key.is_none() && b.clip.contains(x, y))
         {
-            page.scroll = (page.scroll - dy).clamp(0.0, bar.max);
+            page.scroll = (page.scroll - dy).clamp(0.0, bar.max as f32);
         } else {
             self.scroll_page_by(doc, dy);
         }
@@ -98,7 +99,7 @@ impl App {
                 && (bar.key.as_ref()).is_some_and(|id| !self.has_document_view(doc, id))
                 && popover.is_none_or(|pop| pop.contains(bar.clip.x + 1.0, bar.clip.y + 1.0))
         });
-        let Some((id, max)) = bar.and_then(|bar| Some((bar.key.clone()?, bar.max))) else {
+        let Some((id, max)) = bar.and_then(|bar| Some((bar.key.clone()?, bar.max as f32))) else {
             return false;
         };
         if let Some(page) = self.plugin_page_mut(doc) {
@@ -125,8 +126,8 @@ impl App {
             };
             let (track, thumb) = (hit.track, hit.thumb);
             let offset = match hit.across {
-                true => scroll_for_thumb(track.x, track.w, thumb.w, x, grab, hit.max),
-                false => scroll_for_thumb(track.y, track.h, thumb.h, y, grab, hit.max),
+                true => scroll_for_thumb(track.x, track.w, thumb.w, x, grab, hit.max as f32),
+                false => scroll_for_thumb(track.y, track.h, thumb.h, y, grab, hit.max as f32),
             };
             if hit.across
                 && let Some(key) = hit.key.clone()
@@ -141,6 +142,11 @@ impl App {
             };
             page.view.dragged = Some(bar);
             if let Some(key) = &hit.key {
+                let offset = if offset == hit.max as f32 {
+                    hit.max
+                } else {
+                    offset.into()
+                };
                 page.view.set_offset(key, offset, hit.max, hit.end);
             } else {
                 page.scroll = offset;

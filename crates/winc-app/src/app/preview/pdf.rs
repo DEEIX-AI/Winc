@@ -21,7 +21,10 @@ use winit::keyboard::{Key, NamedKey};
 use crate::app::animation::{Clock, PDF_MOTION};
 use crate::app::{App, UserEvent};
 
+mod parts;
 mod tools;
+pub(crate) use parts::bitmap_size;
+use parts::{Kind, Part, Request};
 
 /// 方向键每次滚动的距离（逻辑像素）：约为正文三行的高度。
 const ARROW_STEP: f32 = 48.0;
@@ -34,13 +37,9 @@ pub(crate) const GAP: f32 = 16.0;
 /// 正文约为 15 逻辑像素，便于阅读；更宽的编辑区不再放大。
 pub(crate) const MAX_PAGE_WIDTH: f32 = 860.0;
 /// 可选的缩放倍数，1 为适应宽度。
-const ZOOMS: [f32; 7] = [0.5, 0.67, 0.8, 1.0, 1.25, 1.5, 2.0];
+pub(crate) const ZOOMS: [f32; 11] = [0.5, 0.67, 0.8, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0];
 /// 最小和最大的缩放倍数。
-pub(crate) const ZOOM_RANGE: (f32, f32) = (0.5, 2.0);
-/// 一页位图的像素数上限（约 68 MB）：放大后超过它的倍数不可选。
-///
-/// 取 2 倍屏上最宽的 A4 页放大到 2 倍时的大小（3440 × 4866）。
-const MAX_PAGE_PIXELS: f64 = 17_000_000.0;
+pub(crate) const ZOOM_RANGE: (f32, f32) = (ZOOMS[0], ZOOMS[ZOOMS.len() - 1]);
 /// 触控板捏合累计到该比例时缩放一档；PDF 预览与图片预览共用。
 pub(in crate::app::preview) const PINCH_STEP: f32 = 0.2;
 
@@ -127,10 +126,10 @@ impl PagedDocument {
         }
     }
 
-    fn render(&self, index: usize, width: u32, height: u32) -> Result<Pixels, String> {
+    fn render(&self, r: Request) -> Result<Pixels, String> {
         match self {
-            PagedDocument::Pdf(doc) => doc.render(index, width, height),
-            PagedDocument::Pptx(deck) => deck.render(index, width, height),
+            PagedDocument::Pdf(doc) => doc.render_region(r.page, r.size, r.region()),
+            PagedDocument::Pptx(deck) => deck.render_region(r.page, r.size, r.region()),
         }
     }
 }
@@ -208,28 +207,13 @@ pub(crate) struct ZoomMotion {
     pub(crate) anchor: (f32, f32),
 }
 
-/// 渲染线程的请求：页号（从 0 起）、位图大小（物理像素）、是否为缩略图及深色主题色。
-struct Request {
-    page: usize,
-    width: u32,
-    height: u32,
-    thumb: bool,
-    dark: Option<DarkTheme>,
-}
-
-/// 从排队的请求 `pending` 中取出最先要渲染的一个：在 `wanted`（当前需要的（页号，位图宽度）及其
-/// 次序）中次序最小的。已不需要的请求一并移除，与取出的请求相同的重复请求也移除。
-fn take_next(
-    pending: &mut VecDeque<Request>,
-    wanted: &HashMap<(usize, u32), usize>,
-) -> Option<Request> {
-    let rank = |r: &Request| wanted.get(&(r.page, r.width)).copied();
+/// 取出当前优先级最高的请求，丢弃过期和重复的请求。
+fn take_next(pending: &mut VecDeque<Request>, wanted: &HashMap<Request, usize>) -> Option<Request> {
+    let rank = |r: &Request| wanted.get(r).copied();
     pending.retain(|r| rank(r).is_some());
     let at = (0..pending.len()).min_by_key(|&i| rank(&pending[i]))?;
     let next = pending.remove(at)?;
-    pending.retain(|r| {
-        (r.page, r.width, r.thumb, r.dark) != (next.page, next.width, next.thumb, next.dark)
-    });
+    pending.retain(|r| *r != next);
     Some(next)
 }
 
@@ -237,15 +221,8 @@ fn take_next(
 enum Done {
     /// 打开的结果：各页大小，或失败的原因。
     Opened(u64, Result<Vec<PageSize>, String>),
-    /// 渲染完的一页：页号、请求的位图宽度、是否为缩略图、深色主题色，以及位图或失败的原因。
-    Rendered(
-        u64,
-        usize,
-        u32,
-        bool,
-        Option<DarkTheme>,
-        Result<Arc<Pixels>, String>,
-    ),
+    /// 渲染请求及对应的位图或失败原因。
+    Rendered(u64, Request, Result<Arc<Pixels>, String>),
     /// 读出的目录（书签）；没有目录、读不出来时为空。
     Outline(u64, Vec<OutlineItem>),
 }
@@ -270,11 +247,12 @@ pub(crate) struct PdfPreview {
     generation: u64,
     /// 向渲染线程发请求；丢弃时线程结束，文档随之关闭。
     requests: Option<mpsc::Sender<Request>>,
-    /// 当前需要的（页号，位图宽度）及其次序（从 0 起，越小越先渲染）：渲染线程每次取次序最小的
-    /// 请求，不在其中的请求跳过（见 [`take_next`]）。每帧绘制时更新。
-    wanted: Arc<Mutex<HashMap<(usize, u32), usize>>>,
-    /// 已发给渲染线程、尚未送回的（页号，位图宽度）。
-    requested: HashSet<(usize, u32)>,
+    /// 当前需要的位图及其渲染次序。
+    wanted: Arc<Mutex<HashMap<Request, usize>>>,
+    /// 已提交且尚未收到结果的请求。
+    requested: HashSet<Request>,
+    /// 各可见页的局部位图。
+    parts: HashMap<usize, Vec<Part>>,
     sender: mpsc::Sender<Done>,
     receiver: mpsc::Receiver<Done>,
     /// 打开的结果：各页大小（点），或失败的原因；尚未打开完时为 `None`。
@@ -289,9 +267,8 @@ pub(crate) struct PdfPreview {
     pub(super) reopening: bool,
     /// 当前渲染所用的深色主题色（背景、前景）；浅色主题时为 `None`。
     dark_theme: Option<DarkTheme>,
-    /// 渲染失败的（页号，位图宽度）和原因：在页面上显示原因，不再重复请求；位图宽度改变（窗口
-    /// 缩放）或重新打开文档时重试。
-    pub failed: HashMap<(usize, u32), String>,
+    /// 记录失败原因，避免重复请求相同的位图。
+    failed: HashMap<Request, String>,
     /// 滚动位置（逻辑像素，内容顶部到视口顶部的距离）。
     pub scroll: f32,
     /// 上一帧排出的内容总高度（逻辑像素），滚动时按它限制范围。
@@ -339,6 +316,7 @@ impl Default for PdfPreview {
             requests: None,
             wanted: Arc::default(),
             requested: HashSet::new(),
+            parts: HashMap::new(),
             sender,
             receiver,
             pages: None,
@@ -401,6 +379,7 @@ impl PdfPreview {
         let theme = theme.map(|(bg, fg)| (theme_rgb(bg), theme_rgb(fg)));
         if self.dark_theme != theme {
             self.dark_theme = theme;
+            self.parts.clear();
             self.rendered.clear();
             self.previous.clear();
             self.thumbs.clear();
@@ -410,11 +389,15 @@ impl PdfPreview {
 
     /// 是否有可释放的已渲染正文页或缩略图位图。
     pub(crate) fn has_reclaimable_bitmaps(&self) -> bool {
-        !self.rendered.is_empty() || !self.thumbs.is_empty() || !self.previous.is_empty()
+        !self.parts.is_empty()
+            || !self.rendered.is_empty()
+            || !self.thumbs.is_empty()
+            || !self.previous.is_empty()
     }
 
     /// 释放已渲染的正文页与缩略图位图，保留已打开的文档、目录与阅读位置；再次绘制时按视口重绘。
     pub(crate) fn release_bitmaps(&mut self) {
+        self.parts.clear();
         self.rendered.clear();
         self.previous.clear();
         self.thumbs.clear();
@@ -440,6 +423,7 @@ impl PdfPreview {
         }
         self.pages = None;
         self.outline = None;
+        self.parts.clear();
         self.rendered.clear();
         self.previous.clear();
         self.reopening = false;
@@ -475,6 +459,7 @@ impl PdfPreview {
     /// 收下打开的结果。重新打开时原来的位图留到新的渲染好，下次排版时回到原来的阅读位置。
     fn opened(&mut self, pages: Result<Arc<[PageSize]>, String>) {
         if std::mem::take(&mut self.reopening) {
+            self.parts.clear();
             let pages = self.rendered.drain().map(|(page, px)| ((page, false), px));
             self.previous.extend(pages);
             let thumbs = self.thumbs.drain().map(|(page, px)| ((page, true), px));
@@ -705,17 +690,13 @@ impl App {
                     let Some(request) = next else {
                         continue;
                     };
-                    let pixels = document
-                        .render(request.page, request.width, request.height)
-                        .map(|mut pixels| {
-                            if let Some((bg, fg)) = request.dark {
-                                recolor_dark_in_place(&mut pixels, bg, fg);
-                            }
-                            Arc::new(pixels)
-                        });
-                    let (page, width, thumb, dark) =
-                        (request.page, request.width, request.thumb, request.dark);
-                    let done = Done::Rendered(generation, page, width, thumb, dark, pixels);
+                    let pixels = document.render(request).map(|mut pixels| {
+                        if let Some((bg, fg)) = request.dark {
+                            recolor_dark_in_place(&mut pixels, bg, fg);
+                        }
+                        Arc::new(pixels)
+                    });
+                    let done = Done::Rendered(generation, request, pixels);
                     if sender.send(done).is_err() {
                         return;
                     }
@@ -760,23 +741,25 @@ impl App {
                     self.outline_source_changed();
                     changed = true;
                 }
-                Done::Rendered(generation, page, width, thumb, dark, pixels)
-                    if generation == pdf.generation && dark == pdf.dark_theme =>
+                Done::Rendered(generation, request, pixels)
+                    if generation == pdf.generation && pdf.requested.remove(&request) =>
                 {
-                    pdf.requested.remove(&(page, width));
-                    pdf.previous.remove(&(page, thumb));
+                    let page = request.page;
+                    if !matches!(request.kind, Kind::Part(_)) {
+                        pdf.previous.remove(&(page, request.kind == Kind::Thumb));
+                    }
                     match pixels {
-                        Ok(pixels) => {
-                            pdf.failed.remove(&(page, width));
-                            let cache = if thumb {
-                                &mut pdf.thumbs
-                            } else {
-                                &mut pdf.rendered
-                            };
-                            cache.insert(page, pixels);
-                        }
+                        Ok(pixels) => match request.kind {
+                            Kind::Part(_) => pdf.accept_part(request, pixels),
+                            Kind::Page => {
+                                pdf.rendered.insert(page, pixels);
+                            }
+                            Kind::Thumb => {
+                                pdf.thumbs.insert(page, pixels);
+                            }
+                        },
                         Err(reason) => {
-                            pdf.failed.insert((page, width), reason);
+                            pdf.failed.insert(request, reason);
                         }
                     }
                     changed = true;
@@ -799,6 +782,7 @@ impl App {
         thumbs: &[(usize, u32, u32)],
     ) {
         let pdf = &mut self.preview.pdf;
+        pdf.retain_visible_parts();
         if pdf.reopening {
             return;
         }
@@ -813,38 +797,7 @@ impl App {
             let shown = if thumb { thumbs } else { pages };
             shown.iter().any(|&(wanted, ..)| wanted == page)
         });
-        let mut ranks: HashMap<(usize, u32), usize> = HashMap::with_capacity(pages.len());
-        for (rank, entry) in pages.iter().chain(thumbs).enumerate() {
-            ranks.entry(key(entry)).or_insert(rank);
-        }
-        pdf.requested.retain(|key| ranks.contains_key(key));
-        pdf.failed.retain(|key, _| ranks.contains_key(key));
-        *pdf.wanted.lock().unwrap_or_else(PoisonError::into_inner) = ranks;
-        let Some(requests) = pdf.requests.as_ref() else {
-            return;
-        };
-        let all = (pages.iter().map(|page| (page, false))).chain(thumbs.iter().map(|t| (t, true)));
-        for (&(page, width, height), thumb) in all {
-            let key = (page, width);
-            let cache = if thumb { &pdf.thumbs } else { &pdf.rendered };
-            let ready = cache.get(&page).is_some_and(|p| p.width == width);
-            // 失败过的页不再请求，否则每一帧都会重新渲染。
-            if ready || pdf.requested.contains(&key) || pdf.failed.contains_key(&key) {
-                continue;
-            }
-            if requests
-                .send(Request {
-                    page,
-                    width,
-                    height,
-                    thumb,
-                    dark: pdf.dark_theme,
-                })
-                .is_ok()
-            {
-                pdf.requested.insert(key);
-            }
-        }
+        pdf.queue_bitmaps(pages, thumbs);
     }
 
     /// 处理 PDF 预览中的按键：上下方向键滚动一小段，`PageUp`、`PageDown`、空格滚动一屏，
@@ -901,8 +854,7 @@ impl App {
 
     /// 把 PDF 放大（`up` 为真）、缩小一档，或还原为适应宽度（`None`），返回当前是否在预览 PDF。
     ///
-    /// `anchor`（窗口坐标）处的内容保持在原位，为 `None` 时取正文区域的中心。位图超过
-    /// `MAX_PAGE_PIXELS` 的倍数不可选。
+    /// `anchor`（窗口坐标）处的内容保持在原位，为 `None` 时取正文区域的中心。
     pub(in crate::app) fn zoom_pdf(
         &mut self,
         up: Option<bool>,
@@ -912,19 +864,9 @@ impl App {
             return self.preview.pdf.doc.is_some();
         };
         let body = self.preview.pdf.body();
-        let scale = self
-            .frame
-            .renderer
-            .as_ref()
-            .map_or(1.0, |renderer| renderer.scale());
         let old = self.preview.pdf.zoom;
-        let fits = |zoom: &f32| {
-            let (rects, ..) = page_rects(&pages, body.w, *zoom);
-            let pixels = |r: &Rect| f64::from(r.w * scale) * f64::from(r.h * scale);
-            *zoom <= 1.0 || rects.iter().map(pixels).fold(0.0, f64::max) <= MAX_PAGE_PIXELS
-        };
         let next = match up {
-            Some(true) => ZOOMS.into_iter().find(|zoom| *zoom > old).filter(fits),
+            Some(true) => ZOOMS.into_iter().find(|zoom| *zoom > old),
             Some(false) => ZOOMS.into_iter().rev().find(|zoom| *zoom < old),
             None => Some(1.0),
         };

@@ -311,7 +311,7 @@ impl Views {
         self.ink.forget(m.view, m.snapshot);
         if m.releasable(app) && app.plugin_page(m.doc).is_some_and(|page| m.matches(page)) {
             let offset = app.plugin_page(m.doc).map_or(m.port.offset, |page| {
-                page.view.offset(&m.id, f32::MAX, false)
+                page.view.precise_offset(&m.id, f64::MAX, false)
             });
             let mut offsets = vec![(m.pane, offset, m.port.x, m.port.zoom)];
             offsets.extend(m.parked.iter().map(|(id, p)| (*id, p.offset, p.x, p.zoom)));
@@ -1267,6 +1267,18 @@ impl App {
             }
             for old in released {
                 m.release(&old, &mut views.cache);
+            }
+            // 侧栏先于文档绘制，视口同步后读到另一项时补绘高亮。
+            if m.spec.outline
+                && m.spec.height.is_none()
+                && m.port.shown
+                && m.pane == self.editor.panes.focused
+                && self.outline_shown()
+                && let Some(book) = &m.book
+                && let Some(outline) = &book.outline
+                && outline.changed(book, &m.port)
+            {
+                self.request_redraw();
             }
             if !m.parked.is_empty() {
                 m.visible.sort_unstable();

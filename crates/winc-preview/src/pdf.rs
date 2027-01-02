@@ -39,9 +39,22 @@ pub struct PageSize {
 
 /// 渲染出的位图每条边的上限（像素）：超过时不渲染。
 ///
-/// 用来限制单页位图的内存：按每像素 4 字节，16384 × 16384 的位图约占 1 GiB。按显示大小渲染时
-/// 远达不到该上限。
+/// 用来限制单页位图的内存：按每像素 4 字节，16384 × 16384 的位图约占 1 GiB。
 pub const MAX_SIDE: u32 = 16384;
+
+/// 整页两边各自取整时用实际像素对齐，避免整页放大后与局部位图错位。
+#[cfg(not(windows))]
+fn fills((width, height): (u32, u32), w: f64, h: f64) -> bool {
+    (f64::from(width) * h - f64::from(height) * w).abs() <= w + h
+}
+
+/// 检查输出位图的边长及其在整页物理像素范围内的位置。
+pub(crate) fn valid_region(size: (u32, u32), [x, y, w, h]: [u32; 4]) -> bool {
+    (1..=MAX_SIDE).contains(&w)
+        && (1..=MAX_SIDE).contains(&h)
+        && x.checked_add(w).is_some_and(|end| end <= size.0)
+        && y.checked_add(h).is_some_and(|end| end <= size.1)
+}
 
 /// 读进内存的 PDF 的大小上限（256 MiB），同 `table::MAX_FILE`。
 const MAX_FILE: u64 = crate::table::MAX_FILE;
@@ -148,13 +161,26 @@ impl Document {
     /// 页号超出范围、尺寸为 0 或超过 [`MAX_SIDE`]、系统渲染失败，或渲染结果的大小与请求不符时
     /// 返回原因。
     pub fn render(&self, index: usize, width: u32, height: u32) -> Result<Pixels, String> {
-        if index >= self.pages.len() {
+        self.render_region(index, (width, height), [0, 0, width, height])
+    }
+
+    /// 按整页物理像素大小 `size` 渲染第 `index` 页的局部位图，页号从零起。
+    /// `region` 依次为相对页左上角的横、纵坐标和宽、高，单位为物理像素。
+    ///
+    /// # Errors
+    ///
+    /// 页号或区域越界、输出尺寸为零或超过位图边长上限、渲染失败时返回原因。
+    pub fn render_region(
+        &self,
+        index: usize,
+        size: (u32, u32),
+        region: [u32; 4],
+    ) -> Result<Pixels, String> {
+        if index >= self.pages.len() || !valid_region(size, region) {
             return Err(winc_i18n::t!("preview-pdf-render-failed").to_owned());
         }
-        if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
-            return Err(winc_i18n::t!("preview-pdf-render-failed").to_owned());
-        }
-        let pixels = self.inner.render(index, width, height)?;
+        let [_, _, width, height] = region;
+        let pixels = self.inner.render(index, size, region)?;
         let size = (width as usize) * (height as usize) * 4;
         if (pixels.width, pixels.height) != (width, height) || pixels.rgba.len() != size {
             return Err(winc_i18n::t!("preview-pdf-render-failed").to_owned());

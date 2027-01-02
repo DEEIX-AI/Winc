@@ -119,6 +119,8 @@ pub struct OutlineState {
     pub fold: Option<OutlineFold>,
     /// 最近一次开始提取的文档及其版本号（`revision`）；尚未提取时为 `None`。
     source: Option<(DocumentId, u64)>,
+    /// 当前书签所属的插件排版快照。
+    snapshot: Option<u64>,
     /// 当前列出的符号属于哪个文档；换成另一个文档的符号时重置滚动和选中。
     shown: Option<DocumentId>,
     /// 后台正在提取的结果：（文档，版本号，符号）；没有进行中的提取时为 `None`。
@@ -162,6 +164,7 @@ impl Default for OutlineState {
             motion: None,
             fold: None,
             source: None,
+            snapshot: None,
             shown: None,
             pending: None,
             seen: None,
@@ -430,11 +433,20 @@ impl App {
         }
         // 尚未读取完的文档内容为空，读完后版本号不变：等读完再提取，否则读完后不再更新。
         if self.editor.active().is_some_and(|doc| doc.is_pending()) {
+            if self.panels.outline.snapshot.take().is_some() {
+                self.panels.outline.kind = OutlineKind::Symbols;
+                self.apply_outline(None, Vec::new(), Some(OutlineEmpty::Reading));
+            }
             return None;
         }
         let current = self.editor.active().map(|doc| (doc.id, doc.revision));
+        let snapshot = self.document_outline().map(|(id, _)| id);
         let o = &mut self.panels.outline;
-        if current == o.source {
+        if snapshot != o.snapshot {
+            self.refresh_outline();
+            return None;
+        }
+        if snapshot.is_some() || current == o.source {
             o.due = None;
             return None;
         }
@@ -491,7 +503,8 @@ impl App {
         self.poll_outline();
         let active = self.editor.active().map(|d| (d.id, d.revision));
         if active.is_some()
-            && self.panels.outline.source == active
+            && self.panels.outline.snapshot == self.document_outline().map(|(id, _)| id)
+            && (self.panels.outline.snapshot.is_some() || self.panels.outline.source == active)
             && self.panels.outline.pending.is_none()
         {
             return;
@@ -534,6 +547,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             let o = &mut self.panels.outline;
             o.source = None;
+            o.snapshot = None;
             o.seen = None;
             o.due = None;
             o.pending = None;
@@ -541,8 +555,12 @@ impl App {
             return;
         };
         let (id, revision) = (doc.id, doc.revision);
+        let view = self
+            .document_outline()
+            .map(|(snapshot, items)| (snapshot, items.clone()));
         let o = &mut self.panels.outline;
         o.source = Some((id, revision));
+        o.snapshot = view.as_ref().map(|v| v.0);
         o.seen = o.source;
         o.due = None;
         o.pending = None;
@@ -552,9 +570,10 @@ impl App {
             .unsupported
             .as_ref()
             .is_some_and(winc_editor::Unsupported::reads_as_pages);
-        if paged {
-            let path = doc.path.clone();
-            let outline = self.preview.pdf.outline_of(path.as_deref());
+        if paged || view.is_some() {
+            let outline = view
+                .map(|(_, items)| items)
+                .or_else(|| self.preview.pdf.outline_of(doc.path.as_deref()));
             let empty = match outline.as_deref() {
                 Some([]) => Some(OutlineEmpty::NoBookmarks),
                 Some(_) => None,
@@ -649,6 +668,7 @@ impl App {
                 .iter()
                 .find(|d| d.id == id)
                 .and_then(|d| d.path.clone())
+                .or_else(|| self.plugin_page_file(id).map(Path::to_path_buf))
             {
                 Some(path) => OutlineDoc::File(path),
                 None => OutlineDoc::Untitled(id),
@@ -800,6 +820,9 @@ impl App {
                 let line = doc.text().pos_to_line_col(doc.selection.head).0;
                 o.items.iter().rposition(|s| s.line <= line)?
             }
+            OutlineKind::Pages(_) if let Some(snapshot) = o.snapshot => {
+                self.document_reached(snapshot)?
+            }
             OutlineKind::Pages(tops) => {
                 let marks = (o.items.iter().zip(tops)).map(|(s, &top)| (s.line, top));
                 self.pdf_reached(marks)?
@@ -831,6 +854,9 @@ impl App {
 
     /// 光标移到另一个符号时，把它所在的行滚动到可见；每帧绘制大纲之前调用。
     pub(crate) fn reveal_outline_current(&mut self) {
+        if self.panels.outline.snapshot.is_some() && !self.outline_shown() {
+            return;
+        }
         let rows = self.outline_rows();
         let Some(current) = self.outline_current(&rows) else {
             return;
@@ -925,7 +951,11 @@ impl App {
                 if line != usize::MAX {
                     let top = tops.get(i).copied().unwrap_or(0.0);
                     self.set_focus(Focus::Editor);
-                    self.scroll_pdf_to_place(line, top);
+                    if let Some(snapshot) = self.panels.outline.snapshot {
+                        self.jump_document_outline(snapshot, line, top);
+                    } else {
+                        self.scroll_pdf_to_place(line, top);
+                    }
                 }
             }
             OutlineKind::Anchors(anchors) => {

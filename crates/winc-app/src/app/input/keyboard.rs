@@ -551,6 +551,7 @@ impl App {
             Lookup::Run(actions) => actions
                 .into_iter()
                 .any(|a| self.run_action(self.keyboard_action(a))),
+            Lookup::Chord if self.chord_types_text(stroke) => false,
             Lookup::Chord => {
                 // 状态栏的提示（见 `chord_hint`）保留到第二段到来或等待作废；此前的消息属于上一次
                 // 操作，不在等待结束后再次出现。

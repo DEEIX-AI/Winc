@@ -348,7 +348,12 @@ impl App {
     pub(crate) fn crumb_key(&self, crumbs: &[Crumb<'_>]) -> Option<u64> {
         let mut key = std::hash::DefaultHasher::new();
         self.editor.active()?.id.hash(&mut key);
-        crumbs.last()?.path?.as_os_str().hash(&mut key);
+        if let Some(path) = crumbs.last()?.path {
+            path.as_os_str().hash(&mut key);
+        } else {
+            // 只显示标题的插件页面也能从状态栏打开当前快照的书签。
+            self.document_outline()?.0.hash(&mut key);
+        }
         crumbs.len().hash(&mut key);
         Some(key.finish())
     }

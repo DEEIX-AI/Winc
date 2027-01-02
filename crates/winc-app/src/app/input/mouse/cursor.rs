@@ -18,6 +18,10 @@ impl App {
             self.set_cursor_icon(CursorIcon::Default);
             return;
         }
+        if matches!(self.pointer.drag, Drag::Pan(_)) {
+            self.set_cursor_icon(CursorIcon::Grabbing);
+            return;
+        }
         if self.pointer.drag == Drag::PageCanvas {
             self.set_cursor_icon(CursorIcon::Default);
             return;
@@ -367,8 +371,6 @@ impl App {
             CursorIcon::Grabbing
         } else if self.markdown_handle_at(x, y).is_some() {
             CursorIcon::Grab
-        } else if matches!(self.pointer.drag, Drag::Picture { .. }) {
-            CursorIcon::Grabbing
         } else if self.picture_pannable() && matches!(target, Target::Picture) {
             // 图片超出预览区域时可以按住拖动。
             CursorIcon::Grab

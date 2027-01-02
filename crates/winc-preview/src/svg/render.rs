@@ -120,8 +120,7 @@ const LIMIT: f32 = 8192.0;
 
 /// 光栅化时整张图长边的上限（像素），等于画布坐标的范围上限。
 ///
-/// 不超过时，图内的坐标都在范围之内，按原样绘制；超过时，坐标超出范围的形状被限制到范围的
-/// 边缘而变形。按显示大小光栅化的调用方据此限制大小，更大的显示大小改为缩放位图。
+/// 长边超过此值时可分区域绘制，每个区域的边长不超过上限的一半。
 pub const MAX_EDGE: u32 = LIMIT as u32;
 
 /// 一条描边最多绘制的虚线段数（段），超过时按实线描边。
@@ -160,8 +159,87 @@ fn device_path(path: &[Command], t: Affine) -> Vec<Command> {
     })
 }
 
+/// 在限制坐标之前细分跨越局部画布的长线和曲线，保留可见部分的斜率和曲率。
+fn region_path(path: &[Command], t: Affine, fill: bool) -> Vec<Command> {
+    use Command::*;
+    use zeno::Point;
+
+    fn bound(p: Point) -> Point {
+        Point::new(p.x.clamp(-LIMIT, LIMIT), p.y.clamp(-LIMIT, LIMIT))
+    }
+
+    fn segment(out: &mut Vec<Command>, [a, b, c, d]: [Point; 4], line: bool, depth: u8) {
+        let points = [a, b, c, d];
+        if points.iter().all(|&p| bound(p) == p) {
+            out.push(if line { LineTo(d) } else { CurveTo(b, c, d) });
+            return;
+        }
+        // 整段已在画布同一侧之外，只保留绕行方向。
+        let outside = |axis: fn(&Point) -> f32| {
+            points.iter().all(|p| axis(p) < -LIMIT / 2.)
+                || points.iter().all(|p| axis(p) > LIMIT * 0.75)
+        };
+        if depth == 0 || outside(|p| p.x) || outside(|p| p.y) {
+            out.push(LineTo(bound(d)));
+            return;
+        }
+        let ab = (a + b) * 0.5;
+        let bc = (b + c) * 0.5;
+        let cd = (c + d) * 0.5;
+        let left = (ab + bc) * 0.5;
+        let right = (bc + cd) * 0.5;
+        let mid = (left + right) * 0.5;
+        segment(out, [a, ab, left, mid], line, depth - 1);
+        segment(out, [mid, right, cd, d], line, depth - 1);
+    }
+
+    let apply = |p: Point| {
+        let (x, y) = t.apply(p.x, p.y);
+        Point::new(x, y)
+    };
+    // 填充隐式闭合的子路径时，闭合边也须在限制坐标前细分。
+    let close = |out: &mut Vec<Command>, at, start| {
+        if fill && at != start {
+            segment(out, [at, at, start, start], true, 8);
+        }
+    };
+    let mut out = Vec::with_capacity(path.len());
+    let (mut at, mut start) = (Point::ZERO, Point::ZERO);
+    for &command in path {
+        let (b, c, end, line) = match command {
+            MoveTo(p) => {
+                close(&mut out, at, start);
+                start = apply(p);
+                at = start;
+                out.push(MoveTo(bound(start)));
+                continue;
+            }
+            LineTo(p) => {
+                let p = apply(p);
+                (at, p, p, true)
+            }
+            Close => (at, start, start, true),
+            QuadTo(b, p) => {
+                let (b, p) = (apply(b), apply(p));
+                ((at + b * 2.) / 3., (p + b * 2.) / 3., p, false)
+            }
+            CurveTo(b, c, p) => (apply(b), apply(c), apply(p), false),
+        };
+        segment(&mut out, [at, b, c, end], line, 8);
+        if command == Close {
+            out.pop();
+            out.push(Close);
+        }
+        at = end;
+    }
+    close(&mut out, at, start);
+    out
+}
+
 /// 预乘 alpha 的 RGBA 画布。
 pub(super) struct Layer {
+    /// 在大于坐标范围的图形中绘制局部区域。
+    region: bool,
     /// 宽度（像素）。
     pub width: usize,
     /// 高度（像素）。
@@ -176,6 +254,7 @@ impl Layer {
     /// 创建 `width` × `height` 像素的全透明画布。
     pub(super) fn new(width: usize, height: usize) -> Layer {
         Layer {
+            region: false,
             width,
             height,
             // 全零内存通过 `alloc_zeroed` 申请，操作系统按需提交物理页；大画布上只绘制一小块时，
@@ -183,6 +262,14 @@ impl Layer {
             // 不会立即占满内存。
             px: vec![[0; 4]; width * height],
             touched: Area::EMPTY,
+        }
+    }
+
+    fn path(&self, path: &[Command], t: Affine, fill: bool) -> Vec<Command> {
+        if self.region {
+            region_path(path, t, fill)
+        } else {
+            device_path(path, t)
         }
     }
 
@@ -446,8 +533,8 @@ impl Drawing {
     /// 绘制整张图为 `size`（宽、高，像素）时其中 `region` 部分的位图（非预乘的 RGBA）。
     ///
     /// `region` 依次为该部分左上角的横、纵坐标和宽、高（像素），结果的大小为其宽、高；`size` 与
-    /// `region` 的宽、高为 0 时按 1 处理。`size` 的长边不应超过 [`MAX_EDGE`]。内存取决于
-    /// `region` 的大小，与 `size` 无关。
+    /// `region` 的宽、高为 0 时按 1 处理。整图长边超过 [`MAX_EDGE`] 时，局部位图的边长
+    /// 应不超过该上限的一半。内存取决于局部位图的大小。
     ///
     /// 滤镜只处理 `region` 内的像素：边缘处的模糊等滤镜结果与绘制整张图后裁剪略有差别。
     pub fn render_region(&self, size: (u32, u32), [x, y, width, height]: [u32; 4]) -> Pixels {
@@ -456,6 +543,7 @@ impl Drawing {
         let viewport = fit(self.view_box, self.aspect, whole.0, whole.1)
             .then(Affine::translate(-(x as f32), -(y as f32)));
         let mut layer = Layer::new(w, h);
+        layer.region = size.0.max(size.1) > MAX_EDGE && width.max(height) <= MAX_EDGE / 2;
         draw_items(&self.items, &mut layer, viewport);
         TILES.with_borrow_mut(HashMap::clear);
         let mut rgba = Vec::with_capacity(w * h * 4);
@@ -496,6 +584,7 @@ fn draw_group(group: &Group, layer: &mut Layer, viewport: Affine) {
         return;
     }
     let mut inner = Layer::new(layer.width, layer.height);
+    inner.region = layer.region;
     draw_items(&group.items, &mut inner, viewport);
     if let Some(filter) = &group.filter {
         inner = filter.apply(inner, viewport);
@@ -504,14 +593,14 @@ fn draw_group(group: &Group, layer: &mut Layer, viewport: Affine) {
         if inner.touched.is_empty() {
             return;
         }
-        let coverage = clip_coverage(clip, viewport, layer.width, layer.height);
+        let coverage = clip_coverage(clip, viewport, layer);
         inner.multiply(&coverage);
     }
     if let Some(mask) = &group.mask {
         if inner.touched.is_empty() {
             return;
         }
-        let coverage = mask_coverage(mask, viewport, layer.width, layer.height);
+        let coverage = mask_coverage(mask, viewport, layer);
         inner.multiply(&coverage);
     }
     if group.blend == super::filter::Blend::Normal {
@@ -524,16 +613,17 @@ fn draw_group(group: &Group, layer: &mut Layer, viewport: Affine) {
 /// 返回裁剪路径对画布的覆盖度（0 到 255，尺寸与画布相同）。
 ///
 /// 各形状的覆盖度按 `a + b - a·b` 合并，再乘以嵌套的 `clip.clip`（如有）。
-fn clip_coverage(clip: &Clip, viewport: Affine, width: usize, height: usize) -> Vec<u8> {
+fn clip_coverage(clip: &Clip, viewport: Affine, layer: &Layer) -> Vec<u8> {
+    let (width, height) = (layer.width, layer.height);
     let mut coverage = vec![0u8; width * height];
     for (path, transform, rule) in &clip.shapes {
         let to_pixels = transform.then(viewport);
-        let device = device_path(path, to_pixels);
+        let device = layer.path(path, to_pixels, true);
         let (mask, placement) = render_mask(Mask::new(&device).style(*rule), width, height);
         add_coverage(&mut coverage, width, height, &mask, placement);
     }
     if let Some(inner) = &clip.clip {
-        let other = clip_coverage(inner, viewport, width, height);
+        let other = clip_coverage(inner, viewport, layer);
         for (c, o) in coverage.iter_mut().zip(other) {
             *c = ((u32::from(*c) * u32::from(o) + 127) / 255) as u8;
         }
@@ -577,10 +667,12 @@ fn add_coverage(
 /// 先绘制蒙版内容，按亮度（`luminance` 为 `true`）或透明度计算，再乘以蒙版范围 `region`
 /// 的覆盖度；
 /// 最后乘以嵌套的 `mask.mask`（如有）。
-fn mask_coverage(mask: &MaskRef, viewport: Affine, width: usize, height: usize) -> Vec<u8> {
+fn mask_coverage(mask: &MaskRef, viewport: Affine, layer: &Layer) -> Vec<u8> {
+    let (width, height) = (layer.width, layer.height);
     let mut content = Layer::new(width, height);
+    content.region = layer.region;
     draw_items(&mask.items, &mut content, viewport);
-    let region = clip_coverage(&mask.region, viewport, width, height);
+    let region = clip_coverage(&mask.region, viewport, layer);
     let mut coverage = vec![0u8; width * height];
     let area = content.touched;
     if !area.is_empty() {
@@ -602,7 +694,7 @@ fn mask_coverage(mask: &MaskRef, viewport: Affine, width: usize, height: usize) 
         }
     }
     if let Some(inner) = &mask.mask {
-        let other = mask_coverage(inner, viewport, width, height);
+        let other = mask_coverage(inner, viewport, layer);
         for (c, o) in coverage.iter_mut().zip(other) {
             *c = ((u32::from(*c) * u32::from(o) + 127) / 255) as u8;
         }
@@ -677,12 +769,18 @@ fn draw_shape(shape: &Shape, layer: &mut Layer, viewport: Affine) {
     if !on_canvas(shape.bounds, to_pixels, outset(shape, to_pixels), layer) {
         return;
     }
-    // 形状至少有填充或描边之一，两者共用变换到画布坐标的路径。
-    let device = device_path(&shape.path, to_pixels);
+    let device = layer.path(&shape.path, to_pixels, shape.stroke.is_none());
     let fill = |layer: &mut Layer| {
         if let Some((paint, rule)) = &shape.fill {
+            let closed;
+            let path = if layer.region && shape.stroke.is_some() {
+                closed = region_path(&shape.path, to_pixels, true);
+                &closed
+            } else {
+                &device
+            };
             let (mask, placement) =
-                render_mask(Mask::new(&device).style(*rule), layer.width, layer.height);
+                render_mask(Mask::new(path).style(*rule), layer.width, layer.height);
             layer.paint(&mask, placement, paint, to_pixels);
         }
     };
@@ -748,7 +846,7 @@ fn draw_image(image: &ImageItem, layer: &mut Layer, viewport: Affine) {
     let (w, h) = (source.width as usize, source.height as usize);
     let mut rect = Vec::new();
     rounded_rect(&mut rect, 0.0, 0.0, w as f32, h as f32, 0.0, 0.0);
-    let device = device_path(&rect, to_pixels);
+    let device = layer.path(&rect, to_pixels, true);
     let (mask, placement) = render_mask(
         Mask::new(&device).style(Fill::NonZero),
         layer.width,

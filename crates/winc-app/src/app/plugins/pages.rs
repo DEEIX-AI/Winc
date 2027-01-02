@@ -221,6 +221,8 @@ pub(crate) struct DocumentSpec {
     pub text: bool,
     /// 允许读取链接。
     pub links: bool,
+    /// 允许读取文档书签。
+    pub outline: bool,
     /// 允许查询源文档位置。
     pub source_map: bool,
     /// 优先尝试受限矢量页。

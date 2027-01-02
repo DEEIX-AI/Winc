@@ -246,7 +246,7 @@ pub(crate) struct PageView {
     /// 紧凑下拉菜单在本地改动后的当前项，宽度按它而不是节点中的取值计算。
     pub picks: HashMap<Arc<str>, Option<u16>>,
     /// 容器的纵向滚动量，跟随末尾的容器只在离开末尾时记录偏移。
-    pub offsets: HashMap<Arc<str>, f32>,
+    pub offsets: HashMap<Arc<str>, f64>,
     /// 最近一次手动滚动页面或容器的时刻。
     pub(in crate::app) scrolled: Option<Instant>,
     /// 当前这次滚动所停留的容器，见 `NodeKind::Box` 的 `scroll_contain`。
@@ -489,6 +489,11 @@ impl PageView {
     }
     /// 按当前内容高度计算容器的实际偏移。
     pub(crate) fn offset(&self, id: &str, max: f32, end: bool) -> f32 {
+        self.precise_offset(id, max.into(), end) as f32
+    }
+
+    /// 在长文档中先计算相对视口的距离，再转换为窗口坐标。
+    pub(crate) fn precise_offset(&self, id: &str, max: f64, end: bool) -> f64 {
         self.offsets
             .get(id)
             .copied()
@@ -497,7 +502,14 @@ impl PageView {
     }
 
     /// 绘制同步视口时保存偏移，不使当前帧已登记的命中范围失效。
-    pub(crate) fn sync_offset(&mut self, id: &Arc<str>, offset: f32, max: f32, end: bool) {
+    pub(crate) fn sync_offset(
+        &mut self,
+        id: &Arc<str>,
+        offset: impl Into<f64>,
+        max: impl Into<f64>,
+        end: bool,
+    ) {
+        let (offset, max) = (offset.into(), max.into());
         if end && offset == max {
             self.offsets.remove(id);
         } else if let Some(old) = self.offsets.get_mut(id) {
@@ -508,8 +520,15 @@ impl PageView {
     }
 
     /// 到达末尾时恢复跟随，偏移变化后使旧命中范围失效。
-    pub(crate) fn set_offset(&mut self, id: &Arc<str>, offset: f32, max: f32, end: bool) {
-        if self.offset(id, max, end) != offset {
+    pub(crate) fn set_offset(
+        &mut self,
+        id: &Arc<str>,
+        offset: impl Into<f64>,
+        max: impl Into<f64>,
+        end: bool,
+    ) {
+        let (offset, max) = (offset.into(), max.into());
+        if self.precise_offset(id, max, end) != offset {
             self.geometry += 1;
         }
         self.sync_offset(id, offset, max, end);

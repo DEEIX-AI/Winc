@@ -77,8 +77,13 @@ impl Document {
         Ok((Document { doc }, pages))
     }
 
-    /// 把第 `index` 页画成 `width × height` 像素的位图。
-    pub(super) fn render(&self, index: usize, width: u32, height: u32) -> Result<Pixels, String> {
+    /// 按整页的物理尺寸绘制指定区域。
+    pub(super) fn render(
+        &self,
+        index: usize,
+        size: (u32, u32),
+        [x, y, width, height]: [u32; 4],
+    ) -> Result<Pixels, String> {
         let failed = || t!("preview-pdf-render-failed").to_owned();
         let page = CGPDFDocument::page(Some(&self.doc), index + 1).ok_or_else(failed)?;
         let (w, h) = (width as usize, height as usize);
@@ -110,7 +115,7 @@ impl Document {
         CGContext::fill_rect(Some(&context), full);
         CGContext::set_interpolation_quality(Some(&context), CGInterpolationQuality::High);
 
-        // 把裁切框的中心移到位图中心，按旋转角度转正，再按比例缩放到位图大小。
+        // 以整页中心为基准缩放和旋转，局部位图的纵坐标从底部起算。
         // `CGPDFPageGetDrawingTransform` 只缩小、不放大，因此在此自行计算变换。
         let (rect, rotation) = page_box(&page);
         let (pw, ph) = (rect.size.width.abs(), rect.size.height.abs());
@@ -122,11 +127,21 @@ impl Document {
         if shown_w <= 0.0 || shown_h <= 0.0 {
             return Err(failed());
         }
-        let scale = (w as f64 / shown_w).min(h as f64 / shown_h);
-        CGContext::translate_ctm(Some(&context), w as f64 / 2.0, h as f64 / 2.0);
+        let (full_w, full_h) = (f64::from(size.0), f64::from(size.1));
+        let (sx, sy) = (full_w / shown_w, full_h / shown_h);
+        let (sx, sy) = if super::fills(size, shown_w, shown_h) {
+            (sx, sy)
+        } else {
+            (sx.min(sy), sx.min(sy))
+        };
+        CGContext::translate_ctm(
+            Some(&context),
+            full_w / 2.0 - f64::from(x),
+            f64::from(y + height) - full_h / 2.0,
+        );
+        CGContext::scale_ctm(Some(&context), sx, sy);
         // PDF 的 `Rotate` 是顺时针，CoreGraphics 的角度是逆时针。
         CGContext::rotate_ctm(Some(&context), -(rotation as f64).to_radians());
-        CGContext::scale_ctm(Some(&context), scale, scale);
         let (cx, cy) = (
             rect.origin.x + rect.size.width / 2.0,
             rect.origin.y + rect.size.height / 2.0,

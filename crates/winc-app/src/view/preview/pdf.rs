@@ -7,7 +7,7 @@
 
 use cpui_render::{Font, Frame, Rect};
 
-use crate::app::preview::pdf::{GAP, PdfTool, ZOOM_RANGE};
+use crate::app::preview::pdf::{GAP, PdfTool, ZOOM_RANGE, bitmap_size};
 use crate::app::{App, Hover};
 use winc_theme::{Palette, RADIUS_POPUP};
 
@@ -94,7 +94,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         }
         let px = |v: f32| (v * scale).round().max(1.0) as u32;
         // 请求的是最终倍数下的大小；缩放过渡期间本帧显示的大小与它不同。
-        let (w, h) = (px(rect.w * ratio), px(rect.h * ratio));
+        let size = (px(rect.w * ratio), px(rect.h * ratio));
+        let (w, h) = bitmap_size(size.0, size.1);
         let distance = (top - middle).max(middle - (top + rect.h)).max(0.0);
         wanted.push((distance, (i, w, h)));
         if top <= body.y + body.h / 2.0 {
@@ -119,13 +120,16 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 frame.pixels_scaled(page, pixels.width, pixels.height, &pixels.rgba, body);
             }
             None => {
-                if let Some(reason) = app.preview.pdf.failed.get(&(i, w)) {
+                if let Some(reason) = pdf.page_failure(i, (w, h)) {
                     draw_failure(app, frame, page.intersect(body), reason, dark_pages);
                 } else if let Some(thumb) = app.preview.pdf.thumbs.get(&i) {
                     // 缩略图栏已有这一页：渲染完成前先放大显示，不显示空白底。
                     frame.pixels_scaled(page, thumb.width, thumb.height, &thumb.rgba, body);
                 }
             }
+        }
+        if size != (w, h) {
+            app.preview.pdf.draw_parts(frame, i, page, body, size);
         }
     }
     wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -225,6 +229,7 @@ fn draw_strip(
             (THUMB_WIDTH * scale).round().max(1.0) as u32,
             (h * scale).round().max(1.0) as u32,
         );
+        let (w, h) = bitmap_size(w, h);
         wanted.push((i, w, h));
         let thumb = Rect::new(snap(x), snap(top), w as f32 / scale, h as f32 / scale);
         if thumb.bottom() + THUMB_LABEL < strip.y || thumb.y > strip.bottom() {
@@ -293,7 +298,7 @@ fn draw_failure(app: &App, frame: &mut Frame<'_>, page: Rect, reason: &str, dark
 
 /// 工具栏按钮的边长（逻辑像素），与 Markdown 预览中查看图表的工具栏相同。
 const BUTTON: f32 = 28.0;
-/// 工具栏中显示倍数的按钮的宽度（逻辑像素）：界面小字号下可容纳「200%」。
+/// 工具栏中显示倍数的按钮的宽度（逻辑像素）：界面小字号下可容纳「800%」。
 const PERCENT: f32 = 48.0;
 /// 工具栏与正文区域右边、下边的距离（逻辑像素）。
 const INSET: f32 = 16.0;

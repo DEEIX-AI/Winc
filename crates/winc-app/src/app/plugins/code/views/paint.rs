@@ -236,7 +236,7 @@ impl App {
             .find(|m| m.doc == doc && &*m.id == id && !m.retired)?;
         let e = m.edit.as_mut()?;
         if let Some(book) = &m.book {
-            e.bar.show_zoom(m.port.zoom, book.zoom_range());
+            e.bar.show_zoom(m.port.zoom, book.zoom_range(&m.port));
             let current = m.port.first(book, m.port.area.y + m.port.area.h * 0.5);
             e.bar.show_page(current + 1, book.pages.len());
         }

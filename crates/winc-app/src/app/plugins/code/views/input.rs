@@ -214,23 +214,29 @@ impl App {
             .map(|m| m.view)
     }
 
-    pub(super) fn under(&self, doc: DocumentId, point: (f32, f32)) -> Option<u64> {
+    fn mount_at(&self, doc: DocumentId, point: (f32, f32)) -> Option<&Mount> {
         let page = self.plugin_page(doc)?;
         let PageState::Ready(tree) = &page.state else {
             return None;
         };
-        self.views()?
-            .mounts
-            .iter()
-            .find(|m| {
-                m.doc == doc
-                    && m.port.shown
-                    && m.port.clip.contains(point.0, point.1)
-                    && m.port.fallback.is_none()
-                    && m.matches(page)
-                    && tree.visible(&m.id, &page.view).is_some()
-            })
-            .map(|m| m.view)
+        self.views()?.mounts.iter().find(|m| {
+            m.doc == doc
+                && m.port.shown
+                && m.port.clip.contains(point.0, point.1)
+                && m.matches(page)
+                && tree.visible(&m.id, &page.view).is_some()
+        })
+    }
+
+    pub(super) fn under(&self, doc: DocumentId, point: (f32, f32)) -> Option<u64> {
+        let m = self.mount_at(doc, point)?;
+        m.port.fallback.is_none().then_some(m.view)
+    }
+
+    /// 等待新版本的图块时，保留的旧画面也随视口平移。
+    pub(in crate::app) fn pan_view_at(&self, doc: DocumentId, point: (f32, f32)) -> Option<u64> {
+        let m = self.mount_at(doc, point)?;
+        m.book.is_some().then_some(m.view)
     }
 
     /// 坐标处是否为编辑区或分栏预览中页面的文档视图。
@@ -367,9 +373,9 @@ impl App {
         let clip = m.port.clip;
         let y = pos.1.clamp(clip.y, clip.bottom());
         let delta = (pos.1 - y).clamp(-32., 32.);
-        let next = (m.port.y as f32 + delta).clamp(0., m.port.max);
-        let scroll = next != m.port.y as f32;
-        m.port.y = f64::from(next);
+        let next = (m.port.y + f64::from(delta)).clamp(0., m.port.max);
+        let scroll = next != m.port.y;
+        m.port.y = next;
         m.select(&v.layers, (pos.0, y), 1, true);
         let (id, max) = (m.id.clone(), m.port.max);
         if let Some(page) = self.plugin_page_mut(doc) {
@@ -563,8 +569,8 @@ impl App {
         };
         let Some(book) = &m.book else { return true };
         let p = &mut m.port;
-        let mut steps = book.zooms().iter().map(|&z| f64::from(z));
-        let (min, max) = book.zoom_range();
+        let mut steps = book.zooms(p).iter().map(|&z| f64::from(z));
+        let (min, max) = book.zoom_range(p);
         p.zoom = match (pinch, up) {
             (Some(delta), _) if delta.is_finite() => {
                 (p.zoom * (1. + f64::from(delta))).clamp(min, max)
@@ -572,7 +578,7 @@ impl App {
             (Some(_), _) => return true,
             (_, Some(true)) => steps.find(|&z| z > p.zoom).unwrap_or(max),
             (_, Some(false)) => steps.rev().find(|&z| z < p.zoom).unwrap_or(min),
-            _ => 1.,
+            _ => 1_f64.min(max),
         };
         let point = Some(if pinch.is_some() {
             (pos.0 - p.area.x, pos.1 - p.area.y)
@@ -582,13 +588,32 @@ impl App {
         p.resize(book, p.area, point);
         p.settle = Some(Instant::now() + Duration::from_millis(80));
         let percent = annotations::percent(p.zoom);
-        let (doc, id, y, max) = (m.doc, m.id.clone(), p.y as f32, p.max);
+        let (doc, id, y, max) = (m.doc, m.id.clone(), p.y, p.max);
         if let Some(page) = self.plugin_page_mut(doc) {
             page.view.set_offset(&id, y, max, false)
         }
         self.flash(t!("plugin-view-zoom", zoom = percent));
         self.request_redraw();
         true
+    }
+
+    /// 拖动时只平移按下处的视图，移出页面后仍跟随指针。
+    pub(in crate::app) fn drag_view(&mut self, view: u64, dx: f32, dy: f32) {
+        let Some(m) = self.views_mut().and_then(|v| {
+            v.mounts
+                .iter_mut()
+                .find(|m| m.view == view && m.port.shown && !m.retired)
+        }) else {
+            return;
+        };
+        let Some(book) = &m.book else { return };
+        m.port.pan(book, -dx);
+        let (doc, id, max) = (m.doc, m.id.clone(), m.port.max);
+        if let Some(page) = self.plugin_page_mut(doc) {
+            let y = page.view.precise_offset(&id, max, false) - f64::from(dy);
+            page.view.set_offset(&id, y.clamp(0., max), max, false);
+        }
+        self.request_redraw();
     }
 
     /// 只平移指针下的视口。
@@ -682,7 +707,7 @@ impl App {
         }
         let Some(book) = &m.book else { return false };
         let p = &mut m.port;
-        let page = (p.area.h - 96.).max(48.);
+        let page = f64::from((p.area.h - 96.).max(48.));
         let dy = match key {
             Key::Named(NamedKey::ArrowUp) => -48.,
             Key::Named(NamedKey::ArrowDown) => 48.,
@@ -711,7 +736,7 @@ impl App {
             }
             _ => return false,
         };
-        let (id, y, max) = (m.id.clone(), (p.y as f32 + dy).clamp(0., p.max), p.max);
+        let (id, y, max) = (m.id.clone(), (p.y + dy).clamp(0., p.max), p.max);
         if let Some(page) = self.plugin_page_mut(doc) {
             page.view.set_offset(&id, y, max, false)
         }

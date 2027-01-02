@@ -3,6 +3,7 @@
 //! 快捷键与命令面板的内容都来自键位表；鼠标事件按绘制时记下的可点击区域找到目标。
 
 use super::*;
+use winc_keymap::{KeyCode, Mods, Stroke};
 use winit::keyboard::PhysicalKey;
 
 pub(super) mod actions;
@@ -12,6 +13,42 @@ pub(super) mod mouse;
 pub(super) mod palette;
 pub(super) mod tap;
 pub(super) mod touch;
+
+/// 不带修饰键或只按住 Shift 时能输入字符的按键。
+pub(super) fn types_character(stroke: Stroke) -> bool {
+    Mods::SHIFT.has(stroke.mods)
+        && matches!(
+            stroke.key,
+            KeyCode::Char(_) | KeyCode::Numpad(_) | KeyCode::Space
+        )
+}
+
+impl App {
+    /// 组合键的第一段是否应交给当前位置输入文字。
+    /// 只读文档和差异中不可编辑的一侧仍接收快捷键。
+    fn chord_types_text(&self, first: Stroke) -> bool {
+        if !types_character(first) || !self.takes_text() {
+            return false;
+        }
+        if self.focus != Focus::Editor || self.table_filter_takes_input() {
+            return true;
+        }
+        // 分栏预览中的空格用于翻页，其他字符交给源文本。
+        if first.key == KeyCode::Space && self.markdown_focused() {
+            return false;
+        }
+        if let Some(view) = self.active_diff_view() {
+            return view
+                .editing
+                .or_else(|| view.read_caret().map(|(side, _)| side))
+                .is_some_and(|side| view.editable_path(side).is_some());
+        }
+        self.editor
+            .active()
+            .is_some_and(|doc| doc.readonly_reason().is_none())
+            || self.prefix_editable()
+    }
+}
 
 /// 触摸手势、组合键与连按修饰键的输入状态。
 #[derive(Default)]

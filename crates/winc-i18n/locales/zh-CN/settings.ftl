@@ -824,6 +824,7 @@ settings-keys-conflict = 保存后 { $key } 将从{ $names }改给此命令
 settings-keys-priority = { $key } 优先执行{ $names }
 settings-keys-scoped-command = 「{ $name }」（{ $scope }）
 settings-keys-takes-typing = 不带修饰键的 { $key } 会取代编辑区和输入框中的文字输入
+settings-keys-chord-typing = 输入文字时，{ $key } 不生效
 settings-keys-modified = 已修改
 settings-keys-press = 按下快捷键
 settings-keys-plugin-row = { $plugin }：{ $title }
