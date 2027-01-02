@@ -2,9 +2,52 @@
 
 use std::ops::Range;
 
-use winc_core::Change;
+use winc_core::{Change, Lines};
+use winc_syntax::TokenKind;
 
 use super::*;
+
+/// 位置 `head` 左边的字符是否在注释中，该行尚未着色时返回假。
+pub(super) fn in_comment(doc: &Document, head: usize) -> bool {
+    let (line, col) = doc.text().pos_to_line_col(head);
+    let mut tokens = Vec::new();
+    doc.highlighter.known_code_tokens(line, &mut tokens)
+        && (tokens.iter()).any(|t| t.kind == TokenKind::Comment && t.start < col && col <= t.end)
+}
+
+impl App {
+    /// `c` 是否为文档 `doc` 的语言服务器或插件声明的触发字符。
+    pub(super) fn triggers(&self, doc: &Document, c: &String) -> bool {
+        self.typed_any(|caps| {
+            (caps.completion.as_ref()).is_some_and(|o| o.trigger_characters.contains(c))
+        }) || self.code_completion_trigger(doc, c)
+    }
+
+    /// 返回自动补全实际使用的触发方式。注释中的单词不触发补全，紧跟在触发字符之后且该字符的
+    /// 查询尚未发出时，改用该字符触发。
+    pub(super) fn trigger_in_comment(
+        &mut self,
+        trigger: CompletionTrigger,
+    ) -> Option<CompletionTrigger> {
+        if trigger != CompletionTrigger::Invoked {
+            return Some(trigger);
+        }
+        let cursor = self.completion_cursor()?;
+        // 代码框拼成的文档不绘制，注释范围要先分析。
+        let doc = self.editor.document_mut(cursor.doc)?;
+        let line = doc.text().pos_to_line_col(cursor.head).0;
+        doc.prepare_highlight(line);
+        let doc = self.typed_document()?;
+        if !in_comment(doc, cursor.head) {
+            return Some(trigger);
+        }
+        let before =
+            (cursor.start.checked_sub(1)).and_then(|at| doc.text().rope()?.get_char(at))?;
+        let before = before.to_string();
+        (self.lsp.completion.list.is_none() && self.triggers(doc, &before))
+            .then_some(CompletionTrigger::Character(before))
+    }
+}
 
 /// 本地筛选只接受原光标处的连续插入。返回新插入的字符数。
 pub(super) fn growth(doc: &Document, list: &List, cursor: Cursor) -> Option<usize> {

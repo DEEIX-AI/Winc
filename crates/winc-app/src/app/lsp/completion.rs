@@ -28,7 +28,7 @@ mod manifest;
 mod plugin;
 mod snippets;
 
-use cursors::{growth, growth_from};
+use cursors::{growth, growth_from, in_comment};
 use imports::naming_imports;
 use plugin::{PluginState, Source};
 
@@ -339,13 +339,7 @@ impl App {
                         .and_then(|at| doc.text().rope()?.get_char(at));
                     let after = after.map(|ch| ch.to_string());
                     let quote = after.as_deref() == Some("\"") && self.is_manifest(cursor.doc);
-                    let declared = after.as_ref().is_some_and(|c| {
-                        self.typed_any(|caps| {
-                            caps.completion
-                                .as_ref()
-                                .is_some_and(|o| o.trigger_characters.contains(c))
-                        }) || self.code_completion_trigger(doc, c)
-                    });
+                    let declared = (after.as_ref()).is_some_and(|c| self.triggers(doc, c));
                     let trigger = after.filter(|c| declared || naming_imports(self, cursor, c));
                     if trigger.is_some() || quote || cursor.head > cursor.start {
                         let trigger = if let Some(trigger) = trigger {
@@ -364,6 +358,7 @@ impl App {
             return Some(*due);
         }
         let (_, trigger) = self.lsp.completion.due.take()?;
+        let trigger = self.trigger_in_comment(trigger)?;
         self.request_completion(trigger);
         None
     }
@@ -667,12 +662,13 @@ impl App {
             .collect();
         let prefix = rope.slice(cursor.start..cursor.head).to_string();
         let query = prefix.to_lowercase();
-        let (matched_snippets, exact) =
-            if cursor.snippet_boundary(rope) && !(query.is_empty() && list.trigger_character) {
-                self.completion_snippets(doc.highlighter.language().id, &prefix, &query)
-            } else {
-                (Vec::new(), 0)
-            };
+        let (matched_snippets, exact) = if cursor.snippet_boundary(rope)
+            && !(list.trigger_character && (query.is_empty() || in_comment(doc, cursor.head)))
+        {
+            self.completion_snippets(doc.highlighter.language().id, &prefix, &query)
+        } else {
+            (Vec::new(), 0)
+        };
         let manifest = self.manifest_completion().map(|(_, items)| items);
         let list = self.lsp.completion.list.as_mut()?;
         // 为片段保留至多四分之一的行，完整匹配多于此数时优先保留完整匹配。
