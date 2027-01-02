@@ -411,6 +411,14 @@ impl App {
             Json::Null
         };
         fields.insert("vim".into(), vim);
+        fields.insert(
+            "insertSpaces".into(),
+            Json::Bool(matches!(doc.indent(), winc_core::Indent::Spaces(_))),
+        );
+        fields.insert(
+            "tabSize".into(),
+            number(doc.indent_size(self.editor.tab_width)),
+        );
         let selections =
             std::iter::once(doc.selection).chain(doc.extra_selections().iter().copied());
         let content = snapshot(doc.text())?;
