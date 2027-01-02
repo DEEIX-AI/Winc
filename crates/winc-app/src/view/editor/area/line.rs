@@ -339,7 +339,7 @@ impl Screen<'_> {
             lexical,
             (tokens, merged_tokens),
         );
-        self.draw_whitespace(frame, &row);
+        let tab_marked = self.draw_whitespace(frame, &row);
         faded.clear();
         if self.doc.lsp_attached() || self.doc.has_diagnostics() {
             self.faded_columns(&row, faded);
@@ -380,7 +380,7 @@ impl Screen<'_> {
             (&row, units, message_end),
             (folded_hits, long_hits, inline_blame_hit),
         );
-        self.draw_carets(frame, &row, ime_cursor, caret);
+        self.draw_carets(frame, &row, ime_cursor, caret, tab_marked);
         if reordered && !self.app.frame.incremental.partial {
             row.record_bidi(self.doc, bidi_hits);
         }
@@ -794,10 +794,11 @@ impl Screen<'_> {
     /// 按设置（`renderWhitespace`）绘制本行的空格和制表符。
     ///
     /// 按列对齐的表格里空白的位置不代表文件内容，不绘制。
-    fn draw_whitespace(&self, frame: &mut Frame<'_>, row: &Row<'_>) {
+    /// 返回主光标下的制表符是否已标记。
+    fn draw_whitespace(&self, frame: &mut Frame<'_>, row: &Row<'_>) -> bool {
         let mode = self.app.config.render_whitespace.unwrap_or_default();
         if mode == RenderWhitespace::None || row.aligned.is_some() {
-            return;
+            return false;
         }
         let line_end = row.line_start + row.chars.len();
         // 多光标时选区可能很多，先筛选出与本行相交的选区。
@@ -807,7 +808,7 @@ impl Screen<'_> {
             .map(|s| (s.from(), s.to()))
             .collect();
         if mode == RenderWhitespace::Selection && selected.is_empty() {
-            return;
+            return false;
         }
         let boundary = match mode {
             RenderWhitespace::Leading if row.line_start != row.origin => {
@@ -821,6 +822,7 @@ impl Screen<'_> {
         let after = (!row.ends || row.truncated).then_some(line_end);
         let outside = [before, after].map(|pos| pos.and_then(|pos| text.char_at(pos)));
         // 断成多段时只处理可见段：按整行断开的长行可达数 MB。
+        let mut tab_marked = false;
         let shown = row.shown_cols();
         for (col, &c) in row
             .chars
@@ -845,8 +847,12 @@ impl Screen<'_> {
                 break;
             }
             let y = row.y + part as f32 * self.lh;
+            if c == '\t' && row.line == self.caret_line && pos == row.origin + self.caret_col {
+                tab_marked = true;
+            }
             draw_whitespace_mark(self.app, frame, c, (x, y), width, self.text_rect);
         }
+        tab_marked
     }
 
     /// 返回窗口内行首空白的长度，先确认窗口之前的字符都属于缩进。
@@ -990,6 +996,7 @@ impl Screen<'_> {
         row: &Row<'_>,
         ime_cursor: &mut Option<Rect>,
         caret: &mut CaretDraw,
+        tab_marked: bool,
     ) {
         let (app, lh, text_rect) = (self.app, self.lh, self.text_rect);
         // 超出 `chars` 末尾的光标绘制在末尾；所在段不在 `chars` 内时不绘制。
@@ -1006,7 +1013,7 @@ impl Screen<'_> {
             && shown
         {
             *caret = CaretDraw::Static;
-            self.draw_shaped_caret(frame, row, pos, shape);
+            self.draw_shaped_caret(frame, row, pos, shape, !tab_marked);
             return;
         }
         // 方块与下划线光标不播放移动动画；组字时改画竖线光标，标出输入法的光标位置。
@@ -1020,7 +1027,7 @@ impl Screen<'_> {
             if let Some(shape) = styled {
                 *caret = CaretDraw::Static;
                 *ime_cursor = Some(target);
-                self.draw_shaped_caret(frame, row, pos, shape);
+                self.draw_shaped_caret(frame, row, pos, shape, false);
             } else if self.caret_animates() {
                 // 滑动中的光标可能位于其他行上，行都画完之后再画，不会被后面绘制的行遮住。
                 *caret = CaretDraw::Sliding(CaretTarget::new(
@@ -1060,7 +1067,7 @@ impl Screen<'_> {
             let carets = self.extra_carets.iter().filter(|c| c.0 == row.line);
             for pos in carets.filter_map(|&(_, col)| caret_pos(col)) {
                 if let Some(shape) = self.styled_caret {
-                    self.draw_shaped_caret(frame, row, pos, shape);
+                    self.draw_shaped_caret(frame, row, pos, shape, false);
                     continue;
                 }
                 let (part, x) = self.place(row, pos);
@@ -1100,13 +1107,22 @@ impl Screen<'_> {
         row: &Row<'_>,
         pos: usize,
         shape: CaretShape,
+        tab_end: bool,
     ) {
         let (app, lh, clip) = (self.app, self.lh, self.text_rect);
         let (part, x, width) = self.char_box(row, pos - row.line_start);
         let y = row.y + part as f32 * lh;
         let baseline = row.baseline + part as f32 * lh;
         let under = Some((row.chars, pos - row.line_start));
-        draw_modal_caret(app, frame, (x, y, width), under, baseline, shape, clip);
+        draw_modal_caret(
+            app,
+            frame,
+            (x, y, width),
+            under,
+            baseline,
+            (shape, tab_end),
+            clip,
+        );
     }
 }
 

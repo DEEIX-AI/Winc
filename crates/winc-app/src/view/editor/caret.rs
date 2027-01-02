@@ -707,6 +707,16 @@ pub(in crate::view) fn preedit_cursor_x(
     Some(x + cells[..before].iter().sum::<usize>() as f32 * cell)
 }
 
+/// 制表符只占用一格光标。Vim 在未标记的制表符末格显示光标，输入位置始终在首格。
+pub(in crate::view) fn tab_caret(mut block: Rect, cell: f32, at_end: bool) -> Rect {
+    let width = block.w.min(cell);
+    if at_end {
+        block.x += block.w - width;
+    }
+    block.w = width;
+    block
+}
+
 /// 绘制 Vim 模式的光标：覆盖字符 `c` 的块、字符下方的横线，或空心的块。
 ///
 /// `(x, y, width)` 是字符的位置与宽度，`baseline` 是所在行的基线，
@@ -718,7 +728,7 @@ pub(in crate::view) fn draw_modal_caret(
     (x, y, width): (f32, f32, f32),
     under: Option<(&[char], usize)>,
     baseline: f32,
-    shape: CaretShape,
+    (shape, tab_end): (CaretShape, bool),
     clip: Rect,
 ) {
     let p = &*app.palette;
@@ -735,6 +745,10 @@ pub(in crate::view) fn draw_modal_caret(
         }
     });
     let block = Rect::new(x, y, width.max(1.0), app.fonts.line_height);
+    if under.is_some_and(|(chars, col)| chars[col] == '\t') {
+        modal_block(app, frame, tab_caret(block, cell, tab_end), shape, clip);
+        return;
+    }
     if modal_block(app, frame, block, shape, clip)
         && let Some((chars, col)) = under
     {
@@ -801,7 +815,15 @@ pub(in crate::view) fn draw_text_caret(
 ) -> Rect {
     match app.styled_caret() {
         Some(shape) if app.preedit_at(Focus::Editor).is_empty() => {
-            draw_modal_caret(app, frame, (x, y, width), under, baseline, shape, clip);
+            draw_modal_caret(
+                app,
+                frame,
+                (x, y, width),
+                under,
+                baseline,
+                (shape, false),
+                clip,
+            );
             caret_rect(x, y, app.fonts.line_height)
         }
         _ => draw_caret(app, frame, x, None, y, baseline, clip),
@@ -818,7 +840,15 @@ pub(in crate::view) fn draw_extra_caret(
     clip: Rect,
 ) {
     match app.styled_caret() {
-        Some(shape) => draw_modal_caret(app, frame, (x, y, width), under, baseline, shape, clip),
+        Some(shape) => draw_modal_caret(
+            app,
+            frame,
+            (x, y, width),
+            under,
+            baseline,
+            (shape, false),
+            clip,
+        ),
         None => caret_bar(app, frame, x, y, clip),
     }
 }
