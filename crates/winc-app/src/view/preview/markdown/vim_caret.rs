@@ -35,6 +35,11 @@ pub(super) fn draw(
         width.round().max(1.0),
         h,
     );
+    let block = if next > pos && rope.char(pos) == '\t' {
+        crate::view::editor::tab_caret(block, app.metrics.cell, true)
+    } else {
+        block
+    };
     match shape {
         CaretShape::Hollow => {
             for edge in [

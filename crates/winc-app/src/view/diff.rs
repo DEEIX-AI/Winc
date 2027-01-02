@@ -1020,6 +1020,7 @@ fn draw_body(
         };
 
         // 空白符绘制在文字下方，使用与编辑区相同的设置。
+        let mut tab_marked = false;
         let whitespace = app.config.render_whitespace.unwrap_or_default();
         if whitespace != RenderWhitespace::None {
             let boundary = whitespace_boundary(whitespace, &chars);
@@ -1038,6 +1039,9 @@ fn draw_body(
                         break;
                     }
                     let width = at(col + 1) - at(col);
+                    if c == '\t' && modal.is_some_and(|(s, at, _)| s == side && at == (line, col)) {
+                        tab_marked = true;
+                    }
                     draw_whitespace_mark(app, frame, c, (x, y), width, clip);
                 }
             }
@@ -1192,7 +1196,15 @@ fn draw_body(
             && (caret_side, caret_line, breaks.row_of(col)) == (side, line, part)
         {
             let under = Some((&chars[..], col));
-            draw_modal_caret(app, frame, place(col), under, baseline, shape, pane.text);
+            draw_modal_caret(
+                app,
+                frame,
+                place(col),
+                under,
+                baseline,
+                (shape, !tab_marked),
+                pane.text,
+            );
         }
         // 只读一侧不接受输入，输入法候选窗不跟随该侧的光标。
         if let Some((caret_side, (caret_line, col))) = read_caret
