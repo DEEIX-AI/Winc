@@ -1,6 +1,6 @@
-//! 公开给其他程序的选中内容：编辑区（含可编辑的预览）中的主选区，只读的预览与终端中选中的文字，
-//! 供划词、翻译、读屏等工具读取；输入框中的文字不公开。macOS 上经辅助功能接口公开，Linux 上写入
-//! PRIMARY 选区。
+//! 公开给其他程序的选中内容：编辑区（含可编辑的预览）中的主选区，只读的预览、插件页面与终端中
+//! 选中的文字，供划词、翻译、读屏等工具读取；输入框中的文字不公开。macOS 上经辅助功能接口公开，
+//! Linux 上写入 PRIMARY 选区。
 //!
 //! 每帧比较选区的标识（[`Picked`]），变化时才取出选中的内容；文档中的选区只保存原文的快照，
 //! 文字在需要时取出，长度上限与复制相同（[`COPY_LIMIT`]）。
@@ -84,13 +84,37 @@ pub(in crate::app) enum Picked {
     },
     /// 插件文档的快照和选区序号。
     View(DocumentId, u64),
+    /// 插件页面 `id` 中选中的文字（节点原文中的字节偏移），`node` 是所在节点内容的散列。
+    Page {
+        id: DocumentId,
+        node: u64,
+        from: usize,
+        to: usize,
+    },
     /// 终端标签 `id` 中的选区。
     Terminal { id: u16, range: SelectionRange },
 }
 
 impl App {
-    /// 返回当前选区的标识：焦点在编辑区（含预览）或终端、且有非空的选区时为该选区，其余为
-    /// [`Picked::Nothing`]。只比较位置，耗时与选区大小无关。
+    /// 页面 `doc` 中选区的标识，页面没有键盘焦点节点且选区非空时才有。
+    fn picked_in_page(&self, doc: DocumentId) -> Picked {
+        if let Some(epoch) = self.document_selection(doc) {
+            return Picked::View(doc, epoch);
+        }
+        (self.plugin_page(doc))
+            .filter(|page| page.focus.is_none())
+            .and_then(|page| page.view.selection.as_ref())
+            .filter(|selection| !selection.range().is_empty())
+            .map_or(Picked::Nothing, |selection| Picked::Page {
+                id: doc,
+                node: selection.target.hash(),
+                from: selection.range().start,
+                to: selection.range().end,
+            })
+    }
+
+    /// 返回当前选区的标识：焦点在编辑区（含预览）、插件页面或终端、且有非空的选区时为该选区，
+    /// 其余为 [`Picked::Nothing`]。只比较位置，耗时与选区大小无关。
     pub(in crate::app) fn picked_selection(&self) -> Picked {
         match self.focus {
             Focus::Editor if self.markdown_focused() => {
@@ -107,12 +131,14 @@ impl App {
             }
             Focus::Editor if self.preview_has_focus() => self
                 .preview_page()
-                .and_then(|tab| self.document_selection(tab).map(|n| Picked::View(tab, n)))
-                .unwrap_or(Picked::Nothing),
+                .map_or(Picked::Nothing, |tab| self.picked_in_page(tab)),
+            Focus::SidebarPage | Focus::PanelPage | Focus::DockPage | Focus::SectionPage(_) => self
+                .keyboard_page()
+                .map_or(Picked::Nothing, |doc| self.picked_in_page(doc)),
             Focus::Editor => match self.editor.active() {
-                Some(doc) if crate::app::plugins::page_input::is_page(doc) => self
-                    .document_selection(doc.id)
-                    .map_or(Picked::Nothing, |n| Picked::View(doc.id, n)),
+                Some(doc) if crate::app::plugins::page_input::is_page(doc) => {
+                    self.picked_in_page(doc.id)
+                }
                 Some(doc) if doc.edits_text() && !doc.selection.is_empty() => Picked::Doc {
                     id: doc.id,
                     revision: doc.revision,
@@ -144,6 +170,10 @@ impl App {
                 .then(|| self.document_selected(doc))
                 .flatten()
                 .map(Selected::copied),
+            Picked::Page { id, .. } => {
+                let (text, _) = self.page_selection(id)?;
+                Some(Selected::copied(text))
+            }
             Picked::Doc { from, to, .. } => {
                 let doc = self.editor.active()?;
                 let Some(rope) = doc.text().rope() else {
@@ -243,6 +273,10 @@ impl App {
                 let selection = self.preview.markdown.selection;
                 active(id).is_some() && selection.is_none_or(|(a, b)| a == b)
             }
+            Some(Picked::Page { id, .. }) => self.plugin_page(id).is_some_and(|page| {
+                let selection = page.view.selection.as_ref();
+                selection.is_none_or(|selection| selection.range().is_empty())
+            }),
             Some(Picked::Terminal { id, .. }) => (self.terminal.tab())
                 .is_some_and(|tab| tab.id == id && tab.selection_range().is_none()),
         }

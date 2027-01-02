@@ -744,6 +744,12 @@ impl TextTarget {
         }))
     }
 
+    /// 节点内容的散列。
+    #[cfg(any(target_os = "macos", target_os = "linux", test))]
+    pub(crate) fn hash(&self) -> u64 {
+        self.hash
+    }
+
     /// 是否在 `tree` 的容器 `id` 中。
     pub(crate) fn inside(&self, tree: &PageTree, id: &str) -> bool {
         let own = match &self.id {

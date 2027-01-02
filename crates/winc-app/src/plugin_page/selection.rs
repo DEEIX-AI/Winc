@@ -7,6 +7,18 @@ use cpui_render::{Direction, FontSystem};
 use std::ops::Range;
 use winc_typeset::Item;
 
+/// 指针与文字的对应方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Aim {
+    /// 离指针最近的字符边界。
+    Near,
+    /// 指针须在文字上，取最近的字符边界。
+    Edge,
+    /// 指针须在文字上，取所在字符的起点。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Char,
+}
+
 impl PageRow {
     /// 当前行所属节点的选区，位置为原文字节偏移。
     pub(crate) fn selected(&self, page: &PluginPage) -> Option<Range<usize>> {
@@ -26,10 +38,18 @@ impl PageRow {
             if pick.hover {
                 return (!text.is_empty()).then_some(0);
             }
-            Some(
-                pick.fonts
-                    .index_at(font, text, Direction::of(text), x - left),
-            )
+            let dir = Direction::of(text);
+            let at = pick.fonts.index_at(font, text, dir, x - left);
+            if pick.under
+                && let Some(before) = text[..at].chars().next_back()
+            {
+                let start = at - before.len_utf8();
+                let side = |at| pick.fonts.caret_x(font, text, dir, at) <= x - left;
+                if side(start) != side(at) {
+                    return Some(start);
+                }
+            }
+            Some(at)
         };
         match &self.kind {
             RowKind::Text(lines) | RowKind::Muted(lines) => {
@@ -90,6 +110,19 @@ struct Pick<'a> {
     mouse: (f32, f32),
     clip: Rect,
     strict: bool,
+    under: bool,
+}
+
+/// 排版块第 `at` 项所在表格的横向滚动距离。
+fn scrolled(page: &PluginPage, row: &TypesetRow, at: usize) -> f32 {
+    row.laid.scroller_of(at).map_or(0.0, |s| {
+        page.view
+            .hscroll
+            .get(&(row.key, s as u16))
+            .copied()
+            .unwrap_or_default()
+            .clamp(0.0, row.laid.scrolls[s].max())
+    })
 }
 
 impl Pick<'_> {
@@ -99,17 +132,7 @@ impl Pick<'_> {
         let mut distance = (f32::INFINITY, f32::INFINITY);
         let margin = 2.0 * self.size;
         block.visible(y - margin, y + margin, self.shown);
-        let scroll = |at| {
-            block.scroller_of(at).map_or(0.0, |s| {
-                self.page
-                    .view
-                    .hscroll
-                    .get(&(row.key, s as u16))
-                    .copied()
-                    .unwrap_or_default()
-                    .clamp(0.0, block.scrolls[s].max())
-            })
-        };
+        let scroll = |at| scrolled(self.page, row, at);
         // 只在指针所在列内寻找最近的文字，避免换行较多的相邻单元格截获拖动。
         let column = self.shown.iter().find_map(|&item| {
             let at = item as usize;
@@ -170,7 +193,7 @@ impl Pick<'_> {
                 .take_while(|&&w| {
                     let before = pen;
                     pen += w;
-                    local >= before + w * 0.5
+                    local >= before + if self.under { w } else { w * 0.5 }
                 })
                 .count();
             best = span.source_of(text, n).map(|byte| row.base + byte);
@@ -287,7 +310,7 @@ impl PageLayout {
         area: Rect,
         mouse: (f32, f32),
         mut route: Option<&mut Vec<usize>>,
-        strict: bool,
+        aim: Aim,
     ) -> Option<PagePoint> {
         let (left, origin, scale) = self.placement;
         let top = origin - (page.scroll.clamp(0.0, self.max_scroll) * scale).round() / scale;
@@ -314,7 +337,8 @@ impl PageLayout {
             scale,
             mouse,
             clip: area,
-            strict,
+            strict: aim != Aim::Near,
+            under: aim == Aim::Char,
         };
         let text = pick
             .row(&block.laid, top + block.y, route, 1)
@@ -323,5 +347,115 @@ impl PageLayout {
             text,
             activate: pick.activate,
         })
+    }
+
+    /// 返回节点原文的 `range` 起点处的横坐标、基线和字号，以及起点是否露在外面：横向滚动到
+    /// 所在区域之外时为假。`route` 和 `bounds` 是节点的路径和范围，`baseline` 计算一行界面文字
+    /// 或代码的基线。
+    #[cfg(target_os = "macos")]
+    pub(crate) fn text_origin(
+        &self,
+        page: &PluginPage,
+        fonts: &FontSystem,
+        (route, bounds): (&[usize], Rect),
+        range: &Range<usize>,
+        baseline: impl Fn(Rect, Font) -> f32,
+    ) -> Option<(f32, f32, f32, bool)> {
+        let (&block, path) = route.split_first()?;
+        let (&last, path) = path.split_last()?;
+        let mut laid = &self.blocks.get(block)?.laid;
+        for &at in path {
+            let RowKind::Container { content, .. } = &laid.rows.get(at)?.kind else {
+                return None;
+            };
+            laid = content;
+        }
+        let row = laid.rows.get(last)?;
+        let size = self.key.font[0];
+        let place = |font: Font, (text, start): (&str, usize), (x, y, h): (f32, f32, f32)| {
+            let caret = |at: usize| {
+                let at = at.saturating_sub(start).min(text.len());
+                fonts.caret_x(font, text, Direction::of(text), at)
+            };
+            let line = Rect::new(bounds.x + x, bounds.y + y, bounds.w, h);
+            let left = caret(range.start).min(caret(range.end));
+            (line.x + left, baseline(line, font), font.size, true)
+        };
+        let before = |start: usize| start <= range.start;
+        match &row.kind {
+            RowKind::Text(lines) | RowKind::Muted(lines) => {
+                let lines = lines.iter().enumerate();
+                let (i, (start, text)) = lines.take_while(|(_, l)| before(l.0)).last()?;
+                let h = text_line(size);
+                Some(place(Font::ui(size), (text, start), (0.0, i as f32 * h, h)))
+            }
+            RowKind::Rich(lines) => {
+                let pad = if lines.tone.is_some() { TONE_PAD } else { 0.0 };
+                let (i, run) = (0..lines.len())
+                    .flat_map(|i| lines.runs(i).map(move |run| (i, run)))
+                    .take_while(|(_, run)| before(run.start))
+                    .last()?;
+                let font = rich_font(size, lines.mono, lines.style(run.span)?);
+                let h = rich_line(size, lines.mono);
+                let at = (pad + run.x, pad + i as f32 * h, h);
+                Some(place(font, (run.text, run.start), at))
+            }
+            RowKind::Code(lines, _) => {
+                let (i, run) = (lines.iter().enumerate())
+                    .flat_map(|(i, runs)| runs.iter().map(move |run| (i, run)))
+                    .take_while(|(_, run)| before(run.start))
+                    .last()?;
+                let h = code_line(size);
+                let at = (CODE_PAD_X + run.x, CODE_PAD_Y + i as f32 * h, h);
+                Some(place(
+                    Font::mono(code_size(size)),
+                    (&run.text, run.start),
+                    at,
+                ))
+            }
+            RowKind::Typeset(hit) => {
+                let first = last.checked_sub(hit.index)?;
+                let rows = laid.rows.get(first..first + hit.count)?;
+                let from = rows
+                    .partition_point(|r| matches!(&r.kind, RowKind::Typeset(t) if before(t.base)));
+                rows[from.checked_sub(1)?..].iter().find_map(|r| {
+                    let RowKind::Typeset(t) = &r.kind else {
+                        return None;
+                    };
+                    let from = range.start.saturating_sub(t.base);
+                    let found = t.laid.items.iter().enumerate().filter_map(|(i, item)| {
+                        let Item::Text {
+                            text,
+                            span: Some(span),
+                            ..
+                        } = item
+                        else {
+                            return None;
+                        };
+                        let k = span.chars_before(text, from);
+                        (k < span.advances.len()).then_some((span.source_of(text, k)?, i, k))
+                    });
+                    let (_, i, k) = found.min()?;
+                    let Item::Text {
+                        x,
+                        baseline,
+                        font,
+                        span: Some(span),
+                        ..
+                    } = &t.laid.items[i]
+                    else {
+                        return None;
+                    };
+                    let left = x + span.advances[..k].iter().sum::<f32>() - scrolled(page, t, i);
+                    let top = bounds.y + r.y - rows[0].y;
+                    let shown = t.laid.scroller_of(i).is_none_or(|s| {
+                        let rect = t.laid.scrolls[s].rect;
+                        (rect.x..rect.right()).contains(&left)
+                    });
+                    Some((bounds.x + left, top + baseline, font.size, shown))
+                })
+            }
+            _ => None,
+        }
     }
 }

@@ -459,9 +459,10 @@ impl App {
     }
 
     /// 返回指针处要查询释义的文字、它的起点与基线（逻辑像素）和字号：指针在选区上时为选中的文字，
-    /// 否则为所在的词，中文等连写的文字由系统分词。不在编辑区或终端的文字上时返回 `None`。
+    /// 否则为所在的词，中文等连写的文字由系统分词。不在编辑区、终端或插件页面的文字上时返回
+    /// `None`。
     #[cfg(target_os = "macos")]
-    pub(in crate::app) fn look_up_target(&self) -> Option<(String, (f32, f32), f32)> {
+    pub(in crate::app) fn look_up_target(&mut self) -> Option<(String, (f32, f32), f32)> {
         // 选区更长时（字符）按词查询，词更长时不查询，不把大段文字交给系统。
         const LIMIT: usize = 256;
         if self.settings.open || self.overlays.has_dialog() {
@@ -493,7 +494,11 @@ impl App {
             let (text, row) = self.terminal_text_under(x, y)?;
             (text, row, self.fonts.terminal, &self.metrics.terminal)
         } else {
-            return None;
+            return match self.target_at(x, y) {
+                Target::None | Target::Editor | Target::Tree(_) => self.page_look_up(LIMIT),
+                Target::PluginPage(at) if self.page_hit_shows_text(at) => self.page_look_up(LIMIT),
+                _ => None,
+            };
         };
         let baseline = crate::view::baseline_in(row, metrics.ascent, metrics.descent);
         text.contains(char::is_alphanumeric)

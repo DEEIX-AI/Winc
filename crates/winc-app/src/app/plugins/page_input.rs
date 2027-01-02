@@ -376,6 +376,20 @@ impl App {
             .is_some_and(|(_, hit)| matches!(hit.kind, HitKind::Field(_)))
     }
 
+    /// 本帧第 `index` 个页面命中范围是否为弹层以外的链接、折叠块标题或可点击的容器，其中的文字
+    /// 属于页面正文。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) fn page_hit_shows_text(&self, index: usize) -> bool {
+        let (x, y) = self.pointer.mouse;
+        self.hits.page_popover_at(x, y).is_none()
+            && self.hits.plugin_page.get(index).is_some_and(|(_, hit)| {
+                matches!(
+                    hit.kind,
+                    HitKind::Link | HitKind::Region | HitKind::Details(_)
+                )
+            })
+    }
+
     /// 点击了本帧第 `index` 个页面按钮、链接、输入框或标题：按钮标识和标识链接交给页面所属的
     /// 插件，网址链接用系统的默认应用打开，输入框获得焦点并按点击处放置光标，标题切换标签组。
     /// 点击按钮、链接和标题时键盘焦点离开输入框，不可点击的按钮不做什么。

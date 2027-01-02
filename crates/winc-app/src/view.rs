@@ -514,7 +514,7 @@ fn optical_center(app: &App, size: f32) -> f32 {
 }
 
 /// 返回字号为 `size` 的界面文本在 `row` 内垂直居中时的基线 y 坐标（逻辑像素，取整）。
-fn ui_baseline(app: &App, row: Rect, size: f32) -> f32 {
+pub(crate) fn ui_baseline(app: &App, row: Rect, size: f32) -> f32 {
     (row.y + row.h / 2.0 + optical_center(app, size)).round()
 }
 
