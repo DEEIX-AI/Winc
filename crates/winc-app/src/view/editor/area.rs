@@ -689,13 +689,23 @@ struct Row<'r> {
     aligned: Option<&'r [usize]>,
     /// 各字符之前内联提示的虚拟宽度；按窗口读取的长行和截断的行没有提示。
     gaps: text::Gaps<'r>,
-    /// 组字前同列的内联提示宽度，以及已计入 `gaps` 的组字排版。
-    preedit: Option<(usize, PreeditLayout)>,
+    /// 本行的组字，宽度已计入 `gaps`。
+    preedit: Option<Composing>,
     /// 本行是否已折叠。
     collapsed: bool,
     /// 各段首次查询时建立位置表，单段行无需分配段索引。
     prefix: std::cell::OnceCell<text::RowX>,
     following: Vec<std::cell::OnceCell<text::RowX>>,
+}
+
+/// 一行中正在组的字。
+struct Composing {
+    /// 组字起点的列（行内字符序号）和组字文字开始的段。
+    col: usize,
+    part: usize,
+    /// 同列内联提示的宽度（显示列），组字文字排在其后。
+    inlay: usize,
+    layout: PreeditLayout,
 }
 
 impl Row<'_> {
@@ -915,10 +925,11 @@ impl Screen<'_> {
     /// 带选区的光标不绘制：整行底色叠在选区下方时，无法分辨选中的范围。其余光标已按位置排序，
     /// 落在同一段的光标相邻，只需与前一个比较；主光标所在的段已经绘制过。
     fn draw_current_lines(&self, frame: &mut Frame<'_>) {
-        let primary = (
-            self.caret_line,
-            self.doc.part_of(self.caret_line, self.caret_col),
+        let part = self.doc.composition().map_or_else(
+            || self.doc.part_of(self.caret_line, self.caret_col),
+            |shown| shown.cursor,
         );
+        let primary = (self.caret_line, part);
         let drawn = self.selection.is_empty().then_some(primary);
         if let Some(row) = drawn {
             self.draw_current_line(frame, row);

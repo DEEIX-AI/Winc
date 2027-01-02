@@ -109,7 +109,7 @@ impl Screen<'_> {
         {
             return None;
         }
-        let size = app.fonts.ui_small;
+        let size = app.fonts.code;
         let font = Font::ui(size);
         let more = match worst.count {
             0 | 1 => String::new(),

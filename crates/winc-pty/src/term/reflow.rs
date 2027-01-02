@@ -6,6 +6,7 @@
 use std::collections::VecDeque;
 
 use super::history::History;
+use super::placeholder::{ImageRun, PLACEHOLDER};
 use super::row::{Cell, Extra, Row, SPACER, WIDE, line_cells};
 use crate::protocol::{Attrs, Color, Line, Marks};
 
@@ -293,8 +294,11 @@ fn flush(
             if cell.attrs.has(Attrs::FILLER) && wraps {
                 continue;
             }
-            let extra = (cell.extra != 0)
+            let mut extra = (cell.extra != 0)
                 .then(|| std::mem::take(&mut row.extras[usize::from(cell.extra) - 1]));
+            if col == 0 && i != 0 && cell.ch == PLACEHOLDER {
+                ImageRun::reflow(0, cell, &mut extra, None, true);
+            }
             cell.extra = 0;
             cells.push((cell, extra));
         }
@@ -309,7 +313,8 @@ fn flush(
     let mut col: usize = 0;
     let mut out_cursor = None;
 
-    for (k, (cell, extra)) in cells.into_iter().enumerate() {
+    let mut left = None;
+    for (k, (cell, mut extra)) in cells.into_iter().enumerate() {
         if cell.attrs.has(SPACER) {
             if cursor_offset == Some(k) {
                 out_cursor = Some((items.len() - first, col.saturating_sub(1)));
@@ -336,6 +341,15 @@ fn flush(
         }
         if cursor_offset == Some(k) {
             out_cursor = Some((items.len() - first, col));
+        }
+        if cell.ch == PLACEHOLDER {
+            left = Some(ImageRun::reflow(
+                k,
+                cell,
+                &mut extra,
+                left,
+                col == 0 && k != 0,
+            ));
         }
         let mut cell = cell;
         if let Some(extra) = extra {

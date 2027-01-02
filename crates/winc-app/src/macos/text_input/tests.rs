@@ -31,6 +31,15 @@ extern "C-unwind" fn record_insert(_: *mut AnyObject, _: Sel, _: *mut AnyObject,
     LOG.with_borrow_mut(|log| log.push("insert"));
 }
 
+extern "C-unwind" fn ignore_marked(
+    _: *mut AnyObject,
+    _: Sel,
+    _: *mut AnyObject,
+    _: NSRange,
+    _: NSRange,
+) {
+}
+
 extern "C-unwind" fn record_command(_: *mut AnyObject, _: Sel, _: Sel) {
     LOG.with_borrow_mut(|log| log.push("command"));
 }
@@ -99,6 +108,10 @@ fn build_probe() -> &'static AnyClass {
             sel!(insertText:replacementRange:),
             record_insert as InsertText,
         );
+        builder.add_method(
+            sel!(setMarkedText:selectedRange:replacementRange:),
+            ignore_marked as SetMarked,
+        );
         builder.add_method(sel!(doCommandBySelector:), record_command as DoCommand);
         builder.add_method(sel!(keyDown:), interpret_key as KeyDown);
     }
@@ -166,6 +179,21 @@ fn commits_reset_the_input_state_for_the_next_key() {
             c"NSTextView",
             sel!(insertText:replacementRange:),
             format!("v@:@{range}"),
+        ),
+        (
+            c"NSTextView",
+            sel!(setMarkedText:selectedRange:replacementRange:),
+            format!("v@:@{range}{range}"),
+        ),
+        (
+            c"NSTextInputContext",
+            sel!(handleEvent:),
+            format!("{bool}@:@"),
+        ),
+        (
+            c"NSTextInputContext",
+            sel!(discardMarkedText),
+            "v@:".to_owned(),
         ),
     ];
     for (class, selector, encoding) in cases {

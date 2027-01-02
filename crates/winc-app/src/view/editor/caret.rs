@@ -602,7 +602,9 @@ pub(super) fn draw_selection(
 pub(super) struct PreeditLayout {
     chars: Vec<char>,
     units: Vec<usize>,
-    width: usize,
+    /// 换行后第二段起各段开头的字符序号，以及这些段的左边缘。
+    pub(super) cuts: Vec<usize>,
+    pub(super) left: f32,
 }
 
 impl PreeditLayout {
@@ -610,22 +612,28 @@ impl PreeditLayout {
         let chars: Vec<_> = text.chars().collect();
         let rule = text::CellRule::plain(tab_width).with_advance(app.metrics.advance);
         let units = loose_units(&chars, rule);
-        let width = units.iter().sum();
         Self {
             chars,
             units,
-            width,
+            cuts: Vec::new(),
+            left: 0.0,
         }
     }
 
-    pub(super) fn cells(&self) -> usize {
-        self.width.div_ceil(text::SUB)
+    /// 最后一段所占的显示列数，没有换行时为全部文字。
+    pub(super) fn tail_cells(&self) -> usize {
+        let start = self.cuts.last().copied().unwrap_or(0);
+        self.units[start..]
+            .iter()
+            .sum::<usize>()
+            .div_ceil(text::SUB)
     }
 }
 
 /// 绘制光标，或输入法正在组字的文本及其中的光标；返回输入法候选框应对齐的矩形。
 ///
-/// `reserved` 是行内已预留位置的组字排版。未预留时先铺一层编辑区底色。
+/// `reserved` 是行内已预留位置的组字排版。未预留时先铺一层编辑区底色，超出右边缘时左移，保留正在
+/// 输入的结尾。
 pub(super) fn draw_caret(
     app: &App,
     frame: &mut Frame<'_>,
@@ -644,54 +652,55 @@ pub(super) fn draw_caret(
         return caret_rect(x, y, app.fonts.line_height);
     }
 
+    let lh = app.fonts.line_height;
     let overlay;
-    let PreeditLayout {
-        chars,
-        units,
-        width,
-    } = match reserved {
-        Some(layout) => layout,
+    let (layout, x) = match reserved {
+        Some(layout) => (layout, x),
         None => {
             overlay = PreeditLayout::new(app, preedit, app.editor.active_tab_width());
-            &overlay
+            let width = app.metrics.text_x(0.0).x(overlay.units.iter().sum());
+            let x = x.min(clip.right() - width - 2.0);
+            frame.surface_clipped(Rect::new(x, y, width, lh), 0.0, p.editor_bg, clip);
+            (&overlay, x)
         }
     };
-    let axis = app.metrics.text_x(x);
-    let width = axis.x(*width) - x;
-    if reserved.is_none() {
-        frame.surface_clipped(
-            Rect::new(x, y, width, app.fonts.line_height),
-            0.0,
-            p.editor_bg,
-            clip,
-        );
-    }
-    let mut offset = 0;
-    let mut joined = 0;
-    for (col, &step) in units.iter().enumerate() {
-        let left = axis.x(offset);
-        offset += step;
-        if col >= joined {
-            let font = (Font::mono(app.fonts.code), cell, axis.x(offset) - left);
-            joined =
-                col + draw_grid_char(frame, font, (left, baseline), (chars, col), p.text, clip);
+    let (chars, units) = (&layout.chars[..], &layout.units[..]);
+    let cursor = app
+        .preedit_cursor(preedit)
+        .map(|byte| preedit[..byte].chars().count());
+    let mut shown = None;
+    let mut last = caret_rect(x, y, lh);
+    let mut start = 0;
+    for row in 0..=layout.cuts.len() {
+        let end = layout.cuts.get(row).copied().unwrap_or(chars.len());
+        let down = row as f32 * lh;
+        let left = if row == 0 { x } else { layout.left };
+        let axis = app.metrics.text_x(left);
+        let mut offset = 0;
+        let mut joined = start;
+        for (col, step) in units.iter().enumerate().take(end).skip(start) {
+            let at = axis.x(offset);
+            offset += step;
+            if col >= joined {
+                let font = (Font::mono(app.fonts.code), cell, axis.x(offset) - at);
+                let at = (at, baseline + down);
+                joined = col + draw_grid_char(frame, font, at, (&chars[..end], col), p.text, clip);
+            }
         }
+        last = caret_rect(axis.x(offset), y + down, lh);
+        let underline = Rect::new(left, baseline + down + 3.0, last.x - left, 1.0);
+        frame.rect_clipped(underline, 0.0, p.accent, clip);
+        // 换行处的光标位于后一段的开头。
+        if let Some(at) = cursor
+            .filter(|&at| at >= start && (at < end || row == layout.cuts.len()))
+            .map(|at| axis.x(units[start..at].iter().sum()))
+        {
+            caret_bar(app, frame, at, y + down, clip);
+            shown = Some(caret_rect(at, y + down, lh));
+        }
+        start = end;
     }
-
-    frame.rect_clipped(
-        Rect::new(x, baseline + 3.0, width, 1.0),
-        0.0,
-        p.accent,
-        clip,
-    );
-    let at = app.preedit_cursor(preedit).map(|byte| {
-        let count = preedit[..byte].chars().count();
-        axis.x(units[..count].iter().sum())
-    });
-    if let Some(at) = at {
-        caret_bar(app, frame, at, y, clip);
-    }
-    caret_rect(at.unwrap_or(axis.x(offset)), y, app.fonts.line_height)
+    shown.unwrap_or(last)
 }
 
 /// 返回按格排列的组字文字 `text` 中输入法光标的横坐标（[`App::preedit_cursor`]）：`cells` 是
@@ -711,7 +720,7 @@ pub(in crate::view) fn preedit_cursor_x(
 ///
 /// `(x, y, width)` 是字符的位置与宽度，`baseline` 是所在行的基线，
 /// `under` 是光标所在的行和列（行尾之后为 `None`）。光标位于 emoji 序列上时块覆盖整个序列。
-/// 实心块之下的字符用背景色重绘；实心块与横线随光标闪烁，空心块不闪烁。
+/// Tab 上最多占一格。实心块之下的字符用背景色重绘。实心块与横线随光标闪烁，空心块不闪烁。
 pub(in crate::view) fn draw_modal_caret(
     app: &App,
     frame: &mut Frame<'_>,
@@ -724,8 +733,11 @@ pub(in crate::view) fn draw_modal_caret(
     let p = &*app.palette;
     let cell = app.metrics.cell;
     let under = under.filter(|&(chars, col)| col < chars.len());
-    // 光标位于 emoji 序列上时块覆盖整个序列，否则取调用方给出的宽度。
+    // 光标位于 emoji 序列上时块覆盖整个序列，Tab 上最多占一格，否则取调用方给出的宽度。
     let width = under.map_or(width, |(chars, col)| {
+        if chars[col] == '\t' {
+            return cell.min(width);
+        }
         let len = winc_emoji::sequence_len(chars[col..].iter().copied());
         let span = text::sequence_cells(chars[col..col + len].iter().copied(), 0, 1);
         if len > 1 && span > 0 {

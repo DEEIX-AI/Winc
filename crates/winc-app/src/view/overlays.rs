@@ -412,7 +412,12 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     };
     // 没有打开目录、也没有写出存在的文件：说明可以输入完整路径或命令。
     if app.editor.root().is_none() && app.overlays.picker.hits.is_empty() {
-        draw_empty(frame, t!("workspace-picker-no-folder"));
+        let message = if app.overlays.picker.recent_files() {
+            t!("workspace-picker-recent-files-no-folder")
+        } else {
+            t!("workspace-picker-no-folder")
+        };
+        draw_empty(frame, message);
         return;
     }
     if app.picker_indexing() {

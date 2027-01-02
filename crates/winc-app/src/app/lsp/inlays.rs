@@ -53,7 +53,11 @@ impl App {
     }
 
     /// 编辑或滚动后安排请求当前文档的内联提示，到时发出；返回下一次需要检查的时间。
-    pub(super) fn lsp_inlay_tick(&mut self, now: Instant) -> Option<Instant> {
+    pub(super) fn lsp_inlay_tick(
+        &mut self,
+        now: Instant,
+        completion: Option<Instant>,
+    ) -> Option<Instant> {
         let doc = self.editor.active()?;
         let id = doc.id;
         let rows = self.visible_lines();
@@ -79,6 +83,7 @@ impl App {
             .is_some_and(|(r, _)| *r != doc.revision);
         let delay = if edited { EDIT_DELAY } else { SCROLL_DELAY };
         let due = *state.due.get_or_insert(now + delay);
+        let due = due.max(completion.unwrap_or(now));
         let due = (state.failures.until(id, doc.revision)).map_or(due, |until| until.max(due));
         if now < due {
             return Some(due);

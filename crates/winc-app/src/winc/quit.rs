@@ -1,6 +1,7 @@
 //! 退出流程：逐个询问各窗口、记下现场，在语言服务器完成关闭握手之前结束界面。
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use winc_config::State;
 
@@ -41,8 +42,7 @@ impl Winc {
     /// 进行其他询问（关闭标签时的保存确认）时，等该询问结束后再请求它退出。
     pub(super) fn advance_quit(&mut self) -> bool {
         if self.left_screen {
-            return !self.shared.lsp.borrow().running()
-                && !crate::app::plugins::code::launching_plugins();
+            return !self.shutdown_pending();
         }
         if self.quitting.is_none() {
             if !self
@@ -120,11 +120,8 @@ impl Winc {
                     if let Some(slot) = self.windows.first_mut() {
                         slot.app.stop_all_lsp();
                     }
-                    for slot in &mut self.windows {
-                        slot.app.stop_code_plugins();
-                    }
-                    let running = self.shared.lsp.borrow().running()
-                        || crate::app::plugins::code::launching_plugins();
+                    self.stop_plugins_for_quit();
+                    let running = self.shutdown_pending();
                     if running {
                         self.leave_screen();
                     }
@@ -140,6 +137,22 @@ impl Winc {
         }
     }
 
+    pub(super) fn stop_plugins_for_quit(&mut self) {
+        self.shared.plugin_exits.borrow_mut().begin_quit();
+        for slot in &mut self.windows {
+            slot.app.stop_code_plugins();
+        }
+    }
+
+    fn shutdown_pending(&self) -> bool {
+        self.shared
+            .plugin_exits
+            .borrow_mut()
+            .tick(Instant::now())
+            .is_some()
+            || self.shared.lsp.borrow().running()
+    }
+
     /// 在语言服务器完成关闭握手之前结束界面：记下现场，隐藏各窗口，不再接收之后启动的 `winc`。
     ///
     /// 握手可能持续数秒。现场在释放应用锁之前写完，期间启动的 `winc` 作为新的应用读取到完整的
@@ -147,10 +160,8 @@ impl Winc {
     fn leave_screen(&mut self) {
         self.record_exit();
         self.left_screen = true;
-        for slot in &self.windows {
-            if let Some(window) = slot.app.system_window() {
-                window.set_visible(false);
-            }
+        for slot in &mut self.windows {
+            slot.app.hide_for_quit();
         }
         self.launches = None;
     }

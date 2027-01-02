@@ -25,18 +25,18 @@ const OCCURRENCE_MARGIN: usize = 256;
 /// 两侧留出底色的边距。
 const INLAY_SCALE: f32 = 0.86;
 
-/// 内联提示底色的上下内缩（逻辑像素），与折叠行的小块相同。
+/// 内联提示底色的最大上下内缩（逻辑像素）。
 const INLAY_INSET: f32 = 3.0;
 
 /// 颜色色块的边长与行高之比（取自调参）：略小于字母的高度，不超出色块占用的两列。
 const SWATCH_SCALE: f32 = 0.6;
 
-/// 当前行追溯至少要有的宽度（逻辑像素，取自调参）：约能写下作者名的开头几个字；再窄时不写，
+/// 当前行追溯至少要有的宽度（与字号之比，取自调参）：约能写下作者名的开头几个字。再窄时不写，
 /// 不只剩一个「…」。
-const INLINE_BLAME_MIN: f32 = 48.0;
-/// 提交说明至少要能露出的宽度（逻辑像素）：不足时省去「 · 说明」，只保留「作者, 时间」，
+const INLINE_BLAME_MIN: f32 = 4.0;
+/// 提交说明至少要能露出的宽度（与字号之比）：不足时省去「 · 说明」，只保留「作者, 时间」，
 /// 避免在窄窗格（如并排差异）里出现「 · feat:…」之类的无效残片。
-const INLINE_BLAME_SUMMARY_MIN: f32 = 64.0;
+const INLINE_BLAME_SUMMARY_MIN: f32 = 5.0;
 
 /// 在行尾绘制当前行追溯标注（普通编辑器与差异视图共用），返回可悬停的命中矩形与行号。
 ///
@@ -53,17 +53,17 @@ pub(in crate::view) fn draw_inline_blame_tail(
 ) -> Option<(Rect, usize)> {
     let (x, y) = origin;
     let avail = clip.right() - x;
-    if x < clip.x || avail < INLINE_BLAME_MIN {
+    let size = app.fonts.code;
+    if x < clip.x || avail < INLINE_BLAME_MIN * size {
         return None;
     }
     let p = &*app.palette;
-    let size = app.fonts.ui_small;
     let shown = if let Some((meta, _)) = text.split_once(" · ")
         && frame.measure(Font::ui(size), text) > avail
     {
         let sep = frame.measure(Font::ui(size), " · ");
         let meta_w = frame.measure(Font::ui(size), meta);
-        if avail - meta_w - sep >= INLINE_BLAME_SUMMARY_MIN {
+        if avail - meta_w - sep >= INLINE_BLAME_SUMMARY_MIN * size {
             crate::view::truncate_end(frame, text, size, avail)
         } else {
             crate::view::truncate_end(frame, meta, size, avail)
@@ -145,9 +145,13 @@ impl Screen<'_> {
         let head = &chars[..];
         // 按整行断开且该行超出 `head` 时改取可见的行内窗口，否则绘制 `head`；读到了行尾但超过
         // `MAX_LINE_CHARS` 个字符的行同样超出 `head`。
+        let composition = self.doc.composition().filter(|shown| shown.line == line);
         let window = (rows > 1 && long)
             .then(|| {
                 let parts = visible_parts(y, rows, text_rect, lh);
+                // 组字之后的各段下移，按原来的段号读取。
+                let above = composition.map_or(0, |shown| shown.extra);
+                let parts = parts.start.saturating_sub(above)..parts.end;
                 self.doc.line_window(line, parts)
             })
             .flatten();
@@ -159,7 +163,7 @@ impl Screen<'_> {
                 self.doc.long_line_span_units(line, range, self.tab_width)
             })
             .flatten();
-        let (chars, slice, breaks, truncated) = match (&window, &span) {
+        let (chars, slice, mut breaks, truncated) = match (&window, &span) {
             (Some(w), _) => (&w.chars[..], &w.text[..], w.breaks.clone(), false),
             (None, Some(s)) => (&s.chars[..], &s.text[..], Default::default(), false),
             (None, None) => {
@@ -171,11 +175,14 @@ impl Screen<'_> {
                 (head, content, breaks, long)
             }
         };
-        let (first_part, first_col, ends) = match (&window, &span) {
+        let (mut first_part, first_col, ends) = match (&window, &span) {
             (Some(w), _) => (w.part, w.col, w.ends),
             (None, Some(s)) => (0, s.col, s.ends),
             (None, None) => (0, 0, true),
         };
+        if let Some(shown) = composition {
+            shown.apply(&mut breaks, &mut first_part, first_col);
+        }
         let (x0, base) = match &span {
             Some(s) => {
                 let base = s.units % (self.tab_width.max(1) * text::SUB);
@@ -236,7 +243,7 @@ impl Screen<'_> {
         let reserve = (line == self.caret_line && !preedit.is_empty() && aligned.is_none())
             .then(|| self.caret_col.checked_sub(first_col))
             .flatten()
-            .filter(|&col| col <= chars.len());
+            .filter(|&col| col < chars.len() || ends && col == chars.len());
         // 幽灵文本的首行占用虚拟宽度，光标后的同行文字右移。同一文档的各窗格共用显示行，后台窗格
         // 同样绘制，不留空行。
         let ghost = match self.app.panes.drawing_background {
@@ -266,12 +273,20 @@ impl Screen<'_> {
             }
         }
         let preedit = reserve.map(|col| {
-            let layout = PreeditLayout::new(self.app, preedit, self.tab_width);
-            let cells = layout.cells();
+            let mut layout = PreeditLayout::new(self.app, preedit, self.tab_width);
+            let mut part = breaks.row_of(col);
+            if let Some(shown) = composition {
+                part = shown.first.saturating_sub(first_part);
+                layout.cuts.clone_from(&shown.cuts);
+                layout.left = self.app.metrics.text_x(x0).x(breaks.indent);
+            }
+            // 断开的组字文字只有最后一段与其后的原文同行。
+            let wrapped = !layout.cuts.is_empty();
+            let cells = layout.tail_cells();
             let inlay = match reserved.binary_search_by_key(&col, |&(at, _)| at) {
                 Ok(i) => {
                     let width = reserved[i].1;
-                    reserved[i].1 += cells;
+                    reserved[i].1 = if wrapped { cells } else { width + cells };
                     width
                 }
                 Err(i) => {
@@ -279,7 +294,12 @@ impl Screen<'_> {
                     0
                 }
             };
-            (inlay, layout)
+            Composing {
+                col,
+                part,
+                inlay,
+                layout,
+            }
         });
         let row = Row {
             line,
@@ -328,7 +348,9 @@ impl Screen<'_> {
             guide_indent,
             (vertical_guides, horizontal_guides),
         );
-        if let Some(suggestion) = self.doc.stored_edit_suggestion() {
+        if let Some(suggestion) = self.doc.stored_edit_suggestion()
+            && self.doc.composition().is_none()
+        {
             self.draw_suggestion(frame, &row, suggestion);
         }
         self.draw_marks(frame, &row);
@@ -693,13 +715,19 @@ impl Screen<'_> {
     fn draw_inlays(&self, frame: &mut Frame<'_>, row: &Row<'_>, hits: &mut Vec<InlayHit>) {
         let (app, p, clip) = (self.app, &*self.app.palette, self.text_rect);
         let font = Font::mono(app.fonts.code * INLAY_SCALE);
+        let metrics = frame.metrics(font);
+        // 按大小写字母的视觉中心对齐，由绘制时的缩放比例决定基线所在的物理像素。
+        let lead = self.lh / 2.0 + (metrics.x_height + metrics.cap_height) / 4.0;
+        let inset = ((self.lh - metrics.ascent - metrics.descent) / 2.0)
+            .floor()
+            .clamp(0.0, INLAY_INSET);
         let mut next: Option<(usize, f32)> = None;
         let inlays = self.doc.inlays(row.line..row.line + 1);
         for (nth, (inlay, (_, col))) in inlays.enumerate() {
             if col > row.chars.len() {
                 continue;
             }
-            let (part, x) = self.place(row, row.line_start + col);
+            let (part, x) = self.place_before(row, col);
             let x = match next {
                 Some((at, after)) if at == col => after,
                 _ => x,
@@ -712,9 +740,9 @@ impl Screen<'_> {
             let y = row.y + part as f32 * self.lh;
             let chip = Rect::new(
                 x + left,
-                y + INLAY_INSET,
+                y + inset,
                 width - left - right,
-                self.lh - 2.0 * INLAY_INSET,
+                self.lh - 2.0 * inset,
             );
             if chip.right() < clip.x || chip.x > clip.right() || chip.w <= 0.0 {
                 continue;
@@ -731,7 +759,7 @@ impl Screen<'_> {
             let pads = usize::from(hint.padding_left) + usize::from(hint.padding_right);
             let measured = (inlay.cells - pads) as f32 * self.cell * INLAY_SCALE;
             let mut at = chip.x + ((chip.w - measured) / 2.0).max(0.0);
-            let baseline = row.baseline + part as f32 * self.lh;
+            let baseline = y + lead;
             for (index, label) in hint.label.iter().enumerate() {
                 let end = frame.text(font, (at, baseline), &label.value, color, clip);
                 let rect = match hint.label.len() {
@@ -762,7 +790,7 @@ impl Screen<'_> {
             if col > row.chars.len() {
                 continue;
             }
-            let (part, x) = self.place(row, row.line_start + col);
+            let (part, x) = self.place_before(row, col);
             // 色块占用虚拟宽度的最后两列，与字面量之间保留清晰间距，垂直对齐字形视觉中线。
             let end = x + gaps.at(col) as f32 * cell;
             let base = row.baseline + part as f32 * self.lh;
@@ -918,7 +946,7 @@ impl Screen<'_> {
 
         if row.truncated {
             let x = app.metrics.text_x(origin_x).x(units) + 4.0;
-            let size = app.fonts.ui_small;
+            let size = app.fonts.code;
             let note = t!("editor-line-truncated", count = MAX_LINE_CHARS);
             let x = frame.text(
                 Font::ui(size),
@@ -939,7 +967,7 @@ impl Screen<'_> {
             }
         }
 
-        // 当前行追溯：行尾（有行内诊断的说明时为说明之后）隔开四个字符宽，用小号淡色字写最后修改
+        // 当前行追溯：行尾（有行内诊断的说明时为说明之后）隔开四个字符宽，用淡色字写最后修改
         // 这一行的提交，不伸到滚动条下面。放不下时截短并以「…」结尾，行尾不在可视区内或余下不足
         // `INLINE_BLAME_MIN` 时不写。截断、折叠的行行尾另有内容，不写。
         if let Some((line, text)) = &self.line_blame
@@ -1032,9 +1060,13 @@ impl Screen<'_> {
                 *ime_cursor = Some(target);
             } else {
                 *caret = CaretDraw::Static;
-                let (x, layout) = match &row.preedit {
-                    Some((cells, layout)) => (x + *cells as f32 * self.cell, Some(layout)),
-                    None => (x, None),
+                let (x, shift, layout) = match &row.preedit {
+                    Some(shown) => {
+                        let (part, x) = self.place_before(row, shown.col);
+                        let x = x + shown.inlay as f32 * self.cell;
+                        (x, part as f32 * lh, Some(&shown.layout))
+                    }
+                    None => (x, shift, None),
                 };
                 *ime_cursor = Some(draw_caret(
                     app,
@@ -1102,10 +1134,18 @@ impl Screen<'_> {
         shape: CaretShape,
     ) {
         let (app, lh, clip) = (self.app, self.lh, self.text_rect);
-        let (part, x, width) = self.char_box(row, pos - row.line_start);
+        let col = pos - row.line_start;
+        let (part, mut x, width) = self.char_box(row, col);
+        // 右向左文字中 Tab 的开头在右边。
+        if row.chars.get(col) == Some(&'\t')
+            && let text::RowX::Visual(visual) = self.row_x(row, part)
+            && visual.rtl(col - row.breaks.start_of(part))
+        {
+            x += (width - self.cell).max(0.0);
+        }
         let y = row.y + part as f32 * lh;
         let baseline = row.baseline + part as f32 * lh;
-        let under = Some((row.chars, pos - row.line_start));
+        let under = Some((row.chars, col));
         draw_modal_caret(app, frame, (x, y, width), under, baseline, shape, clip);
     }
 }

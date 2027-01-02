@@ -470,6 +470,7 @@ workspace-picker-recent-files = { $count ->
        *[other] { $count } recent files
     }
 workspace-picker-recent-files-placeholder = Filter recent files…
+workspace-picker-recent-files-no-folder = Lists files in the open folder only, use Open Recent for all recent files
 workspace-picker-no-folder = Enter a full path to open a file, or > for commands
 workspace-picker-watch-disabled = Directory watching is disabled. Enter a full path, or > for commands
 workspace-picker-indexing = Indexing files…

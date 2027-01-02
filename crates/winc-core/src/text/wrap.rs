@@ -135,7 +135,8 @@ pub fn breaks_gapped(
 ///
 /// `chars` 从该行某个后续段的开头起，各段都按 `indent` 个定点单位缩进。`chars` 在该行的某个断点
 /// 或行尾结束时，结果与对整行调用 [`breaks`] 所得的对应部分相同：每段的断点只取决于该段开头
-/// 之后的字符。长行因此可以只计算屏幕上可见的若干段，不必从行首断起。
+/// 之后的字符。长行因此可以只计算屏幕上可见的若干段，不必从行首断起。各字符之前另有虚拟宽度
+/// `gaps`，列号同样相对 `chars` 的开头。
 ///
 /// # Panics
 ///
@@ -145,6 +146,7 @@ pub fn breaks_from(
     width: usize,
     rule: impl Into<CellRule>,
     indent: usize,
+    gaps: Gaps<'_>,
 ) -> Breaks {
     let mut out = Breaks {
         starts: Vec::new(),
@@ -155,7 +157,7 @@ pub fn breaks_from(
         chars,
         None,
         (width.max(1).saturating_mul(SUB), rule.into()),
-        Gaps::NONE,
+        gaps,
         &mut out,
     );
     out

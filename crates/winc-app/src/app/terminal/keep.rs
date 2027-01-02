@@ -8,7 +8,9 @@ use crate::app::NoticeKind;
 impl TermTab {
     /// 关闭工作区后保持运行时，它的地址的文件名（见 `App::terminal_endpoints_dir`）。
     pub(super) fn kept(&self) -> Option<&str> {
-        (self.endpoint.as_deref()).filter(|_| self.keep && self.ended.is_none())
+        self.endpoint
+            .as_deref()
+            .filter(|_| self.keep && !matches!(self.ended, Some(TabEnd::Exited(_))))
     }
 }
 
@@ -60,7 +62,7 @@ impl App {
             return;
         };
         let failed = std::mem::replace(&mut tab.keep, on) && !on;
-        if failed {
+        if failed && tab.ended.is_none() {
             self.notify(NoticeKind::Error, t!("terminal-keep-failed"));
         }
         self.record_session(false);

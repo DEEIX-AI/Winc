@@ -9,11 +9,10 @@ use std::collections::HashMap;
 
 use winc_preview::image::Pixels;
 use winc_pty::protocol::{GraphicsEvent, ImageDelete, ImageFormat, ImagePlacement};
+use winc_pty::term::placeholder::{ImageRun, MAX_PLACEMENTS, VirtualPlacements};
 
 /// 单个终端标签最多保留的解码后位图字节数（16 MiB，含缩略图）。
 const MAX_TAB_IMAGE_BYTES: usize = 16 << 20;
-/// 单个终端标签最多保留的放置条目数。
-const MAX_PLACEMENTS: usize = 2048;
 /// 单张图片解压后的最大原始字节数（64 MiB）。
 const MAX_INFLATED_BYTES: usize = 64 << 20;
 /// 终端内联图片解码后保留的最大边长（像素）：终端面板尺寸远小于整屏图片预览，1600 可将 4K 图峰值内存降约 60%。
@@ -65,15 +64,34 @@ impl TermImage {
 pub(crate) struct TermImages {
     images: HashMap<u32, TermImage>,
     placements: Vec<ImagePlacement>,
+    virtuals: VirtualPlacements,
     /// `images` 中所有位图占用的字节总数。
     bytes: usize,
     clock: u64,
 }
 
 impl TermImages {
-    /// 当前是否没有任何放置（无图片时绘制路径直接跳过）。
-    pub(crate) fn is_empty(&self) -> bool {
-        self.placements.is_empty()
+    /// 是否有锚定到行号的放置。
+    pub(crate) fn has_anchored(&self) -> bool {
+        !self.placements.is_empty()
+    }
+
+    /// 按占位格查找图片，未登记虚拟放置时不读取行内容。
+    pub(crate) fn image_runs(
+        &self,
+        line: &winc_pty::Line,
+        mut draw: impl FnMut(ImageRun, &ImagePlacement, &TermImage),
+    ) {
+        if self.virtuals.is_empty() {
+            return;
+        }
+        line.image_runs(|run| {
+            if let Some(p) = run.placement(&self.virtuals)
+                && let Some(img) = self.images.get(&p.image_id)
+            {
+                draw(run, p, img);
+            }
+        });
     }
 
     /// 处理一条来自 `winc-pty` 的图形协议事件。
@@ -93,15 +111,12 @@ impl TermImages {
                 {
                     self.insert_image(id, pixels, original);
                     if let Some(p) = placement {
-                        self.insert_placement(p);
+                        self.insert_placement(p, false);
                     }
                 }
             }
-            GraphicsEvent::Place(p) => {
-                if self.images.contains_key(&p.image_id) {
-                    self.insert_placement(p);
-                }
-            }
+            GraphicsEvent::Place(p) => self.insert_placement(p, false),
+            GraphicsEvent::Virtual(p) => self.insert_placement(p, true),
             GraphicsEvent::Delete(del) => self.delete(del),
         }
     }
@@ -152,31 +167,43 @@ impl TermImages {
             },
         ) {
             self.bytes = self.bytes.saturating_sub(old.pixels.rgba.len());
+            self.virtuals.retain(|&(i, _), _| i != id);
         }
         self.bytes = self.bytes.saturating_add(added);
         self.evict_lru(id);
     }
 
-    fn insert_placement(&mut self, placement: ImagePlacement) {
+    fn insert_placement(&mut self, placement: ImagePlacement, virtual_placement: bool) {
+        let used = self.tick();
+        let Some(img) = self.images.get_mut(&placement.image_id) else {
+            return;
+        };
+        img.used = used;
+        let pair = (placement.image_id, placement.placement_id);
         if placement.placement_id != 0 {
             self.placements.retain(|p| {
                 !(p.image_id == placement.image_id && p.placement_id == placement.placement_id)
             });
         }
-        let used = self.tick();
-        if let Some(img) = self.images.get_mut(&placement.image_id) {
-            img.used = used;
+        if virtual_placement {
+            self.virtuals.insert(pair, placement);
+        } else {
+            if placement.placement_id != 0 {
+                self.virtuals.remove(&pair);
+            }
+            let pos = self.placements.partition_point(|p| p.z <= placement.z);
+            self.placements.insert(pos, placement);
         }
-        let pos = self.placements.partition_point(|p| p.z <= placement.z);
-        self.placements.insert(pos, placement);
-        if self.placements.len() > MAX_PLACEMENTS {
-            let overflow = self.placements.len() - MAX_PLACEMENTS;
-            let removed: Vec<_> = self
-                .placements
-                .drain(..overflow)
-                .map(|p| p.image_id)
-                .collect();
-            self.prune_ids(&removed);
+        if self.placements.len() + self.virtuals.len() > MAX_PLACEMENTS {
+            let removed =
+                if self.placements.is_empty() || !virtual_placement && !self.virtuals.is_empty() {
+                    self.virtuals.pop_first().map(|(_, p)| p)
+                } else {
+                    Some(self.placements.remove(0))
+                };
+            if let Some(p) = removed {
+                self.prune_ids(&[p.image_id]);
+            }
         }
     }
 
@@ -192,7 +219,18 @@ impl TermImages {
             });
         };
         match del {
+            ImageDelete::Virtual {
+                id,
+                placement_id,
+                free,
+            } => {
+                self.virtuals.remove(&(id, placement_id));
+                if free {
+                    self.prune_ids(&[id]);
+                }
+            }
             ImageDelete::All { alt, free } => {
+                self.virtuals.clear();
                 retain(&mut |p| p.alt != alt);
                 if free {
                     // 按 Kitty 规范，`d=A` 释放全部已无放置引用的图片数据。
@@ -204,6 +242,8 @@ impl TermImages {
                 placement_id,
                 free,
             } => {
+                self.virtuals
+                    .retain(|&(i, p), _| i != id || (placement_id != 0 && placement_id != p));
                 retain(&mut |p| {
                     !(p.image_id == id && (placement_id == 0 || p.placement_id == placement_id))
                 });
@@ -265,7 +305,12 @@ impl TermImages {
     /// 只回收 `ids` 中已经没有任何放置引用的图片，不影响其他通过 `a=t` 预加载的图片。
     fn prune_ids(&mut self, ids: &[u32]) {
         for &id in ids {
-            if !self.placements.iter().any(|p| p.image_id == id)
+            if self
+                .virtuals
+                .range((id, 0)..=(id, u32::MAX))
+                .next()
+                .is_none()
+                && !self.placements.iter().any(|p| p.image_id == id)
                 && let Some(removed) = self.images.remove(&id)
             {
                 self.bytes = self.bytes.saturating_sub(removed.pixels.rgba.len());
@@ -286,6 +331,7 @@ impl TermImages {
             if let Some(removed) = self.images.remove(&oldest_id) {
                 self.bytes = self.bytes.saturating_sub(removed.pixels.rgba.len());
                 self.placements.retain(|p| p.image_id != oldest_id);
+                self.virtuals.retain(|&(id, _), _| id != oldest_id);
             }
         }
         // 仍然超限时，释放所有图片的缩略图缓存（不影响原图显示，下次绘制时按需重建）。
@@ -298,7 +344,7 @@ impl TermImages {
 
     fn prune_unreferenced(&mut self) {
         let mut live = std::collections::HashSet::with_capacity(self.placements.len());
-        for p in &self.placements {
+        for p in self.placements.iter().chain(self.virtuals.values()) {
             live.insert(p.image_id);
         }
         self.images.retain(|id, img| {

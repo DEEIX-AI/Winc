@@ -232,19 +232,21 @@ impl App {
     /// 执行对最近列表的修改 `change` 并写入状态文件，再转给其他窗口（见
     /// [`Self::receive_recent_change`]）。
     pub(in crate::app) fn change_recent(&mut self, change: RecentChange) {
+        let selected = self.picker_recent_entry(self.overlays.picker.selected);
         self.drop_pending_recent(&change);
         let local = change.clone();
         self.update_state(move |state| local.apply(state));
-        self.refresh_recent_view();
+        self.refresh_recent_view(selected);
         let request = crate::winc::Request::Recent(self.link.key, change);
         self.link.shared.request(request);
     }
 
     /// 另一个窗口修改了最近列表：在内存中做同样的修改，立即更新画面，再读回状态文件。
     pub(crate) fn receive_recent_change(&mut self, change: &RecentChange) {
+        let selected = self.picker_recent_entry(self.overlays.picker.selected);
         self.drop_pending_recent(change);
         change.apply(&mut self.state);
-        self.refresh_recent_view();
+        self.refresh_recent_view(selected);
         self.reload_state();
     }
 
@@ -261,18 +263,49 @@ impl App {
         }
     }
 
+    /// 最近列表的下标随记录变化，修改前先取出该行的路径和类型。
+    pub(super) fn picker_recent_entry(&self, row: usize) -> Option<(PathBuf, bool)> {
+        let picker = &self.overlays.picker;
+        if !picker.open || !picker.folders() {
+            return None;
+        }
+        match self.recent_entry(*picker.hits.get(row)?)? {
+            Recent::Folder(path) => Some((path.to_path_buf(), true)),
+            Recent::File(path) => Some((path.to_path_buf(), false)),
+        }
+    }
+
     /// 最近列表发生变化后，使上一帧的点击区域失效并刷新选择面板。
-    pub(super) fn refresh_recent_view(&mut self) {
+    pub(super) fn refresh_recent_view(&mut self, selected: Option<(PathBuf, bool)>) {
         self.sync_recent_group_name();
         self.update_window_title();
         self.set_hover(Hover::None);
         self.hits.start.clear();
         self.hits.picker_parts.clear();
         if self.overlays.picker.open && self.overlays.picker.folders() {
-            self.picker_refresh();
-            self.relayout();
+            let selected = selected.as_ref().map(|(path, folder)| match folder {
+                true => Recent::Folder(path),
+                false => Recent::File(path),
+            });
+            self.refresh_recent_rows(|app, i| app.recent_entry(i) == selected);
+        } else if self.overlays.picker.open {
+            self.refresh_remote_hosts();
         }
         self.request_redraw();
+    }
+
+    /// 保留选中项和滚动位置。选中项已移除时选取原行，越过末尾时取最后一行。
+    pub(in crate::app) fn refresh_recent_rows(&mut self, matches: impl Fn(&Self, usize) -> bool) {
+        let picker = &self.overlays.picker;
+        let (row, scroll) = (picker.selected, picker.scroll);
+        self.picker_refresh();
+        let hits = &self.overlays.picker.hits;
+        self.overlays.picker.selected = hits
+            .iter()
+            .position(|&i| matches(self, i))
+            .unwrap_or_else(|| row.min(hits.len().saturating_sub(1)));
+        self.relayout();
+        self.set_pane_scroll(ScrollTarget::Picker, scroll);
     }
 
     /// 返回最近目录的副标题。
@@ -517,19 +550,9 @@ impl App {
     /// 点击第 `row` 行行尾的「✕」：把该目录或文件从最近列表中移除。面板保持打开，选中项留在原来
     /// 的位置。
     pub(in crate::app) fn forget_picker_folder(&mut self, row: usize) {
-        let entry = (self.overlays.picker.hits.get(row)).and_then(|&i| self.recent_entry(i));
-        let Some(entry) = entry.map(|e| match e {
-            Recent::Folder(f) => (true, f.to_path_buf()),
-            Recent::File(f) => (false, f.to_path_buf()),
-        }) else {
-            return;
-        };
-        let selected = self.overlays.picker.selected;
-        self.remove_recent(entry.1, entry.0);
-        self.overlays.picker.selected =
-            selected.min(self.overlays.picker.hits.len().saturating_sub(1));
-        self.relayout();
-        self.request_redraw();
+        if let Some((path, folder)) = self.picker_recent_entry(row) {
+            self.remove_recent(path, folder);
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 //! 文档请求的路由、排队、取消和版本校验。
 //!
-//! 文档可以同时使用多个服务器。悬停说明逐份显示，补全、代码操作与内联提示等全部应答后合并。
+//! 文档可以同时使用多个服务器。补全可先显示已到的候选，代码操作与内联提示等全部应答后合并。
 //! 其余请求按顺序交给第一个支持的服务器，签名、导航和符号在结果为空或出错时改问下一个。
 
 use std::time::{Duration, Instant};
@@ -521,10 +521,10 @@ impl App {
         let d = (actions || self.lsp_enabled() && self.active_config_fix().is_some())
             .then(|| self.lsp_action_tick(now))
             .flatten();
-        let e = self.lsp_semantic_tick(now);
+        let e = self.lsp_semantic_tick(now, c);
         let f = symbols.then(|| self.lsp_symbols_tick(now)).flatten();
         let h = (inlays && self.lsp_inlays_enabled())
-            .then(|| self.lsp_inlay_tick(now))
+            .then(|| self.lsp_inlay_tick(now, c))
             .flatten();
         let i = self.lsp_pull_tick(now);
         let k = folding.then(|| self.lsp_folding_tick(now)).flatten();
@@ -841,6 +841,9 @@ impl App {
                 return;
             };
             let encoding = pending.encoding;
+            let preview = group.waiting > 1
+                && matches!(&result, Ok(Response::Completion(Some(list))) if !list.items.is_empty())
+                && self.lsp.completion.can_preview();
             group.parts.push(Part {
                 key,
                 wake,
@@ -848,11 +851,25 @@ impl App {
                 result,
             });
             group.waiting -= 1;
-            if group.waiting == 0
-                && let Some(mut group) = self.lsp.groups.remove(&id)
-            {
-                let order = |part: &Part| group.order.iter().position(|k| *k == part.key);
-                group.parts.sort_by_key(order);
+            if group.waiting != 0 && !preview {
+                return;
+            }
+            let order = |part: &Part| group.order.iter().position(|k| *k == part.key);
+            group.parts.sort_by_key(order);
+            if preview {
+                let lists = group
+                    .parts
+                    .iter()
+                    .filter_map(|part| {
+                        let Ok(Response::Completion(list)) = &part.result else {
+                            return None;
+                        };
+                        let result = Ok(Response::Completion(list.clone()));
+                        completion_reply(part.key.clone(), part.encoding, result)
+                    })
+                    .collect();
+                self.merge_lsp_completions(lists, true);
+            } else if let Some(group) = self.lsp.groups.remove(&id) {
                 self.lsp_gathered(pending, group.parts);
             }
             return;

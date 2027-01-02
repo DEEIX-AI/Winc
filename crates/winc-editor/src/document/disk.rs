@@ -753,6 +753,8 @@ impl Document {
     pub fn keep_mine(&mut self) {
         // 只认可冲突发生时记录的磁盘版本。重新查询会把之后悄悄发生的替换也当作已确认。
         self.conflict = false;
+        // 磁盘上已是其他程序写入的内容，撤销到上次保存的版本也与它不同。
+        self.history.mark_unsaved();
     }
 
     /// 检查磁盘文件是否被其他程序修改；文档没有未保存的修改时直接重新加载。

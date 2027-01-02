@@ -1,6 +1,7 @@
 //! 终端选区覆盖的范围和其中的文字。
 
 use super::*;
+use winc_pty::term::placeholder::PLACEHOLDER;
 
 impl SelectionRange {
     /// 线性选区在中间行覆盖整行，矩形选区每行覆盖相同的列。
@@ -155,10 +156,22 @@ impl TermTab {
             let (start, end) = range.columns(l);
             let wrapped = line.wrapped && l != bottom && !range.block;
             let selected = covered_cells(logical_text(line), start, end).1;
-            if wrapped {
-                text.push_str(selected);
+            let before = text.len();
+            if selected.contains(PLACEHOLDER) {
+                let mut skip = false;
+                for (ch, w) in cells(selected) {
+                    if w > 0 {
+                        skip = ch == PLACEHOLDER;
+                    }
+                    if !skip {
+                        text.push(ch);
+                    }
+                }
             } else {
-                text.push_str(selected.trim_end_matches(' '));
+                text.push_str(selected);
+            }
+            if !wrapped {
+                text.truncate(before + text[before..].trim_end_matches(' ').len());
                 if l != bottom {
                     text.push('\n');
                 }

@@ -150,16 +150,18 @@ impl App {
                 (root()?, GitObject::Commit { commit, subject })
             }
             // 选中多个文件时菜单作用于整个选区，插件菜单项只作用于一个文件，不列出。
-            MenuTarget::CommitFile(..) if self.commit_multi_selected() => return None,
-            MenuTarget::CommitFile(path, _) => {
-                let mut entries = self.git.status.iter().flat_map(|s| &s.entries);
-                let entry = entries.find(|e| e.path == *path)?;
+            MenuTarget::CommitFile(repository, paths) => {
+                let [path] = &paths[..] else { return None };
+                let staged = self.status_in(repository, |status| {
+                    let entry = status.entries.iter().find(|e| e.path == *path)?;
+                    Some(entry.staged.is_some())
+                })??;
                 let object = GitObject::Change {
                     file: path.clone(),
                     commit: None,
-                    staged: Some(entry.staged.is_some()),
+                    staged: Some(staged),
                 };
-                (root()?, object)
+                (repository.clone(), object)
             }
             MenuTarget::LogFile(_, path) => {
                 let view = self.log_view()?;

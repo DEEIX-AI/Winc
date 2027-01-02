@@ -60,7 +60,7 @@ impl App {
         // 提交视图：输入框之外按绘制时记下的位置找。
         if self.commit_shown() && y >= self.panel_rect().y {
             // 分隔条由 `Target::Splitter` 处理，写全名的那一行除外（见 `on_sidebar_splitter`）。
-            if self.on_sidebar_splitter(x, y) {
+            if self.on_sidebar_splitter(x, y) || hit(&self.hits.plugin_git_commit, x, y).is_some() {
                 return None;
             }
             return Some(hit(&self.hits.commit, x, y).map_or(Hover::None, Hover::Commit));

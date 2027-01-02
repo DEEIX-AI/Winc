@@ -1096,7 +1096,6 @@ impl App {
             Some(RowAction::Host(target)) => Some(target.clone()),
             _ => None,
         };
-        let selected = self.overlays.picker.selected;
         let removed = host.clone();
         self.update_state(move |state| {
             folders.iter().for_each(|folder| state.forget(folder));
@@ -1107,11 +1106,31 @@ impl App {
         if let Some(host) = &host {
             winc_backend::remote::set_identity(host, None);
         }
-        self.picker_refresh();
-        self.overlays.picker.selected =
-            selected.min(self.overlays.picker.hits.len().saturating_sub(1));
-        self.relayout();
+        self.hits.picker_parts.clear();
+        self.refresh_remote_hosts();
         self.request_redraw();
+    }
+
+    /// 最近目录变化后按原操作定位主机或目录，浏览中的目录列表不受影响。
+    pub(in crate::app) fn refresh_remote_hosts(&mut self) {
+        let picker = &self.overlays.picker;
+        let Some(list) = picker
+            .remote()
+            .filter(|list| matches!(list.stage, Stage::Hosts))
+        else {
+            return;
+        };
+        let selected = picker
+            .hits
+            .get(picker.selected)
+            .and_then(|&i| list.rows.get(i))
+            .map(|row| row.action.clone());
+        self.refresh_recent_rows(|app, i| {
+            let list = app.overlays.picker.remote();
+            list.and_then(|list| list.rows.get(i))
+                .map(|row| &row.action)
+                == selected.as_ref()
+        });
     }
 
     /// 进入目录并在输入框中显示其路径。

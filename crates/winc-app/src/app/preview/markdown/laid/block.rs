@@ -180,8 +180,7 @@ pub(super) fn lay_block(
     let mut flow = cx.block(block, 0.0, 0.0, width, env, &mut out);
     // 显示原文的标题不取走编号，编号不留给其他块。
     cx.heading_number = None;
-    // 光标所在的叶子块在块里没有找到（写在列表里的公式这类没有原文对照的块）：整个
-    // 顶层块显示原文。
+    // 未找到光标所在的叶子块时，整个顶层块显示原文。
     if let Some(raw) = cx.raw.as_mut().filter(|r| !r.done) {
         raw.leaf = 0..raw.block.len();
         raw.parsed_end = raw.block.len();

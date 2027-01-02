@@ -107,6 +107,9 @@ const SCOPES: &[(&str, TokenKind, &str)] = {
         ("directive", K::Decorator, ""),
         ("label", K::Tag, ""),
         ("punctuation", K::Text, ""),
+        ("const", K::Constant, ""),
+        ("static", K::Constant, ""),
+        ("constParameter", K::Constant, ""),
     ]
 };
 

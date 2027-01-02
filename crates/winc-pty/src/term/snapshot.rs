@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use super::record::{line_bytes, style_bytes};
-use super::{Emulator, Saved, Screen, Terminal};
+use super::{Emulator, Saved, Screen, ShellKeyboard, Terminal};
 use crate::protocol::{CursorShape, Marks, Modes, Style};
 
 /// 回滚缓冲写成的字节数上限（8 MiB）：超过时去掉最早的行，为协议的消息上限留出余量。
@@ -13,11 +13,14 @@ const HISTORY_BYTES: usize = 8 << 20;
 /// 字符集换回 ASCII、使用 G0。
 const ASCII: &str = "\x1b(B\x1b)B\x0f";
 
+/// 快照末尾用独立的控制序列保存命令开始时的键盘状态，开始标记可能已滚出回滚缓冲。
+const SHELL_KEYBOARD: &str = "]777;winc-keyboard;";
+
 impl Terminal {
     /// 返回还原当前状态的字节，接收的终端须与本终端大小相同、带有相同的随机数，并且没有写入过
     /// 内容。
     ///
-    /// 图片和程序报告的状态不包含在内。
+    /// 包含由占位格显示的图片，不包含其余图片和程序报告的状态。
     pub fn snapshot(&self) -> Vec<u8> {
         self.emu.snapshot().into_bytes()
     }
@@ -26,6 +29,13 @@ impl Terminal {
     pub fn restore(&mut self, snapshot: &[u8]) {
         self.feed(snapshot);
         self.emu.blocks.forget_times();
+        self.emu.shell_keyboard = None;
+        if let Some(tail) = snapshot.strip_suffix(b"\x1b\\")
+            && let Some(osc) = tail.rsplit(|&b| b == 0x1b).next()
+            && let Some(data) = osc.strip_prefix(SHELL_KEYBOARD.as_bytes())
+        {
+            self.emu.restore_shell_keyboard(data);
+        }
     }
 
     /// 命令块、`$BROWSER` 助手和 `GIT_EDITOR` 助手的随机数。
@@ -36,6 +46,31 @@ impl Terminal {
 }
 
 impl Emulator {
+    /// 还原命令开始时的键盘状态，首个字段表示是否只接受附带随机数的结束标记。
+    /// 每屏的首位是修饰键报告级别，后续各位是从栈底到栈顶的标志位。
+    fn restore_shell_keyboard(&mut self, data: &[u8]) {
+        let mut fields = data.split(|&b| b == b';');
+        let Some([signed @ b'0'..=b'1']) = fields.next() else {
+            return;
+        };
+        let mut read = || {
+            let (&level, flags) = fields.next()?.split_first()?;
+            if !(b'0'..=b'2').contains(&level)
+                || flags.len() > super::perform::KEYBOARD_STACK
+                || !flags.iter().all(|b| matches!(b, b'0' | b'1'))
+            {
+                return None;
+            }
+            Some((flags.iter().map(|b| b - b'0').collect(), level - b'0'))
+        };
+        if let (Some(primary), Some(alternate)) = (read(), read()) {
+            self.shell_keyboard = Some(ShellKeyboard {
+                signed: *signed == b'1',
+                screens: [primary, alternate],
+            });
+        }
+    }
+
     fn snapshot(&self) -> String {
         let links: HashMap<u16, &str> = (self.links.ids.iter())
             .map(|(uri, &id)| (id, uri.as_str()))
@@ -103,6 +138,15 @@ impl Emulator {
         }
         out.push_str(&style_bytes(&self.pen, 0, &links));
         charsets(self.charsets, self.shift_out, &mut out);
+        self.graphics.write_images(&mut out);
+        if let Some(saved) = &self.shell_keyboard {
+            let _ = write!(out, "\x1b{SHELL_KEYBOARD}{}", u8::from(saved.signed));
+            for (stack, level) in &saved.screens {
+                let _ = write!(out, ";{level}");
+                out.extend(stack.iter().map(|flags| char::from(b'0' + flags)));
+            }
+            out.push_str("\x1b\\");
+        }
         out
     }
 

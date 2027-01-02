@@ -7,10 +7,12 @@
 //! 编辑区按显示行排列：折叠的行不占显示行，自动换行时一行可以占多个显示行（见 [`Wrap`]）。
 
 mod commands;
+mod composing;
 mod wrapping;
 
 use wrapping::*;
 
+pub use composing::Composition;
 pub(crate) use wrapping::WrapCancel;
 pub(crate) use wrapping::line_breaks;
 pub use wrapping::{FinishWrap, LineWindow, WrapJob, WrapKey, WrapResult};
@@ -92,6 +94,8 @@ pub struct Folds {
     /// 幽灵文本（行内补全建议）占据的额外显示行：锚点所在的文档行与额外行数（不含锚点行本身
     /// 的显示行）。锚点行不显示时不计入。
     ghost: Option<(usize, usize)>,
+    /// 输入法组字期间光标所在行的临时断行，其额外显示行取代 `ghost`。
+    composed: Option<Box<Composition>>,
 }
 
 /// 自动换行的设置：断行宽度，以及被断成多段的行各自额外占用的显示行数。
@@ -275,6 +279,7 @@ impl Default for Folds {
             wrapped: Vec::new(),
             wrapped_stale: false,
             ghost: None,
+            composed: None,
         }
     }
 }
@@ -331,9 +336,17 @@ impl Folds {
         self.ghost = ghost.filter(|&(_, extra)| extra > 0);
     }
 
+    /// 返回断行表之外的额外显示行：组字多占的显示行，没有组字时为幽灵文本的续行。
+    fn extra_rows(&self) -> Option<(usize, usize)> {
+        match &self.composed {
+            Some(shown) => Some((shown.line, shown.extra)).filter(|&(_, extra)| extra > 0),
+            None => self.ghost,
+        }
+    }
+
     /// 返回幽灵文本续行占据的显示行范围（左闭右开）；没有时返回 `None`。
     pub fn ghost_rows(&self) -> Option<std::ops::Range<usize>> {
-        let (anchor, extra) = self.ghost?;
+        let (anchor, extra) = self.extra_rows()?;
         if extra == 0 || self.is_hidden(anchor) {
             return None;
         }
@@ -366,14 +379,14 @@ impl Folds {
 
     /// 幽灵文本在第 `line` 行之前计入的额外显示行数。
     fn ghost_before_line(&self, line: usize) -> usize {
-        self.ghost
+        self.extra_rows()
             .filter(|&(anchor, _)| anchor < line && !self.is_hidden(anchor))
             .map_or(0, |(_, extra)| extra)
     }
 
     /// 幽灵文本在第 `line` 行自身额外占用的显示行数。
     fn ghost_rows_of(&self, line: usize) -> usize {
-        self.ghost
+        self.extra_rows()
             .filter(|&(anchor, _)| anchor == line && !self.is_hidden(anchor))
             .map_or(0, |(_, extra)| extra)
     }
@@ -432,7 +445,8 @@ impl Folds {
     /// 返回第 `row` 个显示行对应的（行号，段号），均从 0 起。幽灵文本的续行以锚点行号和不低于
     /// 该行实际段数的段号表示。
     pub fn line_and_part(&self, row: usize) -> (usize, usize) {
-        let Some((anchor, extra)) = self.ghost.filter(|&(anchor, _)| !self.is_hidden(anchor))
+        let Some((anchor, extra)) =
+            (self.extra_rows()).filter(|&(anchor, _)| !self.is_hidden(anchor))
         else {
             return self.base_line_and_part(row);
         };
@@ -471,7 +485,7 @@ impl Folds {
         let hidden = self.before.last().copied().unwrap_or(0);
         let extra = self.wrapped.last().map_or(0, |w| w.before + w.extra);
         let ghost = self
-            .ghost
+            .extra_rows()
             .filter(|&(anchor, _)| anchor < line_count && !self.is_hidden(anchor))
             .map_or(0, |(_, extra)| extra);
         line_count.saturating_sub(hidden).max(1) + extra + ghost
@@ -491,7 +505,7 @@ impl Folds {
     /// 行号从 0 起）；第一行可以只显示其后部的若干段。
     pub fn segments(&self, first_row: usize, rows: usize, line_count: usize) -> Vec<Range<usize>> {
         let ghost = self
-            .ghost
+            .extra_rows()
             .is_some_and(|(anchor, extra)| extra > 0 && !self.is_hidden(anchor));
         if self.wrapped.is_empty() && !ghost {
             return self.visible_segments(first_row, rows, line_count);

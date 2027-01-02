@@ -118,6 +118,19 @@ impl App {
         self.hide_system_window();
     }
 
+    /// 退出时隐藏窗口。不支持隐藏的窗口直接释放绘制表面和原生句柄。
+    pub(crate) fn hide_for_quit(&mut self) {
+        if let Some(window) = &self.window.handle {
+            #[cfg(all(unix, not(target_os = "macos")))]
+            if crate::wayland::is_wayland(window) {
+                self.frame.renderer = None;
+                self.window.handle = None;
+                return;
+            }
+            window.set_visible(false);
+        }
+    }
+
     fn hide_system_window(&mut self) {
         if let Some(window) = &self.window.handle {
             #[cfg(all(unix, not(target_os = "macos")))]

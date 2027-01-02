@@ -379,7 +379,11 @@ impl App {
     }
 
     /// 编辑时更新全文请求的计时，滚动时仅请求新的可见范围。
-    pub(super) fn lsp_semantic_tick(&mut self, now: Instant) -> Option<Instant> {
+    pub(super) fn lsp_semantic_tick(
+        &mut self,
+        now: Instant,
+        completion: Option<Instant>,
+    ) -> Option<Instant> {
         let SemanticTarget {
             key,
             full,
@@ -397,7 +401,9 @@ impl App {
             let shown = !entry.stale && state.source.is_none_or(|(id, _)| id != source.0);
             let after = |delay| if shown { now } else { now + delay };
             state.visible = visible.clone();
-            state.range_due = (supports_range && !has_full).then_some(after(RANGE_DELAY));
+            // 连续输入时先发送补全请求，避免串行处理请求的服务器先计算可见范围的标记。
+            state.range_due = (supports_range && !has_full)
+                .then_some(after(RANGE_DELAY).max(completion.unwrap_or(now)));
             if changed {
                 state.source = Some(source);
                 state.full_failures = 0;

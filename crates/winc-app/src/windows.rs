@@ -338,6 +338,35 @@ pub(crate) fn set_ime_composition_position(
     }
 }
 
+/// 把窗口输入法的转换模式设为 `mode` 并返回原来的模式，窗口没有输入法上下文时为 `None`。`0` 为
+/// 英文，输入法仍然可用，用户可以照常切换中英文。
+#[allow(unsafe_code)] // ImmGetContext、ImmGetConversionStatus、ImmSetConversionStatus、ImmReleaseContext
+pub(crate) fn set_ime_conversion(window: &winit::window::Window, mode: u32) -> Option<u32> {
+    use windows_sys::Win32::UI::Input::Ime::{
+        ImmGetContext, ImmGetConversionStatus, ImmReleaseContext, ImmSetConversionStatus,
+    };
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
+        return None;
+    };
+    let hwnd = handle.hwnd.get() as _;
+    let (mut before, mut sentence) = (0, 0);
+    // SAFETY: 句柄属于仍然存活的 `window`，输出参数在调用期间有效，非空上下文用同一窗口句柄释放。
+    unsafe {
+        let context = ImmGetContext(hwnd);
+        if context.is_null() {
+            return None;
+        }
+        let known = ImmGetConversionStatus(context, &mut before, &mut sentence) != 0;
+        if known && before != mode {
+            ImmSetConversionStatus(context, mode, sentence);
+        }
+        ImmReleaseContext(hwnd, context);
+        known.then_some(before)
+    }
+}
+
 /// 重新激活已持有键盘焦点窗口的输入法上下文。
 ///
 /// winit 在 Windows 上通过 `ImmAssociateContextEx` 开关输入法；窗口已有焦点时重新绑定默认

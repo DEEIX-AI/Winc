@@ -61,8 +61,22 @@ impl Builder<'_> {
                 if inline || self.in_cell() {
                     self.text(&text, Style::MATH);
                 } else {
+                    // 段落事件覆盖整段原文。公式前的正文止于换行或定界符，容器仍沿用原起点。
+                    let end = self.end;
+                    self.end = self.start;
+                    if let Some(leaf) = &mut self.leaf {
+                        leaf.end = if self.soft { self.soft_at } else { self.start };
+                    }
+                    let before = self.root.len();
                     self.finish_inline();
+                    if self.root.len() > before {
+                        self.start_at = self.start;
+                    }
+                    self.end = end;
                     self.push_block(Block::Math(text.trim().to_owned(), self.start));
+                    if self.stack.is_empty() {
+                        self.start_at = self.end;
+                    }
                 }
             }
             Event::Html(html) | Event::InlineHtml(html) => match &mut self.html {
@@ -90,7 +104,11 @@ impl Builder<'_> {
             }
             Event::SoftBreak if self.image.is_some() => self.text(" ", 0),
             // 段落被单独成行的公式分开后，后半段不以空格开头。
-            Event::SoftBreak => {}
+            Event::SoftBreak => {
+                if self.stack.is_empty() {
+                    self.start_at = self.end;
+                }
+            }
             Event::HardBreak => self.text("\n", 0),
             Event::Rule => {
                 self.finish_inline();

@@ -264,7 +264,7 @@ impl App {
             && !t.crashed
             && self.config.terminal_confirm_close != Some(false)
             && t.tab()
-                .is_some_and(|tab| tab.ended == Some(TabEnd::Disconnected))
+                .is_some_and(|tab| tab.ended == Some(TabEnd::Disconnected) && tab.kept().is_none())
     }
 
     /// 用户要重新开始（点按钮、按 ↩）：需要时先确认（[`App::terminal_restart_needs_confirm`]）。
@@ -374,6 +374,10 @@ impl App {
         }
         let (cwd, name, old, shell) =
             (tab.cwd.clone(), tab.name.clone(), tab.id, tab.shell.clone());
+        if let Some(endpoint) = tab.kept() {
+            t.want_kept.resize(t.want.len(), String::new());
+            t.want_kept.push(endpoint.to_owned());
+        }
         // 拆分过的标签里新终端排在旧终端旁边，不另起一个标签。
         let layout = tab.split.as_ref().map(|split| split.layout.clone());
         let split = layout.is_some();

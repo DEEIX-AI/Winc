@@ -50,6 +50,15 @@ impl Screen<'_> {
         (part, self.boundary(row, part, col, 0))
     }
 
+    /// 返回第 `col` 个字符之前的虚拟内容所在的段和左边界。组字文字断开时，同列的提示和组字文字
+    /// 从前一段的末尾开始，其后的原文在组字文字的最后一段。
+    pub(super) fn place_before(&self, row: &Row<'_>, col: usize) -> (usize, f32) {
+        match &row.preedit {
+            Some(shown) if shown.col == col => (shown.part, self.boundary(row, shown.part, col, 0)),
+            _ => self.place(row, row.line_start + col),
+        }
+    }
+
     /// 块状光标和标记需要字符左边界。右向左文字的插入光标在字符右侧。
     pub(super) fn char_box(&self, row: &Row<'_>, col: usize) -> (usize, f32, f32) {
         let part = row.breaks.row_of(col);

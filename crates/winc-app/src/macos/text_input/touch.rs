@@ -57,6 +57,9 @@ extern "C-unwind" fn touches(recognizer: *mut AnyObject, cmd: Sel, event: *mut A
     let view: *mut AnyObject = unsafe { msg_send![recognizer, view] };
     let Some(context) = client(view) else { return };
     let Some(proxy) = &context.proxy else { return };
+    let Some(window) = context.window.load() else {
+        return;
+    };
     let Some((_, mask, phase)) = phases().into_iter().find(|(selector, ..)| *selector == cmd)
     else {
         return;
@@ -64,6 +67,7 @@ extern "C-unwind" fn touches(recognizer: *mut AnyObject, cmd: Sel, event: *mut A
     // SAFETY: AppKit 在主线程派发 NSEvent，接触点及其标识在本次回调期间有效。
     // WinitView 以左上角为原点。转换到后备像素后由窗口统一换算为界面坐标。
     unsafe {
+        let scale: f64 = msg_send![&*window, backingScaleFactor];
         let set: *mut AnyObject = msg_send![event, touchesMatchingPhase: mask, inView: view];
         let items: *mut AnyObject = msg_send![set, objectEnumerator];
         loop {
@@ -98,11 +102,10 @@ extern "C-unwind" fn touches(recognizer: *mut AnyObject, cmd: Sel, event: *mut A
             };
             drop(active);
             let point: CGPoint = msg_send![item, locationInView: view];
-            let point: CGPoint = msg_send![view, convertPointToBacking: point];
             let _ = proxy.send_event(UserEvent::DirectTouch(Touch {
                 device_id: DeviceId::dummy(),
                 phase,
-                location: (point.x, point.y).into(),
+                location: LogicalPosition::new(point.x, point.y).to_physical(scale),
                 force: None,
                 id,
             }));

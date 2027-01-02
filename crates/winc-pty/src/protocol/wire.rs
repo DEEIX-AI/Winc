@@ -266,6 +266,10 @@ impl<'a> Writer<'a> {
                 self.u8(1);
                 self.image_placement(p);
             }
+            GraphicsEvent::Virtual(p) => {
+                self.u8(3);
+                self.image_placement(p);
+            }
             GraphicsEvent::Delete(del) => {
                 self.u8(2);
                 match *del {
@@ -327,6 +331,16 @@ impl<'a> Writer<'a> {
                         self.u8(6);
                         self.bool(alt);
                         self.i32(z);
+                        self.bool(free);
+                    }
+                    ImageDelete::Virtual {
+                        id,
+                        placement_id,
+                        free,
+                    } => {
+                        self.u8(8);
+                        self.u32(id);
+                        self.u32(placement_id);
                         self.bool(free);
                     }
                     ImageDelete::ClearScreen { alt } => {
@@ -741,6 +755,7 @@ impl<'a> Reader<'a> {
                 }
             }
             1 => GraphicsEvent::Place(self.image_placement()?),
+            3 => GraphicsEvent::Virtual(self.image_placement()?),
             2 => GraphicsEvent::Delete(match self.u8()? {
                 0 => ImageDelete::All {
                     alt: self.bool()?,
@@ -788,6 +803,11 @@ impl<'a> Reader<'a> {
                     free: self.bool()?,
                 },
                 7 => ImageDelete::ClearScreen { alt: self.bool()? },
+                8 => ImageDelete::Virtual {
+                    id: self.u32()?,
+                    placement_id: self.u32()?,
+                    free: self.bool()?,
+                },
                 _ => return Err(DecodeError("图片删除方式无效")),
             }),
             _ => return Err(DecodeError("图片事件无效")),

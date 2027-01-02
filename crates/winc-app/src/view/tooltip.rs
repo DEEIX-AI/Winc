@@ -527,11 +527,18 @@ fn draw_tip_card(
         .fold(0.0, f32::max);
     // 行尾追溯卡片在提交信息下面还有改动预览和「查看提交」。
     let is_blame = blame.is_some();
-    let section = blame.map(|preview| blame::Section::new(app, frame, preview, room));
+    let text_h = 8.0 + TIP_LINE * lines.len() as f32;
+    // 卡片放在目标上方或下方，与目标相距 6 逻辑像素。
+    let window = app.layout.window;
+    let side = (button.y - window.y).max(window.bottom() - button.bottom()) - 6.0;
+    let section = blame.map(|preview| {
+        let free = side - text_h;
+        blame::Section::new(app, frame, preview, (room, free))
+    });
     let (extra_w, extra_h) = section.as_ref().map_or((0.0, 0.0), |s| (s.width, s.height));
     let width = ((icon_w + name_w + key_w).max(extra_w) + 20.0).min(max_width);
     // 单行高 26 逻辑像素，每多一行增加 18。
-    let height = 8.0 + TIP_LINE * lines.len() as f32 + extra_h;
+    let height = text_h + extra_h;
     let rect = tip_rect(
         app,
         button,

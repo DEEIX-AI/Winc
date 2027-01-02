@@ -768,7 +768,7 @@ pub(super) fn initialize(
         r#""codeAction":{"isPreferredSupport":true,"disabledSupport":true,"dataSupport":true,"resolveSupport":{"properties":["edit"]},"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["","quickfix","refactor","refactor.extract","refactor.inline","refactor.rewrite","source","source.organizeImports","source.fixAll"]}}},"#,
         r#""semanticTokens":{"requests":{"range":true,"full":{"delta":true}},"tokenTypes":["namespace","type","class","enum","interface","struct","typeParameter","parameter","variable","property","enumMember","event","function","method","macro","keyword","modifier","comment","string","number","regexp","operator","decorator","label","#,
         r#""typeAlias","typedef","union","concept","builtinType","field","primitive","attribute","module","templateParameter","macroParameter","selfParameter","clsParameter","character","header","escape","formatSpecifier","directive","#,
-        r#""member","extensionMethod","delegate","recordClass","recordStruct","controlKeyword","constant","punctuation","stringEscapeCharacter","stringVerbatim","operatorOverloaded","excludedCode","#,
+        r#""member","extensionMethod","delegate","recordClass","recordStruct","controlKeyword","constant","const","static","constParameter","punctuation","stringEscapeCharacter","stringVerbatim","operatorOverloaded","excludedCode","#,
         r#""xmlDocCommentText","xmlDocCommentName","xmlDocCommentDelimiter","xmlDocCommentAttributeName"],"#,
         r#""tokenModifiers":["declaration","definition","readonly","static","deprecated","abstract","async","modification","documentation","defaultLibrary","inactive","controlFlow"],"formats":["relative"]},"#,
         r#""hover":{"contentFormat":["markdown","plaintext"]},"#,

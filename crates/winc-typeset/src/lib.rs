@@ -47,6 +47,7 @@ mod memo;
 mod raw;
 mod slice;
 mod table;
+mod toggles;
 mod words;
 
 pub use block::closed_around;
@@ -54,6 +55,7 @@ pub use code::runs_in_terminal;
 pub use memo::Memo;
 pub use memo::{key as memo_key, shift};
 pub use slice::TextSlice;
+pub use toggles::{Toggles, carry_toggles, list_toggles};
 
 /// 将图标各笔画从设计网格变换到逻辑坐标。
 ///

@@ -3,6 +3,32 @@
 use super::*;
 
 #[test]
+fn command_end_restores_the_shell_keyboard_on_both_screens() {
+    let mut live = term(30, 4);
+    feed(&mut live, "\x1b[>1u\x1b[>0u\x1b[>4;1m");
+    let start = format!("\x1b]133;A;signed=1\x07$ ssh\r\n\x1b]133;C;nonce={NONCE};cmdline=ssh\x07");
+    feed(&mut live, &start);
+    // 远程 shell 的标记不带随机数，连接在它的提示符处断开。
+    feed(
+        &mut live,
+        "\x1b[=1u\x1b]133;A\x07$ \x1b]133;C\x07\x1b]133;D;0\x07\x1b[>4;2m",
+    );
+    feed(&mut live, "\x1b[?1049h\x1b[>1u\x1b[>4;2m");
+    let mut kept = term(30, 4);
+    kept.restore(&live.snapshot());
+    for t in [&mut live, &mut kept] {
+        feed(
+            t,
+            &format!("\x1b]133;D;255;nonce={NONCE}\x07\x1b]133;A;signed=1\x07$ "),
+        );
+        assert_eq!(t.take_frame().unwrap().keyboard, 0);
+        feed(t, "\x1b[?1049l");
+        assert_eq!(t.emu.primary.keyboard, [1, 0]);
+        assert_eq!(t.emu.primary.modify_other_keys, 1);
+    }
+}
+
+#[test]
 fn a_forged_end_mark_in_the_output_does_not_end_a_signed_command() {
     let start = format!("\x1b]133;C;nonce={NONCE};cmdline_url=make\x07");
     let end = format!("\x1b]133;D;2;nonce={NONCE}\x07");

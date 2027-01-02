@@ -175,6 +175,7 @@ impl App {
         let window_resizing = self.window.resize_due.is_some();
         let changing = self.text_width_changing();
         let visible = self.visible_lines();
+        let composing = self.composing();
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
@@ -205,6 +206,9 @@ impl App {
             let top = doc.line_of_row(doc.scroll_line.max(0.0) as usize);
             doc.preview_wrap(top, 2 * visible);
         }
+        doc.compose(
+            (composing.as_ref()).map(|(at, text, cursor)| (at.clone(), &text[..], *cursor)),
+        );
         let wrapping = doc.is_wrapping();
         if doc.wrap_width() != before || whole || spacing_changed {
             place.restore(doc, wrapping);
@@ -551,6 +555,7 @@ impl App {
         let cell = self.metrics.cell;
         let hints = self.lsp_inlays_enabled();
         let tab_width = self.editor.active_tab_width();
+        let composing = self.composing_units();
         let Some(doc) = self.editor.active_mut() else {
             return 0.0;
         };
@@ -570,8 +575,17 @@ impl App {
             .caches
             .line_widths
             .max_units(doc, visible, style)
-            .max(doc.edit_suggestion_width(style.rule));
+            .max(doc.edit_suggestion_width(style.rule))
+            + composing.map_or(0, |(_, width)| width);
         (self.metrics.text_x(0.0).x(units) - width + pad + cell * 8.0).max(0.0)
+    }
+
+    /// 返回组字文字中输入法光标之前的宽度和全部宽度（定点单位）。
+    pub(in crate::app) fn composing_units(&self) -> Option<(usize, usize)> {
+        let (_, text, cursor) = self.composing()?;
+        let rule = self.cell_rule(self.editor.active_tab_width());
+        let units = |count| winc_core::text::text_units(text.chars().take(count), 0, rule);
+        Some((units(cursor), units(usize::MAX)))
     }
 
     /// 把 `text` 写入剪贴板。

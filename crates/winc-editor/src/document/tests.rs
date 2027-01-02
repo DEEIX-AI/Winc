@@ -377,6 +377,10 @@ fn conflicts_can_take_the_disk_version_or_keep_mine() {
     assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
     doc.keep_mine();
     assert!(!doc.in_conflict() && doc.is_dirty());
+    // 回到上次保存的版本也与磁盘内容不同。
+    doc.execute(Command::Redo, 10, 4);
+    assert!(doc.is_dirty());
+    doc.execute(Command::Undo, 10, 4);
     assert!(doc.can_save_quietly());
     assert!(!doc.check_overwrite());
     doc.save().unwrap();
