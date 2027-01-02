@@ -1,0 +1,3028 @@
+{
+  "themes": [
+    {
+      "id": "winc-day",
+      "dark": false,
+      "names": {
+        "zh-CN": "Winc 晴昼",
+        "en-US": "Winc Daylight"
+      },
+      "palette": {
+        "dark": false,
+        "frameBg": "#e9ebef",
+        "sidebarBg": "#fbfbfc",
+        "editorBg": "#fbfbfc",
+        "popupBg": "#ffffff",
+        "tabFill": "#e6ecf8",
+        "tabEdge": "#9db8e9",
+        "groupBg": "#f3f3f4",
+        "border": "#e4e4e5",
+        "popupBorder": "rgba(0, 0, 0, 0.08)",
+        "shadow": "rgba(0, 0, 0, 0.14)",
+        "tabDivider": "rgba(0, 0, 0, 0.1)",
+        "scrim": "rgba(0, 0, 0, 0.08)",
+        "scrimStrong": "rgba(0, 0, 0, 0.3)",
+        "text": "#24272e",
+        "textMuted": "#5c6370",
+        "textDim": "#9aa0ab",
+        "textOnAccent": "#ffffff",
+        "accent": "#2b66d2",
+        "accentFill": "#2b66d2",
+        "error": "#c2373a",
+        "warning": "#9a6200",
+        "hover": "rgba(0, 0, 0, 0.045)",
+        "selected": "#dae3f5",
+        "selectedInactive": "#e9e9ea",
+        "selectedUnfocused": "#eaeff9",
+        "currentFile": "rgba(0, 0, 0, 0.07)",
+        "switchOff": "rgba(0, 0, 0, 0.14)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(0, 0, 0, 0.07)",
+        "folder": "#5c6370",
+        "gutterText": "#a4aab5",
+        "gutterTextCurrent": "#5a606b",
+        "currentLine": "rgba(0, 0, 0, 0.025)",
+        "selection": "#c9dcfa",
+        "selectionInactive": "#dee4ed",
+        "caret": "#000000",
+        "indentGuide": "rgba(0, 0, 0, 0.08)",
+        "indentGuideActive": "rgba(0, 0, 0, 0.24)",
+        "searchMatch": "rgba(245, 197, 66, 0.24)",
+        "searchCurrent": "rgba(255, 159, 28, 0.62)",
+        "searchRuler": "rgba(240, 140, 0, 0.85)",
+        "matchBrace": "rgba(0, 0, 0, 0.1)",
+        "occurrence": "rgba(43, 102, 210, 0.1)",
+        "occurrenceWrite": "rgba(43, 102, 210, 0.22)",
+        "scrollbar": "rgba(0, 0, 0, 0.18)",
+        "scrollbarActive": "rgba(0, 0, 0, 0.36)",
+        "rulerOccurrence": "rgba(0, 0, 0, 0.24)",
+        "rulerOccurrenceWrite": "rgba(43, 102, 210, 0.45)",
+        "rulerCaret": "rgba(0, 0, 0, 0.45)",
+        "dropTarget": "rgba(43, 102, 210, 0.1)",
+        "modifiedDot": "#24272e",
+        "gitModified": "#2b66d2",
+        "gitAdded": "#16805f",
+        "gitDeleted": "#c4432f",
+        "gitConflict": "#a43f98",
+        "gitUntracked": "#b33959",
+        "diffModified": {
+          "line": "#e0e8f7",
+          "word": "#bfd0f0",
+          "head": "#c7d6f2",
+          "edge": "#b4c8ee",
+          "mark": "#7a9fe2"
+        },
+        "diffAdded": {
+          "line": "#ddebe8",
+          "word": "#b9d7ce",
+          "head": "#c2dcd5",
+          "edge": "#add1c7",
+          "mark": "#6daf9b"
+        },
+        "diffDeleted": {
+          "line": "#e9e9eb",
+          "word": "#d3d4d7",
+          "head": "#d8d9dc",
+          "edge": "#cccdd1",
+          "mark": "#d9897d"
+        },
+        "badges": [
+          [
+            "#d9475d",
+            "#ffffff"
+          ],
+          [
+            "#de7333",
+            "#ffffff"
+          ],
+          [
+            "#b98618",
+            "#ffffff"
+          ],
+          [
+            "#3e9c58",
+            "#ffffff"
+          ],
+          [
+            "#1f948c",
+            "#ffffff"
+          ],
+          [
+            "#2e86c7",
+            "#ffffff"
+          ],
+          [
+            "#4767db",
+            "#ffffff"
+          ],
+          [
+            "#8454d4",
+            "#ffffff"
+          ],
+          [
+            "#c14596",
+            "#ffffff"
+          ],
+          [
+            "#637189",
+            "#ffffff"
+          ]
+        ],
+        "gitLanes": [
+          "#4767db",
+          "#3e9c58",
+          "#d9475d",
+          "#8454d4",
+          "#1f948c",
+          "#de7333",
+          "#c14596",
+          "#2e86c7",
+          "#b98618",
+          "#637189"
+        ],
+        "syntaxText": "#24272e",
+        "syntaxKeyword": "#a43e3a",
+        "syntaxType": "#156686",
+        "syntaxString": "#1d691a",
+        "syntaxNumber": "#58309d",
+        "syntaxComment": "#6b717d",
+        "syntaxFunction": "#0a59ca",
+        "syntaxDecorator": "#574504",
+        "syntaxProperty": "#7e2166",
+        "syntaxInterpolation": "#0a59ca",
+        "syntaxVariable": "#7e2166",
+        "syntaxParameter": "#7e2166",
+        "syntaxConstant": "#156686",
+        "syntaxNamespace": "#156686",
+        "syntaxBuiltin": "#156686",
+        "syntaxOperator": "#24272e",
+        "syntaxTag": "#a43e3a",
+        "syntaxAttribute": "#7e2166",
+        "syntaxEscape": "#58309d",
+        "syntaxMacro": "#574504",
+        "syntaxVariant": "#156686",
+        "terminalFg": "#24272e",
+        "terminalBg": "#fbfbfc",
+        "terminalCursor": "#000000",
+        "terminalCursorText": "#fbfbfc",
+        "terminalSelection": "#c9dcfa",
+        "terminalSelectionInactive": "#e9e9ea",
+        "ansi": [
+          "#24272e",
+          "#c23b3b",
+          "#2e7d32",
+          "#8a6400",
+          "#2563c9",
+          "#8e3fb0",
+          "#0f7480",
+          "#6b7280",
+          "#575e6a",
+          "#d14b4b",
+          "#3c8f3f",
+          "#9e7400",
+          "#3577e0",
+          "#a052c4",
+          "#1a8794",
+          "#b4b9c2"
+        ],
+        "tintedTab": true,
+        "tintedRows": true
+      }
+    },
+    {
+      "id": "winc-paper",
+      "dark": false,
+      "names": {
+        "zh-CN": "Winc 宣纸",
+        "en-US": "Winc Rice Paper"
+      },
+      "palette": {
+        "dark": false,
+        "frameBg": "#eae6de",
+        "sidebarBg": "#f7f4ee",
+        "editorBg": "#f7f4ee",
+        "popupBg": "#fcfaf6",
+        "tabFill": "#e3e5ea",
+        "tabEdge": "#9bb2dd",
+        "groupBg": "#f0ede7",
+        "border": "#e1ded9",
+        "popupBorder": "rgba(0, 0, 0, 0.08)",
+        "shadow": "rgba(0, 0, 0, 0.14)",
+        "tabDivider": "rgba(0, 0, 0, 0.1)",
+        "scrim": "rgba(0, 0, 0, 0.08)",
+        "scrimStrong": "rgba(0, 0, 0, 0.3)",
+        "text": "#2a2824",
+        "textMuted": "#5f5a52",
+        "textDim": "#9c968c",
+        "textOnAccent": "#ffffff",
+        "accent": "#2a62c8",
+        "accentFill": "#2a62c8",
+        "error": "#bb3434",
+        "warning": "#935c00",
+        "hover": "rgba(0, 0, 0, 0.045)",
+        "selected": "#d6dde8",
+        "selectedInactive": "#e6e3dd",
+        "selectedUnfocused": "#e7e8eb",
+        "currentFile": "rgba(0, 0, 0, 0.07)",
+        "switchOff": "rgba(0, 0, 0, 0.14)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(0, 0, 0, 0.07)",
+        "folder": "#5f5a52",
+        "gutterText": "#a9a398",
+        "gutterTextCurrent": "#5f5a52",
+        "currentLine": "rgba(0, 0, 0, 0.025)",
+        "selection": "#d6e0ee",
+        "selectionInactive": "#dfe0e1",
+        "caret": "#000000",
+        "indentGuide": "rgba(0, 0, 0, 0.08)",
+        "indentGuideActive": "rgba(0, 0, 0, 0.24)",
+        "searchMatch": "rgba(245, 197, 66, 0.24)",
+        "searchCurrent": "rgba(255, 159, 28, 0.62)",
+        "searchRuler": "rgba(240, 140, 0, 0.85)",
+        "matchBrace": "rgba(0, 0, 0, 0.1)",
+        "occurrence": "rgba(42, 98, 200, 0.1)",
+        "occurrenceWrite": "rgba(42, 98, 200, 0.22)",
+        "scrollbar": "rgba(0, 0, 0, 0.18)",
+        "scrollbarActive": "rgba(0, 0, 0, 0.36)",
+        "rulerOccurrence": "rgba(0, 0, 0, 0.24)",
+        "rulerOccurrenceWrite": "rgba(42, 98, 200, 0.45)",
+        "rulerCaret": "rgba(0, 0, 0, 0.45)",
+        "dropTarget": "rgba(42, 98, 200, 0.1)",
+        "modifiedDot": "#2a2824",
+        "gitModified": "#2a62c8",
+        "gitAdded": "#157a5a",
+        "gitDeleted": "#bc402c",
+        "gitConflict": "#9d3b92",
+        "gitUntracked": "#ad3655",
+        "diffModified": {
+          "line": "#dce1e9",
+          "word": "#bccae3",
+          "head": "#c4d0e5",
+          "edge": "#b1c2e1",
+          "mark": "#7899d6"
+        },
+        "diffAdded": {
+          "line": "#dae4db",
+          "word": "#b5d1c3",
+          "head": "#bfd6c9",
+          "edge": "#aacbbc",
+          "mark": "#6ba892"
+        },
+        "diffDeleted": {
+          "line": "#e5e3df",
+          "word": "#d0cfcd",
+          "head": "#d5d4d2",
+          "edge": "#c9c8c8",
+          "mark": "#d28476"
+        },
+        "badges": [
+          [
+            "#d9475d",
+            "#ffffff"
+          ],
+          [
+            "#de7333",
+            "#ffffff"
+          ],
+          [
+            "#b98618",
+            "#ffffff"
+          ],
+          [
+            "#3e9c58",
+            "#ffffff"
+          ],
+          [
+            "#1f948c",
+            "#ffffff"
+          ],
+          [
+            "#2e86c7",
+            "#ffffff"
+          ],
+          [
+            "#4767db",
+            "#ffffff"
+          ],
+          [
+            "#8454d4",
+            "#ffffff"
+          ],
+          [
+            "#c14596",
+            "#ffffff"
+          ],
+          [
+            "#637189",
+            "#ffffff"
+          ]
+        ],
+        "gitLanes": [
+          "#4767db",
+          "#3e9c58",
+          "#d9475d",
+          "#8454d4",
+          "#1f948c",
+          "#de7333",
+          "#c14596",
+          "#2e86c7",
+          "#b98618",
+          "#637189"
+        ],
+        "syntaxText": "#2a2824",
+        "syntaxKeyword": "#9c3934",
+        "syntaxType": "#12607e",
+        "syntaxString": "#1b6318",
+        "syntaxNumber": "#542d96",
+        "syntaxComment": "#6a665e",
+        "syntaxFunction": "#0954c0",
+        "syntaxDecorator": "#524000",
+        "syntaxProperty": "#781e5f",
+        "syntaxInterpolation": "#0954c0",
+        "syntaxVariable": "#781e5f",
+        "syntaxParameter": "#781e5f",
+        "syntaxConstant": "#12607e",
+        "syntaxNamespace": "#12607e",
+        "syntaxBuiltin": "#12607e",
+        "syntaxOperator": "#2a2824",
+        "syntaxTag": "#9c3934",
+        "syntaxAttribute": "#781e5f",
+        "syntaxEscape": "#542d96",
+        "syntaxMacro": "#524000",
+        "syntaxVariant": "#12607e",
+        "terminalFg": "#2a2824",
+        "terminalBg": "#f7f4ee",
+        "terminalCursor": "#000000",
+        "terminalCursorText": "#f7f4ee",
+        "terminalSelection": "#d6e0ee",
+        "terminalSelectionInactive": "#e6e3dd",
+        "ansi": [
+          "#2a2824",
+          "#ba3737",
+          "#2c772f",
+          "#846000",
+          "#245ec0",
+          "#8a3ca9",
+          "#0e6e7a",
+          "#67625a",
+          "#55504a",
+          "#c94646",
+          "#388839",
+          "#966e00",
+          "#3370d6",
+          "#9a4fbc",
+          "#18818d",
+          "#b3ada2"
+        ],
+        "tintedTab": true,
+        "tintedRows": true
+      }
+    },
+    {
+      "id": "sky",
+      "dark": false,
+      "names": {
+        "zh-CN": "晴空",
+        "en-US": "Clear Sky"
+      },
+      "palette": {
+        "dark": false,
+        "frameBg": "#ebecf0",
+        "sidebarBg": "#ffffff",
+        "editorBg": "#ffffff",
+        "popupBg": "#ffffff",
+        "tabFill": "#ebf1fe",
+        "tabEdge": "#a4c0f8",
+        "groupBg": "#f7f7f7",
+        "border": "#e8e8e8",
+        "popupBorder": "rgba(0, 0, 0, 0.08)",
+        "shadow": "rgba(0, 0, 0, 0.14)",
+        "tabDivider": "rgba(0, 0, 0, 0.1)",
+        "scrim": "rgba(0, 0, 0, 0.08)",
+        "scrimStrong": "rgba(0, 0, 0, 0.3)",
+        "text": "#1e1f22",
+        "textMuted": "#6c707e",
+        "textDim": "#a8adbd",
+        "textOnAccent": "#ffffff",
+        "accent": "#3574f0",
+        "accentFill": "#3574f0",
+        "error": "#e55765",
+        "warning": "#c27d04",
+        "hover": "rgba(0, 0, 0, 0.045)",
+        "selected": "#dfe9fd",
+        "selectedInactive": "#ededed",
+        "selectedUnfocused": "#eff4fe",
+        "currentFile": "rgba(0, 0, 0, 0.07)",
+        "switchOff": "rgba(0, 0, 0, 0.14)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(0, 0, 0, 0.07)",
+        "folder": "#6c707e",
+        "gutterText": "#aeb3c2",
+        "gutterTextCurrent": "#767a8a",
+        "currentLine": "#f5f8fe",
+        "selection": "#a6d2ff",
+        "selectionInactive": "#d6e3f1",
+        "caret": "#000000",
+        "indentGuide": "rgba(0, 0, 0, 0.08)",
+        "indentGuideActive": "rgba(0, 0, 0, 0.24)",
+        "searchMatch": "rgba(245, 197, 66, 0.24)",
+        "searchCurrent": "rgba(255, 159, 28, 0.62)",
+        "searchRuler": "rgba(240, 140, 0, 0.85)",
+        "matchBrace": "rgba(0, 0, 0, 0.1)",
+        "occurrence": "#edebfc",
+        "occurrenceWrite": "rgba(53, 116, 240, 0.22)",
+        "scrollbar": "rgba(0, 0, 0, 0.18)",
+        "scrollbarActive": "rgba(0, 0, 0, 0.36)",
+        "rulerOccurrence": "rgba(0, 0, 0, 0.24)",
+        "rulerOccurrenceWrite": "rgba(53, 116, 240, 0.45)",
+        "rulerCaret": "rgba(0, 0, 0, 0.45)",
+        "dropTarget": "rgba(53, 116, 240, 0.1)",
+        "modifiedDot": "#1e1f22",
+        "gitModified": "#3a6fd8",
+        "gitAdded": "#3e8f48",
+        "gitDeleted": "#8c8f99",
+        "gitConflict": "#d5441b",
+        "gitUntracked": "#3e8f48",
+        "diffModified": {
+          "line": "#e5ecfa",
+          "word": "#c6d5f4",
+          "head": "#cedbf5",
+          "edge": "#bccef2",
+          "mark": "#85a6e7"
+        },
+        "diffAdded": {
+          "line": "#e6f0e7",
+          "word": "#c7dfca",
+          "head": "#cfe3d1",
+          "edge": "#bdd9c1",
+          "mark": "#87ba8e"
+        },
+        "diffDeleted": {
+          "line": "#ecedee",
+          "word": "#d6d6d9",
+          "head": "#dbdcdf",
+          "edge": "#cecfd3",
+          "mark": "#b8bac0"
+        },
+        "badges": [
+          [
+            "#d9475d",
+            "#ffffff"
+          ],
+          [
+            "#de7333",
+            "#ffffff"
+          ],
+          [
+            "#b98618",
+            "#ffffff"
+          ],
+          [
+            "#3e9c58",
+            "#ffffff"
+          ],
+          [
+            "#1f948c",
+            "#ffffff"
+          ],
+          [
+            "#2e86c7",
+            "#ffffff"
+          ],
+          [
+            "#4767db",
+            "#ffffff"
+          ],
+          [
+            "#8454d4",
+            "#ffffff"
+          ],
+          [
+            "#c14596",
+            "#ffffff"
+          ],
+          [
+            "#637189",
+            "#ffffff"
+          ]
+        ],
+        "gitLanes": [
+          "#4767db",
+          "#3e9c58",
+          "#d9475d",
+          "#8454d4",
+          "#1f948c",
+          "#de7333",
+          "#c14596",
+          "#2e86c7",
+          "#b98618",
+          "#637189"
+        ],
+        "syntaxText": "#080808",
+        "syntaxKeyword": "#0033b3",
+        "syntaxType": "#871094",
+        "syntaxString": "#057414",
+        "syntaxNumber": "#1750eb",
+        "syntaxComment": "#767676",
+        "syntaxFunction": "#00627a",
+        "syntaxDecorator": "#736207",
+        "syntaxProperty": "#871094",
+        "syntaxInterpolation": "#0033b3",
+        "syntaxVariable": "#871094",
+        "syntaxParameter": "#871094",
+        "syntaxConstant": "#871094",
+        "syntaxNamespace": "#871094",
+        "syntaxBuiltin": "#871094",
+        "syntaxOperator": "#080808",
+        "syntaxTag": "#0033b3",
+        "syntaxAttribute": "#871094",
+        "syntaxEscape": "#1750eb",
+        "syntaxMacro": "#736207",
+        "syntaxVariant": "#871094",
+        "terminalFg": "#080808",
+        "terminalBg": "#ffffff",
+        "terminalCursor": "#000000",
+        "terminalCursorText": "#ffffff",
+        "terminalSelection": "#a6d2ff",
+        "terminalSelectionInactive": "#ededed",
+        "ansi": [
+          "#000000",
+          "#c7222d",
+          "#067d17",
+          "#9e7b0a",
+          "#1750eb",
+          "#871094",
+          "#00627a",
+          "#6c707e",
+          "#5e6066",
+          "#e55765",
+          "#3e8f48",
+          "#c27d04",
+          "#3574f0",
+          "#a33eb5",
+          "#0e8c9e",
+          "#a8adbd"
+        ],
+        "tintedTab": true,
+        "tintedRows": true
+      }
+    },
+    {
+      "id": "paper",
+      "dark": false,
+      "names": {
+        "zh-CN": "素纸",
+        "en-US": "Plain Paper"
+      },
+      "palette": {
+        "dark": false,
+        "frameBg": "#f0f0f0",
+        "sidebarBg": "#ffffff",
+        "editorBg": "#ffffff",
+        "popupBg": "#ffffff",
+        "tabFill": "#f5f5f5",
+        "tabEdge": "#e3e3e3",
+        "groupBg": "#f7f7f7",
+        "border": "#e8e8e8",
+        "popupBorder": "rgba(0, 0, 0, 0.08)",
+        "shadow": "rgba(0, 0, 0, 0.14)",
+        "tabDivider": "rgba(0, 0, 0, 0.1)",
+        "scrim": "rgba(0, 0, 0, 0.08)",
+        "scrimStrong": "rgba(0, 0, 0, 0.3)",
+        "text": "#3b3b3b",
+        "textMuted": "#6e6e6e",
+        "textDim": "#a0a0a0",
+        "textOnAccent": "#ffffff",
+        "accent": "#005fb8",
+        "accentFill": "#005fb8",
+        "error": "#c72e0f",
+        "warning": "#bf8803",
+        "hover": "rgba(0, 0, 0, 0.045)",
+        "selected": "#d6e5f4",
+        "selectedInactive": "#ededed",
+        "selectedUnfocused": "#ebf2f9",
+        "currentFile": "rgba(0, 0, 0, 0.07)",
+        "switchOff": "rgba(0, 0, 0, 0.14)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(0, 0, 0, 0.07)",
+        "folder": "#6e6e6e",
+        "gutterText": "#6e7681",
+        "gutterTextCurrent": "#171184",
+        "currentLine": "rgba(0, 0, 0, 0.025)",
+        "selection": "#add6ff",
+        "selectionInactive": "#d8e4f1",
+        "caret": "#000000",
+        "indentGuide": "rgba(0, 0, 0, 0.08)",
+        "indentGuideActive": "rgba(0, 0, 0, 0.24)",
+        "searchMatch": "rgba(245, 197, 66, 0.24)",
+        "searchCurrent": "rgba(255, 159, 28, 0.62)",
+        "searchRuler": "rgba(240, 140, 0, 0.85)",
+        "matchBrace": "rgba(0, 0, 0, 0.1)",
+        "occurrence": "rgba(0, 95, 184, 0.1)",
+        "occurrenceWrite": "rgba(0, 95, 184, 0.22)",
+        "scrollbar": "rgba(0, 0, 0, 0.18)",
+        "scrollbarActive": "rgba(0, 0, 0, 0.36)",
+        "rulerOccurrence": "rgba(0, 0, 0, 0.24)",
+        "rulerOccurrenceWrite": "rgba(0, 95, 184, 0.45)",
+        "rulerCaret": "rgba(0, 0, 0, 0.45)",
+        "dropTarget": "rgba(0, 95, 184, 0.1)",
+        "modifiedDot": "#3b3b3b",
+        "gitModified": "#1f7acc",
+        "gitAdded": "#388a34",
+        "gitDeleted": "#d1402e",
+        "gitConflict": "#ad0707",
+        "gitUntracked": "#388a34",
+        "diffModified": {
+          "line": "#e2eef8",
+          "word": "#bed8f0",
+          "head": "#c7def2",
+          "edge": "#b3d2ee",
+          "mark": "#74addf"
+        },
+        "diffAdded": {
+          "line": "#e5f0e5",
+          "word": "#c5ddc4",
+          "head": "#cde2cc",
+          "edge": "#bbd7ba",
+          "mark": "#84b681"
+        },
+        "diffDeleted": {
+          "line": "#ecedee",
+          "word": "#d6d6d9",
+          "head": "#dbdcdf",
+          "edge": "#cecfd3",
+          "mark": "#e2897d"
+        },
+        "badges": [
+          [
+            "#d9475d",
+            "#ffffff"
+          ],
+          [
+            "#de7333",
+            "#ffffff"
+          ],
+          [
+            "#b98618",
+            "#ffffff"
+          ],
+          [
+            "#3e9c58",
+            "#ffffff"
+          ],
+          [
+            "#1f948c",
+            "#ffffff"
+          ],
+          [
+            "#2e86c7",
+            "#ffffff"
+          ],
+          [
+            "#4767db",
+            "#ffffff"
+          ],
+          [
+            "#8454d4",
+            "#ffffff"
+          ],
+          [
+            "#c14596",
+            "#ffffff"
+          ],
+          [
+            "#637189",
+            "#ffffff"
+          ]
+        ],
+        "gitLanes": [
+          "#4767db",
+          "#3e9c58",
+          "#d9475d",
+          "#8454d4",
+          "#1f948c",
+          "#de7333",
+          "#c14596",
+          "#2e86c7",
+          "#b98618",
+          "#637189"
+        ],
+        "syntaxText": "#1f1f1f",
+        "syntaxKeyword": "#0000ff",
+        "syntaxType": "#1f6b82",
+        "syntaxString": "#a31515",
+        "syntaxNumber": "#06724a",
+        "syntaxComment": "#008000",
+        "syntaxFunction": "#795e26",
+        "syntaxDecorator": "#a500ce",
+        "syntaxProperty": "#001080",
+        "syntaxInterpolation": "#005fb8",
+        "syntaxVariable": "#001080",
+        "syntaxParameter": "#001080",
+        "syntaxConstant": "#1f6b82",
+        "syntaxNamespace": "#1f6b82",
+        "syntaxBuiltin": "#1f6b82",
+        "syntaxOperator": "#1f1f1f",
+        "syntaxTag": "#0000ff",
+        "syntaxAttribute": "#001080",
+        "syntaxEscape": "#06724a",
+        "syntaxMacro": "#a500ce",
+        "syntaxVariant": "#1f6b82",
+        "terminalFg": "#1f1f1f",
+        "terminalBg": "#ffffff",
+        "terminalCursor": "#000000",
+        "terminalCursorText": "#ffffff",
+        "terminalSelection": "#add6ff",
+        "terminalSelectionInactive": "#ededed",
+        "ansi": [
+          "#000000",
+          "#cd3131",
+          "#1a7f1a",
+          "#856a00",
+          "#0451a5",
+          "#bc05bc",
+          "#0598bc",
+          "#555555",
+          "#666666",
+          "#cd3131",
+          "#14a314",
+          "#b08600",
+          "#0451a5",
+          "#bc05bc",
+          "#0598bc",
+          "#a5a5a5"
+        ],
+        "tintedTab": false,
+        "tintedRows": true
+      }
+    },
+    {
+      "id": "vermilion",
+      "dark": false,
+      "names": {
+        "zh-CN": "朱砂",
+        "en-US": "Vermilion"
+      },
+      "palette": {
+        "dark": false,
+        "frameBg": "#eff2f5",
+        "sidebarBg": "#ffffff",
+        "editorBg": "#ffffff",
+        "popupBg": "#ffffff",
+        "tabFill": "#f5f5f5",
+        "tabEdge": "#e3e3e3",
+        "groupBg": "#f7f7f7",
+        "border": "#e8e8e8",
+        "popupBorder": "rgba(0, 0, 0, 0.08)",
+        "shadow": "rgba(0, 0, 0, 0.14)",
+        "tabDivider": "rgba(0, 0, 0, 0.1)",
+        "scrim": "rgba(0, 0, 0, 0.08)",
+        "scrimStrong": "rgba(0, 0, 0, 0.3)",
+        "text": "#1f2328",
+        "textMuted": "#656d76",
+        "textDim": "#8c959f",
+        "textOnAccent": "#ffffff",
+        "accent": "#0969da",
+        "accentFill": "#1f883d",
+        "error": "#cf222e",
+        "warning": "#9a6700",
+        "hover": "rgba(0, 0, 0, 0.045)",
+        "selected": "#dbece0",
+        "selectedInactive": "#ededed",
+        "selectedUnfocused": "#edf5ef",
+        "currentFile": "rgba(0, 0, 0, 0.07)",
+        "switchOff": "rgba(0, 0, 0, 0.14)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(0, 0, 0, 0.07)",
+        "folder": "#656d76",
+        "gutterText": "#8c959f",
+        "gutterTextCurrent": "#1f2328",
+        "currentLine": "rgba(0, 0, 0, 0.025)",
+        "selection": "#b6dcff",
+        "selectionInactive": "#dbe6f1",
+        "caret": "#000000",
+        "indentGuide": "rgba(0, 0, 0, 0.08)",
+        "indentGuideActive": "rgba(0, 0, 0, 0.24)",
+        "searchMatch": "rgba(245, 197, 66, 0.24)",
+        "searchCurrent": "rgba(255, 159, 28, 0.62)",
+        "searchRuler": "rgba(240, 140, 0, 0.85)",
+        "matchBrace": "rgba(0, 0, 0, 0.1)",
+        "occurrence": "rgba(9, 105, 218, 0.1)",
+        "occurrenceWrite": "rgba(9, 105, 218, 0.22)",
+        "scrollbar": "rgba(0, 0, 0, 0.18)",
+        "scrollbarActive": "rgba(0, 0, 0, 0.36)",
+        "rulerOccurrence": "rgba(0, 0, 0, 0.24)",
+        "rulerOccurrenceWrite": "rgba(9, 105, 218, 0.45)",
+        "rulerCaret": "rgba(0, 0, 0, 0.45)",
+        "dropTarget": "rgba(9, 105, 218, 0.1)",
+        "modifiedDot": "#1f2328",
+        "gitModified": "#0969da",
+        "gitAdded": "#1a7f37",
+        "gitDeleted": "#cf222e",
+        "gitConflict": "#bc4c00",
+        "gitUntracked": "#1a7f37",
+        "diffModified": {
+          "line": "#dfecfa",
+          "word": "#b8d3f4",
+          "head": "#c2daf6",
+          "edge": "#abccf2",
+          "mark": "#66a2e8"
+        },
+        "diffAdded": {
+          "line": "#e1eee5",
+          "word": "#bddac5",
+          "head": "#c6dfcd",
+          "edge": "#b1d3bb",
+          "mark": "#71b083"
+        },
+        "diffDeleted": {
+          "line": "#ecedee",
+          "word": "#d6d6d9",
+          "head": "#dbdcdf",
+          "edge": "#cecfd3",
+          "mark": "#e1767d"
+        },
+        "badges": [
+          [
+            "#d9475d",
+            "#ffffff"
+          ],
+          [
+            "#de7333",
+            "#ffffff"
+          ],
+          [
+            "#b98618",
+            "#ffffff"
+          ],
+          [
+            "#3e9c58",
+            "#ffffff"
+          ],
+          [
+            "#1f948c",
+            "#ffffff"
+          ],
+          [
+            "#2e86c7",
+            "#ffffff"
+          ],
+          [
+            "#4767db",
+            "#ffffff"
+          ],
+          [
+            "#8454d4",
+            "#ffffff"
+          ],
+          [
+            "#c14596",
+            "#ffffff"
+          ],
+          [
+            "#637189",
+            "#ffffff"
+          ]
+        ],
+        "gitLanes": [
+          "#4767db",
+          "#3e9c58",
+          "#d9475d",
+          "#8454d4",
+          "#1f948c",
+          "#de7333",
+          "#c14596",
+          "#2e86c7",
+          "#b98618",
+          "#637189"
+        ],
+        "syntaxText": "#1f2328",
+        "syntaxKeyword": "#c11f2a",
+        "syntaxType": "#953800",
+        "syntaxString": "#0a3069",
+        "syntaxNumber": "#0550ae",
+        "syntaxComment": "#6e7781",
+        "syntaxFunction": "#7547c9",
+        "syntaxDecorator": "#116329",
+        "syntaxProperty": "#0550ae",
+        "syntaxInterpolation": "#0a3069",
+        "syntaxVariable": "#0550ae",
+        "syntaxParameter": "#0550ae",
+        "syntaxConstant": "#953800",
+        "syntaxNamespace": "#953800",
+        "syntaxBuiltin": "#953800",
+        "syntaxOperator": "#1f2328",
+        "syntaxTag": "#c11f2a",
+        "syntaxAttribute": "#0550ae",
+        "syntaxEscape": "#0550ae",
+        "syntaxMacro": "#116329",
+        "syntaxVariant": "#953800",
+        "terminalFg": "#1f2328",
+        "terminalBg": "#ffffff",
+        "terminalCursor": "#000000",
+        "terminalCursorText": "#ffffff",
+        "terminalSelection": "#b6dcff",
+        "terminalSelectionInactive": "#ededed",
+        "ansi": [
+          "#24292f",
+          "#cf222e",
+          "#116329",
+          "#4d2d00",
+          "#0969da",
+          "#8250df",
+          "#1b7c83",
+          "#6e7781",
+          "#57606a",
+          "#a40e26",
+          "#1a7f37",
+          "#633c01",
+          "#218bff",
+          "#a475f9",
+          "#3192aa",
+          "#8c959f"
+        ],
+        "tintedTab": false,
+        "tintedRows": true
+      }
+    },
+    {
+      "id": "mist",
+      "dark": false,
+      "names": {
+        "zh-CN": "晨雾",
+        "en-US": "Morning Mist"
+      },
+      "palette": {
+        "dark": false,
+        "frameBg": "#e8e8e9",
+        "sidebarBg": "#fafafa",
+        "editorBg": "#fafafa",
+        "popupBg": "#ffffff",
+        "tabFill": "#f0f0f0",
+        "tabEdge": "#dfdfdf",
+        "groupBg": "#f3f3f3",
+        "border": "#e3e3e3",
+        "popupBorder": "rgba(0, 0, 0, 0.08)",
+        "shadow": "rgba(0, 0, 0, 0.14)",
+        "tabDivider": "rgba(0, 0, 0, 0.1)",
+        "scrim": "rgba(0, 0, 0, 0.08)",
+        "scrimStrong": "rgba(0, 0, 0, 0.3)",
+        "text": "#383a42",
+        "textMuted": "#696c77",
+        "textDim": "#a0a1a7",
+        "textOnAccent": "#ffffff",
+        "accent": "#4078f2",
+        "accentFill": "#4078f2",
+        "error": "#e45649",
+        "warning": "#c18401",
+        "hover": "rgba(0, 0, 0, 0.045)",
+        "selected": "#dce5f9",
+        "selectedInactive": "#e9e9e9",
+        "selectedUnfocused": "#ebf0f9",
+        "currentFile": "rgba(0, 0, 0, 0.07)",
+        "switchOff": "rgba(0, 0, 0, 0.14)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(0, 0, 0, 0.07)",
+        "folder": "#696c77",
+        "gutterText": "#9d9d9f",
+        "gutterTextCurrent": "#383a42",
+        "currentLine": "rgba(0, 0, 0, 0.025)",
+        "selection": "#e5e5e6",
+        "selectionInactive": "#e6e6e6",
+        "caret": "#000000",
+        "indentGuide": "rgba(0, 0, 0, 0.08)",
+        "indentGuideActive": "rgba(0, 0, 0, 0.24)",
+        "searchMatch": "rgba(245, 197, 66, 0.24)",
+        "searchCurrent": "rgba(255, 159, 28, 0.62)",
+        "searchRuler": "rgba(240, 140, 0, 0.85)",
+        "matchBrace": "rgba(0, 0, 0, 0.1)",
+        "occurrence": "rgba(64, 120, 242, 0.1)",
+        "occurrenceWrite": "rgba(64, 120, 242, 0.22)",
+        "scrollbar": "rgba(0, 0, 0, 0.18)",
+        "scrollbarActive": "rgba(0, 0, 0, 0.36)",
+        "rulerOccurrence": "rgba(0, 0, 0, 0.24)",
+        "rulerOccurrenceWrite": "rgba(64, 120, 242, 0.45)",
+        "rulerCaret": "rgba(0, 0, 0, 0.45)",
+        "dropTarget": "rgba(64, 120, 242, 0.1)",
+        "modifiedDot": "#383a42",
+        "gitModified": "#4078f2",
+        "gitAdded": "#50a14f",
+        "gitDeleted": "#e45649",
+        "gitConflict": "#c18401",
+        "gitUntracked": "#50a14f",
+        "diffModified": {
+          "line": "#e2e9f9",
+          "word": "#c4d4f8",
+          "head": "#cbdaf8",
+          "edge": "#bbcef7",
+          "mark": "#87a9f5"
+        },
+        "diffAdded": {
+          "line": "#e4eee4",
+          "word": "#c9e0c8",
+          "head": "#d0e4cf",
+          "edge": "#c0dcc0",
+          "mark": "#91c390"
+        },
+        "diffDeleted": {
+          "line": "#e8e8ea",
+          "word": "#d2d3d6",
+          "head": "#d8d8db",
+          "edge": "#cbccd0",
+          "mark": "#ec948c"
+        },
+        "badges": [
+          [
+            "#d9475d",
+            "#ffffff"
+          ],
+          [
+            "#de7333",
+            "#ffffff"
+          ],
+          [
+            "#b98618",
+            "#ffffff"
+          ],
+          [
+            "#3e9c58",
+            "#ffffff"
+          ],
+          [
+            "#1f948c",
+            "#ffffff"
+          ],
+          [
+            "#2e86c7",
+            "#ffffff"
+          ],
+          [
+            "#4767db",
+            "#ffffff"
+          ],
+          [
+            "#8454d4",
+            "#ffffff"
+          ],
+          [
+            "#c14596",
+            "#ffffff"
+          ],
+          [
+            "#637189",
+            "#ffffff"
+          ]
+        ],
+        "gitLanes": [
+          "#4767db",
+          "#3e9c58",
+          "#d9475d",
+          "#8454d4",
+          "#1f948c",
+          "#de7333",
+          "#c14596",
+          "#2e86c7",
+          "#b98618",
+          "#637189"
+        ],
+        "syntaxText": "#383a42",
+        "syntaxKeyword": "#a325a1",
+        "syntaxType": "#825800",
+        "syntaxString": "#336c33",
+        "syntaxNumber": "#9a4900",
+        "syntaxComment": "#737378",
+        "syntaxFunction": "#2f5bbb",
+        "syntaxDecorator": "#016693",
+        "syntaxProperty": "#a73d33",
+        "syntaxInterpolation": "#2f5bbb",
+        "syntaxVariable": "#a73d33",
+        "syntaxParameter": "#a73d33",
+        "syntaxConstant": "#825800",
+        "syntaxNamespace": "#825800",
+        "syntaxBuiltin": "#825800",
+        "syntaxOperator": "#383a42",
+        "syntaxTag": "#a325a1",
+        "syntaxAttribute": "#a73d33",
+        "syntaxEscape": "#9a4900",
+        "syntaxMacro": "#016693",
+        "syntaxVariant": "#825800",
+        "terminalFg": "#383a42",
+        "terminalBg": "#fafafa",
+        "terminalCursor": "#000000",
+        "terminalCursorText": "#fafafa",
+        "terminalSelection": "#e5e5e6",
+        "terminalSelectionInactive": "#e9e9e9",
+        "ansi": [
+          "#383a42",
+          "#e45649",
+          "#50a14f",
+          "#c18401",
+          "#4078f2",
+          "#a626a4",
+          "#0184bc",
+          "#696c77",
+          "#80838c",
+          "#ca1243",
+          "#3e953a",
+          "#986801",
+          "#2f5bbb",
+          "#8b2a8a",
+          "#016693",
+          "#c8c8ca"
+        ],
+        "tintedTab": false,
+        "tintedRows": true
+      }
+    },
+    {
+      "id": "veil-snow",
+      "dark": false,
+      "names": {
+        "zh-CN": "雪幕",
+        "en-US": "Snow Veil"
+      },
+      "palette": {
+        "dark": false,
+        "frameBg": "#edeff2",
+        "sidebarBg": "#fcfcfd",
+        "editorBg": "#fcfcfd",
+        "popupBg": "#ffffff",
+        "tabFill": "#e5ebf5",
+        "tabEdge": "#96add7",
+        "groupBg": "#f4f4f5",
+        "border": "#e5e5e6",
+        "popupBorder": "rgba(0, 0, 0, 0.08)",
+        "shadow": "rgba(0, 0, 0, 0.14)",
+        "tabDivider": "rgba(0, 0, 0, 0.1)",
+        "scrim": "rgba(0, 0, 0, 0.08)",
+        "scrimStrong": "rgba(0, 0, 0, 0.3)",
+        "text": "#14171c",
+        "textMuted": "#4c5462",
+        "textDim": "#717986",
+        "textOnAccent": "#ffffff",
+        "accent": "#194da8",
+        "accentFill": "#194da8",
+        "error": "#831c16",
+        "warning": "#5e3d00",
+        "hover": "rgba(0, 0, 0, 0.045)",
+        "selected": "#d8e0ef",
+        "selectedInactive": "#eaeaeb",
+        "selectedUnfocused": "#eaeef6",
+        "currentFile": "rgba(0, 0, 0, 0.07)",
+        "switchOff": "rgba(0, 0, 0, 0.14)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(0, 0, 0, 0.07)",
+        "folder": "#4c5462",
+        "gutterText": "#737883",
+        "gutterTextCurrent": "#2c323c",
+        "currentLine": "rgba(0, 0, 0, 0.025)",
+        "selection": "#c4d8f7",
+        "selectionInactive": "#dde3ed",
+        "caret": "#000000",
+        "indentGuide": "rgba(0, 0, 0, 0.08)",
+        "indentGuideActive": "rgba(0, 0, 0, 0.24)",
+        "searchMatch": "rgba(245, 197, 66, 0.24)",
+        "searchCurrent": "rgba(255, 159, 28, 0.62)",
+        "searchRuler": "rgba(240, 140, 0, 0.85)",
+        "matchBrace": "rgba(0, 0, 0, 0.1)",
+        "occurrence": "rgba(25, 77, 168, 0.1)",
+        "occurrenceWrite": "rgba(25, 77, 168, 0.22)",
+        "scrollbar": "rgba(0, 0, 0, 0.18)",
+        "scrollbarActive": "rgba(0, 0, 0, 0.36)",
+        "rulerOccurrence": "rgba(0, 0, 0, 0.24)",
+        "rulerOccurrenceWrite": "rgba(25, 77, 168, 0.45)",
+        "rulerCaret": "rgba(0, 0, 0, 0.45)",
+        "dropTarget": "rgba(25, 77, 168, 0.1)",
+        "modifiedDot": "#14171c",
+        "gitModified": "#194da8",
+        "gitAdded": "#0f5d3e",
+        "gitDeleted": "#942d19",
+        "gitConflict": "#84288f",
+        "gitUntracked": "#0f5d3e",
+        "diffModified": {
+          "line": "#dee5f2",
+          "word": "#bac9e4",
+          "head": "#c3d0e8",
+          "edge": "#afc1e0",
+          "mark": "#6f90c8"
+        },
+        "diffAdded": {
+          "line": "#dde7e4",
+          "word": "#b7cec6",
+          "head": "#c1d4cd",
+          "edge": "#abc6bc",
+          "mark": "#699987"
+        },
+        "diffDeleted": {
+          "line": "#eaeaec",
+          "word": "#d3d4d8",
+          "head": "#d9dadd",
+          "edge": "#cccdd1",
+          "mark": "#bc7c70"
+        },
+        "badges": [
+          [
+            "#d9475d",
+            "#ffffff"
+          ],
+          [
+            "#de7333",
+            "#ffffff"
+          ],
+          [
+            "#b98618",
+            "#ffffff"
+          ],
+          [
+            "#3e9c58",
+            "#ffffff"
+          ],
+          [
+            "#1f948c",
+            "#ffffff"
+          ],
+          [
+            "#2e86c7",
+            "#ffffff"
+          ],
+          [
+            "#4767db",
+            "#ffffff"
+          ],
+          [
+            "#8454d4",
+            "#ffffff"
+          ],
+          [
+            "#c14596",
+            "#ffffff"
+          ],
+          [
+            "#637189",
+            "#ffffff"
+          ]
+        ],
+        "gitLanes": [
+          "#4767db",
+          "#3e9c58",
+          "#d9475d",
+          "#8454d4",
+          "#1f948c",
+          "#de7333",
+          "#c14596",
+          "#2e86c7",
+          "#b98618",
+          "#637189"
+        ],
+        "syntaxText": "#14171c",
+        "syntaxKeyword": "#70310a",
+        "syntaxType": "#064b4e",
+        "syntaxString": "#164d2a",
+        "syntaxNumber": "#602e76",
+        "syntaxComment": "#565e6b",
+        "syntaxFunction": "#14408a",
+        "syntaxDecorator": "#574000",
+        "syntaxProperty": "#792441",
+        "syntaxInterpolation": "#14408a",
+        "syntaxVariable": "#792441",
+        "syntaxParameter": "#792441",
+        "syntaxConstant": "#064b4e",
+        "syntaxNamespace": "#064b4e",
+        "syntaxBuiltin": "#064b4e",
+        "syntaxOperator": "#14171c",
+        "syntaxTag": "#70310a",
+        "syntaxAttribute": "#792441",
+        "syntaxEscape": "#602e76",
+        "syntaxMacro": "#574000",
+        "syntaxVariant": "#064b4e",
+        "terminalFg": "#14171c",
+        "terminalBg": "#fcfcfd",
+        "terminalCursor": "#000000",
+        "terminalCursorText": "#fcfcfd",
+        "terminalSelection": "#c4d8f7",
+        "terminalSelectionInactive": "#eaeaeb",
+        "ansi": [
+          "#14171c",
+          "#942d19",
+          "#164d2a",
+          "#574000",
+          "#14408a",
+          "#602e76",
+          "#064b4e",
+          "#565e6b",
+          "#4c5462",
+          "#b3261e",
+          "#1e6b3a",
+          "#7a5a00",
+          "#1a56b8",
+          "#7a3a96",
+          "#08676b",
+          "#b4b9c2"
+        ],
+        "tintedTab": true,
+        "tintedRows": true
+      }
+    },
+    {
+      "id": "veil-linen",
+      "dark": false,
+      "names": {
+        "zh-CN": "纱幕",
+        "en-US": "Linen Veil"
+      },
+      "palette": {
+        "dark": false,
+        "frameBg": "#f0ece4",
+        "sidebarBg": "#fdfbf7",
+        "editorBg": "#fdfbf7",
+        "popupBg": "#ffffff",
+        "tabFill": "#f0e9df",
+        "tabEdge": "#c3a88b",
+        "groupBg": "#f5f3f0",
+        "border": "#e6e4e1",
+        "popupBorder": "rgba(0, 0, 0, 0.08)",
+        "shadow": "rgba(0, 0, 0, 0.14)",
+        "tabDivider": "rgba(0, 0, 0, 0.1)",
+        "scrim": "rgba(0, 0, 0, 0.08)",
+        "scrimStrong": "rgba(0, 0, 0, 0.3)",
+        "text": "#1c1814",
+        "textMuted": "#574e42",
+        "textDim": "#7d7365",
+        "textOnAccent": "#ffffff",
+        "accent": "#7c4307",
+        "accentFill": "#7c4307",
+        "error": "#801f16",
+        "warning": "#5e3d00",
+        "hover": "rgba(0, 0, 0, 0.045)",
+        "selected": "#e8ded1",
+        "selectedInactive": "#ebe9e6",
+        "selectedUnfocused": "#f3ece4",
+        "currentFile": "rgba(0, 0, 0, 0.07)",
+        "switchOff": "rgba(0, 0, 0, 0.14)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(0, 0, 0, 0.07)",
+        "folder": "#574e42",
+        "gutterText": "#80786b",
+        "gutterTextCurrent": "#362f27",
+        "currentLine": "rgba(0, 0, 0, 0.025)",
+        "selection": "#f0ddbf",
+        "selectionInactive": "#ebe4d8",
+        "caret": "#000000",
+        "indentGuide": "rgba(0, 0, 0, 0.08)",
+        "indentGuideActive": "rgba(0, 0, 0, 0.24)",
+        "searchMatch": "rgba(245, 197, 66, 0.24)",
+        "searchCurrent": "rgba(255, 159, 28, 0.62)",
+        "searchRuler": "rgba(240, 140, 0, 0.85)",
+        "matchBrace": "rgba(0, 0, 0, 0.1)",
+        "occurrence": "rgba(124, 67, 7, 0.1)",
+        "occurrenceWrite": "rgba(124, 67, 7, 0.22)",
+        "scrollbar": "rgba(0, 0, 0, 0.18)",
+        "scrollbarActive": "rgba(0, 0, 0, 0.36)",
+        "rulerOccurrence": "rgba(0, 0, 0, 0.24)",
+        "rulerOccurrenceWrite": "rgba(124, 67, 7, 0.45)",
+        "rulerCaret": "rgba(0, 0, 0, 0.45)",
+        "dropTarget": "rgba(124, 67, 7, 0.1)",
+        "modifiedDot": "#1c1814",
+        "gitModified": "#225097",
+        "gitAdded": "#305c26",
+        "gitDeleted": "#90321c",
+        "gitConflict": "#82317c",
+        "gitUntracked": "#305c26",
+        "diffModified": {
+          "line": "#e1e5eb",
+          "word": "#bdc9db",
+          "head": "#c6d0df",
+          "edge": "#b3c1d6",
+          "mark": "#7591bb"
+        },
+        "diffAdded": {
+          "line": "#e2e6dc",
+          "word": "#c2cdba",
+          "head": "#cad3c3",
+          "edge": "#b7c5b0",
+          "mark": "#7e9875"
+        },
+        "diffDeleted": {
+          "line": "#ebe9e7",
+          "word": "#d4d4d4",
+          "head": "#dad9d9",
+          "edge": "#cdcdce",
+          "mark": "#b97e6f"
+        },
+        "badges": [
+          [
+            "#d9475d",
+            "#ffffff"
+          ],
+          [
+            "#de7333",
+            "#ffffff"
+          ],
+          [
+            "#b98618",
+            "#ffffff"
+          ],
+          [
+            "#3e9c58",
+            "#ffffff"
+          ],
+          [
+            "#1f948c",
+            "#ffffff"
+          ],
+          [
+            "#2e86c7",
+            "#ffffff"
+          ],
+          [
+            "#4767db",
+            "#ffffff"
+          ],
+          [
+            "#8454d4",
+            "#ffffff"
+          ],
+          [
+            "#c14596",
+            "#ffffff"
+          ],
+          [
+            "#637189",
+            "#ffffff"
+          ]
+        ],
+        "gitLanes": [
+          "#4767db",
+          "#3e9c58",
+          "#d9475d",
+          "#8454d4",
+          "#1f948c",
+          "#de7333",
+          "#c14596",
+          "#2e86c7",
+          "#b98618",
+          "#637189"
+        ],
+        "syntaxText": "#1c1814",
+        "syntaxKeyword": "#742d0b",
+        "syntaxType": "#164b48",
+        "syntaxString": "#334a13",
+        "syntaxNumber": "#6a2d5c",
+        "syntaxComment": "#655c4f",
+        "syntaxFunction": "#5c3e00",
+        "syntaxDecorator": "#1f437b",
+        "syntaxProperty": "#7b2435",
+        "syntaxInterpolation": "#5c3e00",
+        "syntaxVariable": "#7b2435",
+        "syntaxParameter": "#7b2435",
+        "syntaxConstant": "#164b48",
+        "syntaxNamespace": "#164b48",
+        "syntaxBuiltin": "#164b48",
+        "syntaxOperator": "#1c1814",
+        "syntaxTag": "#742d0b",
+        "syntaxAttribute": "#7b2435",
+        "syntaxEscape": "#6a2d5c",
+        "syntaxMacro": "#1f437b",
+        "syntaxVariant": "#164b48",
+        "terminalFg": "#1c1814",
+        "terminalBg": "#fdfbf7",
+        "terminalCursor": "#000000",
+        "terminalCursorText": "#fdfbf7",
+        "terminalSelection": "#f0ddbf",
+        "terminalSelectionInactive": "#ebe9e6",
+        "ansi": [
+          "#1c1814",
+          "#90321c",
+          "#334a13",
+          "#5c3e00",
+          "#1f437b",
+          "#6a2d5c",
+          "#164b48",
+          "#655c4f",
+          "#574e42",
+          "#b02a1e",
+          "#4a6b1c",
+          "#7a5200",
+          "#2a5ca8",
+          "#8a3a78",
+          "#1f6a66",
+          "#bdb5a8"
+        ],
+        "tintedTab": true,
+        "tintedRows": true
+      }
+    },
+    {
+      "id": "winc-night",
+      "dark": true,
+      "names": {
+        "zh-CN": "Winc 夜航",
+        "en-US": "Winc Night Flight"
+      },
+      "palette": {
+        "dark": true,
+        "frameBg": "#15171c",
+        "sidebarBg": "#1b1e24",
+        "editorBg": "#1b1e24",
+        "popupBg": "#23272e",
+        "tabFill": "#23314a",
+        "tabEdge": "#2f4f84",
+        "groupBg": "#23262c",
+        "border": "#2b2e33",
+        "popupBorder": "rgba(255, 255, 255, 0.09)",
+        "shadow": "rgba(0, 0, 0, 0.5)",
+        "tabDivider": "rgba(255, 255, 255, 0.08)",
+        "scrim": "rgba(0, 0, 0, 0.4)",
+        "scrimStrong": "rgba(0, 0, 0, 0.5)",
+        "text": "#d4d8df",
+        "textMuted": "#959ca8",
+        "textDim": "#656c78",
+        "textOnAccent": "#ffffff",
+        "accent": "#78aef2",
+        "accentFill": "#3d6fc4",
+        "error": "#f07f7f",
+        "warning": "#e2ba6a",
+        "hover": "rgba(255, 255, 255, 0.05)",
+        "selected": "#263857",
+        "selectedInactive": "#36393e",
+        "selectedUnfocused": "#202b3e",
+        "currentFile": "rgba(255, 255, 255, 0.08)",
+        "switchOff": "rgba(255, 255, 255, 0.16)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(255, 255, 255, 0.06)",
+        "folder": "#959ca8",
+        "gutterText": "#4e5562",
+        "gutterTextCurrent": "#a9b0bc",
+        "currentLine": "rgba(255, 255, 255, 0.03)",
+        "selection": "#2c4468",
+        "selectionInactive": "#333c4b",
+        "caret": "#e5e8ec",
+        "indentGuide": "rgba(255, 255, 255, 0.07)",
+        "indentGuideActive": "rgba(255, 255, 255, 0.2)",
+        "searchMatch": "rgba(232, 179, 74, 0.18)",
+        "searchCurrent": "rgba(255, 159, 28, 0.5)",
+        "searchRuler": "rgba(255, 167, 38, 0.88)",
+        "matchBrace": "rgba(255, 255, 255, 0.12)",
+        "occurrence": "rgba(120, 174, 242, 0.14)",
+        "occurrenceWrite": "rgba(120, 174, 242, 0.28)",
+        "scrollbar": "rgba(255, 255, 255, 0.16)",
+        "scrollbarActive": "rgba(255, 255, 255, 0.32)",
+        "rulerOccurrence": "rgba(255, 255, 255, 0.34)",
+        "rulerOccurrenceWrite": "rgba(120, 174, 242, 0.55)",
+        "rulerCaret": "rgba(255, 255, 255, 0.55)",
+        "dropTarget": "rgba(120, 174, 242, 0.14)",
+        "modifiedDot": "#d4d8df",
+        "gitModified": "#72a7ec",
+        "gitAdded": "#5fbfa0",
+        "gitDeleted": "#eb7f6c",
+        "gitConflict": "#d898e0",
+        "gitUntracked": "#eb91a7",
+        "diffModified": {
+          "line": "#293444",
+          "word": "#364862",
+          "head": "#354760",
+          "edge": "#3c5270",
+          "mark": "#5a81b4"
+        },
+        "diffAdded": {
+          "line": "#263838",
+          "word": "#30504a",
+          "head": "#2f4e49",
+          "edge": "#355b53",
+          "mark": "#4c927d"
+        },
+        "diffDeleted": {
+          "line": "#303339",
+          "word": "#43474d",
+          "head": "#42454c",
+          "edge": "#4c5056",
+          "mark": "#b16458"
+        },
+        "badges": [
+          [
+            "#f2949f",
+            "#1a1b1f"
+          ],
+          [
+            "#f5b07e",
+            "#1a1b1f"
+          ],
+          [
+            "#ebcb72",
+            "#1a1b1f"
+          ],
+          [
+            "#9ad3a2",
+            "#1a1b1f"
+          ],
+          [
+            "#7dd3cb",
+            "#1a1b1f"
+          ],
+          [
+            "#86c5ee",
+            "#1a1b1f"
+          ],
+          [
+            "#9fb4f7",
+            "#1a1b1f"
+          ],
+          [
+            "#c4a8f2",
+            "#1a1b1f"
+          ],
+          [
+            "#eba0d2",
+            "#1a1b1f"
+          ],
+          [
+            "#b6bfcc",
+            "#1a1b1f"
+          ]
+        ],
+        "gitLanes": [
+          "#9fb4f7",
+          "#9ad3a2",
+          "#f2949f",
+          "#c4a8f2",
+          "#7dd3cb",
+          "#f5b07e",
+          "#eba0d2",
+          "#86c5ee",
+          "#ebcb72",
+          "#b6bfcc"
+        ],
+        "syntaxText": "#d4d8df",
+        "syntaxKeyword": "#d7915c",
+        "syntaxType": "#6ddad6",
+        "syntaxString": "#75b18b",
+        "syntaxNumber": "#c28ec4",
+        "syntaxComment": "#7f8796",
+        "syntaxFunction": "#6fb7f0",
+        "syntaxDecorator": "#e4cf7a",
+        "syntaxProperty": "#f9aeb9",
+        "syntaxInterpolation": "#78aef2",
+        "syntaxVariable": "#f9aeb9",
+        "syntaxParameter": "#f9aeb9",
+        "syntaxConstant": "#6ddad6",
+        "syntaxNamespace": "#6ddad6",
+        "syntaxBuiltin": "#6ddad6",
+        "syntaxOperator": "#d4d8df",
+        "syntaxTag": "#d7915c",
+        "syntaxAttribute": "#f9aeb9",
+        "syntaxEscape": "#c28ec4",
+        "syntaxMacro": "#e4cf7a",
+        "syntaxVariant": "#6ddad6",
+        "terminalFg": "#d4d8df",
+        "terminalBg": "#1b1e24",
+        "terminalCursor": "#e5e8ec",
+        "terminalCursorText": "#1b1e24",
+        "terminalSelection": "#2c4468",
+        "terminalSelectionInactive": "#36393e",
+        "ansi": [
+          "#2a2e36",
+          "#ec7a7a",
+          "#8ec48a",
+          "#ddbb6e",
+          "#6fa6ee",
+          "#c890d0",
+          "#5fc6c2",
+          "#c9ced6",
+          "#6b7280",
+          "#f59a98",
+          "#a6d6a0",
+          "#ebcd88",
+          "#91bcf5",
+          "#daaae0",
+          "#80dad6",
+          "#eef0f4"
+        ],
+        "tintedTab": true,
+        "tintedRows": true
+      }
+    },
+    {
+      "id": "winc-slate",
+      "dark": true,
+      "names": {
+        "zh-CN": "Winc 远山",
+        "en-US": "Winc Distant Hills"
+      },
+      "palette": {
+        "dark": true,
+        "frameBg": "#1e2127",
+        "sidebarBg": "#252930",
+        "editorBg": "#252930",
+        "popupBg": "#2c3038",
+        "tabFill": "#2c3b53",
+        "tabEdge": "#385588",
+        "groupBg": "#2d3037",
+        "border": "#34383e",
+        "popupBorder": "rgba(255, 255, 255, 0.09)",
+        "shadow": "rgba(0, 0, 0, 0.5)",
+        "tabDivider": "rgba(255, 255, 255, 0.08)",
+        "scrim": "rgba(0, 0, 0, 0.4)",
+        "scrimStrong": "rgba(0, 0, 0, 0.5)",
+        "text": "#ced3db",
+        "textMuted": "#99a0ac",
+        "textDim": "#6c7380",
+        "textOnAccent": "#ffffff",
+        "accent": "#7db2f2",
+        "accentFill": "#4472c2",
+        "error": "#f08585",
+        "warning": "#e2bd70",
+        "hover": "rgba(255, 255, 255, 0.05)",
+        "selected": "#2f405f",
+        "selectedInactive": "#3f4349",
+        "selectedUnfocused": "#2a3547",
+        "currentFile": "rgba(255, 255, 255, 0.08)",
+        "switchOff": "rgba(255, 255, 255, 0.16)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(255, 255, 255, 0.06)",
+        "folder": "#99a0ac",
+        "gutterText": "#575e6b",
+        "gutterTextCurrent": "#adb4bf",
+        "currentLine": "rgba(255, 255, 255, 0.03)",
+        "selection": "#35496b",
+        "selectionInactive": "#3c4553",
+        "caret": "#e2e5e9",
+        "indentGuide": "rgba(255, 255, 255, 0.07)",
+        "indentGuideActive": "rgba(255, 255, 255, 0.2)",
+        "searchMatch": "rgba(232, 179, 74, 0.18)",
+        "searchCurrent": "rgba(255, 159, 28, 0.5)",
+        "searchRuler": "rgba(255, 167, 38, 0.88)",
+        "matchBrace": "rgba(255, 255, 255, 0.12)",
+        "occurrence": "rgba(125, 178, 242, 0.14)",
+        "occurrenceWrite": "rgba(125, 178, 242, 0.28)",
+        "scrollbar": "rgba(255, 255, 255, 0.16)",
+        "scrollbarActive": "rgba(255, 255, 255, 0.32)",
+        "rulerOccurrence": "rgba(255, 255, 255, 0.34)",
+        "rulerOccurrenceWrite": "rgba(125, 178, 242, 0.55)",
+        "rulerCaret": "rgba(255, 255, 255, 0.55)",
+        "dropTarget": "rgba(125, 178, 242, 0.14)",
+        "modifiedDot": "#ced3db",
+        "gitModified": "#78abec",
+        "gitAdded": "#66c2a5",
+        "gitDeleted": "#ec8573",
+        "gitConflict": "#da9de2",
+        "gitUntracked": "#ef98ab",
+        "diffModified": {
+          "line": "#323e4e",
+          "word": "#3f516a",
+          "head": "#3e5068",
+          "edge": "#455a77",
+          "mark": "#6187b7"
+        },
+        "diffAdded": {
+          "line": "#2f4143",
+          "word": "#395854",
+          "head": "#395753",
+          "edge": "#3e635c",
+          "mark": "#549784"
+        },
+        "diffDeleted": {
+          "line": "#383c43",
+          "word": "#4a4e55",
+          "head": "#494d54",
+          "edge": "#53575e",
+          "mark": "#b46b60"
+        },
+        "badges": [
+          [
+            "#f2949f",
+            "#1a1b1f"
+          ],
+          [
+            "#f5b07e",
+            "#1a1b1f"
+          ],
+          [
+            "#ebcb72",
+            "#1a1b1f"
+          ],
+          [
+            "#9ad3a2",
+            "#1a1b1f"
+          ],
+          [
+            "#7dd3cb",
+            "#1a1b1f"
+          ],
+          [
+            "#86c5ee",
+            "#1a1b1f"
+          ],
+          [
+            "#9fb4f7",
+            "#1a1b1f"
+          ],
+          [
+            "#c4a8f2",
+            "#1a1b1f"
+          ],
+          [
+            "#eba0d2",
+            "#1a1b1f"
+          ],
+          [
+            "#b6bfcc",
+            "#1a1b1f"
+          ]
+        ],
+        "gitLanes": [
+          "#9fb4f7",
+          "#9ad3a2",
+          "#f2949f",
+          "#c4a8f2",
+          "#7dd3cb",
+          "#f5b07e",
+          "#eba0d2",
+          "#86c5ee",
+          "#ebcb72",
+          "#b6bfcc"
+        ],
+        "syntaxText": "#ced3db",
+        "syntaxKeyword": "#db9763",
+        "syntaxType": "#72dcd8",
+        "syntaxString": "#7db892",
+        "syntaxNumber": "#c895ca",
+        "syntaxComment": "#8a92a0",
+        "syntaxFunction": "#76bcf2",
+        "syntaxDecorator": "#e6d282",
+        "syntaxProperty": "#f9b3be",
+        "syntaxInterpolation": "#9ecbff",
+        "syntaxVariable": "#f9b3be",
+        "syntaxParameter": "#f9b3be",
+        "syntaxConstant": "#72dcd8",
+        "syntaxNamespace": "#72dcd8",
+        "syntaxBuiltin": "#72dcd8",
+        "syntaxOperator": "#ced3db",
+        "syntaxTag": "#db9763",
+        "syntaxAttribute": "#f9b3be",
+        "syntaxEscape": "#c895ca",
+        "syntaxMacro": "#e6d282",
+        "syntaxVariant": "#72dcd8",
+        "terminalFg": "#ced3db",
+        "terminalBg": "#252930",
+        "terminalCursor": "#e2e5e9",
+        "terminalCursorText": "#252930",
+        "terminalSelection": "#35496b",
+        "terminalSelectionInactive": "#3f4349",
+        "ansi": [
+          "#343943",
+          "#ee8080",
+          "#93c88f",
+          "#dfbf74",
+          "#76abee",
+          "#cc96d4",
+          "#66cac6",
+          "#ced3db",
+          "#767d8a",
+          "#f6a09e",
+          "#abd9a5",
+          "#ecd08e",
+          "#97c0f5",
+          "#dcafe2",
+          "#86dcd8",
+          "#f0f2f5"
+        ],
+        "tintedTab": true,
+        "tintedRows": true
+      }
+    },
+    {
+      "id": "ink",
+      "dark": true,
+      "names": {
+        "zh-CN": "墨蓝",
+        "en-US": "Ink Blue"
+      },
+      "palette": {
+        "dark": true,
+        "frameBg": "#101114",
+        "sidebarBg": "#181a1e",
+        "editorBg": "#181a1e",
+        "popupBg": "#212328",
+        "tabFill": "#1f3050",
+        "tabEdge": "#29509c",
+        "groupBg": "#202226",
+        "border": "#282a2e",
+        "popupBorder": "rgba(255, 255, 255, 0.09)",
+        "shadow": "rgba(0, 0, 0, 0.5)",
+        "tabDivider": "rgba(255, 255, 255, 0.08)",
+        "scrim": "rgba(0, 0, 0, 0.4)",
+        "scrimStrong": "rgba(0, 0, 0, 0.5)",
+        "text": "#dfe1e5",
+        "textMuted": "#8c9098",
+        "textDim": "#5f636b",
+        "textOnAccent": "#ffffff",
+        "accent": "#548af7",
+        "accentFill": "#3574f0",
+        "error": "#f75464",
+        "warning": "#f2c55c",
+        "hover": "rgba(255, 255, 255, 0.05)",
+        "selected": "#213761",
+        "selectedInactive": "#343539",
+        "selectedUnfocused": "#1d2840",
+        "currentFile": "rgba(255, 255, 255, 0.08)",
+        "switchOff": "rgba(255, 255, 255, 0.16)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(255, 255, 255, 0.06)",
+        "folder": "#8c9098",
+        "gutterText": "#4b5059",
+        "gutterTextCurrent": "#a1a3ab",
+        "currentLine": "rgba(255, 255, 255, 0.03)",
+        "selection": "#214283",
+        "selectionInactive": "#2e394f",
+        "caret": "#ecedef",
+        "indentGuide": "rgba(255, 255, 255, 0.07)",
+        "indentGuideActive": "rgba(255, 255, 255, 0.2)",
+        "searchMatch": "rgba(232, 179, 74, 0.18)",
+        "searchCurrent": "rgba(255, 159, 28, 0.5)",
+        "searchRuler": "rgba(255, 167, 38, 0.88)",
+        "matchBrace": "rgba(255, 255, 255, 0.12)",
+        "occurrence": "rgba(84, 138, 247, 0.14)",
+        "occurrenceWrite": "rgba(84, 138, 247, 0.28)",
+        "scrollbar": "rgba(255, 255, 255, 0.16)",
+        "scrollbarActive": "rgba(255, 255, 255, 0.32)",
+        "rulerOccurrence": "rgba(255, 255, 255, 0.34)",
+        "rulerOccurrenceWrite": "rgba(84, 138, 247, 0.55)",
+        "rulerCaret": "rgba(255, 255, 255, 0.55)",
+        "dropTarget": "rgba(84, 138, 247, 0.14)",
+        "modifiedDot": "#dfe1e5",
+        "gitModified": "#6c9fe8",
+        "gitAdded": "#73bd79",
+        "gitDeleted": "#868a91",
+        "gitConflict": "#e06c75",
+        "gitUntracked": "#73bd79",
+        "diffModified": {
+          "line": "#252f3e",
+          "word": "#32435d",
+          "head": "#31425b",
+          "edge": "#384d6b",
+          "mark": "#547aaf"
+        },
+        "diffAdded": {
+          "line": "#27342d",
+          "word": "#344d3a",
+          "head": "#334b39",
+          "edge": "#3b5841",
+          "mark": "#5a8f60"
+        },
+        "diffDeleted": {
+          "line": "#2d3034",
+          "word": "#414449",
+          "head": "#404247",
+          "edge": "#4b4d52",
+          "mark": "#676b71"
+        },
+        "badges": [
+          [
+            "#f2949f",
+            "#1a1b1f"
+          ],
+          [
+            "#f5b07e",
+            "#1a1b1f"
+          ],
+          [
+            "#ebcb72",
+            "#1a1b1f"
+          ],
+          [
+            "#9ad3a2",
+            "#1a1b1f"
+          ],
+          [
+            "#7dd3cb",
+            "#1a1b1f"
+          ],
+          [
+            "#86c5ee",
+            "#1a1b1f"
+          ],
+          [
+            "#9fb4f7",
+            "#1a1b1f"
+          ],
+          [
+            "#c4a8f2",
+            "#1a1b1f"
+          ],
+          [
+            "#eba0d2",
+            "#1a1b1f"
+          ],
+          [
+            "#b6bfcc",
+            "#1a1b1f"
+          ]
+        ],
+        "gitLanes": [
+          "#9fb4f7",
+          "#9ad3a2",
+          "#f2949f",
+          "#c4a8f2",
+          "#7dd3cb",
+          "#f5b07e",
+          "#eba0d2",
+          "#86c5ee",
+          "#ebcb72",
+          "#b6bfcc"
+        ],
+        "syntaxText": "#bcbec4",
+        "syntaxKeyword": "#cf8e6d",
+        "syntaxType": "#c77dbb",
+        "syntaxString": "#6aab73",
+        "syntaxNumber": "#2aacb8",
+        "syntaxComment": "#7a7e85",
+        "syntaxFunction": "#56a8f5",
+        "syntaxDecorator": "#b3ae60",
+        "syntaxProperty": "#c77dbb",
+        "syntaxInterpolation": "#548af7",
+        "syntaxVariable": "#c77dbb",
+        "syntaxParameter": "#c77dbb",
+        "syntaxConstant": "#c77dbb",
+        "syntaxNamespace": "#c77dbb",
+        "syntaxBuiltin": "#c77dbb",
+        "syntaxOperator": "#bcbec4",
+        "syntaxTag": "#cf8e6d",
+        "syntaxAttribute": "#c77dbb",
+        "syntaxEscape": "#2aacb8",
+        "syntaxMacro": "#b3ae60",
+        "syntaxVariant": "#c77dbb",
+        "terminalFg": "#bcbec4",
+        "terminalBg": "#181a1e",
+        "terminalCursor": "#ecedef",
+        "terminalCursorText": "#181a1e",
+        "terminalSelection": "#214283",
+        "terminalSelectionInactive": "#343539",
+        "ansi": [
+          "#2b2d30",
+          "#f75464",
+          "#5fb865",
+          "#d6ae58",
+          "#548af7",
+          "#c77dbb",
+          "#2aacb8",
+          "#dfe1e5",
+          "#6f737a",
+          "#ff7a86",
+          "#73bd79",
+          "#f2c55c",
+          "#6ba0ff",
+          "#d896cb",
+          "#4cc3ce",
+          "#ffffff"
+        ],
+        "tintedTab": true,
+        "tintedRows": true
+      }
+    },
+    {
+      "id": "ember",
+      "dark": true,
+      "names": {
+        "zh-CN": "炭火",
+        "en-US": "Ember"
+      },
+      "palette": {
+        "dark": true,
+        "frameBg": "#313335",
+        "sidebarBg": "#2b2b2b",
+        "editorBg": "#2b2b2b",
+        "popupBg": "#3c3f41",
+        "tabFill": "#2e363f",
+        "tabEdge": "#32465e",
+        "groupBg": "#323232",
+        "border": "#3a3a3a",
+        "popupBorder": "rgba(255, 255, 255, 0.09)",
+        "shadow": "rgba(0, 0, 0, 0.5)",
+        "tabDivider": "rgba(255, 255, 255, 0.08)",
+        "scrim": "rgba(0, 0, 0, 0.4)",
+        "scrimStrong": "rgba(0, 0, 0, 0.5)",
+        "text": "#bbbbbb",
+        "textMuted": "#8c8c8c",
+        "textDim": "#666666",
+        "textOnAccent": "#ffffff",
+        "accent": "#589df6",
+        "accentFill": "#365880",
+        "error": "#ff6b68",
+        "warning": "#bbb529",
+        "hover": "rgba(255, 255, 255, 0.05)",
+        "selected": "#2f3946",
+        "selectedInactive": "#444444",
+        "selectedUnfocused": "#2d3239",
+        "currentFile": "rgba(255, 255, 255, 0.08)",
+        "switchOff": "rgba(255, 255, 255, 0.16)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(255, 255, 255, 0.06)",
+        "folder": "#8c8c8c",
+        "gutterText": "#606366",
+        "gutterTextCurrent": "#a4a3a3",
+        "currentLine": "rgba(255, 255, 255, 0.03)",
+        "selection": "#214283",
+        "selectionInactive": "#3a4457",
+        "caret": "#d6d6d6",
+        "indentGuide": "rgba(255, 255, 255, 0.07)",
+        "indentGuideActive": "rgba(255, 255, 255, 0.2)",
+        "searchMatch": "rgba(232, 179, 74, 0.18)",
+        "searchCurrent": "rgba(255, 159, 28, 0.5)",
+        "searchRuler": "rgba(255, 167, 38, 0.88)",
+        "matchBrace": "#3b514d",
+        "occurrence": "#344134",
+        "occurrenceWrite": "rgba(88, 157, 246, 0.28)",
+        "scrollbar": "rgba(255, 255, 255, 0.16)",
+        "scrollbarActive": "rgba(255, 255, 255, 0.32)",
+        "rulerOccurrence": "rgba(255, 255, 255, 0.34)",
+        "rulerOccurrenceWrite": "rgba(88, 157, 246, 0.55)",
+        "rulerCaret": "rgba(255, 255, 255, 0.55)",
+        "dropTarget": "rgba(88, 157, 246, 0.14)",
+        "modifiedDot": "#bbbbbb",
+        "gitModified": "#6897bb",
+        "gitAdded": "#629755",
+        "gitDeleted": "#6c6c6c",
+        "gitConflict": "#d5756c",
+        "gitUntracked": "#629755",
+        "diffModified": {
+          "line": "#353c42",
+          "word": "#3e4c58",
+          "head": "#3d4b56",
+          "edge": "#425462",
+          "mark": "#577993"
+        },
+        "diffAdded": {
+          "line": "#343c32",
+          "word": "#3c4c38",
+          "head": "#3c4b38",
+          "edge": "#40543b",
+          "mark": "#537949"
+        },
+        "diffDeleted": {
+          "line": "#3d3e3f",
+          "word": "#4e5052",
+          "head": "#4d4e51",
+          "edge": "#56585b",
+          "mark": "#5a5a5a"
+        },
+        "badges": [
+          [
+            "#f2949f",
+            "#1a1b1f"
+          ],
+          [
+            "#f5b07e",
+            "#1a1b1f"
+          ],
+          [
+            "#ebcb72",
+            "#1a1b1f"
+          ],
+          [
+            "#9ad3a2",
+            "#1a1b1f"
+          ],
+          [
+            "#7dd3cb",
+            "#1a1b1f"
+          ],
+          [
+            "#86c5ee",
+            "#1a1b1f"
+          ],
+          [
+            "#9fb4f7",
+            "#1a1b1f"
+          ],
+          [
+            "#c4a8f2",
+            "#1a1b1f"
+          ],
+          [
+            "#eba0d2",
+            "#1a1b1f"
+          ],
+          [
+            "#b6bfcc",
+            "#1a1b1f"
+          ]
+        ],
+        "gitLanes": [
+          "#9fb4f7",
+          "#9ad3a2",
+          "#f2949f",
+          "#c4a8f2",
+          "#7dd3cb",
+          "#f5b07e",
+          "#eba0d2",
+          "#86c5ee",
+          "#ebcb72",
+          "#b6bfcc"
+        ],
+        "syntaxText": "#a9b7c6",
+        "syntaxKeyword": "#cc7832",
+        "syntaxType": "#9876aa",
+        "syntaxString": "#6a8759",
+        "syntaxNumber": "#6897bb",
+        "syntaxComment": "#808080",
+        "syntaxFunction": "#ffc66d",
+        "syntaxDecorator": "#bbb529",
+        "syntaxProperty": "#9876aa",
+        "syntaxInterpolation": "#589df6",
+        "syntaxVariable": "#9876aa",
+        "syntaxParameter": "#9876aa",
+        "syntaxConstant": "#9876aa",
+        "syntaxNamespace": "#9876aa",
+        "syntaxBuiltin": "#9876aa",
+        "syntaxOperator": "#a9b7c6",
+        "syntaxTag": "#cc7832",
+        "syntaxAttribute": "#9876aa",
+        "syntaxEscape": "#6897bb",
+        "syntaxMacro": "#bbb529",
+        "syntaxVariant": "#9876aa",
+        "terminalFg": "#a9b7c6",
+        "terminalBg": "#2b2b2b",
+        "terminalCursor": "#d6d6d6",
+        "terminalCursorText": "#2b2b2b",
+        "terminalSelection": "#214283",
+        "terminalSelectionInactive": "#444444",
+        "ansi": [
+          "#3c3f41",
+          "#ff6b68",
+          "#a8c023",
+          "#d6bf55",
+          "#5394ec",
+          "#ae8abe",
+          "#299999",
+          "#bbbbbb",
+          "#787878",
+          "#ff8785",
+          "#b8d433",
+          "#e8d06b",
+          "#7eaef1",
+          "#c69dd6",
+          "#6cdada",
+          "#ffffff"
+        ],
+        "tintedTab": true,
+        "tintedRows": true
+      }
+    },
+    {
+      "id": "midnight",
+      "dark": true,
+      "names": {
+        "zh-CN": "深夜",
+        "en-US": "Midnight"
+      },
+      "palette": {
+        "dark": true,
+        "frameBg": "#181a1c",
+        "sidebarBg": "#121514",
+        "editorBg": "#121514",
+        "popupBg": "#1e2022",
+        "tabFill": "#262928",
+        "tabEdge": "#333635",
+        "groupBg": "#1a1d1c",
+        "border": "#232524",
+        "popupBorder": "rgba(255, 255, 255, 0.09)",
+        "shadow": "rgba(0, 0, 0, 0.5)",
+        "tabDivider": "rgba(255, 255, 255, 0.08)",
+        "scrim": "rgba(0, 0, 0, 0.4)",
+        "scrimStrong": "rgba(0, 0, 0, 0.5)",
+        "text": "#c0c2c1",
+        "textMuted": "#8c8e90",
+        "textDim": "#5e6163",
+        "textOnAccent": "#ffffff",
+        "accent": "#3fa2cc",
+        "accentFill": "#2a7ba3",
+        "error": "#f48771",
+        "warning": "#cca700",
+        "hover": "rgba(255, 255, 255, 0.05)",
+        "selected": "#1a3642",
+        "selectedInactive": "#2e3130",
+        "selectedUnfocused": "#16252b",
+        "currentFile": "rgba(255, 255, 255, 0.08)",
+        "switchOff": "rgba(255, 255, 255, 0.16)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(255, 255, 255, 0.06)",
+        "folder": "#8c8e90",
+        "gutterText": "#6e7681",
+        "gutterTextCurrent": "#cccccc",
+        "currentLine": "rgba(255, 255, 255, 0.03)",
+        "selection": "#264f78",
+        "selectionInactive": "#2c3a46",
+        "caret": "#d9dada",
+        "indentGuide": "rgba(255, 255, 255, 0.07)",
+        "indentGuideActive": "rgba(255, 255, 255, 0.2)",
+        "searchMatch": "rgba(232, 179, 74, 0.18)",
+        "searchCurrent": "rgba(255, 159, 28, 0.5)",
+        "searchRuler": "rgba(255, 167, 38, 0.88)",
+        "matchBrace": "rgba(255, 255, 255, 0.12)",
+        "occurrence": "rgba(63, 162, 204, 0.14)",
+        "occurrenceWrite": "rgba(63, 162, 204, 0.28)",
+        "scrollbar": "rgba(255, 255, 255, 0.16)",
+        "scrollbarActive": "rgba(255, 255, 255, 0.32)",
+        "rulerOccurrence": "rgba(255, 255, 255, 0.34)",
+        "rulerOccurrenceWrite": "rgba(63, 162, 204, 0.55)",
+        "rulerCaret": "rgba(255, 255, 255, 0.55)",
+        "dropTarget": "rgba(63, 162, 204, 0.14)",
+        "modifiedDot": "#c0c2c1",
+        "gitModified": "#4f9fd6",
+        "gitAdded": "#73c991",
+        "gitDeleted": "#e5534b",
+        "gitConflict": "#e4676b",
+        "gitUntracked": "#73c991",
+        "diffModified": {
+          "line": "#1c2b33",
+          "word": "#254050",
+          "head": "#243e4e",
+          "edge": "#29495e",
+          "mark": "#3e78a0"
+        },
+        "diffAdded": {
+          "line": "#223228",
+          "word": "#304d3b",
+          "head": "#2f4b39",
+          "edge": "#375944",
+          "mark": "#58976e"
+        },
+        "diffDeleted": {
+          "line": "#282b2c",
+          "word": "#3d4042",
+          "head": "#3c3f40",
+          "edge": "#474a4c",
+          "mark": "#aa423c"
+        },
+        "badges": [
+          [
+            "#f2949f",
+            "#1a1b1f"
+          ],
+          [
+            "#f5b07e",
+            "#1a1b1f"
+          ],
+          [
+            "#ebcb72",
+            "#1a1b1f"
+          ],
+          [
+            "#9ad3a2",
+            "#1a1b1f"
+          ],
+          [
+            "#7dd3cb",
+            "#1a1b1f"
+          ],
+          [
+            "#86c5ee",
+            "#1a1b1f"
+          ],
+          [
+            "#9fb4f7",
+            "#1a1b1f"
+          ],
+          [
+            "#c4a8f2",
+            "#1a1b1f"
+          ],
+          [
+            "#eba0d2",
+            "#1a1b1f"
+          ],
+          [
+            "#b6bfcc",
+            "#1a1b1f"
+          ]
+        ],
+        "gitLanes": [
+          "#9fb4f7",
+          "#9ad3a2",
+          "#f2949f",
+          "#c4a8f2",
+          "#7dd3cb",
+          "#f5b07e",
+          "#eba0d2",
+          "#86c5ee",
+          "#ebcb72",
+          "#b6bfcc"
+        ],
+        "syntaxText": "#cccccc",
+        "syntaxKeyword": "#569cd6",
+        "syntaxType": "#4ec9b0",
+        "syntaxString": "#ce9178",
+        "syntaxNumber": "#b5cea8",
+        "syntaxComment": "#6a9955",
+        "syntaxFunction": "#dcdcaa",
+        "syntaxDecorator": "#c586c0",
+        "syntaxProperty": "#9cdcfe",
+        "syntaxInterpolation": "#3fa2cc",
+        "syntaxVariable": "#9cdcfe",
+        "syntaxParameter": "#9cdcfe",
+        "syntaxConstant": "#4ec9b0",
+        "syntaxNamespace": "#4ec9b0",
+        "syntaxBuiltin": "#4ec9b0",
+        "syntaxOperator": "#cccccc",
+        "syntaxTag": "#569cd6",
+        "syntaxAttribute": "#9cdcfe",
+        "syntaxEscape": "#b5cea8",
+        "syntaxMacro": "#c586c0",
+        "syntaxVariant": "#4ec9b0",
+        "terminalFg": "#cccccc",
+        "terminalBg": "#121514",
+        "terminalCursor": "#d9dada",
+        "terminalCursorText": "#121514",
+        "terminalSelection": "#264f78",
+        "terminalSelectionInactive": "#2e3130",
+        "ansi": [
+          "#000000",
+          "#cd3131",
+          "#0dbc79",
+          "#e5e510",
+          "#2472c8",
+          "#bc3fbc",
+          "#11a8cd",
+          "#e5e5e5",
+          "#666666",
+          "#f14c4c",
+          "#23d18b",
+          "#f5f543",
+          "#3b8eea",
+          "#d670d6",
+          "#29b8db",
+          "#ffffff"
+        ],
+        "tintedTab": false,
+        "tintedRows": true
+      }
+    },
+    {
+      "id": "dusk",
+      "dark": true,
+      "names": {
+        "zh-CN": "暮紫",
+        "en-US": "Dusk"
+      },
+      "palette": {
+        "dark": true,
+        "frameBg": "#1e2227",
+        "sidebarBg": "#282c34",
+        "editorBg": "#282c34",
+        "popupBg": "#2f343e",
+        "tabFill": "#3a3e45",
+        "tabEdge": "#464a50",
+        "groupBg": "#30333b",
+        "border": "#373b42",
+        "popupBorder": "rgba(255, 255, 255, 0.09)",
+        "shadow": "rgba(0, 0, 0, 0.5)",
+        "tabDivider": "rgba(255, 255, 255, 0.08)",
+        "scrim": "rgba(0, 0, 0, 0.4)",
+        "scrimStrong": "rgba(0, 0, 0, 0.5)",
+        "text": "#abb2bf",
+        "textMuted": "#929bab",
+        "textDim": "#737d8f",
+        "textOnAccent": "#ffffff",
+        "accent": "#61afef",
+        "accentFill": "#4d78cc",
+        "error": "#e06c75",
+        "warning": "#e5c07b",
+        "hover": "rgba(255, 255, 255, 0.05)",
+        "selected": "#344465",
+        "selectedInactive": "#42454c",
+        "selectedUnfocused": "#2e384c",
+        "currentFile": "rgba(255, 255, 255, 0.08)",
+        "switchOff": "rgba(255, 255, 255, 0.16)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(255, 255, 255, 0.06)",
+        "folder": "#929bab",
+        "gutterText": "#5c6370",
+        "gutterTextCurrent": "#abb2bf",
+        "currentLine": "rgba(255, 255, 255, 0.03)",
+        "selection": "#3e4451",
+        "selectionInactive": "#41454e",
+        "caret": "#cdd1d9",
+        "indentGuide": "rgba(255, 255, 255, 0.07)",
+        "indentGuideActive": "rgba(255, 255, 255, 0.2)",
+        "searchMatch": "rgba(232, 179, 74, 0.18)",
+        "searchCurrent": "rgba(255, 159, 28, 0.5)",
+        "searchRuler": "rgba(255, 167, 38, 0.88)",
+        "matchBrace": "rgba(255, 255, 255, 0.12)",
+        "occurrence": "rgba(97, 175, 239, 0.14)",
+        "occurrenceWrite": "rgba(97, 175, 239, 0.28)",
+        "scrollbar": "rgba(255, 255, 255, 0.16)",
+        "scrollbarActive": "rgba(255, 255, 255, 0.32)",
+        "rulerOccurrence": "rgba(255, 255, 255, 0.34)",
+        "rulerOccurrenceWrite": "rgba(97, 175, 239, 0.55)",
+        "rulerCaret": "rgba(255, 255, 255, 0.55)",
+        "dropTarget": "rgba(97, 175, 239, 0.14)",
+        "modifiedDot": "#abb2bf",
+        "gitModified": "#61afef",
+        "gitAdded": "#98c379",
+        "gitDeleted": "#e06c75",
+        "gitConflict": "#d19a66",
+        "gitUntracked": "#98c379",
+        "diffModified": {
+          "line": "#314152",
+          "word": "#3a556e",
+          "head": "#39536c",
+          "edge": "#3e5e7b",
+          "mark": "#518abb"
+        },
+        "diffAdded": {
+          "line": "#3a443f",
+          "word": "#4b5b49",
+          "head": "#4a5949",
+          "edge": "#53654e",
+          "mark": "#799966"
+        },
+        "diffDeleted": {
+          "line": "#3b3f47",
+          "word": "#4c5058",
+          "head": "#4b4f57",
+          "edge": "#545860",
+          "mark": "#ac5a63"
+        },
+        "badges": [
+          [
+            "#f2949f",
+            "#1a1b1f"
+          ],
+          [
+            "#f5b07e",
+            "#1a1b1f"
+          ],
+          [
+            "#ebcb72",
+            "#1a1b1f"
+          ],
+          [
+            "#9ad3a2",
+            "#1a1b1f"
+          ],
+          [
+            "#7dd3cb",
+            "#1a1b1f"
+          ],
+          [
+            "#86c5ee",
+            "#1a1b1f"
+          ],
+          [
+            "#9fb4f7",
+            "#1a1b1f"
+          ],
+          [
+            "#c4a8f2",
+            "#1a1b1f"
+          ],
+          [
+            "#eba0d2",
+            "#1a1b1f"
+          ],
+          [
+            "#b6bfcc",
+            "#1a1b1f"
+          ]
+        ],
+        "gitLanes": [
+          "#9fb4f7",
+          "#9ad3a2",
+          "#f2949f",
+          "#c4a8f2",
+          "#7dd3cb",
+          "#f5b07e",
+          "#eba0d2",
+          "#86c5ee",
+          "#ebcb72",
+          "#b6bfcc"
+        ],
+        "syntaxText": "#abb2bf",
+        "syntaxKeyword": "#c678dd",
+        "syntaxType": "#e5c07b",
+        "syntaxString": "#98c379",
+        "syntaxNumber": "#d19a66",
+        "syntaxComment": "#8993a5",
+        "syntaxFunction": "#61afef",
+        "syntaxDecorator": "#56b6c2",
+        "syntaxProperty": "#e06c75",
+        "syntaxInterpolation": "#61afef",
+        "syntaxVariable": "#e06c75",
+        "syntaxParameter": "#e06c75",
+        "syntaxConstant": "#e5c07b",
+        "syntaxNamespace": "#e5c07b",
+        "syntaxBuiltin": "#e5c07b",
+        "syntaxOperator": "#abb2bf",
+        "syntaxTag": "#c678dd",
+        "syntaxAttribute": "#e06c75",
+        "syntaxEscape": "#d19a66",
+        "syntaxMacro": "#56b6c2",
+        "syntaxVariant": "#e5c07b",
+        "terminalFg": "#abb2bf",
+        "terminalBg": "#282c34",
+        "terminalCursor": "#cdd1d9",
+        "terminalCursorText": "#282c34",
+        "terminalSelection": "#3e4451",
+        "terminalSelectionInactive": "#42454c",
+        "ansi": [
+          "#3f4451",
+          "#e06c75",
+          "#98c379",
+          "#e5c07b",
+          "#61afef",
+          "#c678dd",
+          "#56b6c2",
+          "#abb2bf",
+          "#838c9d",
+          "#ef7b84",
+          "#a9d18d",
+          "#f0cd8e",
+          "#7abef5",
+          "#d394e5",
+          "#6cc5d0",
+          "#d7dae0"
+        ],
+        "tintedTab": false,
+        "tintedRows": true
+      }
+    },
+    {
+      "id": "veil-night",
+      "dark": true,
+      "names": {
+        "zh-CN": "夜幕",
+        "en-US": "Night Veil"
+      },
+      "palette": {
+        "dark": true,
+        "frameBg": "#0a0b0d",
+        "sidebarBg": "#101114",
+        "editorBg": "#101114",
+        "popupBg": "#1c1e23",
+        "tabFill": "#1a2840",
+        "tabEdge": "#294982",
+        "groupBg": "#18191c",
+        "border": "#212224",
+        "popupBorder": "rgba(255, 255, 255, 0.09)",
+        "shadow": "rgba(0, 0, 0, 0.5)",
+        "tabDivider": "rgba(255, 255, 255, 0.08)",
+        "scrim": "rgba(0, 0, 0, 0.4)",
+        "scrimStrong": "rgba(0, 0, 0, 0.5)",
+        "text": "#f4f5f8",
+        "textMuted": "#a8afbc",
+        "textDim": "#828995",
+        "textOnAccent": "#ffffff",
+        "accent": "#8dbbff",
+        "accentFill": "#3a6fcc",
+        "error": "#ffbfbf",
+        "warning": "#f1c97b",
+        "hover": "rgba(255, 255, 255, 0.05)",
+        "selected": "#1d2f4f",
+        "selectedInactive": "#2d2e30",
+        "selectedUnfocused": "#172031",
+        "currentFile": "rgba(255, 255, 255, 0.08)",
+        "switchOff": "rgba(255, 255, 255, 0.16)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(255, 255, 255, 0.06)",
+        "folder": "#a8afbc",
+        "gutterText": "#848992",
+        "gutterTextCurrent": "#c9cfd7",
+        "currentLine": "rgba(255, 255, 255, 0.03)",
+        "selection": "#2b4a78",
+        "selectionInactive": "#2c3646",
+        "caret": "#f8f9fb",
+        "indentGuide": "rgba(255, 255, 255, 0.07)",
+        "indentGuideActive": "rgba(255, 255, 255, 0.2)",
+        "searchMatch": "rgba(232, 179, 74, 0.18)",
+        "searchCurrent": "rgba(255, 159, 28, 0.5)",
+        "searchRuler": "rgba(255, 167, 38, 0.88)",
+        "matchBrace": "rgba(255, 255, 255, 0.12)",
+        "occurrence": "rgba(141, 187, 255, 0.14)",
+        "occurrenceWrite": "rgba(141, 187, 255, 0.28)",
+        "scrollbar": "rgba(255, 255, 255, 0.16)",
+        "scrollbarActive": "rgba(255, 255, 255, 0.32)",
+        "rulerOccurrence": "rgba(255, 255, 255, 0.34)",
+        "rulerOccurrenceWrite": "rgba(141, 187, 255, 0.55)",
+        "rulerCaret": "rgba(255, 255, 255, 0.55)",
+        "dropTarget": "rgba(141, 187, 255, 0.14)",
+        "modifiedDot": "#f4f5f8",
+        "gitModified": "#90bcf6",
+        "gitAdded": "#66d0a8",
+        "gitDeleted": "#f7a494",
+        "gitConflict": "#e4a2ea",
+        "gitUntracked": "#66d0a8",
+        "diffModified": {
+          "line": "#242c38",
+          "word": "#38465a",
+          "head": "#364458",
+          "edge": "#41526a",
+          "mark": "#6c8cb7"
+        },
+        "diffAdded": {
+          "line": "#1e302c",
+          "word": "#2b4c42",
+          "head": "#2a4a40",
+          "edge": "#315a4c",
+          "mark": "#4e9b7f"
+        },
+        "diffDeleted": {
+          "line": "#27282c",
+          "word": "#3c3e42",
+          "head": "#3a3c40",
+          "edge": "#46484c",
+          "mark": "#b67b70"
+        },
+        "badges": [
+          [
+            "#f2949f",
+            "#1a1b1f"
+          ],
+          [
+            "#f5b07e",
+            "#1a1b1f"
+          ],
+          [
+            "#ebcb72",
+            "#1a1b1f"
+          ],
+          [
+            "#9ad3a2",
+            "#1a1b1f"
+          ],
+          [
+            "#7dd3cb",
+            "#1a1b1f"
+          ],
+          [
+            "#86c5ee",
+            "#1a1b1f"
+          ],
+          [
+            "#9fb4f7",
+            "#1a1b1f"
+          ],
+          [
+            "#c4a8f2",
+            "#1a1b1f"
+          ],
+          [
+            "#eba0d2",
+            "#1a1b1f"
+          ],
+          [
+            "#b6bfcc",
+            "#1a1b1f"
+          ]
+        ],
+        "gitLanes": [
+          "#9fb4f7",
+          "#9ad3a2",
+          "#f2949f",
+          "#c4a8f2",
+          "#7dd3cb",
+          "#f5b07e",
+          "#eba0d2",
+          "#86c5ee",
+          "#ebcb72",
+          "#b6bfcc"
+        ],
+        "syntaxText": "#f4f5f8",
+        "syntaxKeyword": "#f5c5a1",
+        "syntaxType": "#7fe3de",
+        "syntaxString": "#a3dbb3",
+        "syntaxNumber": "#e3c4e8",
+        "syntaxComment": "#a2a9b6",
+        "syntaxFunction": "#a3d3ff",
+        "syntaxDecorator": "#f0d987",
+        "syntaxProperty": "#ffbdc8",
+        "syntaxInterpolation": "#8dbbff",
+        "syntaxVariable": "#ffbdc8",
+        "syntaxParameter": "#ffbdc8",
+        "syntaxConstant": "#7fe3de",
+        "syntaxNamespace": "#7fe3de",
+        "syntaxBuiltin": "#7fe3de",
+        "syntaxOperator": "#f4f5f8",
+        "syntaxTag": "#f5c5a1",
+        "syntaxAttribute": "#ffbdc8",
+        "syntaxEscape": "#e3c4e8",
+        "syntaxMacro": "#f0d987",
+        "syntaxVariant": "#7fe3de",
+        "terminalFg": "#f4f5f8",
+        "terminalBg": "#101114",
+        "terminalCursor": "#f8f9fb",
+        "terminalCursorText": "#101114",
+        "terminalSelection": "#2b4a78",
+        "terminalSelectionInactive": "#2d2e30",
+        "ansi": [
+          "#2a2e36",
+          "#f7a494",
+          "#a3dbb3",
+          "#f0d987",
+          "#90bcf6",
+          "#e3c4e8",
+          "#7fe3de",
+          "#d5dae2",
+          "#808794",
+          "#ffbfbf",
+          "#b9e8c6",
+          "#f7e6a6",
+          "#b4d4ff",
+          "#eed6f2",
+          "#a6f0ec",
+          "#f4f5f8"
+        ],
+        "tintedTab": true,
+        "tintedRows": true
+      }
+    },
+    {
+      "id": "veil-umber",
+      "dark": true,
+      "names": {
+        "zh-CN": "檀幕",
+        "en-US": "Umber Veil"
+      },
+      "palette": {
+        "dark": true,
+        "frameBg": "#0d0b09",
+        "sidebarBg": "#14110e",
+        "editorBg": "#14110e",
+        "popupBg": "#221d18",
+        "tabFill": "#34230f",
+        "tabEdge": "#643f12",
+        "groupBg": "#1c1916",
+        "border": "#24221f",
+        "popupBorder": "rgba(255, 255, 255, 0.09)",
+        "shadow": "rgba(0, 0, 0, 0.5)",
+        "tabDivider": "rgba(255, 255, 255, 0.08)",
+        "scrim": "rgba(0, 0, 0, 0.4)",
+        "scrimStrong": "rgba(0, 0, 0, 0.5)",
+        "text": "#f8f5ef",
+        "textMuted": "#b8ad9e",
+        "textDim": "#91877a",
+        "textOnAccent": "#ffffff",
+        "accent": "#f0b463",
+        "accentFill": "#9a5e14",
+        "error": "#ffbfb7",
+        "warning": "#f2c96d",
+        "hover": "rgba(255, 255, 255, 0.05)",
+        "selected": "#3f2a10",
+        "selectedInactive": "#302e2b",
+        "selectedUnfocused": "#291d0f",
+        "currentFile": "rgba(255, 255, 255, 0.08)",
+        "switchOff": "rgba(255, 255, 255, 0.16)",
+        "switchKnob": "#ffffff",
+        "separator": "rgba(255, 255, 255, 0.06)",
+        "folder": "#b8ad9e",
+        "gutterText": "#8f887d",
+        "gutterTextCurrent": "#d7cdbe",
+        "currentLine": "rgba(255, 255, 255, 0.03)",
+        "selection": "#4a3a22",
+        "selectionInactive": "#383128",
+        "caret": "#fbf9f5",
+        "indentGuide": "rgba(255, 255, 255, 0.07)",
+        "indentGuideActive": "rgba(255, 255, 255, 0.2)",
+        "searchMatch": "rgba(232, 179, 74, 0.18)",
+        "searchCurrent": "rgba(255, 159, 28, 0.5)",
+        "searchRuler": "rgba(255, 167, 38, 0.88)",
+        "matchBrace": "rgba(255, 255, 255, 0.12)",
+        "occurrence": "rgba(240, 180, 99, 0.14)",
+        "occurrenceWrite": "rgba(240, 180, 99, 0.28)",
+        "scrollbar": "rgba(255, 255, 255, 0.16)",
+        "scrollbarActive": "rgba(255, 255, 255, 0.32)",
+        "rulerOccurrence": "rgba(255, 255, 255, 0.34)",
+        "rulerOccurrenceWrite": "rgba(240, 180, 99, 0.55)",
+        "rulerCaret": "rgba(255, 255, 255, 0.55)",
+        "dropTarget": "rgba(240, 180, 99, 0.14)",
+        "modifiedDot": "#f8f5ef",
+        "gitModified": "#92bdef",
+        "gitAdded": "#8fcb8a",
+        "gitDeleted": "#f5a691",
+        "gitConflict": "#e2a6da",
+        "gitUntracked": "#8fcb8a",
+        "diffModified": {
+          "line": "#282d32",
+          "word": "#3b4654",
+          "head": "#3a4552",
+          "edge": "#445263",
+          "mark": "#6f8db0"
+        },
+        "diffAdded": {
+          "line": "#282f22",
+          "word": "#3a4b34",
+          "head": "#394933",
+          "edge": "#43583d",
+          "mark": "#6d9767"
+        },
+        "diffDeleted": {
+          "line": "#2a2827",
+          "word": "#3e3e3e",
+          "head": "#3d3c3c",
+          "edge": "#484849",
+          "mark": "#b67c6c"
+        },
+        "badges": [
+          [
+            "#f2949f",
+            "#1a1b1f"
+          ],
+          [
+            "#f5b07e",
+            "#1a1b1f"
+          ],
+          [
+            "#ebcb72",
+            "#1a1b1f"
+          ],
+          [
+            "#9ad3a2",
+            "#1a1b1f"
+          ],
+          [
+            "#7dd3cb",
+            "#1a1b1f"
+          ],
+          [
+            "#86c5ee",
+            "#1a1b1f"
+          ],
+          [
+            "#9fb4f7",
+            "#1a1b1f"
+          ],
+          [
+            "#c4a8f2",
+            "#1a1b1f"
+          ],
+          [
+            "#eba0d2",
+            "#1a1b1f"
+          ],
+          [
+            "#b6bfcc",
+            "#1a1b1f"
+          ]
+        ],
+        "gitLanes": [
+          "#9fb4f7",
+          "#9ad3a2",
+          "#f2949f",
+          "#c4a8f2",
+          "#7dd3cb",
+          "#f5b07e",
+          "#eba0d2",
+          "#86c5ee",
+          "#ebcb72",
+          "#b6bfcc"
+        ],
+        "syntaxText": "#f8f5ef",
+        "syntaxKeyword": "#f6c4a6",
+        "syntaxType": "#9fdacb",
+        "syntaxString": "#c1d79d",
+        "syntaxNumber": "#eac4da",
+        "syntaxComment": "#b0a89c",
+        "syntaxFunction": "#f2ce7a",
+        "syntaxDecorator": "#b7d1f2",
+        "syntaxProperty": "#f7c3b6",
+        "syntaxInterpolation": "#f0b463",
+        "syntaxVariable": "#f7c3b6",
+        "syntaxParameter": "#f7c3b6",
+        "syntaxConstant": "#9fdacb",
+        "syntaxNamespace": "#9fdacb",
+        "syntaxBuiltin": "#9fdacb",
+        "syntaxOperator": "#f8f5ef",
+        "syntaxTag": "#f6c4a6",
+        "syntaxAttribute": "#f7c3b6",
+        "syntaxEscape": "#eac4da",
+        "syntaxMacro": "#b7d1f2",
+        "syntaxVariant": "#9fdacb",
+        "terminalFg": "#f8f5ef",
+        "terminalBg": "#14110e",
+        "terminalCursor": "#fbf9f5",
+        "terminalCursorText": "#14110e",
+        "terminalSelection": "#4a3a22",
+        "terminalSelectionInactive": "#302e2b",
+        "ansi": [
+          "#2e2924",
+          "#f5a691",
+          "#c1d79d",
+          "#f2ce7a",
+          "#92bdef",
+          "#eac4da",
+          "#9fdacb",
+          "#ddd4c6",
+          "#8f887d",
+          "#ffbfb7",
+          "#d3e4b5",
+          "#f7dc9a",
+          "#b7d1f2",
+          "#f2d6e6",
+          "#b8e6da",
+          "#f8f5ef"
+        ],
+        "tintedTab": true,
+        "tintedRows": true
+      }
+    }
+  ]
+}

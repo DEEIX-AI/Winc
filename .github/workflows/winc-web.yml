@@ -1,0 +1,111 @@
+name: Winc Web
+
+on:
+  pull_request:
+    paths:
+      - "crates/winc-web/**"
+      - "Cargo.lock"
+      - ".github/workflows/winc-web.yml"
+  push:
+    branches: [dev, feat/winc-web]
+    tags:
+      - "winc-web-v*"
+    paths:
+      - "crates/winc-web/**"
+      - "Cargo.lock"
+      - ".github/workflows/winc-web.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: winc-web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & Test (winc-web)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: crates/winc-web/web/package-lock.json
+
+      - name: Typecheck and build frontend assets
+        working-directory: crates/winc-web/web
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test winc-web
+        run: cargo test -p winc-web
+
+      - name: Build winc-web gateway binary
+        run: cargo build --profile gateway -p winc-web
+
+  package-release:
+    name: Package Linux Bundle (with musl winc-server agents)
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/winc-web-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install musl cross-compile tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools gcc-aarch64-linux-gnu
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: crates/winc-web/web/package-lock.json
+
+      - name: Build frontend assets
+        working-directory: crates/winc-web/web
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+
+      - name: Setup Rust toolchain with musl targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+
+      - name: Build winc-web and winc-server agents
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64-linux-gnu-gcc
+        run: |
+          cargo build --profile gateway -p winc-web
+          cargo build --release --target x86_64-unknown-linux-musl -p winc-server
+          cargo build --release --target aarch64-unknown-linux-musl -p winc-server
+
+          mkdir -p dist-bundle/agents
+          cp target/gateway/winc-web dist-bundle/winc-web
+          cp crates/winc-web/config.example.toml dist-bundle/config.example.toml
+          cp target/x86_64-unknown-linux-musl/release/winc-server dist-bundle/agents/winc-server-Linux-x86_64
+          cp target/aarch64-unknown-linux-musl/release/winc-server dist-bundle/agents/winc-server-Linux-aarch64
+          ./dist-bundle/winc-web manifest dist-bundle/agents
+          tar -czf winc-web-linux-x86_64.tar.gz -C dist-bundle .
+
+      - name: Upload bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: winc-web-linux-x86_64
+          path: winc-web-linux-x86_64.tar.gz

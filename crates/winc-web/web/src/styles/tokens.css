@@ -1,0 +1,144 @@
+/* Exact layout and color tokens synced from crates/winc-theme/src/lib.rs & winc.rs */
+
+:root {
+  color-scheme: light;
+  /* Layout constants (logical px) */
+  --island-margin: 6px;
+  --island-gap: 6px;
+  --top-bar-h: 40px;
+  --status-bar-h: 26px;
+  --sidebar-header-h: 32px;
+  --sidebar-gap: 8px;
+  --tree-row-h: 24px;
+  --tree-indent: 16px;
+  --tab-height: 26px;
+  --tab-gap: 4px;
+  --tab-inset: 7px;
+  --tab-min-w: 80px;
+  --tab-max-w: 180px;
+  --button-size: 28px;
+  --button-small: 24px;
+  --button-gap: 2px;
+  --radius-row: 6px;
+  --radius-tab: 8px;
+  --radius-popup: 8px;
+  --radius-bar: 10px;
+  --radius-card: 12px;
+  --radius-island: 10px;
+  --radius-selection: 4px;
+  --scrollbar-thumb: 6px;
+  --scrollbar-thumb-active: 9px;
+  --settings-w: 800px;
+  --settings-h: 560px;
+  --settings-nav-w: 200px;
+  --settings-header-h: 52px;
+  --picker-w: 560px;
+  --picker-row-h: 24px;
+  --panel-header-h: 32px;
+  --git-lane-w: 12px;
+  --git-file-row-h: 24px;
+  --git-branch-row-h: 24px;
+
+  /* Fonts */
+  --font-ui: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", "Cascadia Code", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --ui-font-size: 13px;
+  --ui-font-small: 12px;
+  --code-font-size: 13px;
+  --code-line-height: 20px;
+  --terminal-font-size: 13px;
+  --terminal-line-height: 20px;
+
+  /* Default Winc Daylight (WINC_DAY) palette — overridden dynamically by themeStore */
+  --frame-bg: #e9ebef;
+  --sidebar-bg: #fbfbfc;
+  --editor-bg: #fbfbfc;
+  --popup-bg: #ffffff;
+  --tab-fill: #e6ecf8;
+  --tab-edge: #9db8e9;
+  --group-bg: #f3f3f4;
+  --border: #e4e4e5;
+  --popup-border: rgba(0, 0, 0, 0.08);
+  --shadow: rgba(0, 0, 0, 0.14);
+  --tab-divider: rgba(0, 0, 0, 0.1);
+  --scrim: rgba(0, 0, 0, 0.08);
+  --scrim-strong: rgba(0, 0, 0, 0.3);
+  --text: #24272e;
+  --text-muted: #5c6370;
+  --text-dim: #9aa0ab;
+  --text-on-accent: #ffffff;
+  --accent: #2b66d2;
+  --accent-fill: #2b66d2;
+  --error: #c2373a;
+  --warning: #9a6200;
+  --hover: rgba(0, 0, 0, 0.045);
+  --selected: #dae3f5;
+  --selected-inactive: #e9e9ea;
+  --selected-unfocused: #eaeff9;
+  --current-file: rgba(0, 0, 0, 0.07);
+  --switch-off: rgba(0, 0, 0, 0.14);
+  --switch-knob: #ffffff;
+  --separator: rgba(0, 0, 0, 0.07);
+  --folder: #5c6370;
+  --gutter-text: #a4aab5;
+  --gutter-text-current: #5a606b;
+  --current-line: rgba(0, 0, 0, 0.025);
+  --selection: #c9dcfa;
+  --selection-inactive: #dee4ed;
+  --caret: #000000;
+  --indent-guide: rgba(0, 0, 0, 0.08);
+  --indent-guide-active: rgba(0, 0, 0, 0.24);
+  --search-match: rgba(245, 197, 66, 0.24);
+  --search-current: rgba(255, 159, 28, 0.62);
+  --search-ruler: rgba(240, 140, 0, 0.85);
+  --match-brace: rgba(0, 0, 0, 0.1);
+  --occurrence: rgba(43, 102, 210, 0.1);
+  --occurrence-write: rgba(43, 102, 210, 0.22);
+  --scrollbar: rgba(0, 0, 0, 0.18);
+  --scrollbar-active: rgba(0, 0, 0, 0.36);
+  --drop-target: rgba(43, 102, 210, 0.1);
+  --modified-dot: #24272e;
+  --git-modified: #2b66d2;
+  --git-added: #16805f;
+  --git-deleted: #c4432f;
+  --git-conflict: #a43f98;
+  --git-untracked: #b33959;
+  --diff-modified-line: #e0e8f6;
+  --diff-modified-word: #becfee;
+  --diff-modified-head: #c7d6f1;
+  --diff-modified-edge: #b4c8ec;
+  --diff-modified-mark: #7a9ee1;
+  --diff-added-line: #ddebe7;
+  --diff-added-word: #b8d7ce;
+  --diff-added-head: #c1ddd4;
+  --diff-added-edge: #add1c6;
+  --diff-added-mark: #6cb09b;
+  --diff-deleted-line: #e9e9eb;
+  --diff-deleted-word: #d2d4d7;
+  --diff-deleted-head: #d8dadc;
+  --diff-deleted-edge: #ccced2;
+  --diff-deleted-mark: #d9897d;
+  --terminal-fg: #24272e;
+  --terminal-bg: #fbfbfc;
+  --terminal-cursor: #000000;
+  --terminal-selection: #c9dcfa;
+  --segment-raised: #ffffff;
+  --segment-edge: rgba(0, 0, 0, 0.11);
+  --popup-shadow: 0 8px 28px var(--shadow), 0 0 0 1px var(--popup-border);
+  --card-shadow: 0 16px 48px var(--shadow), 0 0 0 1px var(--popup-border);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme-pending="true"] {
+    color-scheme: dark;
+    --frame-bg: #15171c;
+    --sidebar-bg: #1b1e24;
+    --editor-bg: #1b1e24;
+    --popup-bg: #23272e;
+    --text: #d4d8df;
+    --text-muted: #959ca8;
+    --text-dim: #656c78;
+    --accent: #78aef2;
+    --accent-fill: #3d6fc4;
+  }
+}

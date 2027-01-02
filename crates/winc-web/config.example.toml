@@ -1,0 +1,59 @@
+# winc-web 配置文件示例
+# 默认免密登录（仅监听 127.0.0.1）；运行 `winc-web passwd --config <本文件>` 设置密码后需要登录。
+
+listen = "127.0.0.1:8080"
+# 可选访问路径前缀（类似 code-server 反代前缀，如 "/code-server"；留空表示根路径 "/"）：
+# base_path = "/code-server"
+# 经反向代理对外提供服务时设置，写请求与 WebSocket 会校验 Origin：
+# public_origin = "https://ide.example.com"
+# winc-server-* 代理资产目录，默认 /usr/lib/winc-web/agents 或可执行文件旁的 agents/
+# agents_dir = "/usr/lib/winc-web/agents"
+
+[auth]
+# password_hash = "$argon2id$..."   # 由 winc-web passwd 生成
+cookie_secure = false
+
+[limits]
+max_file_bytes = 5242880          # 5 MiB
+max_list_entries = 2000
+version_ttl_secs = 43200          # 12 小时
+max_search_matches = 5000
+max_searches_per_host = 2
+max_terminals = 8
+max_lsp_per_host = 8
+watch_debounce_ms = 150
+max_quick_open_files = 20000
+
+# 内置本机主机（直接编辑网关所在服务器的文件系统；默认启用，免密登录时可直接通过 URL 路径打开目录）
+# [local]
+# enabled = true
+# root = "~"                      # 默认根目录；~ 表示用户主目录
+# shell = "/bin/bash"             # 可选，终端使用的本地 shell
+# [local.lsp.python]
+# program = "pyright-langserver"
+# args = ["--stdio"]
+
+# 远端主机白名单（v1 只支持 SSH 目标）
+# [[hosts]]
+# id = "devbox"
+# label = "开发机"
+# target = "dev@example.com"      # user@host、user@host:port 或 ~/.ssh/config 别名
+# root = "/srv/app"               # 远端根目录（wire 写法，如 /srv/app 或 /C:/work）
+# server_dir = "~/.winc-server"   # 可选，空表示 ~/.winc-server
+# compression = false
+# identity_file = "~/.ssh/id_ed25519"  # 可选
+# watch = true                    # 可选，是否启用目录监视
+# shell = "/bin/bash"             # 可选，终端使用的 shell（默认用户登录 shell）
+# [hosts.env]
+# TERM = "xterm-256color"
+# 语言服务器白名单（语言 id → 命令）：
+# [hosts.lsp.python]
+# program = "pyright-langserver"
+# args = ["--stdio"]
+# [hosts.lsp.python.env]
+# PYTHONPATH = "/srv/app"
+# 端口转发：
+# [[hosts.forward_ports]]
+# host = "localhost"              # 远端一侧主机，默认 localhost
+# port = 3000
+# local = 3000                    # 可选，本机端口；默认与远端相同

@@ -1,0 +1,5 @@
+web/node_modules/
+web/dist/
+target/
+assets/agents/winc-server-*
+assets/agents/manifest.json

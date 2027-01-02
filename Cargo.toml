@@ -131,6 +131,12 @@ debug = false
 # 优化级别取 2：与 3 相比滚动、高亮、查找、终端吞吐都在测量误差以内，二进制小约 0.6 MB。
 # 整体按体积（`s`）优化更小，但链接时优化（fat LTO）按整体的级别重新优化全部代码，滚动慢
 # 约 80%、查找慢约 50%，对单个 crate 提高级别也无法弥补，因此不使用。
+# 网关专用发布 profile：在 release 基础上改为 panic = "unwind"。
+# 长驻服务里任意请求处理或后台线程的 panic 不应带走进程内全部连接与会话。
+[profile.gateway]
+inherits = "release"
+panic = "unwind"
+
 [profile.release]
 opt-level = 2
 lto = "fat"
