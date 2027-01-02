@@ -437,10 +437,7 @@ impl App {
                     ("version", Json::String(winc_version::VERSION.to_owned())),
                     ("capabilities", messages::capabilities()),
                     ("plugin", Json::String(plugin.clone())),
-                    (
-                        "locale",
-                        Json::String(crate::current_locale().tag().to_owned()),
-                    ),
+                    ("locale", Json::String(winc_i18n::active_tag())),
                     ("settings", settings.clone()),
                     ("workspace", workspace),
                     ("folders", folders),

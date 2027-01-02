@@ -922,7 +922,7 @@ impl App {
     }
 
     /// 从旧终端重跑时，环境文件和依赖必须重新读取并核对授权。
-    pub(super) fn rerun_config(&mut self, entry: RunEntry) {
+    pub(super) fn rerun_config(&mut self, mut entry: RunEntry) {
         if entry.config.env_file.is_some() || !entry.config.depends_on.is_empty() {
             self.run.requested = Some(RunTarget::Named(
                 entry.folder,
@@ -932,6 +932,9 @@ impl App {
             self.reload_run_configs();
         } else if !entry.code {
             // 代码插件打开的程序由插件自行重启。
+            if entry.plugin.is_some() {
+                plugin::set_locale(&mut entry.config.env);
+            }
             self.start_run(entry);
         }
     }
