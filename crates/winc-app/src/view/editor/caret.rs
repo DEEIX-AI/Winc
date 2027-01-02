@@ -720,7 +720,7 @@ pub(in crate::view) fn preedit_cursor_x(
 ///
 /// `(x, y, width)` 是字符的位置与宽度，`baseline` 是所在行的基线，
 /// `under` 是光标所在的行和列（行尾之后为 `None`）。光标位于 emoji 序列上时块覆盖整个序列。
-/// 实心块之下的字符用背景色重绘；实心块与横线随光标闪烁，空心块不闪烁。
+/// Tab 上最多占一格。实心块之下的字符用背景色重绘。实心块与横线随光标闪烁，空心块不闪烁。
 pub(in crate::view) fn draw_modal_caret(
     app: &App,
     frame: &mut Frame<'_>,
@@ -733,8 +733,11 @@ pub(in crate::view) fn draw_modal_caret(
     let p = &*app.palette;
     let cell = app.metrics.cell;
     let under = under.filter(|&(chars, col)| col < chars.len());
-    // 光标位于 emoji 序列上时块覆盖整个序列，否则取调用方给出的宽度。
+    // 光标位于 emoji 序列上时块覆盖整个序列，Tab 上最多占一格，否则取调用方给出的宽度。
     let width = under.map_or(width, |(chars, col)| {
+        if chars[col] == '\t' {
+            return cell.min(width);
+        }
         let len = winc_emoji::sequence_len(chars[col..].iter().copied());
         let span = text::sequence_cells(chars[col..col + len].iter().copied(), 0, 1);
         if len > 1 && span > 0 {
